@@ -34,8 +34,8 @@ pub const LOG_BATCH_INTERVAL: Duration = Duration::from_millis(100);
 /// 时间窗内攒满这么多行就提前发出，免得单批过大。
 pub const LOG_BATCH_MAX_LINES: usize = 200;
 /// 进程退出后等两条输出流读完的时限。游戏或 Mod 拉起的辅助进程会继承输出管道，它不退出管道就不
-/// 关闭；一直等下去的话退出报告永远出不来，占用槽与实例锁也一直放不掉。正常退出时管道里剩下的
-/// 只有缓冲中的最后几行，远用不了这么久。
+/// 关闭；一直等下去的话退出报告永远出不来，会话表里的这一局与实例锁也一直放不掉。正常退出时管道
+/// 里剩下的只有缓冲中的最后几行，远用不了这么久。
 pub const OUTPUT_DRAIN_DEADLINE: Duration = Duration::from_secs(2);
 /// 单行游戏输出最多保留的字节数，超出的部分丢弃、只记字节数。Mod 会打印几 MB 不带换行的转储，
 /// 整段留着的话读取端、环形缓冲、会话日志与推给界面的批次都要背着它；正常的日志行远到不了这么长。
@@ -88,6 +88,47 @@ pub struct SessionEnd {
     /// 收尾正常时保持打开交还调用方；收尾不正常时日志已在这里写完结局关闭，为 `None`。
     pub log: Option<SessionLog>,
     pub failure: Option<SessionFailure>,
+    /// 进程退出之后仍会到达的结束请求，调用方收尾期间（执行退出后命令时）照样要响应。放下它之前，
+    /// [`KillSwitch::kill`] 一直等着回执；放下之后才报告没有可结束的进程。
+    pub kill_requests: KillRequests,
+}
+
+/// 游戏退出之后到达的结束请求。界面在收到退出事件之前一直显示游戏在运行，玩家点「结束游戏」结束的是退出后命令。
+#[derive(Default)]
+pub struct KillRequests(pub(crate) Option<mpsc::UnboundedReceiver<KillRequest>>);
+
+impl KillRequests {
+    /// 下一个结束请求。不会再有请求时一直挂起，供与别的事一起放进 `select!` 等。
+    pub async fn next(&mut self) -> PendingKill {
+        if let Some(rx) = self.0.as_mut() {
+            if let Some(ack) = rx.recv().await {
+                return PendingKill(ack);
+            }
+            self.0 = None;
+        }
+        std::future::pending().await
+    }
+
+    /// 取走已经排着的结束请求，按会话已经结束作答：请求方的 [`KillSwitch::kill`] 得到 `false`。游戏退出前后那一刻
+    /// 点下的「结束游戏」冲的是游戏，不该落到随后才开始执行的退出后命令上。
+    pub fn dismiss_queued(&mut self) {
+        if let Some(rx) = self.0.as_mut() {
+            while let Ok(ack) = rx.try_recv() {
+                // 放下回执，请求方就知道没有可结束的进程。
+                drop(ack);
+            }
+        }
+    }
+}
+
+/// 一个等着回执的结束请求。
+pub struct PendingKill(KillRequest);
+
+impl PendingKill {
+    /// 回复结束动作的成败。请求方不等了也不影响已经执行的事实。
+    pub fn answer(self, result: Result<()>) {
+        let _ = self.0.send(result);
+    }
 }
 
 /// 收尾不正常：等待游戏进程本身失败，或读取、汇流的后台任务异常结束。
@@ -212,14 +253,16 @@ impl GameSession {
             status,
             terminated_by_launcher,
         };
-        conclude(
+        let mut end = conclude(
             exited,
             self.clock,
             std::mem::take(&mut self.readers),
             self.pump,
             OUTPUT_DRAIN_DEADLINE,
         )
-        .await
+        .await;
+        end.kill_requests = KillRequests(Some(self.kill_rx));
+        end
     }
 }
 
@@ -297,6 +340,7 @@ pub(crate) async fn conclude(
             report,
             log,
             failure: None,
+            kill_requests: KillRequests::default(),
         };
     };
     for other in failures {
@@ -313,6 +357,7 @@ pub(crate) async fn conclude(
             error: failure,
             log_path,
         }),
+        kill_requests: KillRequests::default(),
     }
 }
 
@@ -406,6 +451,8 @@ pub fn spawn(
     let mut cmd = Command::new(&command.program);
     cmd.args(&command.args);
     cmd.current_dir(&command.working_dir);
+    // 玩家的变量先设，PATH 后设：校验已经不让玩家设 PATH，这里的先后只是让 PATH 无论如何都是下面这一份。
+    cmd.envs(command.env.iter().map(|var| (&var.name, &var.value)));
     // natives 目录进 PATH：LWJGL 2 用 String.getBytes() 把 OpenAL 的绝对路径交给 LoadLibraryA，
     // -Dfile.encoding=UTF-8 下路径含中文就对不上系统代码页，它最后才按裸文件名走系统搜索路径。
     // 这条路也没有的话，游戏不报错，直接进无声模式。
@@ -1518,6 +1565,7 @@ mod tests {
             args: args.iter().map(|a| (*a).to_owned()).collect(),
             working_dir: std::env::temp_dir(),
             natives_dir: std::env::temp_dir().join("natives-on-path"),
+            env: Vec::new(),
         }
     }
 
@@ -1598,6 +1646,26 @@ mod tests {
 
     #[cfg(windows)]
     #[tokio::test]
+    async fn spawn_passes_player_env_vars_to_the_game() {
+        let clock = SessionClock::start().unwrap();
+        let mut command = cmd("echo VAR_IS=%PF_TEST_VAR%");
+        command.env = vec![petalfall_instance::EnvVar {
+            name: "PF_TEST_VAR".into(),
+            value: "a b=c".into(),
+        }];
+        let end = spawn(&command, clock, &mut None, None)
+            .unwrap()
+            .wait()
+            .await;
+        assert!(
+            end.report.recent_lines.iter().any(|l| l == "VAR_IS=a b=c"),
+            "{:?}",
+            end.report.recent_lines
+        );
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
     async fn kill_switch_ends_process_and_marks_termination() {
         let clock = SessionClock::start().unwrap();
         // ping 自身 30 次约 30 秒，足够在它退出前发出结束请求。
@@ -1621,7 +1689,8 @@ mod tests {
             .unwrap();
         assert!(end.report.terminated_by_launcher);
         assert!(!detect_crash(&end.report));
-        // 会话结束后句柄还能用，只是报告没有可结束的进程。
+        // 收尾的一方放下结束产物之后句柄还能用，只是报告没有可结束的进程。
+        drop(end);
         assert!(!switch.kill().await.unwrap());
     }
 

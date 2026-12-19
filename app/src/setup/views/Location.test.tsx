@@ -11,7 +11,7 @@ import { OverlayProvider, OverlayRoot } from "../../shell/overlay";
 import { focusByKeyboard, render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import App from "../App";
 import type { Channel, DataBlock, DirCheck, DirIssue } from "../contract";
-import { COPY, formatBytes, welcomeLead } from "../copy";
+import { COPY, formatBytes } from "../copy";
 import { FAKE_PROBE, createFakeBridge } from "../fake-bridge";
 import { Frame, FrameChromeProvider, FrameShell, type FrameChrome } from "../Frame";
 import { replay } from "../model";
@@ -352,7 +352,7 @@ describe("提示按优先级只显示一条", () => {
 describe("被数据关拦下", () => {
   const PATH = `${DIR}\\data-format.json`;
   const tooNew = (writtenBy: string | null, writtenByChannel: Channel | null): DataBlock => ({ problem: "too_new", path: PATH, recorded: 3, supported: 2, reason: null, writtenBy, writtenByChannel });
-  const UNREADABLE: DataBlock = { problem: "unreadable", path: PATH, recorded: null, supported: 2, reason: "缺 data_format", writtenBy: null, writtenByChannel: null };
+  const UNREADABLE: DataBlock = { problem: "unreadable", path: PATH, recorded: null, supported: 2, reason: { kind: "no_number" }, writtenBy: null, writtenByChannel: null };
   // 同时有旧数据、有别的文件：拦下时这些提示都让位
   const blocked = (dataBlock: DataBlock): DirCheck => okCheck({ issue: "data_incompatible", dataBlock, hasConfig: true, notEmpty: true, appended: true });
 
@@ -378,9 +378,9 @@ describe("被数据关拦下", () => {
   it("英文表的三种说法", async () => {
     const en = COPY.en;
     const cases: readonly [DataBlock, string][] = [
-      [tooNew("1.0.0-beta.6", "beta"), `Data here was used by a newer ${APP_NAME_EN} that this installer can't read. Pick another location, or install Beta 1.0.0-beta.6 or later`],
-      [tooNew(null, null), `Data here was used by a newer ${APP_NAME_EN} that this installer can't read. Pick another location, or install a newer version`],
-      [UNREADABLE, "The data format record here can't be read. Pick another location"],
+      [tooNew("1.0.0-beta.6", "beta"), `The data here has been used by a newer version of ${APP_NAME_EN}, and this installer can't read it. Choose another location, or install Beta 1.0.0-beta.6 or later`],
+      [tooNew(null, null), `The data here has been used by a newer version of ${APP_NAME_EN}, and this installer can't read it. Choose another location, or install a newer version`],
+      [UNREADABLE, "The data format record here can't be read. Choose another location"],
     ];
     for (const [block, message] of cases) {
       view = render(
@@ -759,13 +759,13 @@ describe("接真的 App", () => {
     expect(fake.callsOf("install")).toEqual([]);
   });
 
-  it.each(["zh", "en"] as const)("两页的说明区叠的是同两段说明：标题区一样高，位置块点「更改」过来不用挪（%s）", (lang) => {
+  it.each(["zh", "zh-TW", "en"] as const)("两页的说明区叠的是同两段说明：标题区一样高，位置块点「更改」过来不用挪（%s）", (lang) => {
     const langCopy = COPY[lang];
     view = render(<App bridge={createFakeBridge()} copy={langCopy} initial={replay([{ type: "probed", probe: FAKE_PROBE }])} />);
     // 当前这一页标题下的每一段说明：文字，以及是不是只占位不显示的那段
     const leadArea = () => [...document.querySelectorAll("[data-step-pane]:not([inert]) header p")].map((p) => [p.textContent, p.hasAttribute("data-floor")]);
     expect(leadArea()).toEqual([
-      [welcomeLead(langCopy), false],
+      [langCopy.welcome.lead, false],
       [langCopy.location.lead, true],
     ]);
 
@@ -773,7 +773,7 @@ describe("接真的 App", () => {
     expect(presentHeading()).toBe(langCopy.location.title);
     expect(leadArea()).toEqual([
       [langCopy.location.lead, false],
-      [welcomeLead(langCopy), true],
+      [langCopy.welcome.lead, true],
     ]);
   });
 

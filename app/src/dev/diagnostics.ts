@@ -4,11 +4,15 @@
 //   __sk.petals()            主页花瓣的运行状态：是否在跑 rAF、降级等级、数量与每帧耗时
 //   __sk.resetMockData()     纯浏览器里把模拟后端恢复到种子数据、清掉存下的状态并刷新页面
 //   __sk.mockLatency(400)    纯浏览器里给模拟后端的每条命令加 400ms 延迟并刷新页面，用来看数据晚到时界面跳不跳；传 0 关掉
+//   __sk.modpackFault({ kind: "interrupt" })  纯浏览器里给模拟后端的整合包就地更新注入故障，看界面在每种失败下有没有出路；传 null 清掉
+//   __sk.gameSettings("1.21", { serversUnreadable: true })  纯浏览器里设定模拟实例有没有游戏设置、服务器列表能不能读，看「应用游戏设置」的各种样子；传 null 回到默认
 // 这些检查都是近似测量，口径写在各函数的注释里；它们不进生产构建。
 
 import { parseComputedColor, resolveColorToken, sameColor, type Rgba } from "../art/petals/color";
 import { currentPetalStats, type PetalStats } from "../art/petals/engine";
 import { inTauri } from "../ipc/bridge";
+import type { MockGameSettingsFacts } from "../ipc/mock/handlers/game-settings";
+import type { MockModpackFault } from "../ipc/mock/handlers/modpack-sync";
 
 export interface Box {
   left: number;
@@ -254,8 +258,8 @@ export const TEXTURE_PROTOCOL = "petalfall-tex";
 /** 允许出现游戏本机材质的点缀位：实例方块、玩家皮肤、樱花林全景。 */
 export const TEXTURE_SLOTS = ["iso", "skin", "panorama"] as const;
 
-/** 不属于游戏本机材质、不在审计范围的路径：Mod 作者自带的图标与远程缩略图的磁盘缓存。 */
-export const TEXTURE_EXEMPT_PREFIXES = ["/modicon/", "/thumb/"] as const;
+/** 不属于游戏本机材质、不在审计范围的路径：远程缩略图的磁盘缓存。 */
+export const TEXTURE_EXEMPT_PREFIXES = ["/thumb/"] as const;
 
 /**
  * 若 url 指向材质协议，返回它的路径；否则返回 null。Windows 上协议以 http(s)://<协议>.localhost/ 提供，
@@ -340,6 +344,16 @@ export interface SkDiagnostics {
   resetMockData(): Promise<void>;
   /** 给模拟后端的每条命令加延迟（毫秒，0 为关）并存下，随后刷新页面：冷启动也按这个延迟走。Tauri 窗口里直接报错。 */
   mockLatency(ms: number): Promise<void>;
+  /**
+   * 给模拟后端的整合包就地更新注入故障（null 为清掉），下一条相关命令起生效。只在内存里、不刷新页面：刷新即清，
+   * 正好用来看「重开落樱之后」的界面。Tauri 窗口里直接报错。
+   */
+  modpackFault(fault: MockModpackFault | null): Promise<void>;
+  /**
+   * 设定模拟实例工作目录里的游戏设置：有没有写出设置、服务器列表能不能读，没给的一项保持原样（null 为回到默认），
+   * 下次打开「应用游戏设置」起生效。只在内存里、不刷新页面。Tauri 窗口里直接报错。
+   */
+  gameSettings(id: string, facts: Partial<MockGameSettingsFacts> | null): Promise<void>;
 }
 
 declare global {
@@ -378,6 +392,16 @@ export function installDevDiagnostics(target: Window = window): SkDiagnostics {
       const mock = await import("../ipc/mock");
       mock.setMockLatency(ms);
       target.location.reload();
+    },
+    modpackFault: async (fault) => {
+      if (inTauri()) throw new Error("Tauri 窗口里走的是真实后端，没有模拟故障可注入");
+      const sync = await import("../ipc/mock/handlers/modpack-sync");
+      sync.setMockModpackFault(fault);
+    },
+    gameSettings: async (id, facts) => {
+      if (inTauri()) throw new Error("Tauri 窗口里走的是真实后端，没有模拟的游戏设置可改");
+      const settings = await import("../ipc/mock/handlers/game-settings");
+      settings.setMockGameSettingsFacts(id, facts);
     },
   };
   target.__sk = api;

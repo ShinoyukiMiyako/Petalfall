@@ -266,7 +266,7 @@ function PickerBody({ catalog, offersDownload, instanceId, value, onPick, onPick
             <EmptyState
               icon="image"
               title={value.image ? BLOCK_PICKER_COPY.image.currentTitle : BLOCK_PICKER_COPY.image.title}
-              body={value.image ? `${BLOCK_PICKER_COPY.image.currentBody}${BLOCK_PICKER_COPY.image.body}` : BLOCK_PICKER_COPY.image.body}
+              body={value.image ? BLOCK_PICKER_COPY.image.currentBody : BLOCK_PICKER_COPY.image.body}
               action={
                 <Button icon="upload" loading={imageBusy} onClick={() => onPickImage()} {...{ [AUTOFOCUS_ATTR]: "" }}>
                   {value.image ? BLOCK_PICKER_COPY.image.replace : BLOCK_PICKER_COPY.image.pick}

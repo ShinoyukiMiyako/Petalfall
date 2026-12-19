@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { TITLEBAR_COPY } from "../copy/shell";
+import { GAP, ISLAND_GEO, LEAD, PADL, PADR } from "../lib/island/constants";
 import { TIER_REGULAR_MIN } from "./tier";
 
 const stripComments = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -76,21 +77,47 @@ const PLACEHOLDER_WIDTH = [...TITLEBAR_COPY.searchPlaceholder].length * token("f
 /** 左右内边距、边框、放大镜、键帽与两道间距之后，留给占位文字的宽度。 */
 const textRoom = (searchWidth: number) => searchWidth - BORDERS - token("space-10") - token("space-6") - ICON_WIDTH - KEY_HINT_WIDTH - 2 * token("space-8");
 
+/** 两个历史键连中间的间距。 */
+const HISTORY = 62;
+
+/** 最窄的 regular 窗口里，除去右列与两道间距，左列与状态岛一共能用的宽度。 */
+const START_AND_ISLAND = (() => {
+  const ACCOUNT_CAPSULE = 140;
+  const ICON_BUTTON = 34;
+  const right = SEARCH_WIDTH + token("space-8") + ICON_BUTTON + token("space-8") + ACCOUNT_CAPSULE + token("space-4") + 2 * WIN.button + WIN.close;
+  return TIER_REGULAR_MIN - SIDEBAR - BAR_PADDING - 2 * token("space-12") - right;
+})();
+
 describe("标题栏搜索入口的宽度", () => {
   it("regular 档放得下完整的占位文字", () => {
     expect(textRoom(SEARCH_WIDTH)).toBeGreaterThanOrEqual(PLACEHOLDER_WIDTH);
   });
 
   it("最窄的 regular 窗口、状态岛开到最宽时，左列放得下两个历史键和四个字的页面名", () => {
-    const ACCOUNT_CAPSULE = 140;
-    const WINDOW_CONTROLS = 2 * WIN.button + WIN.close;
-    const ISLAND_MAX = 280;
-    const ICON_BUTTON = 34;
-    const HISTORY = 62;
-    const right = SEARCH_WIDTH + token("space-8") + ICON_BUTTON + token("space-8") + ACCOUNT_CAPSULE + token("space-4") + WINDOW_CONTROLS;
-    const gaps = 2 * token("space-12");
-    const left = TIER_REGULAR_MIN - SIDEBAR - BAR_PADDING - gaps - right - ISLAND_MAX;
-    expect(left).toBeGreaterThanOrEqual(HISTORY + token("space-8") + 4 * token("fs-heading"));
+    // 单岛按内容定宽、封顶 singleMax；分成两座时总宽固定是主岛加缝加副岛，比单岛上限还宽
+    const geo = ISLAND_GEO.regular;
+    const ISLAND_MAX = Math.max(geo.singleMax, geo.dualMain + geo.gap + geo.dualSide);
+    expect(START_AND_ISLAND - ISLAND_MAX).toBeGreaterThanOrEqual(HISTORY + token("space-8") + 4 * token("fs-heading"));
+  });
+});
+
+describe("面包屑与状态岛的让位", () => {
+  const startMin = requiredLength(titleBar, ".start", "--start-min");
+  /** 真机量出来的最长分页名「Logs and history」连前面的分隔符与两道间距。 */
+  const LONGEST_TAB = 150;
+
+  it("左列的下限放得下历史键、最长的分页名与 72px 的实例名；第一列认这个下限", () => {
+    expect(startMin - HISTORY - token("space-8") - LONGEST_TAB).toBeGreaterThanOrEqual(72);
+    expect(ruleBody(titleBar, ".start")).toMatch(/\smin-width:\s*calc-size\(min-content, min\(size, var\(--start-min\)\)\);/);
+    expect(ruleBody(titleBar, ".bar")).toMatch(/\sgrid-template-columns:\s*minmax\(auto, 1fr\) auto minmax\(max-content, 1fr\);/);
+  });
+
+  it("左列占到下限时，状态岛剩下的宽度仍放得下方块与最长的第二段", () => {
+    /** 真机量出来的英文「Running for 00:00」，游戏面独占一座岛时的状态文字。 */
+    const LONGEST_SECOND = 108;
+    // 轮廓是逐帧画的路径，没有盒子边框；「刚刚」的圆点画在右上角，不占这一行的宽度
+    const needed = PADL + LEAD + GAP + LONGEST_SECOND + PADR;
+    expect(START_AND_ISLAND - startMin).toBeGreaterThanOrEqual(needed);
   });
 });
 

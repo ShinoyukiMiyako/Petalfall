@@ -1,0 +1,76 @@
+/* 服主的更新说明：标题行、凹陷区里的正文与展开键 */
+
+.notes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-6);
+  min-width: 0;
+}
+
+.title {
+  margin: 0;
+  font-size: var(--sk-fs-caption);
+  font-weight: var(--sk-w-medium);
+  line-height: var(--sk-lh-caption);
+  color: var(--sk-text-2);
+}
+
+.mark,
+.command {
+  display: inline-flex;
+  flex: none;
+  border-radius: var(--sk-r-xs);
+  outline: none;
+}
+
+.command {
+  color: var(--sk-warn);
+}
+
+.mark:focus-visible,
+.command:focus-visible {
+  box-shadow: var(--sk-focus);
+}
+
+/* 正文照服主写的换行断开；收起时只露出前四行 */
+.body {
+  margin: 0;
+  color: var(--sk-text);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.body[data-clamped] {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+.hidden {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  margin: 0;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+.hiddenText {
+  font-weight: var(--sk-w-medium);
+  color: var(--sk-text);
+}
+
+.toggle {
+  align-self: flex-start;
+}

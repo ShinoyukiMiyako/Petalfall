@@ -2,7 +2,8 @@
 //!
 //! [`SourcePlan`] 持有一组按优先级排列的 [`MirrorSource`]，并通过 [`SourceResolver`] 把一个
 //! 官方 URL 展开成一组「候选具体 URL」（去重、保序）。引擎按此列表依次尝试，某源重试耗尽即切换
-//! 下一个。解析器是可注入的接口：生产用 [`MirrorResolver`]（走 petalfall-base 的镜像改写表），
+//! 下一个。一个源在别处有同内容的副本时，副本的地址紧跟在它后面（见 [`SourceResolver::backup`]），副本不算
+//! 单独的源，不参与排序与测速。解析器是可注入的接口：生产用 [`MirrorResolver`]（走 petalfall-base 的镜像改写表），
 //! 单元测试可注入自定义映射把不同源指向不同的本地 mock 端点。测速结论的缓存见
 //! [`crate::speed::SourceSpeedCache`]。
 
@@ -12,21 +13,34 @@ use std::time::{Duration, Instant};
 use petalfall_base::mirror::{self, MirrorSource};
 use tokio::task::JoinSet;
 
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, peer_kind};
 use crate::health::SourceHealth;
 
 /// 把「官方 URL + 下载源」解析为该源上的具体请求 URL。
 pub trait SourceResolver: Send + Sync {
     /// 解析。非法 URL 等应返回错误而非静默兜底。
     fn resolve(&self, url: &str, source: MirrorSource) -> Result<String>;
+
+    /// 该源取不到时接着试的副本地址，没有就返回 `None`。
+    fn backup(&self, _url: &str, _source: MirrorSource) -> Result<Option<String>> {
+        Ok(None)
+    }
 }
 
-/// 生产用解析器：直接套用 [`petalfall_base::mirror::rewrite`] 的官方与 BMCLAPI 之间的改写规则。
+/// 生产用解析器：直接套用 [`petalfall_base::mirror::rewrite`] 的官方与 BMCLAPI 之间的改写规则，
+/// BMCLAPI 的副本是高校镜像站联合（[`petalfall_base::mirror::mirrorz_url`]）。
 pub struct MirrorResolver;
 
 impl SourceResolver for MirrorResolver {
     fn resolve(&self, url: &str, source: MirrorSource) -> Result<String> {
         Ok(mirror::rewrite(url, source)?)
+    }
+
+    fn backup(&self, url: &str, source: MirrorSource) -> Result<Option<String>> {
+        Ok(match source {
+            MirrorSource::Official => None,
+            MirrorSource::BmclApi => mirror::mirrorz_url(url)?,
+        })
     }
 }
 
@@ -89,8 +103,11 @@ impl SourcePlan {
         let mut out: Vec<String> = Vec::new();
         for &source in &self.sources {
             let resolved = self.resolver.resolve(url, source)?;
-            if !out.contains(&resolved) {
-                out.push(resolved);
+            let backup = self.resolver.backup(url, source)?;
+            for candidate in std::iter::once(resolved).chain(backup) {
+                if !out.contains(&candidate) {
+                    out.push(candidate);
+                }
             }
         }
         if out.is_empty() {
@@ -100,6 +117,16 @@ impl SourcePlan {
             Some(health) => health.prioritize(out),
             None => out,
         })
+    }
+
+    /// `candidate` 是不是跟在某个源后面的副本地址（见 [`SourceResolver::backup`]），而不是源本身的地址。
+    pub(crate) fn is_backup(&self, url: &str, candidate: &str) -> Result<bool> {
+        for &source in &self.sources {
+            if self.resolver.backup(url, source)?.as_deref() == Some(candidate) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// 上报元数据抓取的一次成功：这个候选所在的主机恢复。没挂健康表时什么也不做。
@@ -130,7 +157,7 @@ pub fn order_by_latency(mut measured: Vec<(MirrorSource, Option<Duration>)>) -> 
 }
 
 /// 并发对各源发起一次极小的 Range 探测并计时（响应头到达即止，不读响应体）。成功（2xx）记时延，
-/// 失败或超时记 `None`。
+/// 失败或超时记 `None`，原因各记一行 INFO：一轮测速只有几个源，诊断包里要看得出某个源为什么测不出。
 ///
 /// 并发而非逐个：串行时每个不通的源都要各自等满超时，网络整体不佳（探针全数失败正是这种情形）时
 /// 光探测就白搭进「源数 × 超时」，而这段延迟发生在下载开始前，直接计入玩家的等待。
@@ -150,7 +177,7 @@ pub async fn probe_latencies(
         .collect::<Result<Vec<_>>>()?;
 
     let mut set = JoinSet::new();
-    for (index, url) in targets.into_iter().enumerate() {
+    for (index, (source, url)) in sources.iter().copied().zip(targets).enumerate() {
         let client = client.clone();
         set.spawn(async move {
             let started = Instant::now();
@@ -164,7 +191,36 @@ pub async fn probe_latencies(
             .await;
             let latency = match probe {
                 Ok(Ok(resp)) if resp.status().is_success() => Some(started.elapsed()),
-                _ => None,
+                Ok(Ok(resp)) => {
+                    let remote = resp.remote_addr();
+                    tracing::info!(
+                        source = source.display_name(),
+                        %url,
+                        status = resp.status().as_u16(),
+                        remote = remote.map(tracing::field::display),
+                        remote_kind = remote.map(|addr| peer_kind(addr.ip())),
+                        "下载源探针返回非 2xx"
+                    );
+                    None
+                }
+                Ok(Err(err)) => {
+                    tracing::info!(
+                        source = source.display_name(),
+                        %url,
+                        error = %petalfall_base::error_with_causes(&err),
+                        "下载源探针失败"
+                    );
+                    None
+                }
+                Err(_) => {
+                    tracing::info!(
+                        source = source.display_name(),
+                        %url,
+                        timeout_ms = per_probe_timeout.as_millis() as u64,
+                        "下载源探针超时"
+                    );
+                    None
+                }
             };
             (index, latency)
         });
@@ -223,26 +279,58 @@ mod tests {
         assert_eq!(got[0], "https://api.modrinth.com/v2/search?query=sodium");
     }
 
+    const LIBRARY: &str = "https://libraries.minecraft.net/foo/1/foo-1.jar";
+    const LIBRARY_BMCL: &str = "https://bmclapi2.bangbang93.com/maven/foo/1/foo-1.jar";
+    const LIBRARY_MIRRORZ: &str = "https://mirrors.cernet.edu.cn/bmclapi/foo/1/foo-1.jar";
+
+    /// 源的先后决定候选的先后，MirrorZ 不管哪一档都紧跟 BMCLAPI。
     #[test]
-    fn candidates_expand_mojang_url_to_two_sources() {
-        let plan = SourcePlan::default();
-        let got = plan
-            .candidates("https://libraries.minecraft.net/foo/bar.jar")
-            .unwrap();
-        assert_eq!(got.len(), 2);
-        assert_eq!(got[0], "https://libraries.minecraft.net/foo/bar.jar");
-        assert_eq!(got[1], "https://bmclapi2.bangbang93.com/maven/foo/bar.jar");
+    fn library_candidates_keep_mirrorz_right_after_bmclapi_in_every_order() {
+        assert_eq!(
+            SourcePlan::default().candidates(LIBRARY).unwrap(),
+            [LIBRARY, LIBRARY_BMCL, LIBRARY_MIRRORZ]
+        );
+        assert_eq!(
+            SourcePlan::new(vec![MirrorSource::BmclApi, MirrorSource::Official])
+                .candidates(LIBRARY)
+                .unwrap(),
+            [LIBRARY_BMCL, LIBRARY_MIRRORZ, LIBRARY]
+        );
     }
 
+    /// BMCLAPI 有、MirrorZ 没有的地址仍是两个候选。
     #[test]
-    fn candidates_order_follows_source_priority() {
-        // 镜像优先：候选列表首个应是 BMCLAPI。
-        let plan = SourcePlan::new(vec![MirrorSource::BmclApi, MirrorSource::Official]);
-        let got = plan
-            .candidates("https://libraries.minecraft.net/foo/bar.jar")
-            .unwrap();
-        assert_eq!(got[0], "https://bmclapi2.bangbang93.com/maven/foo/bar.jar");
-        assert_eq!(got[1], "https://libraries.minecraft.net/foo/bar.jar");
+    fn candidates_outside_the_maven_artifacts_have_no_mirrorz() {
+        for (official, bmcl) in [
+            (
+                "https://resources.download.minecraft.net/e3/e3a1b2c3",
+                "https://bmclapi2.bangbang93.com/assets/e3/e3a1b2c3",
+            ),
+            (
+                "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml",
+                "https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge/maven-metadata.xml",
+            ),
+        ] {
+            assert_eq!(
+                SourcePlan::default().candidates(official).unwrap(),
+                [official, bmcl]
+            );
+        }
+    }
+
+    /// BMCLAPI 熔断只沉它自己，MirrorZ 留在原位，镜像在前的顺序里由它顶上。
+    #[test]
+    fn mirrorz_takes_the_lead_when_bmclapi_is_tripped() {
+        let health = Arc::new(SourceHealth::new());
+        let plan = SourcePlan::new(vec![MirrorSource::BmclApi, MirrorSource::Official])
+            .with_health(health.clone());
+        for _ in 0..3 {
+            health.record_failure(LIBRARY_BMCL, true);
+        }
+        assert_eq!(
+            plan.candidates(LIBRARY).unwrap(),
+            [LIBRARY_MIRRORZ, LIBRARY, LIBRARY_BMCL]
+        );
     }
 
     #[test]

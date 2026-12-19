@@ -15,7 +15,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use petalfall_base::brand::{APP_NAME, APP_NAME_EN, APP_NAME_ZH_TW};
 use petalfall_instance::{MINECRAFT_DIR_NAME, list_version_dirs, official_minecraft_dir};
+use petalfall_release::ui_language::UiLanguage;
 use tokio::time::Instant;
 
 use crate::config::{NamedDirectory, ParkedDirectory};
@@ -194,6 +196,15 @@ pub fn default_game_dir(data_dir: &Path) -> PathBuf {
     data_dir.join(MINECRAFT_DIR_NAME)
 }
 
+/// 默认游戏目录的显示名：界面语言下的产品名。
+fn default_dir_name(language: UiLanguage) -> &'static str {
+    match language {
+        UiLanguage::ZhCn => APP_NAME,
+        UiLanguage::EnUs => APP_NAME_EN,
+        UiLanguage::ZhTw => APP_NAME_ZH_TW,
+    }
+}
+
 impl Petalfall {
     /// 首次启动向导是否还没走过第一步。
     pub fn is_first_run(&self) -> bool {
@@ -255,7 +266,7 @@ impl Petalfall {
         for extra in &self.config().extra_game_directories {
             // 当前目录同时被记进额外列表时只留一条：它已经在最前面了。
             if !same_path(&extra.path, &current) {
-                listed.push((extra.name.clone(), extra.path.clone(), false));
+                listed.push((self.directory_name(&extra.path), extra.path.clone(), false));
             }
         }
         let paths = listed.iter().map(|(_, path, _)| path.clone());
@@ -288,10 +299,7 @@ impl Petalfall {
             .collect();
         let mut candidates: Vec<NamedDirectory> = Vec::new();
         if let Some(official) = official_minecraft_dir() {
-            candidates.push(NamedDirectory {
-                name: "官方启动器".to_owned(),
-                path: official,
-            });
+            candidates.push(self.official_directory(official));
         }
         candidates.extend(sibling_launcher_dirs());
         candidates.retain(|c| !known.iter().any(|k| same_path(k, &c.path)));
@@ -304,6 +312,20 @@ impl Petalfall {
             }
         }
         found
+    }
+
+    /// 官方启动器的目录，名字按此刻的界面语言写。登记时名字随路径记进配置，之后换了语言也不改：
+    /// 那时它已经是用户的一条记录。
+    fn official_directory(&self, path: PathBuf) -> NamedDirectory {
+        let name = match self.ui_language() {
+            UiLanguage::ZhCn => "官方启动器",
+            UiLanguage::EnUs => "Minecraft Launcher",
+            UiLanguage::ZhTw => "Minecraft 啟動器",
+        };
+        NamedDirectory {
+            name: name.to_owned(),
+            path,
+        }
     }
 
     /// 记下一个额外目录。同路径已记录时只更新名字；与当前目录相同时什么都不做。
@@ -394,8 +416,8 @@ impl Petalfall {
         }
     }
 
-    /// 游戏目录的显示名，与目录列表同一规则：记录里有名字用记录的；数据目录下的默认目录用产品名；叶子是
-    /// `.minecraft` 时取上一级目录名，否则取叶子名。还没记录的文件夹也按这个规则推出。
+    /// 游戏目录的显示名，与目录列表同一规则：记录里有名字用记录的；数据目录下的默认目录用界面语言下的产品名；
+    /// 叶子是 `.minecraft` 时取上一级目录名，否则取叶子名。还没记录的文件夹也按这个规则推出。
     pub fn game_directory_name(&self, path: &Path) -> String {
         self.directory_name(path)
     }
@@ -410,19 +432,24 @@ impl Petalfall {
                 .any(|d| same_path(&d.path, path))
     }
 
-    /// 目录的显示名：记录里有名字用记录的；数据目录下的默认目录用产品名；
+    /// 目录的显示名：记录里有名字用记录的；数据目录下的默认目录用界面语言下的产品名；
     /// 叶子是 `.minecraft` 时取上一级目录名，否则取叶子名。
     fn directory_name(&self, path: &Path) -> String {
-        if let Some(named) = self
+        let recorded = self
             .config()
             .extra_game_directories
             .iter()
             .find(|d| same_path(&d.path, path))
+            .map(|d| d.name.as_str());
+        // 从默认目录切走时，它的名字随路径写进了配置：写下的是当时那种语言的产品名，早先的版本一律写简体的。
+        // 这样的记录不是玩家起的名字，仍按此刻的界面语言显示。
+        if same_path(path, &default_game_dir(self.data_dir()))
+            && recorded.is_none_or(|name| [APP_NAME, APP_NAME_EN, APP_NAME_ZH_TW].contains(&name))
         {
-            return named.name.clone();
+            return default_dir_name(self.ui_language()).to_owned();
         }
-        if same_path(path, &default_game_dir(self.data_dir())) {
-            return petalfall_base::brand::APP_NAME.to_owned();
+        if let Some(name) = recorded {
+            return name.to_owned();
         }
         let leaf = path.file_name().map(|s| s.to_string_lossy().into_owned());
         let label = match leaf.as_deref() {
@@ -1073,6 +1100,89 @@ mod tests {
                 .any(|d| known.iter().any(|k| same_path(&k.path, &d.path))),
             "已记录的目录不应再被当成新发现：{found:?}"
         );
+    }
+
+    /// 官方启动器的目录名跟着界面语言；已经登记的照记下的名字列出，换语言不改。
+    #[tokio::test(start_paused = true)]
+    async fn official_directory_is_named_in_the_ui_language() {
+        let tmp = tempfile::tempdir().unwrap();
+        let official = tmp.path().join("official").join(".minecraft");
+        let mut petalfall = petalfall_at(tmp.path(), &tmp.path().join(".minecraft"), Vec::new());
+        for (language, name) in [
+            (UiLanguage::ZhCn, "官方启动器"),
+            (UiLanguage::EnUs, "Minecraft Launcher"),
+            (UiLanguage::ZhTw, "Minecraft 啟動器"),
+        ] {
+            petalfall.set_language(language);
+            assert_eq!(
+                petalfall.official_directory(official.clone()),
+                named(name, official.clone())
+            );
+        }
+
+        petalfall.add_game_directory("官方启动器", official.clone());
+        petalfall.set_language(UiLanguage::EnUs);
+        assert_eq!(petalfall.game_directory_name(&official), "官方启动器");
+    }
+
+    /// 默认目录的名字跟着界面语言，是当前目录时如此，切走后记进了配置也如此：列表、切换目标与移动实例的目标
+    /// 都不露出记下时那种语言的产品名。
+    #[tokio::test(start_paused = true)]
+    async fn default_directory_is_named_in_the_ui_language() {
+        const NAMES: [(UiLanguage, &str); 3] = [
+            (UiLanguage::ZhCn, "落樱"),
+            (UiLanguage::EnUs, "Petalfall"),
+            (UiLanguage::ZhTw, "落櫻"),
+        ];
+        let tmp = tempfile::tempdir().unwrap();
+        let default_dir = default_game_dir(tmp.path());
+        std::fs::create_dir_all(&default_dir).unwrap();
+        let other = tmp.path().join("Games").join(".minecraft");
+        let names = async |petalfall: &Petalfall| -> Vec<String> {
+            let listed = petalfall.game_directories().await;
+            listed.into_iter().map(|entry| entry.name).collect()
+        };
+        for (recorded_in, _) in NAMES {
+            let mut petalfall = petalfall_at(tmp.path(), &default_dir, Vec::new());
+            for (language, name) in NAMES {
+                petalfall.set_language(language);
+                assert_eq!(names(&petalfall).await, [name]);
+            }
+
+            petalfall.set_language(recorded_in);
+            let probe = petalfall.probe_current_game_dir().await;
+            petalfall.switch_game_directory(&other, &probe);
+            for (language, name) in NAMES {
+                petalfall.set_language(language);
+                assert_eq!(names(&petalfall).await, ["Games", name]);
+                assert_eq!(petalfall.game_directory_name(&default_dir), name);
+            }
+        }
+    }
+
+    /// 玩家给默认目录起的名字照原样显示；别的目录叫产品名也是它自己的名字，不跟着界面语言换。
+    #[tokio::test(start_paused = true)]
+    async fn chosen_directory_names_stay_in_every_ui_language() {
+        let tmp = tempfile::tempdir().unwrap();
+        let other = tmp.path().join("Games").join(".minecraft");
+        let mut petalfall = petalfall_at(
+            tmp.path(),
+            &other,
+            vec![
+                named("生存专用", default_game_dir(tmp.path())),
+                named("落樱", "D:/Backup/.minecraft"),
+            ],
+        );
+        for language in [UiLanguage::ZhCn, UiLanguage::EnUs, UiLanguage::ZhTw] {
+            petalfall.set_language(language);
+            let listed: Vec<String> = petalfall
+                .game_directories()
+                .await
+                .into_iter()
+                .map(|entry| entry.name)
+                .collect();
+            assert_eq!(listed, ["Games", "生存专用", "落樱"]);
+        }
     }
 
     #[tokio::test(start_paused = true)]

@@ -3,7 +3,7 @@ import { formatBytes } from "../../domain/format";
 import { MAX_PARALLEL_TASKS } from "../../domain/limits";
 import { TASK_KINDS, type InstallPhase, type Task, type TaskKind } from "../../domain/types";
 import { APP_NAME } from "../../lib/app-info";
-import { newTask } from "../../state/tasks";
+import { newTask, SUBSCRIBE_SIGNED_COMMAND } from "../../state/tasks";
 import { CHART_MIN_CEILING_BPS, ETA_WINDOW_SAMPLES, THROUGHPUT_SAMPLES } from "./constants";
 import { TASKS_COPY } from "./copy";
 import {
@@ -220,18 +220,18 @@ describe("行内元信息", () => {
   });
 
   describe("运行中的分步任务", () => {
-    const VANILLA: readonly InstallPhase[] = ["metadata", "libraries", "assets", "natives"];
+    const VANILLA: readonly InstallPhase[] = ["metadata", "downloads", "template"];
 
     it("这一步还没认下下载：只写在第几步，上一批留下的字节与速度不写", () => {
-      const t = task("r", { kind: "game", status: "running", bytes: 50e6, totalBytes: 50e6, speedBps: 3 * MB, phase: { plan: VANILLA, index: 3, batch: null, fraction: 0 } });
-      expect(rowMeta(t, ctx({ etaSpeed: 2 * MB }))).toEqual({ left: "解压本地库 · 第 4/4 步", right: "", danger: false });
-      expect(rowMeta({ ...t, attempt: 2 }, ctx()).left).toBe("解压本地库 · 第 4/4 步 · 第 2 次尝试");
+      const t = task("r", { kind: "game", status: "running", bytes: 50e6, totalBytes: 50e6, speedBps: 3 * MB, phase: { plan: VANILLA, index: 2, batch: null, fraction: 0 } });
+      expect(rowMeta(t, ctx({ etaSpeed: 2 * MB }))).toEqual({ left: "沿用默认设置 · 第 3/3 步", right: "", danger: false });
+      expect(rowMeta({ ...t, attempt: 2 }, ctx()).left).toBe("沿用默认设置 · 第 3/3 步 · 第 2 次尝试");
     });
 
     it("认下了这一步的那批：在第几步之后写这一批的量，右侧照常是速度与剩余时间", () => {
-      const t = task("r", { kind: "game", status: "running", bytes: 24_800_000, totalBytes: 124_000_000, speedBps: 4 * MB, phase: { plan: VANILLA, index: 2, batch: { id: null, total: 3000, totalBytes: 124_000_000 }, fraction: 0.2 } });
+      const t = task("r", { kind: "game", status: "running", bytes: 24_800_000, totalBytes: 124_000_000, speedBps: 4 * MB, phase: { plan: VANILLA, index: 1, batch: { id: null, total: 3000, totalBytes: 124_000_000 }, fraction: 0.2 } });
       const meta = rowMeta(t, ctx({ etaSpeed: 4 * MB, speed: 4 * MB, bytes: 24_800_000 }));
-      expect(meta.left).toBe(`下载资源文件 · 第 3/4 步 · ${TASKS_COPY.row.transfer(formatBytes(24_800_000), formatBytes(124_000_000))}`);
+      expect(meta.left).toBe(`下载所需文件 · 第 2/3 步 · ${TASKS_COPY.row.transfer(formatBytes(24_800_000), formatBytes(124_000_000))}`);
       // 剩余 99.2 MB（这一批的），4 MB/s → 23.7 秒 → 约 25 秒
       expect(meta.right).toBe("4.0 MB/s · 约 25 秒");
     });
@@ -250,6 +250,14 @@ describe("行内元信息", () => {
     expect(rowMeta({ ...done, finishedAt: T0 + 90_000 + 125_000 }, ctx({ now: T0 + 215_000 })).left).toBe("50.0 MB · 用时 2 分钟");
     // 边界：刚开始就结束也写满 1 秒
     expect(rowMeta({ ...done, finishedAt: T0 + 90_000 }, ctx()).left).toBe("50.0 MB · 用时 1 秒");
+  });
+
+  it("已完成：用时扣掉暂停的时长", () => {
+    // 跑了 20 秒，其中暂停了 15 秒
+    const done = task("d", { status: "done", startedAt: T0, finishedAt: T0 + 20_000, pausedMs: 15_000, doneBytes: 3 * MB, transferredBytes: 3 * MB });
+    expect(rowMeta(done, ctx()).left).toBe("3.0 MB · 用时 5 秒");
+    // 系统时钟调过、扣掉暂停后为负时同样算不出用时
+    expect(rowMeta({ ...done, pausedMs: 20_001 }, ctx()).left).toBe("3.0 MB");
   });
 
   it("已完成：补全时跳过的完整文件不算下载量，有效字节再多也只写实际传输的", () => {
@@ -383,7 +391,7 @@ describe("吞吐采样与总览", () => {
   });
 
   it("总进度环的标识：分步任务换批次也变。它自己的进度条整次尝试只认一个标识，环画的却是这一批的字节", () => {
-    const plan: readonly InstallPhase[] = ["metadata", "libraries"];
+    const plan: readonly InstallPhase[] = ["metadata", "downloads"];
     const first = task("p", { status: "running", bytes: 200, totalBytes: 200, batchFiles: 1, phase: { plan, index: 0, batch: { id: null, total: 1, totalBytes: 200 }, fraction: 1 } });
     const next = { ...first, bytes: 0, totalBytes: 9000, batchFiles: 40, phase: { plan, index: 1, batch: { id: null, total: 40, totalBytes: 9000 }, fraction: 0 } };
     // 第一批下完是 100%，下一批从 0 起：标识不变的话环只增不减，会一直停在满格
@@ -481,8 +489,24 @@ describe("取消前的确认", () => {
       cancelLabel: "继续下载",
       tone: "danger",
     });
-    expect(cancelConfirm(instanceTask("install_modpack", "running"))?.body).toBe("「生存整合」尚未安装完成，取消后此实例将被删除。");
     expect(cancelConfirm(instanceTask("repair_instance", "running"))?.body).toBe("「生存整合」的文件将保持不完整。之后可再次点击「修复实例」。");
+  });
+
+  it("整合包导入与首次订阅另写明已下载的文件会保留，再次安装时无需重新下载", () => {
+    const kept = "「生存整合」尚未安装完成，取消后此实例将被删除。已下载的文件将保留 7 天，期间再次安装此整合包时无需重新下载。";
+    expect(cancelConfirm(instanceTask("install_modpack", "running"))).toEqual({
+      title: "取消「安装 1.21.1」？",
+      body: kept,
+      confirmLabel: "取消任务",
+      cancelLabel: "继续下载",
+      tone: "danger",
+    });
+    expect(cancelConfirm(instanceTask(SUBSCRIBE_SIGNED_COMMAND, "running"))?.body).toBe(kept);
+  });
+
+  it("从其他启动器导入与新建一样：运行中取消要确认实例将被删除，全部取消时计入正在新建的实例", () => {
+    expect(cancelConfirm(instanceTask("import_foreign_instance", "running"))?.body).toBe("「生存整合」尚未安装完成，取消后此实例将被删除。");
+    expect(cancelAllConfirm([instanceTask("import_foreign_instance", "queued")]).body).toBe("正在新建的 1 个实例将被删除。");
   });
 
   it("排队中的任意任务、运行中的 Mod / Java 任务直接取消", () => {
@@ -494,6 +518,53 @@ describe("取消前的确认", () => {
 
   it("实例级任务没有关联实例是状态层的契约错误", () => {
     expect(() => cancelConfirm(instanceTask("install_version", "running", null))).toThrow("没有关联实例");
+  });
+
+  describe("整合包的就地更新", () => {
+    const syncTask = (command: string, args: Record<string, unknown>, status: Task["status"] = "running") =>
+      task("u", { status, kind: "modpack", title: "更新整合包 FO", instanceId: "生存整合", spec: { command, args: { id: "生存整合", ...args } } });
+    const UPDATE_ARGS = { versionId: "fo-650", planDigest: "d", confirmed: [], choices: { keep_missing: [] } };
+
+    it("运行中的更新要确认：替换开始前取消保持原样、开始后做完，取消键是继续下载", () => {
+      expect(cancelConfirm(syncTask("update_modpack", UPDATE_ARGS))).toEqual({
+        title: "取消「更新整合包 FO」？",
+        body: "开始替换文件之前取消，「生存整合」将保持原样。替换一旦开始，将完成后再结束。",
+        confirmLabel: "取消任务",
+        cancelLabel: "继续下载",
+        tone: "danger",
+      });
+    });
+
+    it("运行中的回滚同样要确认，取消键是不取消", () => {
+      expect(cancelConfirm(syncTask("rollback_modpack", { backupId: "b1", allowUnlisted: false }))).toMatchObject({
+        body: "开始替换文件之前取消，「生存整合」将保持原样。替换一旦开始，将完成后再结束。",
+        cancelLabel: "不取消",
+      });
+    });
+
+    it("中断后的收尾两个方向都要确认；只照日志把文件挪到位、不下载，进度算更新的那一种取消键同样是不取消", () => {
+      const body = "开始替换文件之前取消，「生存整合」将保持原样。替换一旦开始，将完成后再结束。";
+      expect(cancelConfirm(syncTask("finish_modpack_update", { mode: "complete" }))).toMatchObject({ body, cancelLabel: "不取消" });
+      expect(cancelConfirm(syncTask("finish_modpack_update", { mode: "revert" }))).toMatchObject({ body, cancelLabel: "不取消" });
+      expect(cancelConfirm(syncTask("finish_modpack_update", { mode: "revert", pendingKind: "rollback" }))).toMatchObject({ body, cancelLabel: "不取消" });
+      expect(cancelConfirm(syncTask("finish_modpack_update", { mode: "complete", pendingKind: "adopt" }))).toMatchObject({ body, cancelLabel: "不取消" });
+    });
+
+    it("改用整合包的配置要取整合包的文件，取消键是继续下载", () => {
+      expect(cancelConfirm(syncTask("adopt_modpack_files", { paths: ["config/a.toml"] }))).toMatchObject({ cancelLabel: "继续下载" });
+    });
+
+    it("排队中的更新直接取消；导入整合包仍写实例将被删除", () => {
+      expect(cancelConfirm(syncTask("update_modpack", UPDATE_ARGS, "queued"))).toBeNull();
+      expect(cancelConfirm(instanceTask("install_modpack", "running"))?.body).toBe(
+        "「生存整合」尚未安装完成，取消后此实例将被删除。已下载的文件将保留 7 天，期间再次安装此整合包时无需重新下载。",
+      );
+    });
+
+    it("全部取消：更新、回滚不算新建，也不算修复", () => {
+      const active = [syncTask("update_modpack", UPDATE_ARGS), syncTask("rollback_modpack", { backupId: "b1", allowUnlisted: false }, "queued"), instanceTask("install_modpack", "queued")];
+      expect(cancelAllConfirm(active)).toMatchObject({ title: "取消全部 3 个任务？", body: "正在新建的 1 个实例将被删除。" });
+    });
   });
 
   it("全部取消：按新建（含导入）与修复分别计数，为 0 的分句省略", () => {
@@ -538,7 +609,7 @@ describe("任务表的结构比较", () => {
   });
 
   it("分步任务换了一步、认下了一批：只是进度，结构相同", () => {
-    const stepped = { ...running, phase: { plan: ["metadata", "libraries"] as const, index: 1, batch: { id: null, total: 40, totalBytes: 10 * MB }, fraction: 0.75 } };
+    const stepped = { ...running, phase: { plan: ["metadata", "downloads"] as const, index: 1, batch: { id: null, total: 40, totalBytes: 10 * MB }, fraction: 0.75 } };
     expect(sameTaskLayout([running, queued], [stepped, queued])).toBe(true);
   });
 
@@ -574,8 +645,8 @@ describe("页头副标题", () => {
     expect(subtitleOf(bucketTasks([running("repair"), running("world_restore")]))).toBe("1 个下载中，0 个排队 · 最多 3 个并行");
   });
 
-  it("除本地任务外的每一类运行时都算下载，修复补的是游戏文件", () => {
-    const local: readonly TaskKind[] = ["world_backup", "world_restore", "modpack_export", "instance_move"];
+  it("除本地任务外的每一类运行时都算下载，修复补的是游戏文件，升级游戏版本也要下载", () => {
+    const local: readonly TaskKind[] = ["world_backup", "world_restore", "world_import", "world_copy", "modpack_export", "instance_move", "instance_clone"];
     for (const kind of TASK_KINDS.filter((k) => !local.includes(k))) {
       expect(subtitleOf(bucketTasks([running(kind)])), kind).toBe("1 个下载中，0 个排队 · 最多 3 个并行");
     }
@@ -593,11 +664,43 @@ describe("页头副标题", () => {
   it("只有本地任务在跑、后面还排着：照常写下载与排队的数量", () => {
     expect(subtitleOf(bucketTasks([running("modpack_export"), queued("mod")]))).toBe("0 个下载中，1 个排队 · 最多 3 个并行");
   });
+
+  it("有暂停着的：单独说出来，不算下载中", () => {
+    expect(subtitleOf(bucketTasks([running("game"), task("p", { kind: "mod", status: "paused" }), queued("mod")]))).toBe("1 个下载中，1 个已暂停，1 个排队 · 最多 3 个并行");
+    expect(subtitleOf(bucketTasks([task("p", { kind: "mod", status: "paused" })]))).toBe("0 个下载中，1 个已暂停，0 个排队 · 最多 3 个并行");
+  });
+});
+
+describe("暂停着的任务", () => {
+  const paused = task("p", { status: "paused", bytes: 120 * MB, totalBytes: 612 * MB, progress: 0.2 });
+
+  it("留在进行中组里原来的位置，占着并行通道", () => {
+    const b = bucketTasks([task("r", { status: "running" }), paused, task("q")]);
+    expect(b.running.map((t) => t.id)).toEqual(["r", "p"]);
+    expect(laneSlots(NO_LANES, b.running, []).map((t) => (t === null ? null : t.id))).toEqual(["r", "p", null]);
+  });
+
+  it("元信息：左边照写下了多少，右边写已暂停，不写速度与剩余时间", () => {
+    expect(rowMeta(paused, ctx({ bytes: 120 * MB }))).toEqual({ left: "120 MB / 612 MB", right: "已暂停", danger: false });
+  });
+
+  it("总览：开始了的都暂停着时标签写下载已暂停，剩余时间不按近几秒的速度估", () => {
+    const o = overviewOf(bucketTasks([paused, task("q")]));
+    expect(o.label).toBe("paused");
+    expect(TASKS_COPY.flow[o.label]).toBe("下载已暂停");
+    expect(overviewRemaining(o, 120 * MB, 4 * MB)).toBe("剩余 492 MB · 已暂停");
+    expect(overviewOf(bucketTasks([paused, task("r", { status: "running" })])).label).toBe("running");
+  });
+
+  it("取消暂停着的新建同样要确认", () => {
+    const create = task("c", { kind: "game", status: "paused", instanceId: "生存", spec: { command: "install_version", args: {} } });
+    expect(cancelConfirm(create)).not.toBeNull();
+  });
 });
 
 describe("重试要不要联网", () => {
-  it("备份与恢复存档、移到别的游戏目录只碰本机文件；导出要向平台反查 Mod，其余都要下载", () => {
-    const local: readonly TaskKind[] = ["world_backup", "world_restore", "instance_move"];
+  it("备份、恢复、导入与复制存档、移到别的游戏目录、复制实例只碰本机文件；导出要向平台反查 Mod，其余都要下载", () => {
+    const local: readonly TaskKind[] = ["world_backup", "world_restore", "world_import", "world_copy", "instance_move", "instance_clone"];
     for (const kind of TASK_KINDS) expect(retryNeedsNetwork(task(kind, { kind })), kind).toBe(!local.includes(kind));
   });
 });

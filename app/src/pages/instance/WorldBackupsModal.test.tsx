@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @module-tag heavy-page
 // 存档备份列表弹窗的读取占位与增删：读取中先占住副标题与列表的位置（等待期不可见），删除成功后那一行一直转圈，
 // 直到重读回来的列表里没有它、整行退场；列表与空状态互换时旧的原地淡出。
 import { readFileSync } from "node:fs";
@@ -21,6 +22,7 @@ import { bootOverrides, callsOf, deferred, instanceDto, resetRecorder, settle, t
 import { RemoteImageProvider } from "../../ui/remote-image";
 import InstancePage from "./index";
 import styles from "./instance.module.css";
+import { recoverLockReason, worldLockReasons, type WorldLockInput } from "./WorldBackupsModal";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
@@ -45,7 +47,7 @@ function contentDto(): InstanceContentDto {
   return {
     resource_packs: [],
     shader_packs: [],
-    worlds: [{ dir_name: "w2", level_status: "ok", level_error: null, name: "新世界", mode: "survival", last_played: NOW - 60_000, size_bytes: 2 * MB, modified_at: null }],
+    worlds: [{ dir_name: "w2", level_status: "ok", level_error: null, name: "新世界", mode: "survival", last_played: NOW - 60_000, game_version: null, size_bytes: 2 * MB, modified_at: null }],
   };
 }
 
@@ -174,10 +176,11 @@ beforeEach(() => {
     fullscreen: false,
   }));
   ipc.overrides.set("list_mods", () => []);
-  ipc.overrides.set("check_updates", () => []);
+  ipc.overrides.set("check_updates", () => ({ checked: [], candidates: [] }));
   ipc.overrides.set("list_instance_content", () => contentDto());
   ipc.overrides.set("last_crash", () => null);
   ipc.overrides.set("last_launch_log", () => null);
+  ipc.overrides.set("get_upgrade_record", () => null);
   ipc.overrides.set("list_world_backups", () => list);
   ipc.overrides.set("delete_world_backup", (args) => {
     const kept = list.backups.filter((b) => b.file !== args.file);
@@ -304,5 +307,65 @@ describe("存档备份列表弹窗：增删", () => {
     const empty = [...backupsDialog().querySelectorAll("p")].filter((p) => textOf(p) === "暂无备份" && p.closest("[inert]") === null);
     expect(empty).toHaveLength(2);
     expect(textOf(subtitleLine() as HTMLElement)).toBe("暂无备份");
+  });
+});
+
+describe("存档备份与恢复的禁用原因：复制与升级游戏版本", () => {
+  const idle: WorldLockInput = {
+    name: ID,
+    status: "ready",
+    activity: null,
+    sessionActive: false,
+    repairTask: false,
+    upgradeTask: false,
+    worldTask: false,
+    savesExport: false,
+    autoBackup: false,
+  };
+  const both = (reason: string) => ({ backup: reason, restore: reason });
+
+  it("实例正在复制：备份与恢复都写「正在复制」，压过排着的存档任务", () => {
+    expect(worldLockReasons({ ...idle, activity: "cloning" })).toEqual(both("「樱花生存」正在复制，完成后请重试"));
+    expect(worldLockReasons({ ...idle, activity: "cloning", worldTask: true })).toEqual(both("「樱花生存」正在复制，完成后请重试"));
+    // 移动仍排在复制前面说
+    expect(worldLockReasons({ ...idle, activity: "moving" })).toEqual(both("「樱花生存」正在移动到其他游戏目录，完成后请重试"));
+  });
+
+  it("升级游戏版本：后端报 upgrading，或任务表里排着升级任务而后端还没报，都写「正在升级游戏版本」；补全任务排在前面说", () => {
+    const upgrading = both("「樱花生存」正在升级游戏版本，完成后请重试");
+    expect(worldLockReasons({ ...idle, status: "installing", activity: "upgrading" })).toEqual(upgrading);
+    expect(worldLockReasons({ ...idle, status: "installing", upgradeTask: true })).toEqual(upgrading);
+    expect(worldLockReasons({ ...idle, status: "installing" })).toEqual(both("「樱花生存」正在安装，完成后请重试"));
+    expect(worldLockReasons({ ...idle, status: "installing", repairTask: true, upgradeTask: true })).toEqual(both("「樱花生存」正在修复，完成后请重试"));
+    // 游戏在跑时照旧说游戏
+    expect(worldLockReasons({ ...idle, status: "installing", activity: "upgrading", sessionActive: true }).restore).toBe("游戏退出后才能恢复");
+  });
+
+  it("「从备份恢复」：只看安装、改名、删除、移动、复制这把锁，安装类任务与存档行同样细分成修复、升级游戏版本", () => {
+    expect(recoverLockReason({ ...idle, status: "installing", activity: "repairing" }, "installing")).toBe("「樱花生存」正在修复，完成后请重试");
+    expect(recoverLockReason({ ...idle, status: "installing", repairTask: true }, "installing")).toBe("「樱花生存」正在修复，完成后请重试");
+    expect(recoverLockReason({ ...idle, status: "installing", activity: "upgrading" }, "installing")).toBe("「樱花生存」正在升级游戏版本，完成后请重试");
+    expect(recoverLockReason({ ...idle, status: "installing", upgradeTask: true }, "installing")).toBe("「樱花生存」正在升级游戏版本，完成后请重试");
+    expect(recoverLockReason({ ...idle, status: "installing" }, "installing")).toBe("「樱花生存」正在安装，完成后请重试");
+    expect(recoverLockReason({ ...idle, activity: "renaming" }, "renaming")).toBe("「樱花生存」正在重命名，完成后请重试");
+    // 存档在备份、游戏在运行都不挡打开：弹窗里的恢复按钮自己再看存档行的锁
+    expect(recoverLockReason({ ...idle, activity: "backing_up", worldTask: true }, null)).toBeUndefined();
+  });
+
+  it("弹窗里：后端报实例正在复制时「备份存档」带原因禁用，点了不发备份", async () => {
+    instances = [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], activity: "cloning" })];
+    await openBackups();
+    const start = button("备份存档", backupsDialog());
+    expect(start.getAttribute("aria-disabled")).toBe("true");
+    act(() => {
+      start.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+    });
+    await advance(1000);
+    const tip = [...document.querySelectorAll<HTMLElement>('[role="tooltip"]')].at(-1);
+    if (tip === undefined) throw new Error("悬停后没有提示气泡");
+    expect(textOf(tip)).toBe("「樱花生存」正在复制，完成后请重试");
+    act(() => start.click());
+    await flush();
+    expect(callsOf(ipc, "backup_world")).toEqual([]);
   });
 });

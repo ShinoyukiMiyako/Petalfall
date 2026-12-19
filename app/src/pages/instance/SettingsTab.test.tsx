@@ -10,7 +10,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { INSTANCE_NAME_ERROR, SLOW_LOADING_HINT } from "../../copy/flows";
 import { SLOW_HINT_MS } from "../../domain/limits";
-import type { InstanceDto, InstanceSettingsDto, TemplateInfoDto } from "../../ipc/instances";
+import type { InstanceDto, InstanceSettingsDto, TemplateInfoDto, WorldDto } from "../../ipc/instances";
 import type { JavaInstallationDto } from "../../ipc/java";
 import { GAME_EXIT_EVENT } from "../../ipc/launch";
 import type { MemoryAdviceDto } from "../../ipc/system";
@@ -20,12 +20,14 @@ import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import { routeKey } from "../../state/route";
+import { sessionOf } from "../../state/selectors";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, deferred, emit, instanceDto, memoryAdviceDto, resetRecorder, settle } from "../../test/launcher";
 import { RemoteImageProvider } from "../../ui/remote-image";
 import { SETTINGS_COPY } from "./copy";
 import InstancePage from "./index";
+import { ISOLATION_SWITCH_COPY } from "./isolation-copy";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
@@ -161,7 +163,7 @@ function typeInto(el: HTMLTextAreaElement, value: string) {
 }
 
 function java(path: string, major: number): JavaInstallationDto {
-  return { path, version: { major, minor: 0, security: 5, build: 0, raw: `${major}.0.5` }, is_64bit: true, vendor: "Microsoft", source: "registry", missing_files: [] };
+  return { path, version: { major, minor: 0, security: 5, patch: 0, build: 0, raw: `${major}.0.5` }, is_64bit: true, vendor: "Microsoft", source: "registry", missing_files: [] };
 }
 
 beforeAll(async () => {
@@ -207,7 +209,7 @@ beforeEach(() => {
     return settings;
   });
   ipc.overrides.set("list_mods", () => []);
-  ipc.overrides.set("check_updates", () => []);
+  ipc.overrides.set("check_updates", () => ({ checked: [], candidates: [] }));
   ipc.overrides.set("list_instance_content", () => ({ resource_packs: [], shader_packs: [], worlds: [] }));
   ipc.overrides.set("detect_java", () => [java("C:/Java/jdk-21/bin/java.exe", 21), java("C:/Java/jdk-17/bin/java.exe", 17)]);
   ipc.overrides.set("memory_advice", () => memoryAdviceDto({ version_id: ID }));
@@ -240,7 +242,9 @@ describe("实例设置：横幅", () => {
     const layer = appearLayer(note);
     expect(layer.style.opacity).toBe("0");
     expect(layer.hasAttribute("inert")).toBe(false);
-    act(() => emit(GAME_EXIT_EVENT, { version_id: ID, exit_code: 0, crashed: false, killed: false, duration_ms: 60_000 }));
+    const session = sessionOf(launcher.state, ID);
+    if (session === null) throw new Error("启动后应有会话");
+    act(() => emit(GAME_EXIT_EVENT, { session_id: session.taskId, version_id: ID, exit_code: 0, crashed: false, killed: false, duration_ms: 60_000 }));
     await flush();
     expect(layer.hasAttribute("inert")).toBe(true);
   });
@@ -525,6 +529,92 @@ describe("实例设置：实例管理卡", () => {
   });
 });
 
+describe("实例设置：切换版本隔离", () => {
+  const world = (dir: string, level_status: WorldDto["level_status"] = "ok"): WorldDto => ({ dir_name: dir, level_status, level_error: null, name: dir, mode: "survival", last_played: null, game_version: null, size_bytes: 1024, modified_at: null });
+  const FROM = "D:/Games/.minecraft/saves";
+  const TO = `D:/Games/.minecraft/versions/${ID}/saves`;
+
+  beforeEach(() => {
+    instances = [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], world_count: 3, isolated: false })];
+    ipc.overrides.set("preview_isolation_switch", () => ({ from_saves: FROM, to_saves: TO, worlds: [world("w1"), world("w2"), world("坏档", "missing")], settings_files: ["options.txt", "servers.dat"] }));
+  });
+
+  function dialog(): HTMLElement {
+    const found = document.querySelector<HTMLElement>('[role="dialog"]');
+    if (found === null) throw new Error("没有弹窗");
+    return found;
+  }
+
+  async function pickOn() {
+    await openSettings();
+    const on = radio(SETTINGS_COPY.isolationOn, row(SETTINGS_COPY.isolation, card(SETTINGS_COPY.windowTitle)));
+    if (on === null) throw new Error("没有「开启」");
+    act(() => on.click());
+    await flush();
+  }
+
+  it("共用处有存档时开启隔离：先弹窗写出两处位置，存档全勾（没有 level.dat 的也列）；复制并切换入队，设置等任务去写，期间这一行不可改", async () => {
+    ipc.overrides.set("switch_isolation", () => new Promise(() => undefined));
+    await pickOn();
+    expect(callsOf(ipc, "preview_isolation_switch")).toEqual([{ id: ID, isolation: "enabled" }]);
+    const text = textOf(dialog());
+    expect(text).toContain(FROM);
+    expect(text).toContain(TO);
+    expect(text).toContain("坏档");
+    act(() => button(ISOLATION_SWITCH_COPY.copyAndSwitch, dialog()).click());
+    await flush();
+    expect(callsOf(ipc, "switch_isolation")).toMatchObject([{ id: ID, isolation: "enabled", worlds: ["w1", "w2", "坏档"], carrySettings: true }]);
+    expect(callsOf(ipc, "set_instance_settings")).toEqual([]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(textOf(document.body)).toContain(ISOLATION_SWITCH_COPY.switching);
+    expect(radio(SETTINGS_COPY.isolationOff, row(SETTINGS_COPY.isolation, card(SETTINGS_COPY.windowTitle)))?.disabled).toBe(true);
+  });
+
+  it("直接切换：只写设置，不复制", async () => {
+    await pickOn();
+    act(() => button(ISOLATION_SWITCH_COPY.switchOnly, dialog()).click());
+    await flush();
+    expect(callsOf(ipc, "switch_isolation")).toEqual([]);
+    expect(callsOf(ipc, "set_instance_settings")).toMatchObject([{ id: ID, settings: { isolation: "enabled" } }]);
+  });
+
+  it("共用处没有存档、只有键位与服务器列表时开启隔离：先读预览，弹窗只问带不带设置，复制并切换带上设置文件", async () => {
+    instances = [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], world_count: 0, isolated: false })];
+    ipc.overrides.set("preview_isolation_switch", () => ({ from_saves: FROM, to_saves: TO, worlds: [], settings_files: ["options.txt", "servers.dat"] }));
+    ipc.overrides.set("switch_isolation", () => new Promise(() => undefined));
+    await pickOn();
+    expect(callsOf(ipc, "preview_isolation_switch")).toEqual([{ id: ID, isolation: "enabled" }]);
+    expect(callsOf(ipc, "set_instance_settings")).toEqual([]);
+    expect(textOf(dialog())).toContain(ISOLATION_SWITCH_COPY.carrySettings);
+    act(() => button(ISOLATION_SWITCH_COPY.copyAndSwitch, dialog()).click());
+    await flush();
+    expect(callsOf(ipc, "switch_isolation")).toMatchObject([{ id: ID, isolation: "enabled", worlds: [], carrySettings: true }]);
+  });
+
+  it("共用处存档与游戏设置都没有时开启隔离：读过预览后直接写设置，不弹窗", async () => {
+    instances = [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], world_count: 0, isolated: false })];
+    ipc.overrides.set("preview_isolation_switch", () => ({ from_saves: FROM, to_saves: TO, worlds: [], settings_files: [] }));
+    await pickOn();
+    expect(callsOf(ipc, "preview_isolation_switch")).toEqual([{ id: ID, isolation: "enabled" }]);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(callsOf(ipc, "set_instance_settings")).toMatchObject([{ id: ID, settings: { isolation: "enabled" } }]);
+  });
+
+  it("关掉隔离不弹窗，照常写设置", async () => {
+    await openSettings();
+    const off = radio(SETTINGS_COPY.isolationOff, row(SETTINGS_COPY.isolation, card(SETTINGS_COPY.windowTitle)));
+    if (off === null) throw new Error("没有「关闭」");
+    act(() => off.click());
+    await flush();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(callsOf(ipc, "preview_isolation_switch")).toEqual([]);
+    expect(callsOf(ipc, "set_instance_settings")).toMatchObject([{ id: ID, settings: { isolation: "disabled" } }]);
+  });
+});
+
 describe("实例设置：会换的说明与按钮文案", () => {
   it("版本隔离的说明槽：文本只有当前这条，其余两条占位；换选项后新说明淡入", async () => {
     await openSettings();
@@ -540,6 +630,12 @@ describe("实例设置：会换的说明与按钮文案", () => {
     expect(textOf(slot)).toBe(SETTINGS_COPY.isolationOnNote);
     expect(slot.firstElementChild?.hasAttribute("data-enter")).toBe(true);
     expect([slot.dataset.reserveA, slot.dataset.reserveB]).toEqual([SETTINGS_COPY.isolationOffNote, current]);
+  });
+
+  it("跟随全局的说明行写的档位名与设置页「隔离档位」下拉的选项同名", async () => {
+    await openSettings();
+    const slot = description(row(SETTINGS_COPY.isolation, card(SETTINGS_COPY.windowTitle))).firstElementChild as HTMLElement;
+    expect(textOf(slot)).toBe("跟随全局：加载器与非正式版本。此实例与其他未隔离的实例共用存档与配置。");
   });
 
   it("补全与重装加载器：按钮文案槽另一条画在伪元素里占宽；任务进行中两行都换成「进行中」，说明槽按两条里长的占位", async () => {
@@ -570,11 +666,10 @@ describe("实例设置：会换的说明与按钮文案", () => {
 });
 
 describe("实例设置：补全修不好的损坏实例", () => {
-  // 后端原文已带句号，后面还跟一句提示：说明位与悬停提示都原样照抄，不补句号、不改写
-  const REASON = "缺少版本 JSON，也没有记下当初装的是什么。目录里有一份叫 1.20.1.json 的版本文件，可能是改名时没跟上";
+  const REASON = "缺少版本 JSON，且未记录原先安装的内容";
 
   it("补全一行的说明换成后端给的原因，原来两条留作占位；「补全」带同一句原因禁用，点了不发补全", async () => {
-    instances = [instanceDto(ID, { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: REASON, unrepairable_kind: "no_record", mc_version: null })];
+    instances = [instanceDto(ID, { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null })];
     await openSettings();
     const repairRow = row(SETTINGS_COPY.repairTitle);
     const slot = description(repairRow).firstElementChild as HTMLElement;
@@ -599,7 +694,7 @@ describe("实例设置：补全修不好的损坏实例", () => {
   });
 
   it("修得好的损坏实例照旧：说明写补全会做什么，「补全」能点并发出补全", async () => {
-    instances = [instanceDto(ID, { status: "broken", broken_reason: "缺少版本 JSON", mc_version: null })];
+    instances = [instanceDto(ID, { status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null })];
     ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
     await openSettings();
     const repairRow = row(SETTINGS_COPY.repairTitle);
@@ -672,7 +767,7 @@ describe("实例设置：默认设置一行", () => {
       (): TemplateInfoDto => ({ present, files: present ? [{ name: "options.txt", size: 2048 }] : [], source_instance: present ? "创造" : null, saved_at: null, enabled: false }),
     );
     await openSettings();
-    expect(textOf(templateLine())).toBe("新建实例时沿用默认设置已关闭。可在设置的「游戏」分区开启。");
+    expect(textOf(templateLine())).toBe("新建实例时沿用默认设置已关闭。可在「设置 · 游戏」中开启。");
   });
 
   it("在设置里关掉、再打开新实例沿用默认设置：第二行跟着换，不用重开实例页", async () => {
@@ -689,7 +784,7 @@ describe("实例设置：默认设置一行", () => {
       await launcher.actions.updateSettings({ newInstanceTemplate: false });
       await settle(20);
     });
-    expect(textOf(templateLine())).toBe("新建实例时沿用默认设置已关闭。可在设置的「游戏」分区开启。");
+    expect(textOf(templateLine())).toBe("新建实例时沿用默认设置已关闭。可在「设置 · 游戏」中开启。");
     await act(async () => {
       await launcher.actions.updateSettings({ newInstanceTemplate: true });
       await settle(20);

@@ -11,9 +11,9 @@ export type IsolationPolicy =
   | "all";
 /** 游戏启动后启动器窗口的去留。 */
 export type AfterLaunch = "keep" | "minimize" | "close";
-/** 界面语言：BCP 47 语言标签。外壳按它与已有译文推出 <html lang>（没有译文的语言落回中文）。 */
-export type UiLanguage = "zh-CN" | "en-US";
-export const UI_LANGUAGES: readonly UiLanguage[] = ["zh-CN", "en-US"];
+/** 界面语言：BCP 47 语言标签。哪些有译文见 domain/ui-language。 */
+export type UiLanguage = "zh-CN" | "en-US" | "zh-TW";
+export const UI_LANGUAGES: readonly UiLanguage[] = ["zh-CN", "en-US", "zh-TW"];
 /** 启动器自己联网（下载、登录、资源搜索、启动器更新）走的代理；游戏本身联网不受它管。 */
 export type ProxyMode = "system" | "none" | "http" | "socks5";
 export const PROXY_MODES: readonly ProxyMode[] = ["system", "none", "http", "socks5"];
@@ -32,6 +32,7 @@ export type ConfigEnumField =
   | "appearance.mode"
   | "appearance.accent"
   | "appearance.cover_background"
+  | "appearance.ui_scale"
   | "after_launch"
   | "language"
   | "proxy_mode";
@@ -65,6 +66,10 @@ export interface ConfigDto {
   download_source: DownloadSourcePolicy;
   version_list_source: DownloadSourcePolicy;
   download_concurrency: number;
+  /** 限制下载速度，缺省关；较早的 config.json 没有这个键时读成关。 */
+  limit_download_speed: boolean;
+  /** 下载速度上限，字节/秒；限速关着时也照样回传上次的值，缺省 4 MiB/s。 */
+  download_speed_limit: number;
   memory: MemorySettings;
   isolation_policy: IsolationPolicy;
   has_client_id: boolean;
@@ -76,6 +81,8 @@ export interface ConfigDto {
    * 探得到就直接下载；探不到仍要手动下载。缺省关，较早的 config.json 没有这个键时读成关。
    */
   download_restricted_curseforge_files: boolean;
+  /** 手动下载清单打开期间定期检查系统的下载文件夹，自动认领清单上的文件。缺省关，较早的 config.json 没有这个键时读成关。 */
+  watch_downloads_for_curseforge_files: boolean;
   /** "auto" 或 java 可执行文件绝对路径。 */
   default_java: string;
   after_launch: AfterLaunch;
@@ -118,11 +125,16 @@ export interface ConfigPatch {
   versionListSource?: DownloadSourcePolicy;
   /** 1 到 256。 */
   downloadConcurrency?: number;
+  /** 只改开关时沿用存下的上限。 */
+  limitDownloadSpeed?: boolean;
+  /** 字节/秒，104858 到 1048576000（0.1 到 1000 MB/s）；只改上限时不动开关。 */
+  downloadSpeedLimit?: number;
   /** 三个字段都必须给出。 */
   memory?: MemorySettings;
   isolationPolicy?: IsolationPolicy;
   autoDownloadJava?: boolean;
   downloadRestrictedCurseforgeFiles?: boolean;
+  watchDownloadsForCurseforgeFiles?: boolean;
   cacheDirectory?: string;
   clientId?: string;
   /** 清掉填过的 client_id，回到运行期环境变量或构建时内嵌的值；与 clientId 同时给报 invalid_argument。 */
@@ -191,6 +203,9 @@ export function checkProxyHost(raw: string): ProxyHostRule | null {
 }
 
 export const getConfig = (): Promise<ConfigDto> => invoke<ConfigDto>("get_config");
+
+/** 本次生效的界面语言（选过的，或没选过时按系统显示语言推出）。main.tsx 在加载文案之前读。 */
+export const getUiLanguage = (): Promise<UiLanguage> => invoke<UiLanguage>("get_ui_language");
 
 export const updateConfig = (patch: ConfigPatch): Promise<void> => invoke<void>("update_config", { ...patch });
 

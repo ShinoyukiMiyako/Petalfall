@@ -23,7 +23,10 @@ function NoticeBody({ body, label }: { body: string; label: string }) {
   const blocks = useMemo(() => parseMarkdown(body), [body]);
   return (
     <div role="region" aria-label={label} tabIndex={0}>
-      <RichText blocks={blocks} />
+      {/* 正文只有简体中文，别的界面语言下标明，字体与读屏按简体来 */}
+      <div lang="zh-CN">
+        <RichText blocks={blocks} />
+      </div>
     </div>
   );
 }

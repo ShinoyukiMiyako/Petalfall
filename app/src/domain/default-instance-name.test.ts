@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { checkInstanceName, ILLEGAL_NAME_CHARS, INSTANCE_NAME_MAX_UNITS } from "../ipc/instances";
+import { checkInstanceName, ILLEGAL_NAME_CHARS, INSTANCE_NAME_MAX_UNITS, loadNameCharset } from "../ipc/instances";
+import { setMockNameCharset } from "../ipc/mock/handlers/instances";
 import { defaultInstanceName } from "./rules";
 
 const FALLBACK = "整合包";
@@ -61,6 +62,20 @@ describe("外来名称整理成默认实例名", () => {
     expect(name("nul", ["NUL 2"])).toBe("nul 3");
     expect(name("con.pack")).toBe("con pack");
     expect(name("COM1 .x")).toBe("COM1 x");
+  });
+
+  it("Java 读不了的字符换成空格；后备名自己也读不了时退到英文的 Instance", async () => {
+    setMockNameCharset("樱花é");
+    await loadNameCharset();
+    try {
+      expect(name("樱花 생존 Pack \u{1F338}")).toBe("樱花 Pack");
+      expect(name("생존")).toBe("Instance");
+      expect(name("생존", ["instance"])).toBe("Instance 2");
+      expect(defaultInstanceName("생존", [], "樱花")).toBe("樱花");
+    } finally {
+      setMockNameCharset(null);
+      await loadNameCharset();
+    }
   });
 
   it("后备名本身整理完也是空的说明调用方传错了，直接报错", () => {

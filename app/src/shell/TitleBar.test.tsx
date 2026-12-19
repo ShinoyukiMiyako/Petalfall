@@ -93,8 +93,9 @@ describe("窗口三键", () => {
 });
 
 describe("页面标题", () => {
+  // 外层的包裹也可能只有这段文字，取最里面的那一个
   const spanWithText = (text: string) => {
-    const el = [...document.querySelectorAll<HTMLElement>("header span")].find((s) => s.textContent === text);
+    const el = [...document.querySelectorAll<HTMLElement>("header span")].filter((s) => s.textContent === text).at(-1);
     if (el === undefined) throw new Error(`标题栏里没有「${text}」`);
     return el;
   };
@@ -211,7 +212,7 @@ describe("账户胶囊", () => {
       return seen;
     };
     const search = track(byLabel(TITLEBAR_COPY.searchLabel));
-    const download = track(byLabel(PEEK_COPY.button(0, 0)));
+    const download = track(byLabel(PEEK_COPY.button(0, 0, 0)));
     act(() => capsule.click());
     await flush();
     ipc.overrides.set("current_account", () => ALEX);
@@ -229,20 +230,22 @@ describe("账户胶囊", () => {
     await mount();
     act(() => void launcher.actions.launch("生存"));
     await flush();
-    const island = document.querySelector<HTMLElement>(`.${styles.center} button`);
+    // 状态岛的布局动画节点是占位盒里那个零宽的宿主（轮廓与点击区都画在它里面），被推动时滑过去的是它
+    const island = document.querySelector<HTMLElement>(`.${styles.center} > div > div`);
     if (island === null) throw new Error("标题栏中列没有状态岛");
+    if (island.querySelector("button") === null) throw new Error("状态岛的宿主里没有点击区");
     const steve = ACCOUNT_COPY.current("Steve", accountKindLabel("offline", null));
     const alex = ACCOUNT_COPY.current("Alex", accountKindLabel("microsoft", null));
     const capsule = byLabel(steve);
-    // 状态岛自己的布局依赖（档位、名字、阶段文字、数字位数）在换账户时都没变，被量到只能是因为与胶囊同在一个布局组里。
+    // 状态岛自己的布局依赖（收起态的目标宽度）在换账户时没变，被量到只能是因为与胶囊同在一个布局组里。
     // 右列按内容定宽时中列的位置随右列宽度变：胶囊写 Alex 时更宽，状态岛整体左移
     const seen: string[] = [];
     island.getBoundingClientRect = () => {
       const label = capsule.getAttribute("aria-label");
       if (label === null) throw new Error("账户胶囊没有名称");
       seen.push(label);
-      const left = label === steve ? 420 : 380;
-      return { left, top: 11, width: 160, height: 34, x: left, y: 11, right: left + 160, bottom: 45, toJSON: () => null } as DOMRect;
+      const left = label === steve ? 500 : 460;
+      return { left, top: 11, width: 0, height: 34, x: left, y: 11, right: left, bottom: 45, toJSON: () => null } as DOMRect;
     };
     act(() => capsule.click());
     await flush();
@@ -266,7 +269,7 @@ describe("账户胶囊", () => {
 describe("下载入口", () => {
   it("空闲时名称就是「下载任务」；点开后能去全部任务", async () => {
     await mount();
-    act(() => byLabel(PEEK_COPY.button(0, 0)).click());
+    act(() => byLabel(PEEK_COPY.button(0, 0, 0)).click());
     await flush();
     const all = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === PEEK_COPY.allTasks);
     if (all === undefined) throw new Error("快览里没有「全部任务」");
@@ -278,7 +281,7 @@ describe("下载入口", () => {
   // 面板 portal 在文档末尾：焦点不进面板的话 Tab 从入口走到账户胶囊，面板一直开着，键盘到不了快览里的按钮
   it("打开快览：面板可见之后焦点进入面板容器，隐藏时一次也不聚焦；Esc 关闭后焦点回到入口", async () => {
     await mount();
-    const entry = byLabel(PEEK_COPY.button(0, 0));
+    const entry = byLabel(PEEK_COPY.button(0, 0, 0));
     act(() => entry.focus());
     const calls = refuseHiddenFocus();
     act(() => entry.click());

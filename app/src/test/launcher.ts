@@ -6,7 +6,7 @@ import { vi } from "vitest";
 import type { AccountDto } from "../ipc/accounts";
 import type { ConfigDto } from "../ipc/config";
 import { CANCELLED_ERROR_CODE, IpcError } from "../ipc/errors";
-import type { InstanceDto } from "../ipc/instances";
+import type { BrokenReasonDto, InstanceDto } from "../ipc/instances";
 import type { RunningGameDto, RunningGameInfoDto } from "../ipc/launch";
 import { clearMockEventListeners, emitMockEvent } from "../ipc/mock/events";
 import type { MemoryAdviceDto } from "../ipc/system";
@@ -66,14 +66,17 @@ export function accountDto(overrides: Partial<AccountDto> = {}): AccountDto {
   };
 }
 
+/** 版本 JSON 读不出来的损坏原因；message 与后端 Io 错误的写法一致。界面上写成「无法读取版本 JSON：<message>」。 */
+export function unreadableJson(path: string, cause: string): Extract<BrokenReasonDto, { kind: "unreadable" }> {
+  return { kind: "unreadable", message: `文件 IO 失败: ${path}：${cause}`, path, cause };
+}
+
 export function instanceDto(id: string, overrides: Partial<InstanceDto> = {}): InstanceDto {
   return {
     id,
     status: "ready",
     broken_reason: null,
-    unrepairable_reason: null,
-    unrepairable_kind: null,
-    rename_to: null,
+    unrepairable: null,
     mc_version: "1.21.1",
     loaders: [],
     release_type: "release",
@@ -84,7 +87,9 @@ export function instanceDto(id: string, overrides: Partial<InstanceDto> = {}): I
     world_count: 0,
     resource_pack_count: 0,
     isolated: false,
+    name_on_java_path: true,
     memory_mb: null,
+    isolation: "follow_global",
     description: null,
     cover: null,
     cover_image: null,
@@ -116,7 +121,7 @@ export function memoryAdviceDto(overrides: Partial<MemoryAdviceDto> = {}): Memor
     available_mb: 16000,
     version_id: null,
     need_mb: 6144,
-    limit: { mb: 16384, reason: "half_physical" },
+    limit: { mb: 32768, reason: "physical" },
     recommended_mb: 6144,
     factors: [
       { kind: "base", loader: "modded", mb: 2765 },
@@ -135,12 +140,15 @@ export function configDto(overrides: Partial<ConfigDto> = {}): ConfigDto {
     download_source: "auto",
     version_list_source: "auto",
     download_concurrency: 64,
+    limit_download_speed: false,
+    download_speed_limit: 4 * 1024 * 1024,
     memory: { max_mb: 4096, min_mb: null, auto: true },
     isolation_policy: "mod_loaders_and_non_release",
     has_client_id: true,
     microsoft_login_available: true,
     auto_download_java: true,
     download_restricted_curseforge_files: false,
+    watch_downloads_for_curseforge_files: false,
     default_java: "auto",
     after_launch: "keep",
     check_updates: true,
@@ -165,6 +173,7 @@ export function configDto(overrides: Partial<ConfigDto> = {}): ConfigDto {
 /** 关闭前启动、这次打开后接回的一局：「生存」，进程比会话日志晚起来 9 秒。 */
 export function runningGameInfo(overrides: Partial<RunningGameInfoDto> = {}): RunningGameInfoDto {
   return {
+    session_id: "reattach-4242-133000000000000000",
     version_id: "生存",
     pid: 4242,
     started_at: 1_719_999_000_000,
@@ -205,7 +214,7 @@ export function bootOverrides(ipc: IpcRecorder, data: BootData = {}): void {
     tasks: data.journal === undefined ? [] : data.journal,
   }));
   ipc.overrides.set("is_first_run", () => (data.firstRun === undefined ? false : data.firstRun));
-  ipc.overrides.set("running_game", (): RunningGameDto => (data.runningGame === undefined ? { game: null, broken_record: null } : data.runningGame));
+  ipc.overrides.set("running_game", (): RunningGameDto => (data.runningGame === undefined ? { games: [], broken_records: [] } : data.runningGame));
   ipc.overrides.set("save_task_journal", () => null);
   ipc.overrides.set("update_config", () => null);
 }

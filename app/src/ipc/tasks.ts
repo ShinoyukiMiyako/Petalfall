@@ -4,7 +4,8 @@
 // 按实例名动手的任务命令（新建、导入、补全、装与更新 Mod 和资源、存档的备份恢复与导出、导出整合包）另带 gameDir：
 // 入队那一刻的游戏目录，当前目录已经不是它时后端以 GAME_DIR_CHANGED_ERROR_CODE 拒绝，什么都不动。
 
-import type { TaskKind, TaskStatus } from "../domain/types";
+import type { JournalTaskStatus, TaskKind } from "../domain/types";
+import type { PublishStageDto } from "./backend-reasons";
 import { invoke, listen, type UnlistenFn } from "./bridge";
 import type { MoveBlockerDto } from "./instances";
 import type { BlockedFileDto } from "./modpack";
@@ -41,10 +42,11 @@ export type CoreEvent =
       step?: number;
       /**
        * 这一批在这次命令里的序号，从 0 计，同一批的快照同一个号。先后两批文件数与总字节都相同时（整合包文件整批下载失败、
-       * 换备用地址重下的那一轮）只有它分得开。mock 不带，前端按总量与文件数判同一批。
+       * 换备用地址重下的那一轮）只有它分得开；同一批的总量还会随后开工的下载并进来而变大，按总量判会拆成好几批。
+       * mock 里只有安装与整合包的合并下载带它，其余不带的前端按总量与文件数判同一批。
        */
       batch?: number;
-      /** 本批文件数。一次安装会连跑多批（版本 JSON、库、资源），每批 finished 都从 0 重新计起。 */
+      /** 本批文件数。一次命令可能连跑几批（先下版本 JSON，再下所需文件），每批 finished 都从 0 重新计起。 */
       total: number;
       /** 本批已结束文件数（成功与最终失败都计入）。 */
       finished: number;
@@ -71,7 +73,9 @@ export type CoreEvent =
       count: number;
       /** 源的短名（cn、hk、global、github；清单没给候选表时为 default），只供日志，界面不显示。 */
       name: string;
-    };
+    }
+  /** 发布签名整合包进到了哪一步；state/queries/pack-publish 写成当前语言的一句，以 stage 的样子交给发布弹窗。 */
+  | { kind: "publish"; task_id: string | null; step?: number; stage: PublishStageDto };
 
 export interface TaskErrorDto {
   code: string;
@@ -95,7 +99,7 @@ export interface TaskRecordDto {
   title: string;
   detail: string;
   instance_id: string | null;
-  status: TaskStatus;
+  status: JournalTaskStatus;
   progress: number;
   bytes: number;
   total_bytes: number | null;
@@ -106,6 +110,8 @@ export interface TaskRecordDto {
   speed_bps: number;
   /** 较早写入的日志没有这一项。 */
   started_at?: number | null;
+  /** 这一次尝试已结束的各段暂停共计多少毫秒，「用时」要扣掉它。较早写入的日志没有这一项。 */
+  paused_ms?: number;
   attempt: number;
   error: TaskErrorDto | null;
   created_at: number;
@@ -121,6 +127,16 @@ export interface TaskRecordDto {
  * 在运行的命令在 1000 ms 内以 { code: "cancelled" } 拒绝。
  */
 export const cancelTask = (taskId: string): Promise<boolean> => invoke<boolean>("cancel_task", { taskId });
+
+/**
+ * 暂停一个下载任务，返回它此刻是否在运行。暂停期间不再发起新的下载，在途的连接断开、已下载的部分保留；不下载的步骤
+ * （执行加载器安装器、解压）照常做完，到下一次下载前停住，所以暂停着的命令也可能就此返回。不在运行时后端同样记下，
+ * 组合任务的下一项登记时直接暂停着开始。只在本次运行内有效。
+ */
+export const pauseTask = (taskId: string): Promise<boolean> => invoke<boolean>("pause_task", { taskId });
+
+/** 继续一个暂停的下载任务，从断点接着下载，返回它此刻是否在运行。 */
+export const resumeTask = (taskId: string): Promise<boolean> => invoke<boolean>("resume_task", { taskId });
 
 /** 读回的任务日志。 */
 export interface TaskJournalDto {

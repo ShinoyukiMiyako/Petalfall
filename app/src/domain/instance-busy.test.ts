@@ -22,13 +22,13 @@ describe("instance_busy 的原因", () => {
     for (const activity of BUSY_ACTIVITIES.filter((a) => a !== "inherited")) {
       expect(instanceBusyFromError(busy({ id: "生存", activity }))).toEqual({ id: "生存", activity, usedBy: null });
     }
-    expect(BUSY_ACTIVITIES).toEqual(["installing", "repairing", "renaming", "deleting", "launching", "running", "modifying", "inherited", "backing_up", "moving"]);
+    expect(BUSY_ACTIVITIES).toEqual(["installing", "repairing", "renaming", "deleting", "launching", "running", "modifying", "inherited", "backing_up", "moving", "cloning", "upgrading"]);
   });
 
   it("备份存档挡住的操作读得出来：与后端 busy 同形，不带 used_by，通知照后端原文", () => {
-    const reason = instanceBusyFromError(new IpcError("instance_busy", "实例 生存 正在备份或恢复存档，请稍后重试", { id: "生存", activity: "backing_up" }));
+    const reason = instanceBusyFromError(new IpcError("instance_busy", "实例 生存 正在处理存档，请稍后重试", { id: "生存", activity: "backing_up" }));
     expect(reason).toEqual({ id: "生存", activity: "backing_up", usedBy: null });
-    expect(describeError(new IpcError("instance_busy", "实例 生存 正在备份或恢复存档，请稍后重试", { id: "生存", activity: "backing_up" }))).toBe("实例 生存 正在备份或恢复存档，请稍后重试");
+    expect(describeError(new IpcError("instance_busy", "实例 生存 正在处理存档，请稍后重试", { id: "生存", activity: "backing_up" }))).toBe("实例 生存 正在处理存档，请稍后重试");
   });
 
   it("契约被破坏时抛错，不回落成笼统的忙", () => {

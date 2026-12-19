@@ -1,0 +1,28 @@
+/* 启动前后命令与环境变量两张卡：只放这两张卡独有的排布，卡体、说明与操作行沿用 instance.module.css。 */
+
+/* 一条命令：带标签的输入框与它下面的选项，比卡体里块与块之间靠得近，读得出是一组 */
+.command {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+/* 「执行完再启动游戏」与它的说明 */
+.option {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+}
+
+/* 命令照原样执行，用等宽字看清引号、空格与符号；输入区继承描边容器的字体 */
+.mono {
+  font-family: var(--sk-mono);
+  font-weight: var(--sk-w-mono);
+}
+
+.notes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+}

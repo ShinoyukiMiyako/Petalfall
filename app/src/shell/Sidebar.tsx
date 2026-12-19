@@ -17,6 +17,7 @@ import { AnimatePresence, animate, motion, useMotionValue, useReducedMotionConfi
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from "react";
 import { Icon, type IconName } from "../art/Icon";
 import { ACTION_ERROR, AVATAR_LINE, LAUNCH_COPY, PAGE_LABEL, STOPPED_LABEL } from "../copy/flows";
+import { PACK_CHECK_COPY } from "../copy/pack-follow";
 import type { InstanceSummary } from "../domain/adapt";
 import { percent } from "../domain/format";
 import { InstanceAvatar } from "../launch/InstanceAvatar";
@@ -30,7 +31,8 @@ import { clamp, isImeComposing } from "../lib/util";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector, useNow } from "../state/launcher";
 import { sameRoute, type Route } from "../state/route";
 import { findInstance, pinnedInstances } from "../state/selectors";
-import { showsUpdateDot } from "../state/updater/machine";
+import { modpackTaskOp, type ModpackTaskOp } from "../state/tasks";
+import { phaseUpdate, showsUpdateDot } from "../state/updater/machine";
 import { useUpdater } from "../state/updater/useUpdater";
 import { Menu, type MenuEntry, type MenuItem, type MenuOpenedBy } from "../ui/Menu";
 import { Tooltip } from "../ui/Tooltip";
@@ -69,11 +71,20 @@ export function pinTarget(view: LaunchView, id: string): Route {
   return { page: "instance", id, tab: view.kind === "crashed" ? "crash" : "overview" };
 }
 
+const MODPACK_OP_LINE: Readonly<Record<ModpackTaskOp, (pct: string) => string>> = {
+  update: AVATAR_LINE.updating,
+  rollback: AVATAR_LINE.rollingBack,
+  adopt_revert: AVATAR_LINE.restoringConfig,
+  resolve: AVATAR_LINE.processing,
+};
+
 /** 固定实例名称提示的第二行（也并入按钮的可访问名称）。 */
 export function pinLine(view: LaunchView, inst: InstanceSummary, now: number): string {
   switch (view.kind) {
     case "ready":
       return inst.playError === null ? AVATAR_LINE.ready(inst.lastPlayedAt, now) : AVATAR_LINE.playUnknown;
+    case "checking":
+      return PACK_CHECK_COPY.shortStatus;
     case "loading":
       return AVATAR_LINE.loading(view.phase, percent(view.session.progress, true));
     case "running": {
@@ -94,7 +105,11 @@ export function pinLine(view: LaunchView, inst: InstanceSummary, now: number): s
         if (view.queuePosition === null) throw new Error(`排队中的任务 ${task.id} 没有名次`);
         return AVATAR_LINE.queued(view.queuePosition);
       }
-      return AVATAR_LINE.installing(percent(task.progress));
+      if (task.status === "paused") return AVATAR_LINE.paused(percent(task.progress));
+      // 整合包的就地更新与回滚（含中断后的收尾）借安装中的占用，副行按任务换说法
+      const op = modpackTaskOp(task);
+      const line = op === null ? AVATAR_LINE.installing : MODPACK_OP_LINE[op];
+      return line(percent(task.progress));
     }
     case "broken":
       // 整合包没导入完按启动视图的 reimport 判，与菜单第一项给重新导入一致；修不好的补全会被后端拒，不说需要修复
@@ -748,6 +763,7 @@ function CreateItem({ tabStop, tooltipsOff, late, onActivate }: ItemBaseProps & 
 /**
  * 设置上的更新点与设置导航「关于」上的同一条规则：已下载待安装一直亮；只是检查到新版本时，跳过的版本不亮，
  * 打开过更新面板看过的也不再亮。设置还没读出来时不知道跳过了哪个版本，先不亮。
+ * 亮着的是已下好的切换包时，读屏名不说「有可用更新」（它比当前旧），说等待切换到哪个通道。
  */
 function SettingsItem({ selected = false, tabStop, tooltipsOff, onActivate, onPress }: ItemBaseProps & { onActivate: () => void; onPress: (key: SidebarKey) => void }) {
   const updater = useUpdater();
@@ -758,6 +774,9 @@ function SettingsItem({ selected = false, tabStop, tooltipsOff, onActivate, onPr
     if (error !== null) void run(() => Promise.reject(error), SHELL_ACTION_ERROR.updater);
   }, [error, run]);
   const update = skipped !== undefined && showsUpdateDot(updater.state, skipped);
+  // 切换目标只在下好之后亮点，点亮着又带切换目标就是已下好的切换包
+  const pending = phaseUpdate(updater.state.phase);
+  const switchTarget = update && pending !== null && pending.switch ? pending.channel : null;
   return (
     <NavItem
       itemKey="settings"
@@ -771,7 +790,7 @@ function SettingsItem({ selected = false, tabStop, tooltipsOff, onActivate, onPr
       onActivate={onActivate}
       onPress={onPress}
       badge={update}
-      ariaLabel={update ? SIDEBAR_COPY.settingsWithUpdate : PAGE_LABEL.settings}
+      ariaLabel={switchTarget !== null ? SIDEBAR_COPY.settingsWithSwitch(switchTarget) : update ? SIDEBAR_COPY.settingsWithUpdate : PAGE_LABEL.settings}
     />
   );
 }
@@ -940,6 +959,16 @@ export function pinLaunchItem(entry: Pick<LaunchEntry, "view" | "blocked" | "rep
     case "ready":
     case "stopped":
       return { label: LAUNCH_COPY.launch, icon: "play", ...launchBlock, onSelect: entry.launch };
+    case "checking":
+      return {
+        label: LAUNCH_COPY.launch,
+        icon: "play",
+        disabled: true,
+        disabledReason: PACK_CHECK_COPY.busyReason,
+        onSelect: () => {
+          throw new Error("启动前检查中的实例不能重复启动");
+        },
+      };
     case "failed":
       return { label: LAUNCH_COPY.relaunch, icon: "play", ...launchBlock, onSelect: entry.launch };
     case "loading":
@@ -963,6 +992,15 @@ export function pinLaunchItem(entry: Pick<LaunchEntry, "view" | "blocked" | "rep
         },
       };
   }
+}
+
+/** 启动前检查进行中，菜单在禁用的启动项之后附带跳过检查与取消。 */
+export function pinCheckItems(entry: Pick<LaunchEntry, "view" | "skipCheck" | "cancelCheck">): readonly MenuItem[] {
+  if (entry.view.kind !== "checking") return [];
+  return [
+    { label: PACK_CHECK_COPY.skipAndLaunch, icon: "play", onSelect: entry.skipCheck },
+    { label: PACK_CHECK_COPY.cancel, icon: "x", onSelect: entry.cancelCheck },
+  ];
 }
 
 /** 菜单的条目与名称：实例还在时由 PinMenuItems 算好交给槽。 */
@@ -1056,6 +1094,7 @@ const PinMenuItems = memo(function PinMenuItems({
   const index = saved.indexOf(instance.id);
   const items: MenuEntry[] = [
     pinLaunchItem(entry),
+    ...pinCheckItems(entry),
     { label: SIDEBAR_COPY.openDetail, icon: "arrow-right", onSelect: () => go({ page: "instance", id: instance.id, tab: "overview" }) },
     { label: SIDEBAR_COPY.openFolder, icon: "folder-open", onSelect: () => void run(() => actions.openFolder("instance", instance.id), ACTION_ERROR.openFolder) },
     { kind: "separator" },

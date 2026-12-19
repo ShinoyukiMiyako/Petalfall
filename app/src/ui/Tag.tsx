@@ -1,7 +1,7 @@
 // 静态属性标注：来源平台、「前置」「本地文件」「已安装」「已撤销」。不可点击；可点的筛选用分段控件或复选框。
 // 同一行或同一条目最多 3 个，文字不超过 10 个汉字；例外是带版本号的「可更新到」，版本号长短不定，由调用方截断成一行、
 // 外面包 Tooltip 悬停看全文。色调的语义：可更新与当前 accent，兼容与完成 ok，
-// 可能不兼容 warn，失败与崩溃 danger，前置与排队 info，本地来源与已停用 neutral / outline。
+// 可能不兼容与未经平台验证的本地来源 warn，失败与崩溃 danger，前置与排队 info，已停用 neutral / outline。
 
 import type { ReactNode } from "react";
 import { Icon, type IconName, type IconSize } from "../art/Icon";

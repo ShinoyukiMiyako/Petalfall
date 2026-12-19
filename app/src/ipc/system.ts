@@ -5,8 +5,8 @@ import type { ConfigEnumField, NamedDirectoryDto } from "./config";
 
 // ---- 内存 ----
 
-/** 本机上限的来由：物理内存的一半；32 位 Java 最多 1 GB（只在启动时才知道用哪个 Java，内存建议里不会出现，但类型要覆盖）。 */
-export type MemoryLimitReason = "half_physical" | "java_32bit";
+/** 本机上限的来由：物理内存总量（向下取整到 512 MB，即内存滑杆的最大值）；32 位 Java 最多 1 GB（只在启动时才知道用哪个 Java，内存建议里不会出现，但类型要覆盖）。 */
+export type MemoryLimitReason = "physical" | "java_32bit";
 
 /** 需求的组成项，按出现顺序展示。 */
 export type MemoryNeedFactor =
@@ -126,7 +126,7 @@ export const probeNetwork = (): Promise<boolean> => invoke<boolean>("probe_netwo
 
 export interface PinnedServerDto {
   name: string;
-  /** host、host:port、[IPv6]:port；不写端口为 25565。 */
+  /** host、host:port、[IPv6]:port；不写端口时先看域名的 SRV 记录，没有记录为 25565。 */
   address: string;
   /** 「加入」时默认用的实例 id；没记住为 null。后端不保证它此刻还在实例列表里。 */
   instance: string | null;
@@ -179,7 +179,7 @@ export const setPinnedServerInstance = (address: string, instance: string | null
 
 export const listKnownServers = (): Promise<KnownServerDto[]> => invoke<KnownServerDto[]>("list_known_servers");
 
-/** 查询状态，结果与入参顺序一致；不给 addresses 查全部固定的服务器。单台限时 3000 ms，结果缓存 60 s。 */
+/** 查询状态，结果与入参顺序一致；不给 addresses 查全部固定的服务器。没写端口的域名先查 SRV 记录（限时 1500 ms），随后单台限时 3000 ms，结果缓存 60 s。 */
 export const pingServers = (addresses?: string[]): Promise<ServerStatusDto[]> =>
   invoke<ServerStatusDto[]>("ping_servers", { addresses });
 
@@ -274,6 +274,31 @@ export interface UpdateDto {
   date: number | null;
   /** 这一版取自哪个通道的清单。 */
   channel: UpdateChannel;
+  /** 是不是立即切换的目标：只有 prepareChannelSwitch 的 candidate 与 downloadChannelSwitch 的返回为 true。 */
+  switch: boolean;
+}
+
+/**
+ * 立即切换的判定。unknown：本次会话还没取过清单；ready：可以切换；not_published：目标通道暂无可切换的版本（清单 404）；
+ * below_floor：目标版本低于出厂底线或本机见过的版本，或这个构建没有出厂底线；caught_up：目标通道已追上，走普通更新；
+ * data_too_new、target_unsupported：本次会话已因这两种原因拒过这一版；check_failed：最近一次取目标通道的清单失败。
+ */
+export type SwitchState = "unknown" | "ready" | "not_published" | "below_floor" | "caught_up" | "data_too_new" | "target_unsupported" | "check_failed";
+
+export interface SwitchJudgmentDto {
+  /** 目标通道，就是生效的偏好。 */
+  target_channel: UpdateChannel;
+  state: SwitchState;
+  /** 目标通道清单头的版本；不知道时为 null。 */
+  version: string | null;
+  /** 清单里的发布时间，毫秒时间戳；没有时为 null。 */
+  date: number | null;
+}
+
+export interface SwitchPreparationDto {
+  judgment: SwitchJudgmentDto;
+  /** 判定为 ready 时是要切换到的版本（switch 为 true），否则为 null。 */
+  candidate: UpdateDto | null;
 }
 
 export interface UpdaterInfoDto {
@@ -299,6 +324,8 @@ export interface UpdaterInfoDto {
   /** 已下载的包的用意；没有时为 null。 */
   downloaded_intent: UpdateIntent | null;
   install_on_exit: boolean;
+  /** 只在 relation 为 waiting 时给出，否则为 null。 */
+  switch: SwitchJudgmentDto | null;
 }
 
 /** 不支持时也能调，据 supported 决定是否显示更新入口。 */
@@ -324,6 +351,16 @@ export const checkUpdate = (): Promise<UpdateDto | null> => invoke<UpdateDto | n
 /** 一个下载源失败的种类。connect、timeout 是网络层失败；http 是非 2xx；signature 是包与签名对不上或签名本身不合法；too_large 是下载的字节超过清单声明的大小。 */
 export type UpdateSourceFailureKind = "connect" | "timeout" | "http" | "signature" | "too_large" | "other";
 
+/** 更新清单给的下载地址没过校验的原因。 */
+export type UpdateUrlRejection = "not_https" | "host_not_allowed" | "has_port" | "has_credentials" | "not_repo_release";
+
+/** 由落樱自己判定的失败原因，limit 为字节数。其余失败来自更新插件，只有原文。 */
+export type UpdateOwnReason =
+  | { kind: "stalled" }
+  | { kind: "over_hard_limit"; limit: number }
+  | { kind: "over_declared_size"; limit: number }
+  | { kind: "url_rejected"; url: string; reason: UpdateUrlRejection };
+
 /** 自更新下载里一个源的失败，见 downloadUpdate 的 detail.sources。 */
 export interface UpdateSourceFailureDto {
   /** 源的短名，同 core-event kind source 的 name。 */
@@ -331,6 +368,8 @@ export interface UpdateSourceFailureDto {
   failure: UpdateSourceFailureKind;
   /** 这个源失败的后端原文。 */
   message: string;
+  /** 落樱自己判定的原因，界面按它写当前语言的句子；更新插件报的失败没有这个键，照写 message。 */
+  own_reason?: UpdateOwnReason;
   /** 这个源失败的原因链（DNS、TCP、TLS 那几层的原文）；没有原因链时后端不写这个键。 */
   causes?: string[];
 }
@@ -366,3 +405,22 @@ export const setInstallOnExit = (enabled: boolean): Promise<void> => invoke<void
  * 的条目都清掉，「退出时安装」随之关闭；没变时只写盘。
  */
 export const setUpdateChannel = (channel: UpdateChannel): Promise<UpdaterInfoDto> => invoke<UpdaterInfoDto>("set_update_channel", { channel });
+
+/**
+ * 立即切换前的检查与判定：与 checkUpdate 同样取一次清单（结果照常记进更新信息），再判能不能切换到偏好的通道。
+ * 判定结果不当错误报。不支持报 updater_unsupported，有下载或安装进行中报 update_busy，偏好不比包的通道慢报
+ * update_not_available；检查本身的失败照 checkUpdate 报（update_check_failed、update_source_stale、update_superseded）。
+ */
+export const prepareChannelSwitch = (): Promise<SwitchPreparationDto> => invoke<SwitchPreparationDto>("prepare_channel_switch");
+
+/**
+ * 长任务：重查、重判之后下载 expectedVersion 并校验签名，进度与换源事件同 downloadUpdate（同一 taskId 的 core-event），
+ * 可用 cancelTask(taskId) 取消。目标变了、已追上、清单 404 报 update_not_available；低于出厂底线报 update_below_floor；
+ * 包没有切换能力位报 update_switch_target_unsupported，读不了本机数据报 update_data_too_new（两者都丢弃并记进 refused，
+ * intent 为 switch）；有下载或安装进行中报 update_busy。
+ */
+export const downloadChannelSwitch = (taskId: string, expectedVersion: string): Promise<UpdateDto> =>
+  invoke<UpdateDto>("download_channel_switch", { taskId, expectedVersion });
+
+/** 丢掉已下载、还没安装的切换包，返回之后的更新信息；没有时什么都不做。有下载或安装进行中报 update_busy。 */
+export const cancelChannelSwitch = (): Promise<UpdaterInfoDto> => invoke<UpdaterInfoDto>("cancel_channel_switch");

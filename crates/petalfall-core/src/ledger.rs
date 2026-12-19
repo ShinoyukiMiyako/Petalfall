@@ -41,6 +41,27 @@ pub enum UpdateHold {
     },
 }
 
+impl UpdateHold {
+    /// 锁定的上限就是 `version_id` 这个版本。
+    pub fn is_pinned_at(&self, version_id: &str) -> bool {
+        matches!(self, Self::Pinned { version_id: pinned } if pinned == version_id)
+    }
+
+    /// 这个 Mod 从 `from` 换到 `to`（更换版本、更新或回滚）之后的设置。
+    ///
+    /// 锁在换之前那个版本上的，玩家要的是停在当前版本：上限跟到换上的版本。不跟的话换到旧版之后，
+    /// 原来锁住的那一版又会当成更新报出来。上限设在别的版本上的与忽略的照旧。
+    pub fn after_switch(self, from: &str, to: &str) -> Self {
+        if self.is_pinned_at(from) {
+            Self::Pinned {
+                version_id: to.to_owned(),
+            }
+        } else {
+            self
+        }
+    }
+}
+
 /// 一条安装记录。`file_name` 是与磁盘 join 的键。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LedgerEntry {
@@ -204,6 +225,19 @@ mod tests {
         assert_eq!(ledger.entries[0].version_id, "v2");
         assert_eq!(ledger.entries[1].file_name, "lithium.jar");
         assert_eq!(ledger.entries[1].version_id, "v9");
+    }
+
+    #[test]
+    fn pin_at_the_current_version_follows_a_switch() {
+        let pin = |v: &str| UpdateHold::Pinned {
+            version_id: v.to_owned(),
+        };
+        assert_eq!(pin("v2").after_switch("v2", "v1"), pin("v1"));
+        assert_eq!(pin("v3").after_switch("v2", "v1"), pin("v3"));
+        assert_eq!(
+            UpdateHold::Ignored.after_switch("v2", "v1"),
+            UpdateHold::Ignored
+        );
     }
 
     #[test]

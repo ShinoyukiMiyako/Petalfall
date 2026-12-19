@@ -290,13 +290,6 @@
   pointer-events: none;
 }
 
-.emptyActions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--sk-space-10);
-}
-
 .heroFrame {
   position: relative;
   display: flex;
@@ -321,6 +314,22 @@
   z-index: 0;
 }
 
+/* 胶囊展开会把透明的「实例详情」推到左侧暗幕渐隐的地方。只在媒体卡面右下补暗，避免白字落在亮图上。 */
+.heroCover::after {
+  content: "";
+  position: absolute;
+  inset: 40% 0 0;
+  background: var(--sk-shade-bottom);
+  mask-image: linear-gradient(to right, transparent 48%, var(--sk-media-ink) 86%);
+  opacity: 0;
+  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
+  pointer-events: none;
+}
+
+.heroCover:is([data-source="texture"], [data-source="remote"])::after {
+  opacity: 1;
+}
+
 .heroInner {
   position: relative;
   z-index: 1;
@@ -342,7 +351,7 @@
   --tag-line: var(--sk-on-media-2);
 }
 
-.heroFace:has(> .heroCover:is([data-source="texture"], [data-source="remote"])) :is(.heroName, .heroWhen, .heroLine) {
+.heroFace:has(> .heroCover:is([data-source="texture"], [data-source="remote"])) :is(.heroName, .heroWhen, .heroLine, .heroDetails) {
   text-shadow: var(--sk-media-text-shadow);
 }
 
@@ -353,7 +362,7 @@
   transition: color var(--sk-dur-in) var(--sk-ease-out);
 }
 
-.heroFace:has(> .heroCover:is([data-source="texture"], [data-source="remote"])) .heroName {
+.heroFace:has(> .heroCover:is([data-source="texture"], [data-source="remote"])) :is(.heroName, .heroActions .heroDetails) {
   color: var(--sk-on-media);
 }
 
@@ -449,11 +458,26 @@
   gap: var(--sk-space-10);
 }
 
+.heroActions button.heroDetails {
+  color: var(--sk-text);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :global(:root:not([data-sk-reduced])) .heroDetails > svg {
+    transition: transform var(--sk-dur-in) var(--sk-ease-out);
+  }
+
+  :global(:root:not([data-sk-reduced])) .heroDetails:hover > svg {
+    transform: translateX(var(--sk-space-2));
+  }
+}
+
+/* 压在底图上面、内容下面：启动胶囊写着崩溃或失败原因时会伸到方块这边，不能被它挡住按钮 */
 .heroBlock {
   position: absolute;
   top: 46%;
   right: var(--home-block-right);
-  z-index: 1;
+  z-index: 0;
   transform: translateY(-50%);
   pointer-events: none;
 }
@@ -900,6 +924,11 @@ button.weekDay:focus-visible {
   gap: var(--sk-space-8);
 }
 
+/* 标签的柔色底是半透明的，压在配图上读不清：垫一层表面色，字照常用各自的色调色 */
+[data-source="remote"] .newsHeroText > [data-tone] {
+  background-color: var(--sk-surface);
+}
+
 .newsHeroTitle {
   margin: 0;
   font-size: var(--sk-fs-lead);
@@ -1038,6 +1067,19 @@ button.weekDay:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+/* 连不上的服务器没有 MOTD，空出的那一行留给它：一行放不下时折成两行，行高仍在恒定的三行之内 */
+.serverLastSeen {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  color: var(--sk-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
 .onlineDot {
   flex: none;
   width: var(--home-online-dot);
@@ -1161,4 +1203,11 @@ button.weekDay:focus-visible {
 .joinFoot {
   display: flex;
   justify-content: flex-end;
+}
+
+.addressForm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-16);
+  min-width: 0;
 }

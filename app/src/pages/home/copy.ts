@@ -1,168 +1,48 @@
-// 主页文案。页面里不写散落的字符串；跨页面共用的（启动入口、动作失败标题、加载器名）仍从 copy/flows 取。
+// 主页文案：按界面语言选表；挑句子的逻辑只写这一份。页面里不写散落的字符串。
 
-import { formatCount, formatPlaytime } from "../../domain/format";
-import { APP_NAME } from "../../lib/app-info";
-import type { NewsTag } from "../../state/queries/home";
+import { selectCopy } from "../../lib/i18n";
+import * as enUS from "./copy.en-US";
+import * as zhCN from "./copy.zh-CN";
+import * as zhTW from "./copy.zh-TW";
 
-/** 周一为 0，与日历列序一致。 */
-export const WEEKDAY_CHAR = ["一", "二", "三", "四", "五", "六", "日"] as const;
+export { mondayIndex } from "./weekday";
+
+const tables = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
+
+export const { WEEKDAY_CHAR, HOME_COPY, NEWS_TAG_LABEL } = tables;
+
+const { GREETING } = tables;
+
+/** 问候卡下载行要数的四样：在跑的分下载类与本地任务（DOWNLOADS_WHEN_RUNNING），暂停着的与排队的各自另数。 */
+export interface DownloadCounts {
+  downloading: number;
+  local: number;
+  paused: number;
+  queued: number;
+}
+
+/**
+ * 问候卡的下载行，口径同下载任务页的副标题：「下载中」只数在跑的下载类任务，暂停着的与排队的各自单列，
+ * 排队的都还没开始，不分类别。没有下载在跑时，在跑的本地任务（备份、导出等）说成进行中的任务，不说成下载。
+ * 卡上地方小，数量为 0 的一段不写。
+ */
+export function downloadsLine(counts: DownloadCounts): string {
+  const copy = HOME_COPY.downloads;
+  const running = counts.downloading > 0 ? copy.downloading(counts.downloading) : counts.local > 0 ? copy.running(counts.local) : null;
+  const parts: string[] = [];
+  if (running !== null) parts.push(running);
+  if (counts.paused > 0) parts.push(running === null ? copy.pausedOnly(counts.paused) : copy.paused(counts.paused));
+  if (counts.queued > 0) parts.push(copy.queued(counts.queued));
+  if (parts.length === 0) throw new Error("没有活动任务，却要写问候卡的下载行");
+  return parts.join(copy.separator);
+}
 
 /** 问候按本地钟点分五段；凌晨 0-4 点说「夜深了」，不说「早上好」。 */
 export function greeting(date: Date): string {
   const h = date.getHours();
-  if (h < 5) return "夜深了";
-  if (h < 11) return "早上好";
-  if (h < 14) return "中午好";
-  if (h < 18) return "下午好";
-  return "晚上好";
+  if (h < 5) return GREETING.lateNight;
+  if (h < 11) return GREETING.morning;
+  if (h < 14) return GREETING.noon;
+  if (h < 18) return GREETING.afternoon;
+  return GREETING.evening;
 }
-
-/** 星期下标：周一为 0。 */
-export function mondayIndex(date: Date): number {
-  return (date.getDay() + 6) % 7;
-}
-
-export const HOME_COPY = {
-  // ---- 问候卡
-  dateLine: (date: Date) => `${date.getMonth() + 1}月${date.getDate()}日 · 星期${WEEKDAY_CHAR[mondayIndex(date)]}`,
-  greetingComma: "，",
-  noAccount: "尚未登录账户",
-  addAccount: "添加账户",
-  manageAccount: "管理账户",
-  downloads: (n: number) => `${n} 个下载进行中`,
-  downloadsProgress: "下载总进度",
-  today: "今天",
-  todayNone: "尚未开始",
-  streak: "连续游玩",
-  days: (n: number) => `${n} 天`,
-
-  // ---- 继续游玩
-  continueTag: "继续游玩",
-  lastPlayed: (relative: string) => `上次 ${relative}`,
-  neverPlayed: "尚未游玩",
-  lastPlayedUnknown: "无法读取上次游玩时间",
-  switchInstance: "换一个",
-  switchCurrent: "当前",
-  allInstances: "全部实例",
-  modCount: (n: number) => `${n} 个 Mod`,
-  modpack: (name: string, version: string | null) => (version === null ? name : `${name} ${version}`),
-  playtime: (minutes: number) => `累计 ${formatPlaytime(minutes)}`,
-  playtimeUnknown: "无法读取累计时长",
-  world: (name: string) => `存档「${name}」`,
-  details: "实例详情",
-  continueEmptyTitle: "暂无可继续的实例",
-  continueEmptyBody: "请新建实例，或在发现页导入整合包。",
-  createInstance: "新建实例",
-  retry: "重试",
-
-  // ---- 最近游玩
-  recentTitle: "最近游玩",
-  recentHint: "点击卡片查看详情，点击右下角直接启动游戏",
-  openInstance: (name: string) => `打开「${name}」`,
-  recentMeta: (relative: string, loader: string) => `${relative} · ${loader}`,
-
-  // ---- 游玩日历
-  calendarTitle: "游玩日历",
-  calendarSubtitle: (year: number, month: number, playedDays: number, minutes: number) =>
-    `${year}年${month}月 · ${playedDays} 天 · 共 ${formatPlaytime(minutes)}`,
-  prevMonth: "上个月",
-  nextMonth: "下个月",
-  dayLabel: (month: number, day: number, weekday: number) => `${month}月${day}日 · 周${WEEKDAY_CHAR[weekday]}`,
-  dayNoPlay: "当天未游玩",
-  dayDeleted: "当天游玩的实例已被删除",
-  noRecords: "暂无游玩记录",
-  statsError: "游玩记录读取失败",
-
-  // ---- 游玩洞察
-  insightsTitle: "游玩洞察",
-  insightsSubtitle: "近 7 天的节奏",
-  week: "近 7 天",
-  hours: "小时",
-  dayUnit: "天",
-  weekDelta: (percent: number) => `较前 7 天 ${percent >= 0 ? "+" : ""}${percent}%`,
-  weekNoPrevious: "前 7 天无记录",
-  streakWeek: "已满一周",
-  streakKeep: "继续保持",
-  topLoader: "常玩加载器",
-  topLoaderShare: (percent: number) => `近 30 天占 ${percent}%`,
-  topLoaderUnknown: "未知",
-  none: "暂无",
-  total: "累计时长",
-  totalUnknown: "未知",
-  instanceCount: (n: number) => `${n} 个实例`,
-  weekBloomLabel: "近 7 天每日游玩时长",
-  weekBloomToday: "今",
-
-  // ---- 资讯
-  newsTitle: "资讯",
-  newsSubtitle: "游戏更新与官方活动",
-  offline: "离线中",
-  withOffline: (subtitle: string) => `${subtitle} · 离线中`,
-  newsError: "暂时无法获取资讯",
-  launcherNewsError: `暂时无法获取${APP_NAME}资讯`,
-  newsNeedsNetwork: "需要联网获取",
-  newsEmpty: "暂无新资讯",
-  newsOpen: (name: string) => `打开「${name}」`,
-  newsCreate: (version: string) => `用 ${version} 新建实例`,
-  close: "关闭",
-
-  // ---- 固定的服务器
-  serversTitle: "固定的服务器",
-  serversSubtitle: (n: number) => `${n} 个 · 在线人数与延迟`,
-  serversSubtitleEmpty: "将常用的服务器固定在此处",
-  /** 本机离线：说清是本机的问题，不是服务器都宕机了。 */
-  serversOffline: (subtitle: string) => `${subtitle} · 本机离线`,
-  pinServer: "固定服务器",
-  allPinned: "所有服务器都已固定",
-  pickAll: (n: number) => `全部 ${n} 台服务器…`,
-  pickerTitle: "固定服务器",
-  pickerSubtitle: "从游戏的多人服务器列表中选择，点击即可固定到主页",
-  pickerPin: (name: string) => `固定 ${name}`,
-  knownLoading: "正在读取服务器列表…",
-  knownError: "无法读取服务器列表",
-  knownEmpty: "多人游戏列表中暂无服务器",
-  serversEmptyTitle: "暂无固定的服务器",
-  serversEmptyBody: "请点击右上角的加号，从服务器列表中选择。",
-  pinnedError: "无法读取固定的服务器",
-  pingError: (reason: string) => `无法测量延迟：${reason}`,
-  online: (online: number, max: number) => `${formatCount(online)}/${formatCount(max)} 在线`,
-  lastOnline: (relative: string, online: number) => `上次 ${relative}在线 ${formatCount(online)}`,
-  latency: (ms: number) => `${ms} ms`,
-  unreachable: "无法连接",
-  pinging: "测速中",
-  copyAddress: "复制地址",
-  copied: "已复制",
-  unpin: "取消固定",
-  serverMore: (name: string) => `${name} 的更多操作`,
-  join: "加入",
-  joinRunning: (instance: string) => `「${instance}」正在运行`,
-  joinLaunching: (instance: string) => `「${instance}」正在启动`,
-  joinBackingUp: (instance: string) => `「${instance}」正在备份或恢复存档，完成后才能加入`,
-  joinInherited: (instance: string, user: string) => `「${instance}」正被实例「${user}」使用，结束后才能加入`,
-  joinPickerLabel: (server: string) => `选择用于加入「${server}」的实例`,
-  joinPickerTitle: "选择加入用的实例",
-  /** 实例选择里每项的版本小字；原版只写版本号。 */
-  joinVersion: (mcVersion: string, loader: string | null) => (loader === null ? mcVersion : `${mcVersion} ${loader}`),
-  /** 单选项里跟在实例名后面的版本小字。 */
-  joinVersionInline: (version: string) => `· ${version}`,
-  rememberChoice: "记住此选择",
-  joinServer: "加入服务器",
-  switchJoinInstance: "更换加入用的实例",
-  rechooseJoinInstance: "重新选择实例",
-  joinInstanceGone: "原实例已不存在",
-  forgetJoinInstance: "不再记住实例",
-  joinEmptyTitle: "暂无可加入服务器的实例",
-  joinEmptyBody: "请新建 1.6 及以上版本的实例后加入。",
-  /** 与外层统一错误标题的「……未保存」同一句式，和同卡固定失败的「服务器列表未保存」并列。 */
-  saveJoinError: "加入用的实例未保存",
-
-  // ---- 共用
-  worldsError: "无法读取存档列表",
-} as const;
-
-export const NEWS_TAG_LABEL: Readonly<Record<NewsTag, string>> = {
-  release: "正式版",
-  snapshot: "快照",
-  event: "活动",
-  launcher: APP_NAME,
-};

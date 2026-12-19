@@ -1,0 +1,342 @@
+/* 轮廓式状态岛的静态外观。位置、尺寸、透明度、圆角与裁切路径全部由渲染器逐帧写，这里不写。
+ * 材质的颜色以 --island-* 变量声明在根类上：渲染器把它们写进轮廓渐变的停点与阴影滤镜，
+ * 停点颜色在后代元素上求值，所以变量跟着明暗与强调色走，不必在切换时重读。 */
+.root {
+  --island-fill-neutral: var(--sk-surface);
+  --island-fill-running: var(--sk-ok-tint);
+  --island-fill-danger: var(--sk-danger-tint);
+  --island-fill-accent: color-mix(in srgb, var(--sk-accent) 7%, var(--sk-surface));
+  --island-fill-loading: color-mix(in srgb, var(--sk-accent) 7%, var(--sk-surface));
+  --island-stroke-neutral: var(--sk-line-2);
+  --island-stroke-running: color-mix(in srgb, var(--sk-ok) 34%, var(--sk-line-2));
+  --island-stroke-danger: color-mix(in srgb, var(--sk-danger) 40%, var(--sk-line-2));
+  --island-stroke-accent: color-mix(in srgb, var(--sk-accent) 34%, var(--sk-line-2));
+  --island-stroke-loading: color-mix(in srgb, var(--sk-accent) 34%, var(--sk-line-2));
+  --island-panel-fill: var(--sk-surface);
+  --island-panel-stroke: var(--sk-line-2);
+  /* 阴影色没有单独的令牌，取不随主题变的深墨色按透明度调淡；两层分开声明，夜间与性能模式只换颜色 */
+  --island-shadow-a: color-mix(in srgb, var(--sk-media-ink) 10%, transparent);
+  --island-shadow-b: color-mix(in srgb, var(--sk-media-ink) 16%, transparent);
+  --island-shadow: drop-shadow(0 1px 1.5px var(--island-shadow-a)) drop-shadow(0 5px 10px var(--island-shadow-b));
+  --island-chip: var(--sk-fill-hover);
+  --island-ring: var(--sk-surface);
+  --island-bar-fill: color-mix(in srgb, var(--sk-accent) 11%, transparent);
+
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  font-size: var(--sk-fs-small);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--sk-text);
+  pointer-events: none;
+  /* 按压反馈走 CSS 的独立 scale 属性，与渲染器写的入场缩放 transform 叠加而不互相覆盖 */
+  transition: scale var(--sk-spring-tap-dur) var(--sk-spring-tap);
+}
+
+:global(:root[data-sk-mode="night"]) .root {
+  --island-shadow-a: color-mix(in srgb, var(--sk-media-ink) 36%, transparent);
+  --island-shadow-b: color-mix(in srgb, var(--sk-media-ink) 48%, transparent);
+}
+
+/* 性能模式去掉阴影：滤镜保留两层、颜色换成透明，渲染器写的滤镜结构不变 */
+:global(:root[data-sk-lite]) .root {
+  --island-shadow-a: transparent;
+  --island-shadow-b: transparent;
+}
+
+.root:has(.hit:active) {
+  scale: 0.97;
+}
+
+:global(:root[data-sk-reduced]) .root:has(.hit:active) {
+  scale: none;
+}
+
+.shape {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+}
+
+.shape path {
+  stroke-width: 1;
+}
+
+.root:has(.hit:hover) .shape path {
+  stroke-width: 1.5;
+}
+
+.hit {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  outline: none;
+}
+
+.hit:disabled {
+  pointer-events: none;
+}
+
+.hit:focus-visible {
+  box-shadow: var(--sk-focus);
+}
+
+.content {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.face > * {
+  position: absolute;
+  top: -17px;
+  left: 0;
+  height: 34px;
+  line-height: 34px;
+  will-change: transform, opacity;
+}
+
+/* 方块一层只裁上下沿：翻页时不露出岛外，横向搬家时不被两座岛之间的缝切掉 */
+.leads {
+  position: absolute;
+  top: 0;
+  left: 0;
+  clip-path: polygon(-2000px -17px, 2000px -17px, 2000px 17px, -2000px 17px);
+}
+
+.lead {
+  position: absolute;
+  top: -11px;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  line-height: 0;
+  will-change: transform, opacity;
+}
+
+.title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: var(--sk-w-medium);
+}
+
+.label {
+  color: var(--sk-text-2);
+}
+
+/* 勾的颜色不单独定，随这一面的色调走（见下面按 data-tone 分的几组），内联 SVG 用 currentColor 取它 */
+.face > .check {
+  display: flex;
+  align-items: center;
+}
+
+.check > svg {
+  display: block;
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.value {
+  font-weight: var(--sk-w-medium);
+  color: var(--sk-text-2);
+}
+
+/* 滚动数字的槽按自身行高裁切：沿用面里 34px 的行高时，滚动中的旧数字会悬到整座岛的上半截；
+   收到字高，只在一行里上下滚。数字仍按基线对齐，停稳时位置与普通文字一样 */
+.value > .digits,
+.extra > .digits {
+  line-height: 1.25;
+}
+
+.extra {
+  text-align: right;
+  font-size: var(--sk-fs-caption);
+  color: var(--sk-text-2);
+}
+
+.face[data-tone="running"] .label,
+.face[data-tone="running"] .value,
+.face[data-tone="running"] .check {
+  color: var(--sk-ok);
+}
+
+.face[data-tone="danger"] .label,
+.face[data-tone="danger"] .check {
+  color: var(--sk-danger);
+}
+
+.face[data-tone="accent"] .label,
+.face[data-tone="accent"] .value,
+.face[data-tone="accent"] .check,
+.face[data-tone="loading"] .label,
+.face[data-tone="loading"] .value,
+.face[data-tone="loading"] .check {
+  color: var(--sk-accent-strong);
+}
+
+.more {
+  box-sizing: border-box;
+  padding: 0 var(--sk-space-6);
+  border-radius: var(--sk-r-pill);
+  background: var(--island-chip);
+  font-size: var(--sk-fs-caption);
+  font-weight: var(--sk-w-medium);
+  color: var(--sk-text-2);
+}
+
+.face > .more {
+  top: -10px;
+  height: 20px;
+  line-height: 20px;
+}
+
+/* 副岛方块角上的「+N」：收在方块右上角以内，不伸到计时上；各种色调都用中性底，不和运行中计时的绿混成一片。
+ * 角标是槽位的第一个子节点，外层画进来的方块排在它后面，要抬一层才压得住；槽位自身有 will-change，层级不会漏到岛外 */
+.lead > .badge {
+  position: absolute;
+  top: -1px;
+  left: 0;
+  z-index: 1;
+  box-sizing: border-box;
+  min-width: 11px;
+  height: 11px;
+  padding: 0 2px;
+  border-radius: var(--sk-r-pill);
+  background: var(--sk-text-2);
+  box-shadow: 0 0 0 1px var(--island-ring);
+  /* sk-guard-allow T2: 角标只有 11px 高，字阶里最小的一档也是 11px，放不进去 */
+  font-size: 9px;
+  line-height: 11px;
+  font-weight: var(--sk-w-title);
+  text-align: center;
+  color: var(--island-ring);
+  transform-origin: 100% 0;
+}
+
+/* 主岛里的进度：淡底色从左铺到当前百分比，底边另走一条线；警报只有底边那条倒计时 */
+.clip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 32px;
+  overflow: hidden;
+  border-radius: 16px;
+}
+
+.fill,
+.line {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  transform-origin: left center;
+}
+
+.fill {
+  top: 0;
+  bottom: 0;
+  background: var(--island-bar-fill);
+}
+
+.line {
+  bottom: 0;
+  height: 2px;
+  background: var(--sk-accent);
+}
+
+.clip[data-kind="launch"] .fill,
+.clip[data-kind="alert"] .fill {
+  display: none;
+}
+
+.clip[data-kind="alert"] .line {
+  background: var(--sk-danger);
+}
+
+.dot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--sk-r-pill);
+  background: var(--sk-danger);
+  box-shadow: 0 0 0 1.5px var(--island-ring);
+}
+
+/* 点击区在树序上排在面板之后、展开后又和面板一样大，不抬层级就会盖住正文里的控件。
+ * 指针只在点开期间接回来：收起动画途中外壳仍可见，这时点击要落到点击区上；完全收起后外壳是 visibility: hidden。
+ * 是否点开读点击区的 aria-expanded，渲染器在开合的那一刻写它，比外形停稳早 */
+.panel {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.root:has(> .hit[aria-expanded="true"]) > .panel {
+  pointer-events: auto;
+  user-select: text;
+}
+
+/* 量尺挂在宿主上而不在岛内，字号与数字字形要和根类一致，量出的宽度才对得上 */
+.ruler {
+  position: absolute;
+  top: -400px;
+  left: 0;
+  display: inline-block;
+  visibility: hidden;
+  font-size: var(--sk-fs-small);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* 滚动数字：数字等宽，变化时宽度不抖 */
+.digits {
+  position: relative;
+  display: inline-block;
+  white-space: pre;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 槽裁到一行高。用 clip-path 而不用 overflow: hidden：后者会把行内块的基线挪到下边缘，与旁边文字错位 */
+.dgSlot {
+  position: relative;
+  display: inline-block;
+  clip-path: inset(0);
+}
+
+/* transform 对行内元素无效，所以格子也是行内块 */
+.dgCell {
+  display: inline-block;
+}
+
+.dgOld {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+/* 少掉的位移出文档流，贴在剩下那串的左边淡出 */
+.dgLeaving {
+  position: absolute;
+  top: 0;
+  right: 100%;
+}

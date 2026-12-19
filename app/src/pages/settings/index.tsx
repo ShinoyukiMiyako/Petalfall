@@ -4,6 +4,8 @@
 import { motion } from "framer-motion";
 import { useState, type JSX } from "react";
 import { SETTINGS_SECTION_LABEL } from "../../copy/flows";
+import { pluginsAvailable } from "../../domain/plugins";
+import { buildInfo } from "../../lib/app-info";
 import { tabPanel, type PanelFrom } from "../../lib/motion";
 import { useNav } from "../../shell/shell";
 import { SETTINGS_SECTIONS, type PageProps, type SettingsSection } from "../../state/route";
@@ -17,6 +19,7 @@ import { DownloadSection } from "./sections/Download";
 import { GameSection } from "./sections/Game";
 import { GeneralSection } from "./sections/General";
 import { JavaSection } from "./sections/Java";
+import { PluginsSection } from "./sections/Plugins";
 import { SettingsGate, useSettingsLoad } from "./SettingsGate";
 import s from "./settings.module.css";
 
@@ -26,6 +29,7 @@ const SECTION_BODY: Readonly<Record<SettingsSection, () => JSX.Element>> = {
   java: JavaSection,
   game: GameSection,
   appearance: AppearanceSection,
+  plugins: PluginsSection,
   about: AboutSection,
 };
 
@@ -37,7 +41,9 @@ interface ShownSection {
 
 export default function SettingsPage({ route }: PageProps<"settings">) {
   const { replace } = useNav();
-  const section: SettingsSection = route.section === undefined ? "general" : route.section;
+  const requested: SettingsSection = route.section === undefined ? "general" : route.section;
+  // 不含插件系统的构建（测试版、正式版）没有「插件」分区：路由指到它时按常规显示
+  const section: SettingsSection = requested === "plugins" && !pluginsAvailable(buildInfo()) ? "general" : requested;
   const Body = SECTION_BODY[section];
   // 配置的加载门放在按分区换掉的面板外面：换分区时面板重挂，门不跟着从头计时
   const load = useSettingsLoad();

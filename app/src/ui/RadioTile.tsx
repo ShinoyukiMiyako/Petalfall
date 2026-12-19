@@ -6,7 +6,7 @@
 // 每个调用方不必各自记得挂；所在页面也不要再往这个网格上挂一层，同一个容器两层让位会把位移叠成两倍。
 
 import { AnimatePresence, motion, useIsPresent } from "framer-motion";
-import type { ReactNode, Ref } from "react";
+import { useImperativeHandle, type ReactNode, type Ref } from "react";
 import { Icon, type IconName } from "../art/Icon";
 import { useReflow } from "../lib/reflow";
 import { useInsertItem } from "../lib/useInsertItem";
@@ -26,7 +26,14 @@ export interface RadioTileOption<T extends string> {
   disabled?: boolean;
 }
 
+/** 组外把焦点交进来用：触发改选的控件随之收起时，焦点不该落回 body。 */
+export interface RadioTileHandle<T extends string> {
+  /** 聚焦值为 value 的那一块；没有这一块时抛错。 */
+  focus(value: T): void;
+}
+
 export interface RadioTileProps<T extends string> {
+  ref?: Ref<RadioTileHandle<T>>;
   value: T | null;
   onChange: (value: T) => void;
   options: readonly RadioTileOption<T>[];
@@ -109,10 +116,17 @@ function OpenItem({ ref, own, children }: OpenItemProps) {
   );
 }
 
-export function RadioTile<T extends string>({ value, onChange, options, columns, ariaLabel, disabled = false, className, openEnded = false }: RadioTileProps<T>) {
+export function RadioTile<T extends string>({ ref, value, onChange, options, columns, ariaLabel, disabled = false, className, openEnded = false }: RadioTileProps<T>) {
   assertRadioCount("RadioTile", options.length, openEnded);
   const name = useGroupName("RadioTile", ariaLabel);
   const roving = useRovingGroup(options, value, onChange, disabled);
+  useImperativeHandle(ref, () => ({
+    focus: (target: T) => {
+      const index = options.findIndex((option) => option.value === target);
+      if (index < 0) throw new Error(`选项块组里没有「${target}」这一块`);
+      roving.focus(index);
+    },
+  }));
   const mounted = useMounted();
   // 只在 openEnded 时挂到网格上：界面列出的选项组块不会增减
   const reflow = useReflow<HTMLDivElement>();

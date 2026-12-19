@@ -1,0 +1,46 @@
+/* 「更换版本…」弹窗：版本列表、截断说明与读取骨架。 */
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-10);
+}
+
+.title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-6);
+  min-width: 0;
+}
+
+/* 平台版本号常常又长又没有断点：截成省略号，标签不被挤出行外 */
+.number {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hint {
+  margin: 0;
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  color: var(--sk-text-2);
+}
+
+.skeletons {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+}
+
+/* 与 ListRow md 档同高（56），列表到达时各行落在骨架原处 */
+.rowSkeleton {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--sk-space-6);
+  height: 56px;
+  padding: 0 var(--sk-space-10);
+}

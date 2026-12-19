@@ -16,6 +16,8 @@
   line-height: 1;
   white-space: nowrap;
   vertical-align: middle;
+  /* 图片卡面给上面的文字加了阴影，是为了压在图上看得清；标签有自己的底色，带着阴影字反而发虚 */
+  text-shadow: none;
   /* 卡面换成平铺或图片时字色、描边色与垫底色跟着换：与卡面上的文字同一拍慢慢换过去，不在一帧里翻转 */
   transition:
     color var(--sk-dur-in) var(--sk-ease-out),
@@ -64,4 +66,5 @@
   color: var(--tag-ink, var(--sk-text-2));
   outline: 1px solid var(--tag-line, var(--sk-line-2));
   outline-offset: -1px;
+  text-shadow: inherit;
 }

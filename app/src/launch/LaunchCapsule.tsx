@@ -1,4 +1,4 @@
-// 启动胶囊：实例启动的唯一入口与全程呈现。就绪 -> 准备 / 下载 / 启动 -> 运行中 -> 已结束 / 启动失败 / 崩溃，外加安装中、损坏。
+// 启动胶囊：实例启动的唯一入口与全程呈现。就绪 -> 检查更新 -> 准备 / 下载 / 启动 -> 运行中 -> 已结束 / 启动失败 / 崩溃，外加安装中、损坏。
 // 状态只取 useLaunch 的视图；这里只决定每个面画什么、面与面之间怎么换。
 //
 // - 容器宽度随面变化（layout + morph 弹簧）；底色与描边是几张叠层，切换时交叉淡入，不过渡 background-color。
@@ -13,13 +13,15 @@ import { Icon } from "../art/Icon";
 import { AssemblingBlock, assemblyExitMs, assemblySeatInMs, type AssemblyClock, type AssemblyExit } from "../art/iso/AssemblingBlock";
 import { Spinner } from "../art/Spinner";
 import { CRASH_CATEGORIES, crashClueLine, LAUNCH_COPY, LAUNCH_STAGES, PHASE_LABEL, SESSION_COPY, taskPhaseText, type FailureCopy } from "../copy/flows";
+import { PACK_CHECK_COPY } from "../copy/pack-follow";
 import { percent } from "../domain/format";
+import type { Task } from "../domain/types";
 import { capsuleSwap, fade, lineSwap, lineSwapFade, springs } from "../lib/motion";
 import { useDisplaySpeed } from "../lib/progress-display";
 import { cx } from "../lib/util";
 import { useNow } from "../state/launcher";
 import { DOWNLOAD_STAGE, type SessionState } from "../state/session";
-import { progressTrack } from "../state/tasks";
+import { isStartedTask, modpackTaskOp, progressTrack } from "../state/tasks";
 import { softDisabledProps } from "../ui/Button";
 import { fillOffset, MIN_VISIBLE_PROGRESS, useSmoothProgress } from "../ui/ProgressBar";
 import { Tooltip } from "../ui/Tooltip";
@@ -57,6 +59,7 @@ const TONES: readonly Exclude<Tone, "none">[] = ["loading", "running", "danger",
 
 function toneOf(face: LaunchView): Tone {
   switch (face.kind) {
+    case "checking":
     case "loading":
       return "loading";
     case "running":
@@ -97,8 +100,33 @@ export const TEXT_SLOTS = {
   runningTitle: [LAUNCH_COPY.runningTitle(((99 * 60 + 59) * 60 + 59) * 1000), SESSION_COPY.stopping],
   /** 崩溃线索读出来之前副行就在：标题不先居中再上移，线索到了只换字。 */
   crashSub: [...CRASH_CATEGORIES.map(crashClueLine), SESSION_COPY.noClue],
-  installingTitle: [LAUNCH_COPY.installingTitle(percent(1)), LAUNCH_COPY.queuedTitle],
+  installingTitle: [
+    LAUNCH_COPY.installingTitle(percent(1)),
+    LAUNCH_COPY.updatingTitle(percent(1)),
+    LAUNCH_COPY.rollingBackTitle(percent(1)),
+    LAUNCH_COPY.restoringConfigTitle(percent(1)),
+    LAUNCH_COPY.processingTitle(percent(1)),
+    LAUNCH_COPY.pausedTitle(percent(1)),
+    LAUNCH_COPY.queuedTitle,
+  ],
 } as const satisfies Record<string, readonly string[]>;
+
+/** 安装中面标题的模板：整合包的就地更新与回滚（含中断后的收尾）借安装中的占用，按任务换说法；下载暂停着时写已暂停。 */
+function installingTitleOf(task: Pick<Task, "spec" | "status">): (pct: string) => string {
+  if (task.status === "paused") return LAUNCH_COPY.pausedTitle;
+  switch (modpackTaskOp(task)) {
+    case "update":
+      return LAUNCH_COPY.updatingTitle;
+    case "rollback":
+      return LAUNCH_COPY.rollingBackTitle;
+    case "adopt_revert":
+      return LAUNCH_COPY.restoringConfigTitle;
+    case "resolve":
+      return LAUNCH_COPY.processingTitle;
+    case null:
+      return LAUNCH_COPY.installingTitle;
+  }
+}
 
 type WidthSource = Pick<LaunchEntry, "instance" | "failure">;
 
@@ -123,6 +151,7 @@ function faceFreeText(face: LaunchView, entry: WidthSource, relaunch: boolean): 
       return [relaunch ? LAUNCH_COPY.relaunch : LAUNCH_COPY.launch];
     case "broken":
       return [brokenAction(face).label];
+    case "checking":
     case "loading":
     case "crashed":
       return [];
@@ -258,79 +287,98 @@ export function LaunchCapsule({ instanceId, size = "md", block = false, relaunch
   const height = CAPSULE_HEIGHT[size];
   const fill = fillOf(face, seat);
   const layoutKey = capsuleLayoutKey(face, entry, size, block, relaunch);
-  const announce = entry.view.kind === "loading" || entry.view.kind === "running" || entry.view.kind === "stopped" || entry.view.kind === "failed" || entry.view.kind === "crashed"
-    ? sessionPhaseLabel(entry.view.session)
-    : "";
+  const announce =
+    entry.view.kind === "checking"
+      ? PACK_CHECK_COPY.checking
+      : entry.view.kind === "loading" || entry.view.kind === "running" || entry.view.kind === "stopped" || entry.view.kind === "failed" || entry.view.kind === "crashed"
+        ? sessionPhaseLabel(entry.view.session)
+        : "";
   // framer-motion 12.43 的形变在它的帧处理里建（冲刷布局或帧循环都先写 frameData.timestamp、置 isProcessing），
   // JSAnimation.play 先调这个回调，再取 driver.now() 作 startTime，处理中取的就是 frameData.timestamp
   const morphStarted = onMorphStart === undefined ? undefined : () => onMorphStart(frameData.timestamp);
 
   return (
     // 不撑满时胶囊自己的位置与宽度都由布局动画管：所在的动作行挂了兄弟让位（lib/reflow）时，它不再被让位重复位移一次
-    <motion.div
-      ref={capsuleRef}
-      layout
-      layoutDependency={layoutKey}
-      transition={{ layout: springs.morph }}
-      onLayoutAnimationStart={morphStarted}
-      role="group"
-      aria-label={LAUNCH_COPY.group(entry.instance.name)}
-      tabIndex={-1}
-      className={cx(styles.capsule, className)}
-      data-size={size}
-      data-block={block || undefined}
-      data-expanded={expanded || undefined}
-      data-reflow-skip={block ? undefined : ""}
-      style={{ borderRadius: height / 2 }}
-    >
-      {TONES.map((t) => (
-        <span key={t} className={styles.layer} data-layer={t} data-active={t === tone || undefined} aria-hidden="true" />
-      ))}
-      {/* 光晕与进度填充随面出现、消失：与色调叠层同时交叉淡入淡出，不在换面那一帧硬切 */}
-      <AnimatePresence>
-        {face.kind === "running" && <BreathGlow key="glow" appear={mounted.current} reduced={reduced} />}
-        {fill !== null && <Fill key="fill" value={fill.value} track={fill.track} tone={fill.tone} appear={mounted.current} />}
-      </AnimatePresence>
-      {/* 只播报 phase 的变化，计时与百分比不播报 */}
-      <span className="sk-sr-only" aria-live="polite">
-        {announce}
-      </span>
-      {/* 退场的面按这里的 custom 取退场变体：它的 props 停在离场那一刻，减少动画的设置在那之后变了也按当前的走 */}
-      <AnimatePresence mode="popLayout" custom={reduced}>
-        <motion.div
-          key={key}
-          data-face={key}
-          layout
-          layoutDependency={layoutKey}
-          transition={{ layout: springs.morph }}
-          className={styles.face}
-          variants={faceSwap}
-          custom={reduced}
-          initial={mounted.current ? "enter" : false}
-          animate="show"
-          exit="leave"
+    <div className={cx(styles.root, className)} data-block={block || undefined} data-reflow-skip={block ? undefined : ""}>
+      <motion.div
+        ref={capsuleRef}
+        layout
+        layoutDependency={layoutKey}
+        transition={{ layout: springs.morph }}
+        onLayoutAnimationStart={morphStarted}
+        role="group"
+        aria-label={LAUNCH_COPY.group(entry.instance.name)}
+        tabIndex={-1}
+        className={styles.capsule}
+        data-size={size}
+        data-block={block || undefined}
+        data-expanded={expanded || undefined}
+        style={{ borderRadius: height / 2 }}
+      >
+        {TONES.map((t) => (
+          <span key={t} className={styles.layer} data-layer={t} data-active={t === tone || undefined} aria-hidden="true" />
+        ))}
+        {/* 光晕与进度填充随面出现、消失：与色调叠层同时交叉淡入淡出，不在换面那一帧硬切 */}
+        <AnimatePresence>
+          {face.kind === "running" && <BreathGlow key="glow" appear={mounted.current} reduced={reduced} />}
+          {fill !== null && <Fill key="fill" value={fill.value} track={fill.track} tone={fill.tone} appear={mounted.current} />}
+        </AnimatePresence>
+        {/* 只播报 phase 的变化，计时与百分比不播报 */}
+        <span className="sk-sr-only" aria-live="polite">
+          {announce}
+        </span>
+        {/* 退场的面按这里的 custom 取退场变体：它的 props 停在离场那一刻，减少动画的设置在那之后变了也按当前的走 */}
+        <AnimatePresence mode="popLayout" custom={reduced}>
+          <motion.div
+            key={key}
+            data-face={key}
+            layout
+            layoutDependency={layoutKey}
+            transition={{ layout: springs.morph }}
+            className={styles.face}
+            variants={faceSwap}
+            custom={reduced}
+            initial={mounted.current ? "enter" : false}
+            animate="show"
+            exit="leave"
+          >
+            <Face face={face} entry={entry} exit={exit} seat={seat} relaunch={relaunch} entering={mounted.current} clock={clock} />
+          </motion.div>
+        </AnimatePresence>
+      </motion.div>
+      {entry.hint !== null && (
+        <motion.p
+          className={styles.hint}
+          role="note"
+          aria-label={PACK_CHECK_COPY.hintLabel}
+          initial={mounted.current ? { opacity: 0 } : false}
+          animate={{ opacity: 1, transition: fade.in }}
         >
-          <Face face={face} entry={entry} exit={exit} seat={seat} relaunch={relaunch} entering={mounted.current} clock={clock} />
-        </motion.div>
-      </AnimatePresence>
-    </motion.div>
+          <Icon name="alert" size={14} />
+          <span>{entry.hint}</span>
+        </motion.p>
+      )}
+    </div>
   );
 }
 
 /**
  * 进度填充。安装中面在任务完成后、落地重扫回来之前拿到的是那个已完成的任务（launchView 的 installing.task）：文字写着 100%，
  * 填充也按满格留着，沿同一个 track 从完成前的位置走满，到就绪换面时才随面淡出，不在完成那一刻先没掉。
+ * 下载暂停着时与标题一起换成 warn 色调。
  */
-export function fillOf(face: LaunchView, seat: boolean): { value: number; track: string; tone: "loading" | "info" } | null {
+export function fillOf(face: LaunchView, seat: boolean): { value: number; track: string; tone: FillTone } | null {
   if (face.kind === "loading") return { value: seat ? 1 : face.session.progress, track: face.session.taskId, tone: "loading" };
-  if (face.kind === "installing" && face.task !== null && (face.task.status === "running" || face.task.status === "done")) {
-    return { value: seat || face.task.status === "done" ? 1 : face.task.progress, track: progressTrack(face.task), tone: "info" };
+  if (face.kind === "installing" && face.task !== null && (isStartedTask(face.task) || face.task.status === "done")) {
+    return { value: seat || face.task.status === "done" ? 1 : face.task.progress, track: progressTrack(face.task), tone: face.task.status === "paused" ? "warn" : "info" };
   }
   return null;
 }
 
+type FillTone = "loading" | "info" | "warn";
+
 /** appear：胶囊挂载之后才出现（排队的安装开始跑、点了启动），淡入；随胶囊一起挂载的直接显示。 */
-function Fill({ value, track, tone, appear }: { value: number; track: string; tone: "loading" | "info"; appear: boolean }) {
+function Fill({ value, track, tone, appear }: { value: number; track: string; tone: FillTone; appear: boolean }) {
   // 最少显示长度落在平滑的终点上，逐帧的位移不再加下限：从 0 起步时填充一帧帧长出来，不在第一帧冒出那一截
   const { smooth } = useSmoothProgress(value, track, MIN_VISIBLE_PROGRESS);
   const x = useTransform(smooth, fillOffset);
@@ -403,6 +451,21 @@ function Face({ face, entry, exit, seat, relaunch, entering, clock }: { face: La
         </Tooltip>
       );
     }
+    case "checking":
+      return (
+        <>
+          <span className={styles.blockSlot}>
+            <Spinner size={20} tone="accent" decorative />
+          </span>
+          <Text title={PACK_CHECK_COPY.title} sub={null} />
+          <span className={styles.actions}>
+            <button type="button" className={styles.pill} onClick={entry.skipCheck}>
+              {PACK_CHECK_COPY.skip}
+            </button>
+            <IconAction label={PACK_CHECK_COPY.cancel} icon="x" onClick={entry.cancelCheck} />
+          </span>
+        </>
+      );
     case "loading": {
       const s = face.session;
       const stopping = entry.stopping && entry.view.kind === "loading";
@@ -475,7 +538,7 @@ function Face({ face, entry, exit, seat, relaunch, entering, clock }: { face: La
           {queued ? (
             <Text title={LAUNCH_COPY.queuedTitle} titleSlot={TEXT_SLOTS.installingTitle} sub={installingSub(face)} />
           ) : (
-            <InstallingText progress={seat ? 1 : task.progress} track={progressTrack(task)} sub={installingSub(face)} />
+            <InstallingText progress={seat ? 1 : task.progress} track={progressTrack(task)} title={installingTitleOf(task)} sub={installingSub(face)} />
           )}
         </>
       );
@@ -599,10 +662,10 @@ function Percent({ value, track }: { value: number; track: string }) {
   );
 }
 
-function InstallingText({ progress, track, sub }: { progress: number; track: string; sub: string | null }) {
+function InstallingText({ progress, track, title, sub }: { progress: number; track: string; title: (pct: string) => string; sub: string | null }) {
   const { smooth } = useSmoothProgress(progress, track);
-  const title = useTransform(smooth, (p) => LAUNCH_COPY.installingTitle(percent(p)));
-  return <Text title={<motion.span>{title}</motion.span>} titleSlot={TEXT_SLOTS.installingTitle} sub={sub} />;
+  const text = useTransform(smooth, (p) => title(percent(p)));
+  return <Text title={<motion.span>{text}</motion.span>} titleSlot={TEXT_SLOTS.installingTitle} sub={sub} />;
 }
 
 /** disabled 时保持可聚焦（aria-disabled）：按下「取消启动」后、换面之前，焦点要留在胶囊里等新面接住。 */

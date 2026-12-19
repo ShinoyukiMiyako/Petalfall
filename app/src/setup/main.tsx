@@ -3,15 +3,16 @@
 // 本程序代码按 AGPL-3.0-only 授权，另附 AGPL 第 7 条的附加条款；两者见源代码根目录的 LICENSE 与 LICENSE-ADDITIONAL-TERMS.md。
 // Licensed under AGPL-3.0-only with additional terms under section 7 of the AGPL; see LICENSE and LICENSE-ADDITIONAL-TERMS.md at the root of the source code.
 
-// 引导程序的入口。窗口以不可见状态创建：先查 WebView 能力、加载字体，再渲染；App 探测完、首帧画好后才通知 Rust 显示窗口，
-// Rust 另有 3 秒兜底，前端出问题时窗口不会永远不可见。
+// 引导程序的入口。窗口以不可见状态创建：先按系统语言定下界面语言（复用的 ui/ 组件按它取文案，所以 App 在这之后才加载），
+// 再查 WebView 能力、加载字体，然后渲染；App 探测完、首帧画好后才通知 Rust 显示窗口，Rust 另有 3 秒兜底，前端出问题时
+// 窗口不会永远不可见。
 // 浏览器里（pnpm dev:setup）没有 Rust，开发构建换假 bridge，?state= 与 ?lang= 选状态。
 
 import "./setup.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { setActiveLanguage } from "../lib/i18n";
 import { loadFonts } from "../styles/fonts";
-import App, { describeError } from "./App";
 import { createTauriBridge, inTauri, type SetupBridge } from "./bridge";
 import { COPY, pickLang, type Lang } from "./copy";
 import { initialState, reduce, type SetupState } from "./model";
@@ -46,12 +47,15 @@ async function resolveRuntime(): Promise<Runtime> {
   return { bridge: createTauriBridge(), initial: initialState, lang: pickLang(navigator.language) };
 }
 
-const HTML_LANG: Readonly<Record<Lang, string>> = { zh: "zh-CN", en: "en" };
+/** 界面语言的标签：复用的 ui/ 组件按它取文案，也写到 <html lang> 上，繁体字形按它选（styles/tokens.css）。 */
+const UI_LANGUAGE = { zh: "zh-CN", "zh-TW": "zh-TW", en: "en-US" } as const satisfies Readonly<Record<Lang, string>>;
 
 async function boot(container: HTMLElement): Promise<void> {
   const { bridge, initial, lang } = await resolveRuntime();
   const copy = COPY[lang];
-  document.documentElement.lang = HTML_LANG[lang];
+  setActiveLanguage(UI_LANGUAGE[lang]);
+  document.documentElement.lang = UI_LANGUAGE[lang];
+  const { default: App, describeError } = await import("./App");
   const root = createRoot(container);
   const render = (state: SetupState) =>
     root.render(

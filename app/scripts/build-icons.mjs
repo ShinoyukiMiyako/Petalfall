@@ -28,8 +28,8 @@ const ICNS_HEADER_BYTES = 8;
 
 const PNG_FILES = { "32x32.png": 32, "128x128.png": 128, "128x128@2x.png": 256, "icon.png": 512 };
 
-// tauri-codegen 把 ICO 的第一帧解码成默认窗口图标，tao 建议窗口图标取 32，所以 32 排第一。
-// exe 图标由 Windows 按显示尺寸挑帧，不受这个顺序影响。
+// exe 图标由 Windows 按显示尺寸挑帧；默认窗口图标也是 tauri 启动时从 exe 的图标资源里按系统的大图标尺寸取，
+// 都不看这里的先后。
 const ICO_SIZES = [32, 16, 24, 48, 64, 128, 256];
 
 // 全是 PNG 分项。@2x 的 ic11 到 ic14 和一倍的分项同尺寸但语义不同，macOS 按 OSType 取图，两边都要有。

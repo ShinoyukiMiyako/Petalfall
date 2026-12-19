@@ -6,6 +6,7 @@ import { JAVA_AUTO } from "../../domain/adapt";
 import { samePath } from "../../domain/paths";
 import { runtimeComplete } from "../../domain/rules";
 import type { GpuAdapterDto, GpuAdaptersDto, JavaInstallationDto } from "../../state/queries/catalog";
+import { JAVA_COPY } from "./game-copy";
 
 export type JavaNote =
   | { kind: "pinned" }
@@ -15,13 +16,14 @@ export type JavaNote =
   | { kind: "missing"; majors: number[]; remedy: "auto" | "manual" | "pinned" }
   | { kind: "bits32" };
 
-/** 主版本降序；同主版本按小版本、补丁号降序，路径兜底保证顺序稳定。 */
+/** 主版本降序；同主版本按小版本、安全更新号、紧急修复号降序，路径兜底保证顺序稳定。 */
 export function sortRuntimes(list: readonly JavaInstallationDto[]): JavaInstallationDto[] {
   return [...list].sort(
     (a, b) =>
       b.version.major - a.version.major ||
       b.version.minor - a.version.minor ||
       b.version.security - a.version.security ||
+      b.version.patch - a.version.patch ||
       a.path.localeCompare(b.path),
   );
 }
@@ -128,7 +130,7 @@ export function runtimeSkeletonTiles(lastCount: number | null): number {
 }
 
 export function joinMajors(majors: readonly number[]): string {
-  return majors.map((m) => `Java ${m}`).join("、");
+  return JAVA_COPY.majorList(majors);
 }
 
 /** 两次扫描之间按路径比较：新出现的与消失的运行时个数。 */

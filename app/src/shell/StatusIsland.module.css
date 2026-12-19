@@ -1,94 +1,6 @@
-/*
- * 状态岛：标题栏中列的 34px 胶囊。宽度随内容变化、由布局动画过渡；圆角由组件经 style 传入，
- * 不在这里写，布局动画才不会把圆角拉成椭圆。
- */
+/* 状态岛点开后的内容：单局详情与列表。收起态的轮廓与面板外壳的样式在 island/IslandOutline.module.css。 */
 
-/*
- * 崩溃抖动的承载层：标题栏中列 flex 里的那一项，胶囊作为它的 flex 子项，不多出行框。
- * min-width: 0：它不裁切，自动最小宽度会取胶囊的内容宽，中列放不下时就不肯收窄；
- * 照旧由胶囊（overflow: hidden）收窄、名字走省略号。
- */
-.shaker {
-  display: flex;
-  min-width: 0;
-}
-
-.island {
-  --island-max: 280px;
-  --island-name-max: 110px;
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  box-sizing: border-box;
-  max-width: var(--island-max);
-  height: 34px;
-  padding: 0 var(--sk-space-12) 0 var(--sk-space-6);
-  overflow: hidden;
-  border: 1px solid var(--sk-line);
-  background: var(--sk-surface);
-  box-shadow: var(--sk-shadow-sm);
-  font: inherit;
-  color: var(--sk-text);
-  cursor: pointer;
-  transition:
-    scale var(--sk-spring-tap-dur) var(--sk-spring-tap),
-    background-color var(--sk-dur-hover) var(--sk-ease),
-    border-color var(--sk-dur-hover) var(--sk-ease);
-}
-
-:global(:root[data-sk-tier="compact"]) .island {
-  --island-max: 240px;
-  --island-name-max: 96px;
-}
-
-:global(:root[data-sk-tier="wide"]) .island {
-  --island-max: 340px;
-  --island-name-max: 140px;
-}
-
-.island:hover,
-.island[data-open] {
-  border-color: var(--sk-line-2);
-}
-
-/* 按下：与按钮同一档按压缩放。写独立的 scale 属性，和 framer 写的 transform（入场、布局动画）叠加 */
-.island:active {
-  scale: 0.97;
-}
-
-/* 减少动画：不缩放，按下时内容瞬时降到 0.85 不透明度（胶囊自身的透明度被入场动画写在内联样式上，样式表盖不过） */
-:global([data-sk-reduced]) .island:active {
-  scale: none;
-}
-
-:global([data-sk-reduced]) .island:active .row {
-  opacity: 0.85;
-}
-
-.island:focus-visible {
-  outline: none;
-  box-shadow: var(--sk-focus);
-}
-
-.island[data-tone="running"] {
-  background: var(--sk-ok-tint);
-  border-color: color-mix(in srgb, var(--sk-ok) 30%, transparent);
-}
-
-.island[data-tone="danger"] {
-  background: var(--sk-danger-tint);
-  border-color: color-mix(in srgb, var(--sk-danger) 30%, transparent);
-}
-
-/* 定位基准：退场的状态点脱离布局后按这里摆在原处（行在布局动画里带 transform，基准要和它是同一个元素） */
-.row {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sk-space-8);
-  min-width: 0;
-}
-
+/* 列表一行的实例方块格 */
 .blockFrame {
   display: inline-grid;
   flex: none;
@@ -97,138 +9,13 @@
   height: 22px;
 }
 
-.name {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: var(--island-name-max);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--sk-fs-small);
-  line-height: var(--sk-lh-small);
-  font-weight: var(--sk-w-medium);
-}
-
-/*
- * 第二段的槽：显示的行（.face，换行时新旧两行）与占宽的候选（.reserve）叠在同一格。
- * 格宽只取候选里最宽的一条：显示的行宽度记 0、再撑满格子，换阶段文字、退场的旧行还没淡完时胶囊都不变宽
- */
-.second {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  flex: none;
-  font-size: var(--sk-fs-small);
-  line-height: var(--sk-lh-small);
-  color: var(--sk-text-2);
-  /* 色调切换时字色与底色、描边同一时长过渡，不再底色在渐变、字色同帧硬切 */
-  transition: color var(--sk-dur-hover) var(--sk-ease);
-}
-
-.face,
-.reserve {
-  display: flex;
-  grid-area: 1 / 1;
-  align-items: baseline;
-  gap: var(--sk-space-4);
-  white-space: nowrap;
-}
-
-.face {
-  width: 0;
-  min-width: 100%;
-}
-
-.reserve {
-  visibility: hidden;
-}
-
-/*
- * 数字槽固定最小宽度：百分比从 9% 走到 10% 时胶囊不跟着抖。
- * 运行计时也走这里：Outfit 的数字默认比例宽，等宽之后岛宽只在位数变化时才变，秒跳不牵动布局。
- */
-.value {
-  display: inline-block;
-  min-width: 4ch;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
-.island[data-tone="danger"] .second {
-  color: var(--sk-danger);
-}
-
-.island[data-tone="running"] .second {
-  color: var(--sk-ok);
-}
-
-.runningDot,
-.dangerDot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: var(--sk-r-pill);
-}
-
-/* 底色画在里面的呼吸层上：外层归入场与退场（framer 写内联的 transform 与透明度），呼吸带得动的是这层 */
-.breathing {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--sk-ok);
-}
-
-/* 不看色调：色调一变就撤掉呼吸，点会从呼吸中途跳回满亮再退场；呼吸层不碰外层的透明度，退场途中照常呼吸 */
-:global(:root[data-sk-breath]:not([data-sk-reduced])) .breathing {
-  animation: breath var(--sk-loop-breath) var(--sk-ease-breath) infinite;
-  animation-delay: var(--breath-delay);
-}
-
-/* 与侧栏实例角标同一套关键帧；缩放写独立的 scale 属性，和入场、退场动画写的 transform 叠加而不互相顶掉 */
-@keyframes breath {
-  0%,
-  100% {
-    scale: 1;
-    opacity: 1;
-  }
-  50% {
-    scale: 0.82;
-    opacity: 0.55;
-  }
-}
-
-.dangerDot {
-  background: var(--sk-danger);
-}
-
-/* 底边 2px 的启动进度：轨道裁掉填充的溢出 */
-.barTrack {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  height: 2px;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.barFill {
-  position: absolute;
-  inset: 0;
-  background: var(--sk-accent-grad);
-}
-
 /*
  * ---- 详情浮层 ----
- * 浮层分主体与底部两层（随内容形变）：宽度定在面板上。主体是面板的滚动区，常驻 10px 滚动条槽位，
+ * 浮层分主体与底部两层（随内容形变）。主体是面板的滚动区，常驻 10px 滚动条槽位，
  * 正文右内边距扣掉槽宽，右侧留白仍是 16；动作行在底部那一层，正文的下内边距就是它与日志区的间距。
  * 正文与动作行都设 position: relative：退场项被抽出布局时按它们定位。形变途中外层带着 transform，
  * 不设的话退场项按面板量位置、却摆进带 transform 的那一层里，落点会偏
  */
-.detailPanel {
-  width: min(340px, calc(100vw - var(--sk-space-32)));
-}
-
 .detail {
   position: relative;
   display: flex;
@@ -281,6 +68,11 @@
   font-size: var(--sk-fs-small);
   line-height: var(--sk-lh-small);
   color: var(--sk-text-2);
+}
+
+/* 失败与崩溃之后这一行写的是原因，英文一行常常放不下：折成两行，不省略 */
+.headPhase[data-reason] {
+  white-space: normal;
 }
 
 .stages {
@@ -392,5 +184,219 @@
 
 /* 每个按钮外那层（随阶段增删淡入淡出）：按钮是 inline-flex，包在块里会多出行框的下沿空隙，动作行就高了几像素 */
 .action {
+  display: flex;
+}
+
+/*
+ * ---- 多于一局时的列表 ----
+ * 一行是实例名与阶段（点了进入那一局的详情），行尾是这一局的动作。沿用详情里的字号与色调，悬停与侧栏、菜单同用半透明叠层
+ */
+.listTitle {
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text-2);
+}
+
+.sessions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 定位基准：行尾换按钮时退场的那一个脱离布局后按这里摆在原处 */
+.session {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+}
+
+.sessionOpen {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+  padding: var(--sk-space-6);
+  border: 0;
+  border-radius: var(--sk-r-sm);
+  background: none;
+  font: inherit;
+  color: var(--sk-text);
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--sk-dur-hover) var(--sk-ease);
+}
+
+.sessionOpen:hover {
+  background: var(--sk-fill-hover);
+}
+
+.sessionOpen:active {
+  background: var(--sk-fill-press);
+}
+
+.sessionOpen:focus-visible {
+  outline: none;
+  box-shadow: var(--sk-focus);
+}
+
+.sessionText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sessionName,
+.sessionFace {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sessionName,
+.sessionPhase {
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+.sessionName {
+  font-weight: var(--sk-w-medium);
+}
+
+/* 阶段文字的格：换阶段时新旧两行叠在同一格里交接，不占两行高；省略号在每一行自己身上，上移下移时不被格子裁掉 */
+.sessionPhase {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  font-variant-numeric: tabular-nums;
+  color: var(--sk-text-2);
+  transition: color var(--sk-dur-hover) var(--sk-ease);
+}
+
+.sessionFace {
+  grid-area: 1 / 1;
+}
+
+.session[data-tone="running"] .sessionPhase {
+  color: var(--sk-ok);
+}
+
+.session[data-tone="danger"] .sessionPhase {
+  color: var(--sk-danger);
+}
+
+/* 行尾按钮外那层（换按钮时淡入淡出）：按钮是 inline-flex，包在块里会多出行框的下沿空隙 */
+.rowAction {
+  display: flex;
+  flex: none;
+}
+
+/* 「刚刚」那一组的小标题：与列表标题同字号，左边与行里的文字对齐 */
+.groupTitle {
+  margin-top: var(--sk-space-4);
+  padding: 0 var(--sk-space-6);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text-2);
+}
+
+/* 下载任务一行：与会话行同高同内边距，进度条贴在按钮底边，悬停底色照样整行铺满 */
+.task {
+  position: relative;
+  display: flex;
+}
+
+.taskOpen {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+  padding: var(--sk-space-6);
+  border: 0;
+  border-radius: var(--sk-r-sm);
+  background: none;
+  font: inherit;
+  color: var(--sk-text);
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--sk-dur-hover) var(--sk-ease);
+}
+
+.taskOpen:hover {
+  background: var(--sk-fill-hover);
+}
+
+.taskOpen:active {
+  background: var(--sk-fill-press);
+}
+
+.taskOpen:focus-visible {
+  outline: none;
+  box-shadow: var(--sk-focus);
+}
+
+/* 与会话行的方块同一个格，图标居中，两种行的文字左边对齐 */
+.taskIcon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  color: var(--sk-text-2);
+}
+
+.taskLabel {
+  overflow: hidden;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.taskOpen .sessionText {
+  flex: 1;
+}
+
+.taskPercent {
+  flex: none;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  font-variant-numeric: tabular-nums;
+  color: var(--sk-text-2);
+}
+
+/* 底部细进度条：在内边距里横贯，不挡文字 */
+.taskTrack {
+  position: absolute;
+  right: var(--sk-space-6);
+  bottom: 2px;
+  left: var(--sk-space-6);
+  height: 2px;
+  overflow: hidden;
+  border-radius: var(--sk-r-pill);
+  background: var(--sk-bg-3);
+}
+
+.taskFill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--sk-accent);
+  transform-origin: left;
+}
+
+.task[data-state="queued"] .taskFill {
+  background: var(--sk-text-3);
+}
+
+/* 多局时单局详情顶上的「返回列表」外那层（只剩一局时淡出）：按钮按自身宽度靠左，不撑满正文 */
+.back {
   display: flex;
 }

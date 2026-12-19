@@ -7,6 +7,7 @@ import { LAUNCH_PHASE_EVENT, type LaunchPhaseEvent } from "../ipc/launch";
 import { CORE_EVENT, type CoreEvent } from "../ipc/tasks";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, callsOf, cancelledError, deferred, emit, instanceDto, resetRecorder, settle, startedStore } from "../test/launcher";
+import { sessionOf } from "./selectors";
 import type { LauncherStore } from "./store";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -58,7 +59,7 @@ async function launching(id = CHILD): Promise<{ taskId: string; launched: (value
   ipc.overrides.set("launch_game", () => done.promise);
   const pending = store.actions.launch(id);
   await settle();
-  const session = store.getState().session;
+  const session = sessionOf(store.getState(), id);
   if (session === null) throw new Error("没有建立会话");
   return { taskId: session.taskId, launched: done.resolve, refuse: done.reject, pending };
 }

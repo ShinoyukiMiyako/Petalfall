@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACTION_ERROR, MODPACK_REIMPORT_COPY, TASK_TEXT, TASK_TOAST } from "../copy/flows";
+import type { AccountDto } from "../ipc/accounts";
 import { IpcError } from "../ipc/errors";
 import type { InstanceDto } from "../ipc/instances";
 import type { TaskRecordDto } from "../ipc/tasks";
 import { launchView } from "../launch/launchView";
 import type { IpcRecorder } from "../test/fake-bridge";
-import { bootOverrides, callsOf, cancelledError, configDto, deferred, instanceDto, resetRecorder, settle, startedStore, type Deferred } from "../test/launcher";
+import { accountDto, bootOverrides, callsOf, cancelledError, configDto, deferred, instanceDto, resetRecorder, settle, startedStore, type Deferred } from "../test/launcher";
 import { describeError } from "./errors";
 import { resources } from "./resource";
+import { sessionOf } from "./selectors";
 import { isActiveTask } from "./tasks";
-import type { LauncherStore } from "./store";
+import { launchPromptCopy, type LauncherStore } from "./store";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
@@ -32,11 +34,29 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const MICROSOFT = accountDto({ account_type: "microsoft" });
+
+/** 换一个状态容器重新首查：账户库为 accountList（当前账户是第一个），实例列表为 list。 */
+async function restartWith(list: InstanceDto[], accountList: AccountDto[]): Promise<void> {
+  store.stop();
+  instances = list;
+  bootOverrides(ipc, { accounts: accountList });
+  ipc.overrides.set("list_instances", () => instances);
+  store = await startedStore();
+}
+
 function renameOnDisk(from: string, to: string): void {
   ipc.overrides.set("rename_instance", () => {
     instances = instances.map((i) => (i.id === from ? { ...i, id: to } : i));
     return { id: to };
   });
+}
+
+/** 这个实例那条会话的会话 id；修复动作与结束游戏都凭它找那一局。 */
+function sessionIdOf(id: string): string {
+  const s = sessionOf(store.getState(), id);
+  if (s === null) throw new Error(`「${id}」没有会话`);
+  return s.taskId;
 }
 
 /** 新建实例装好时要写封面：实例设置按传入的原样存下。 */
@@ -140,7 +160,7 @@ describe("固定 Java 引起的启动失败：修复动作改对固定的那一�
     await store.actions.launch("生存");
     const toast = store.getState().toasts.find((t) => t.tone === "error");
     expect(toast).toMatchObject({ title: "「生存」启动失败", body: "Java 17 无法运行 1.21.1", action: { label: "改回自动" } });
-    const fix = store.actions.failureFix("auto_default_java");
+    const fix = store.actions.failureFix(sessionIdOf("生存"), "auto_default_java");
     if (!("run" in fix)) throw new Error("改回自动选择应是命令类修复动作");
     await fix.run();
     expect(callsOf(ipc, "update_config").filter((a) => "defaultJava" in a)).toEqual([{ defaultJava: "auto" }]);
@@ -155,7 +175,7 @@ describe("固定 Java 引起的启动失败：修复动作改对固定的那一�
     await store.actions.launch("生存");
     const toast = store.getState().toasts.find((t) => t.tone === "error");
     expect(toast).toMatchObject({ body: "指定的 Java 不存在", action: { label: "改为自动" } });
-    const fix = store.actions.failureFix("auto_java");
+    const fix = store.actions.failureFix(sessionIdOf("生存"), "auto_java");
     if (!("run" in fix)) throw new Error("改为自动选择应是命令类修复动作");
     await fix.run().catch(() => undefined);
     expect(callsOf(ipc, "set_instance_settings").map((a) => (a.settings as { java: string }).java)).toEqual(["auto"]);
@@ -184,7 +204,7 @@ describe("加载器自带的库缺失", () => {
 
   it("启动失败：会话停在失败卡上，通知的动作是重新安装加载器，不是一条走不下去的报错", async () => {
     await launchFails();
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "failed", failure: { code: "loader_library_missing" } });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "failed", failure: { code: "loader_library_missing" } }]);
     const toast = store.getState().toasts.find((t) => t.tone === "error");
     expect(toast).toMatchObject({ title: "「生存」启动失败", body: "加载器文件缺失", action: { label: "重新安装" } });
   });
@@ -192,7 +212,7 @@ describe("加载器自带的库缺失", () => {
   it("修复动作排一个补全任务，命令带上 reinstallLoader；装好后通知说清装的是加载器，并给启动入口", async () => {
     await launchFails();
     ipc.overrides.set("repair_instance", () => repaired);
-    await runnable(store.actions.failureFix("reinstall_loader")).run();
+    await runnable(store.actions.failureFix(sessionIdOf("生存"), "reinstall_loader")).run();
     expect(store.getState().tasks.find((t) => t.spec.command === "repair_instance")).toMatchObject({
       kind: "repair",
       title: "重新安装「生存」的加载器",
@@ -214,7 +234,7 @@ describe("加载器自带的库缺失", () => {
       throw new IpcError("loader_version_not_found", "Forge 暂无适用于 1.20.1 的可用 loader 版本");
     };
     ipc.overrides.set("repair_instance", failing);
-    await runnable(store.actions.failureFix("reinstall_loader")).run();
+    await runnable(store.actions.failureFix(sessionIdOf("生存"), "reinstall_loader")).run();
     await settle();
     const task = store.getState().tasks.find((t) => t.spec.command === "repair_instance");
     if (task === undefined) throw new Error("应留下失败的重装任务");
@@ -260,7 +280,7 @@ describe("修复完成后的启动失败卡", () => {
       throw new IpcError(code, "启动失败", detail);
     });
     await store.actions.launch("生存");
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "failed", failure: { code } });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "failed", failure: { code } }]);
   };
   const repair = async (id: string, opts?: { launchAfter?: boolean; reinstallLoader?: boolean }) => {
     await store.actions.repairInstance(id, opts);
@@ -269,38 +289,38 @@ describe("修复完成后的启动失败卡", () => {
 
   it("版本文件不完整的失败卡随修复完成撤下：入口回到启动，通知说已修复", async () => {
     await failLaunchWith("version_broken");
-    const fix = store.actions.failureFix("repair");
+    const fix = store.actions.failureFix(sessionIdOf("生存"), "repair");
     if (!("run" in fix)) throw new Error("修复实例应是命令类修复动作");
     await fix.run();
     await settle();
     expect(toasts()).toContainEqual(repairedToast("生存"));
-    expect(store.getState().session).toBeNull();
+    expect(store.getState().sessions).toEqual([]);
   });
 
   it("失败说的是加载器文件缺失：重装加载器后横幅收起", async () => {
     await failLaunchWith("loader_library_missing", { path: "D:/mc/libraries/fabric-loader-0.16.10.jar" });
     await repair("生存", { reinstallLoader: true });
-    expect(store.getState().session).toBeNull();
+    expect(store.getState().sessions).toEqual([]);
   });
 
   it("修复解决不了的失败卡留着：Java 不存在不会因为补全了文件就好", async () => {
     await failLaunchWith("java_missing", { major: 21, mc_version: "1.21.1" });
     await repair("生存");
     expect(toasts()).toContainEqual(repairedToast("生存"));
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "failed", failure: { code: "java_missing" } });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "failed", failure: { code: "java_missing" } }]);
   });
 
   it("修复管不到的失败留着：网络问题修完文件还在", async () => {
     await failLaunchWith("files_offline", { count: 3 });
     await repair("生存");
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "failed", failure: { code: "files_offline" } });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "failed", failure: { code: "files_offline" } }]);
   });
 
   it("修的是别的实例时不动这张失败卡", async () => {
     await failLaunchWith("version_broken");
     await repair("创造");
     expect(toasts()).toContainEqual(repairedToast("创造"));
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "failed" });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "failed" }]);
   });
 
   it("修复本身失败：横幅留着，问题还在", async () => {
@@ -309,13 +329,13 @@ describe("修复完成后的启动失败卡", () => {
       throw new IpcError("download_failed", "下载失败");
     });
     await repair("生存");
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "failed" });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "failed" }]);
   });
 
   const unrepairable: [string, Partial<InstanceDto>, string][] = [
     [
       "后端说无法通过补全修复：报出的是后端给的原因",
-      { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: "缺少版本 JSON，且未记录原先安装的内容", unrepairable_kind: "no_record", mc_version: null },
+      { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null },
       "缺少版本 JSON，且未记录原先安装的内容",
     ],
     ["整合包没导入完：报出的是重新导入那一句", { incomplete: { kind: "modpack", outcome: "pending", started_at: 1_719_999_000_000, spec: null, error: null } }, MODPACK_REIMPORT_COPY.note],
@@ -323,9 +343,8 @@ describe("修复完成后的启动失败卡", () => {
       "整合包没导入完、版本 JSON 也不可用，后端报了它那句原因：照样报重新导入那一句",
       {
         status: "broken",
-        broken_reason: "缺少版本 JSON",
-        unrepairable_reason: "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入",
-        unrepairable_kind: "modpack",
+        broken_reason: { kind: "missing_json" },
+        unrepairable: { kind: "modpack" },
         incomplete: { kind: "modpack", outcome: "pending", started_at: 1_719_999_000_000, spec: null, error: null },
         mc_version: null,
       },
@@ -341,7 +360,7 @@ describe("修复完成后的启动失败卡", () => {
     const fromToast = toast === undefined ? undefined : toast.action;
     if (fromToast === undefined) throw new Error("启动失败通知应带修复动作");
     // 失败通知的动作与启动入口的「修复实例」是同一份映射，两条路都不排补全
-    for (const fix of [store.actions.failureFix("repair"), fromToast]) {
+    for (const fix of [store.actions.failureFix(sessionIdOf("生存"), "repair"), fromToast]) {
       if (!("run" in fix)) throw new Error("修复实例应是命令类修复动作");
       expect(fix.errorTitle).toBe(ACTION_ERROR.repair);
       const error = await Promise.resolve()
@@ -355,7 +374,7 @@ describe("修复完成后的启动失败卡", () => {
     await settle();
     expect(callsOf(ipc, "repair_instance")).toEqual([]);
     expect(store.getState().tasks).toEqual([]);
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "failed", failure: { code: "version_broken" } });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "failed", failure: { code: "version_broken" } }]);
   });
 
   it("修好后接着启动却停在登录弹窗上：会话没被换掉，失败卡同样撤下", async () => {
@@ -365,14 +384,14 @@ describe("修复完成后的启动失败卡", () => {
     await store.actions.reload("accounts");
     await repair("生存", { launchAfter: true });
     expect(store.getState().login).toMatchObject({ kind: "no_account", intent: { kind: "launch", instanceId: "生存" } });
-    expect(store.getState().session).toBeNull();
+    expect(store.getState().sessions).toEqual([]);
   });
 });
 
 describe("启动拦截遇上补全修不好的实例：边角路径把原因交给错误处理", () => {
   const LOST = "缺少版本 JSON，且未记录原先安装的内容";
   const unrepairable: [string, Partial<InstanceDto>, string][] = [
-    ["后端说无法通过补全修复：报出后端给的原因原文", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: LOST, unrepairable_kind: "no_record", mc_version: null }, LOST],
+    ["后端说无法通过补全修复：报出后端给的原因原文", { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null }, LOST],
     [
       "整合包没导入完：报出重新导入那一句",
       { incomplete: { kind: "modpack", outcome: "pending", started_at: 1_719_999_000_000, spec: null, error: null } },
@@ -382,9 +401,8 @@ describe("启动拦截遇上补全修不好的实例：边角路径把原因交�
       "整合包没导入完、版本 JSON 也不可用，后端报了它那句原因：照样报重新导入那一句",
       {
         status: "broken",
-        broken_reason: "缺少版本 JSON",
-        unrepairable_reason: "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入",
-        unrepairable_kind: "modpack",
+        broken_reason: { kind: "missing_json" },
+        unrepairable: { kind: "modpack" },
         incomplete: { kind: "modpack", outcome: "pending", started_at: 1_719_999_000_000, spec: null, error: null },
         mc_version: null,
       },
@@ -407,14 +425,14 @@ describe("启动拦截遇上补全修不好的实例：边角路径把原因交�
       throw new IpcError("files_offline", "还缺文件", { count: 3 });
     });
     await store.actions.launch("生存");
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "failed", failure: { code: "files_offline" } });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "failed", failure: { code: "files_offline" } }]);
     instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", over) : i));
     await store.actions.reload("instances");
     await settle();
     const toast = store.getState().toasts.find((t) => t.tone === "error");
     const fromToast = toast === undefined ? undefined : toast.action;
     if (fromToast === undefined) throw new Error("启动失败通知应带重试");
-    return [store.actions.failureFix("retry"), fromToast];
+    return [store.actions.failureFix(sessionIdOf("生存"), "retry"), fromToast];
   };
 
   it.each(unrepairable)("失败通知上的「重试」点下去时实例已重扫成修不好（%s）：不排补全也不启动，按启动的标题报出原因", async (_name, over, reason) => {
@@ -431,7 +449,7 @@ describe("启动拦截遇上补全修不好的实例：边角路径把原因交�
 
   it("重试时实例已重扫成修得好的损坏：照旧转成修复并启动，排上补全", async () => {
     ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
-    const [retry] = await failThenRescan({ status: "broken", broken_reason: "缺少客户端 jar" });
+    const [retry] = await failThenRescan({ status: "broken", broken_reason: { kind: "missing_json" } });
     if (!("run" in retry)) throw new Error("重试应是命令类修复动作");
     expect(await outcomeOf(retry.run)).toBeNull();
     expect(store.getState().tasks.map((t) => [t.spec.command, t.title])).toEqual([["repair_instance", "补全「生存」的游戏文件"]]);
@@ -440,7 +458,7 @@ describe("启动拦截遇上补全修不好的实例：边角路径把原因交�
 
   it.each(unrepairable)("补全完成后接着启动、重扫回来实例仍修不好（%s）：不再排补全也不启动，按启动失败的标题报出原因", async (_name, over, reason) => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { status: "broken", broken_reason: "缺少客户端 jar" }) : i));
+    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" } }) : i));
     await store.actions.reload("instances");
     await settle();
     ipc.overrides.set("repair_instance", () => {
@@ -459,7 +477,7 @@ describe("启动拦截遇上补全修不好的实例：边角路径把原因交�
 
   it("补全完成后接着启动、后端以不是失败码的错误拒绝启动：按启动失败的标题报，落地照常收尾", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { status: "broken", broken_reason: "缺少客户端 jar" }) : i));
+    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" } }) : i));
     await store.actions.reload("instances");
     await settle();
     ipc.overrides.set("repair_instance", () => {
@@ -474,7 +492,7 @@ describe("启动拦截遇上补全修不好的实例：边角路径把原因交�
     await settle();
     expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["生存"]);
     expect(store.getState().toasts.map((t) => [t.tone, t.title, t.body])).toEqual([["error", "「生存」启动失败", describeError(refused)]]);
-    expect(store.getState().session).toBeNull();
+    expect(store.getState().sessions).toEqual([]);
     const repaired = store.getState().instances.find((i) => i.id === "生存");
     if (repaired === undefined) throw new Error("补全后列表里没有「生存」");
     expect(launchView(store.getState(), repaired).kind).toBe("ready");
@@ -487,31 +505,261 @@ describe("改名迁移启动会话", () => {
       throw new IpcError("version_broken", "找不到启动入口");
     });
     await store.actions.launch("生存");
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "failed" });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "failed" }]);
 
     renameOnDisk("生存", "生存二");
     expect(await store.actions.renameInstance("生存", "生存二")).toBe("生存二");
-    expect(store.getState().session).toMatchObject({ instanceId: "生存二", phase: "failed" });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存二", phase: "failed" }]);
 
-    expect(store.actions.failureFix("open_logs")).toEqual({ to: { page: "instance", id: "生存二", tab: "logs" } });
-    const retry = store.actions.failureFix("retry");
+    expect(store.actions.failureFix(sessionIdOf("生存二"), "open_logs")).toEqual({ to: { page: "instance", id: "生存二", tab: "logs" } });
+    const retry = store.actions.failureFix(sessionIdOf("生存二"), "retry");
     if (!("run" in retry)) throw new Error("重试应是命令类修复动作");
     ipc.overrides.set("launch_game", () => ({ pid: 4242 }));
     await retry.run();
     expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["生存", "生存二"]);
   });
 
-  it("替换确认里的两个实例也换成新 id；与改名无关的会话不动", async () => {
-    ipc.overrides.set("launch_game", () => ({ pid: 1 }));
-    await store.actions.launch("创造");
+  it("失败卡让改的就是实例名：两个动作各带去头图改名与游戏设置，改名成功后失败卡撤下", async () => {
+    ipc.overrides.set("launch_game", () => {
+      throw new IpcError("path_unsupported", "路径含 Java 无法读取的字符", { char: "생", path: "D:/mc/versions/생존/생존.jar" });
+    });
     await store.actions.launch("生存");
-    expect(store.getState().launchPrompt).toEqual({ instanceId: "生存", occupantId: "创造", occupantPhase: "running", quickPlay: null });
+    const session = sessionIdOf("生存");
+    expect(store.actions.failureFix(session, "rename_instance")).toEqual({ to: { page: "instance", id: "生存", tab: "overview", open: "rename" } });
+    expect(store.actions.failureFix(session, "change_game_dir")).toEqual({ to: { page: "settings", section: "game" } });
 
     renameOnDisk("生存", "生存二");
     await store.actions.renameInstance("生存", "生存二");
-    expect(store.getState().launchPrompt).toEqual({ instanceId: "生存二", occupantId: "创造", occupantPhase: "running", quickPlay: null });
-    expect(store.getState().session).toMatchObject({ instanceId: "创造", phase: "running" });
+    expect(store.getState().sessions).toEqual([]);
+  });
+
+  it("读不了的字符在游戏目录里：改了实例名照样启动不了，失败卡留着", async () => {
+    ipc.overrides.set("launch_game", () => {
+      throw new IpcError("path_unsupported", "路径含 Java 无法读取的字符", { char: "생", path: "D:/생존/versions/1.21/1.21.jar" });
+    });
+    await store.actions.launch("生存");
+    renameOnDisk("生存", "生存二");
+    await store.actions.renameInstance("生存", "生存二");
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存二", phase: "failed", failure: { code: "path_unsupported" } }]);
+  });
+
+  it("同号确认里的实例也换成新 id；与改名无关的会话不动", async () => {
+    await restartWith([instanceDto("生存", { isolated: true }), instanceDto("创造", { isolated: true })], [MICROSOFT]);
+    ipc.overrides.set("launch_game", () => ({ pid: 1 }));
+    await store.actions.launch("创造");
+    await store.actions.launch("生存");
+    const otherSessionId = sessionIdOf("创造");
+    expect(store.getState().launchPrompt).toEqual({ instanceId: "生存", sharedWith: "创造", accountName: "Steve", quickPlay: null , skipPreLaunch: false });
+
+    renameOnDisk("生存", "生存二");
+    await store.actions.renameInstance("生存", "生存二");
+    expect(store.getState().launchPrompt).toEqual({ instanceId: "生存二", sharedWith: "创造", accountName: "Steve", quickPlay: null , skipPreLaunch: false });
+    expect(store.getState().sessions).toMatchObject([{ taskId: otherSessionId, instanceId: "创造", phase: "running" }]);
     await settle();
+  });
+});
+
+describe("启动准入与同号确认", () => {
+  const AUTHLIB = accountDto({ account_type: "authlib_injector", auth_server: "Example Skin", server_url: "https://skin.example/api/yggdrasil/" });
+  const shape = () => store.getState().sessions.map((s) => [s.instanceId, s.phase]);
+  const launched = () => callsOf(ipc, "launch_game").map((a) => a.versionId);
+
+  it("另一局在加载时点别的实例：抛出谁在启动，不建会话也不调 launch_game；那一局跑起来后照常启动", async () => {
+    instances = [instanceDto("生存", { isolated: true }), instanceDto("创造", { isolated: true })];
+    await store.actions.reload("instances");
+    const loading = deferred<{ pid: number }>();
+    ipc.overrides.set("launch_game", (args) => (args.versionId === "创造" ? loading.promise : { pid: 2 }));
+    const first = store.actions.launch("创造");
+    await settle();
+
+    await expect(store.actions.launch("生存")).rejects.toThrow("「创造」正在启动，完成后才能启动其他实例");
+    expect(shape()).toEqual([["创造", "preparing"]]);
+    expect(launched()).toEqual(["创造"]);
+
+    loading.resolve({ pid: 1 });
+    await first;
+    await store.actions.launch("生存");
+    expect(shape()).toEqual([
+      ["创造", "running"],
+      ["生存", "running"],
+    ]);
+  });
+
+  it("两个不隔离的实例：别的局在跑时抛出共用游戏目录与出路，不建会话也不调 launch_game", async () => {
+    ipc.overrides.set("launch_game", () => ({ pid: 1 }));
+    await store.actions.launch("创造");
+    await expect(store.actions.launch("生存")).rejects.toThrow("「创造」正在运行，与此实例共用游戏目录。请为其中一个实例开启隔离后再同时运行");
+    expect(shape()).toEqual([["创造", "running"]]);
+    expect(launched()).toEqual(["创造"]);
+  });
+
+  it("离线账户、别的局在跑且此实例隔离：不弹同号确认，直接再开一局，两局并存", async () => {
+    instances = [instanceDto("生存", { isolated: true }), instanceDto("创造")];
+    await store.actions.reload("instances");
+    ipc.overrides.set("launch_game", () => ({ pid: 1 }));
+    await store.actions.launch("创造");
+    await store.actions.launch("生存");
+    expect(store.getState().launchPrompt).toBeNull();
+    expect(launched()).toEqual(["创造", "生存"]);
+    expect(shape()).toEqual([
+      ["创造", "running"],
+      ["生存", "running"],
+    ]);
+  });
+
+  it.each([
+    ["微软", MICROSOFT],
+    ["外置登录", AUTHLIB],
+  ])("%s账户正被另一局用着：弹同号确认，取消什么都不启动，确认后照常再开一局；几局都用着时写最早开的那一局", async (_name, account) => {
+    await restartWith(["生存", "创造", "空岛"].map((id) => instanceDto(id, { isolated: true })), [account]);
+    ipc.overrides.set("launch_game", () => ({ pid: 1 }));
+    await store.actions.launch("创造");
+    expect(store.getState().launchPrompt).toBeNull();
+
+    await store.actions.launch("生存");
+    const prompt = store.getState().launchPrompt;
+    expect(prompt).toEqual({ instanceId: "生存", sharedWith: "创造", accountName: "Steve", quickPlay: null, skipPreLaunch: false });
+    if (prompt === null) throw new Error("应弹同号确认");
+    const copy = launchPromptCopy(prompt);
+    expect(copy).toMatchObject({ title: "用同一账户启动「生存」？", confirmLabel: "启动", tone: "primary" });
+    expect(copy.body).toContain("「创造」正在使用账户 Steve");
+    expect(launched()).toEqual(["创造"]);
+
+    await store.actions.resolveLaunchPrompt(false);
+    expect(store.getState().launchPrompt).toBeNull();
+    expect(launched()).toEqual(["创造"]);
+    expect(shape()).toEqual([["创造", "running"]]);
+
+    await store.actions.launch("生存");
+    await store.actions.resolveLaunchPrompt(true);
+    expect(store.getState().launchPrompt).toBeNull();
+    expect(launched()).toEqual(["创造", "生存"]);
+    expect(store.getState().sessions.map((s) => [s.instanceId, s.phase, s.accountUuid])).toEqual([
+      ["创造", "running", account.uuid],
+      ["生存", "running", account.uuid],
+    ]);
+
+    await store.actions.launch("空岛");
+    expect(store.getState().launchPrompt).toEqual({ instanceId: "空岛", sharedWith: "创造", accountName: "Steve", quickPlay: null , skipPreLaunch: false });
+  });
+
+  it("另一局用的是别的微软账户：不弹同号确认", async () => {
+    const second = accountDto({ uuid: "00000000-0000-0000-0000-00000000a002", name: "Alex", account_type: "microsoft" });
+    await restartWith([instanceDto("生存", { isolated: true }), instanceDto("创造", { isolated: true })], [MICROSOFT, second]);
+    let current = MICROSOFT;
+    ipc.overrides.set("current_account", () => current);
+    ipc.overrides.set("set_current_account", (args) => {
+      current = args.uuid === second.uuid ? second : MICROSOFT;
+      return null;
+    });
+    ipc.overrides.set("launch_game", () => ({ pid: 1 }));
+    await store.actions.launch("创造");
+    await store.actions.selectAccount(second.uuid);
+    await store.actions.launch("生存");
+    expect(store.getState().launchPrompt).toBeNull();
+    expect(callsOf(ipc, "launch_game").map((a) => [a.versionId, a.accountUuid])).toEqual([
+      ["创造", MICROSOFT.uuid],
+      ["生存", second.uuid],
+    ]);
+  });
+
+  describe("失败卡上的「以离线方式进单人」", () => {
+    /** 「生存」以服务故障失败，接着「创造」用同一个微软账户启动、launch_game 的结局由 other 给；返回失败卡上的这个动作。 */
+    const failThenLaunchOther = async (other: () => unknown) => {
+      await restartWith([instanceDto("生存", { isolated: true }), instanceDto("创造", { isolated: true })], [MICROSOFT]);
+      ipc.overrides.set("launch_game", (args) => {
+        if (args.versionId === "创造") return other();
+        if (args.offlineFallback !== true) throw new IpcError("account_service_down", "微软登录服务暂时不可用", { account: "Steve", status: 503 });
+        return { pid: 3, offline: true };
+      });
+      await store.actions.launch("生存");
+      const fix = store.actions.failureFix(sessionIdOf("生存"), "launch_offline_once");
+      if (!("run" in fix)) throw new Error("以离线方式进单人应是命令类修复动作");
+      void store.actions.launch("创造");
+      await settle();
+      return fix;
+    };
+
+    it("别的局只是在跑（同一账户、不共用工作目录）：照常启动，不弹同号确认，两局并存", async () => {
+      const fix = await failThenLaunchOther(() => ({ pid: 2 }));
+      expect(shape()).toEqual([
+        ["生存", "failed"],
+        ["创造", "running"],
+      ]);
+      await fix.run();
+      expect(store.getState().launchPrompt).toBeNull();
+      expect(callsOf(ipc, "launch_game").map((a) => [a.versionId, a.offlineFallback])).toEqual([
+        ["生存", false],
+        ["创造", false],
+        ["生存", true],
+      ]);
+      expect(shape()).toEqual([
+        ["创造", "running"],
+        ["生存", "running"],
+      ]);
+    });
+
+    it("别的局正在加载：抛出谁在启动，不发起启动，失败卡留着", async () => {
+      const loading = deferred<{ pid: number }>();
+      const fix = await failThenLaunchOther(() => loading.promise);
+      await expect(fix.run()).rejects.toThrow("「创造」正在启动，完成后才能启动其他实例");
+      expect(callsOf(ipc, "launch_game")).toHaveLength(2);
+      expect(shape()).toEqual([
+        ["生存", "failed"],
+        ["创造", "preparing"],
+      ]);
+      loading.resolve({ pid: 2 });
+      await settle();
+    });
+  });
+
+  describe("补全完成后接着启动", () => {
+    const REPAIRED = { reinstalled: false, libraries: 0, assets: 0, natives: 0 };
+
+    it("别的局正在加载：不启动，只发带「启动」的已修复通知", async () => {
+      instances = [instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" } }), instanceDto("创造", { isolated: true })];
+      await store.actions.reload("instances");
+      const repair = deferred<void>();
+      ipc.overrides.set("repair_instance", async () => {
+        await repair.promise;
+        instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存") : i));
+        return REPAIRED;
+      });
+      const loading = deferred<{ pid: number }>();
+      ipc.overrides.set("launch_game", () => loading.promise);
+      // 修得好的损坏实例点启动：排上补全，完成后接着启动
+      await store.actions.launch("生存");
+      await settle();
+      void store.actions.launch("创造");
+      await settle();
+      expect(shape()).toEqual([["创造", "preparing"]]);
+
+      repair.resolve();
+      await settle();
+      expect(store.getState().tasks.map((t) => [t.status, t.title])).toEqual([["done", "补全「生存」的游戏文件"]]);
+      expect(launched()).toEqual(["创造"]);
+      expect(store.getState().toasts.filter((t) => t.tone === "success")).toMatchObject([{ title: "「生存」已修复", action: { label: "启动" } }]);
+      loading.resolve({ pid: 1 });
+      await settle();
+    });
+
+    it("别的局只是在跑、此实例隔离：照常接着启动，两局并存", async () => {
+      instances = [instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" }, isolated: true }), instanceDto("创造")];
+      await store.actions.reload("instances");
+      ipc.overrides.set("launch_game", () => ({ pid: 1 }));
+      await store.actions.launch("创造");
+      ipc.overrides.set("repair_instance", () => {
+        instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { isolated: true }) : i));
+        return REPAIRED;
+      });
+      await store.actions.launch("生存");
+      await settle();
+      expect(launched()).toEqual(["创造", "生存"]);
+      expect(shape()).toEqual([
+        ["创造", "running"],
+        ["生存", "running"],
+      ]);
+    });
   });
 });
 
@@ -529,7 +777,7 @@ describe("游玩记录没跟上时改名、删除照成功处理", () => {
     });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     expect(await store.actions.renameInstance("生存", "生存二")).toBe("生存二");
-    expect(store.getState().session).toMatchObject({ instanceId: "生存二", phase: "failed" });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存二", phase: "failed" }]);
     expect(store.getState().instances.map((i) => i.id).sort()).toEqual(["创造", "生存二"]);
     expect(store.getState().toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["warning", "「生存二」的游玩记录未能同步更新", "后续将自动补全"]);
     expect(warn.mock.calls[0][0]).toBe("实例已重命名为「生存二」，但游玩记录未能同步更新：拒绝访问。 (os error 5)");
@@ -548,7 +796,7 @@ describe("游玩记录没跟上时改名、删除照成功处理", () => {
       throw lagged("实例已重命名为「生存二」，但游玩记录未能同步更新：拒绝访问。 (os error 5)", { id: "生存" });
     });
     await expect(store.actions.renameInstance("生存", "生存二")).rejects.toThrow("改名报 play_records_failed 却没给出 detail.renamed_to");
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "failed" });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "failed" }]);
     expect(store.getState().toasts.map((t) => t.title)).not.toContain("「生存二」的游玩记录未能同步更新");
   });
 
@@ -761,14 +1009,14 @@ describe("改名迁移任务", () => {
     let fail = true;
     ipc.overrides.set("install_resource", () => {
       if (fail) throw new IpcError("download_failed", "下载源暂时不可用");
-      return { resource_type: "shader", world: null, file_name: "bsl.zip" };
+      return { resource_type: "shader", world: null, file_name: "bsl.zip", replaced: [], active: false };
     });
     await store.actions.installResource({
       resourceType: "shader",
       platform: "modrinth",
       projectId: "bsl",
       name: "BSL",
-      targets: [{ instanceId: "生存", fileVersionId: "b1", world: null }],
+      targets: [{ instanceId: "生存", fileVersionId: "b1", world: null, optional: [] }],
     });
     const java = deferred<unknown>();
     ipc.overrides.set("install_java", () => java.promise);
@@ -785,12 +1033,12 @@ describe("改名迁移任务", () => {
     store.actions.retryTask(failed.id);
     await settle();
     expect(callsOf(ipc, "install_resource").map((a) => a.versionId)).toEqual(["生存", "生存二"]);
-    expect(store.getState().toasts.map((t) => t.body)).toContain("已设为「生存二」的当前光影");
+    expect(store.getState().toasts.map((t) => t.body)).toContain("已放入「生存二」，请进入游戏后在光影列表中选择");
 
     const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
     ipc.overrides.set("get_instance_settings", () => settings);
     ipc.overrides.set("set_instance_settings", (args) => args.settings);
-    java.resolve({ component: "java-runtime-delta", version: { major: 21, minor: 0, security: 5, build: 11, raw: "21.0.5" }, java_executable: "C:/jdk21/bin/java.exe" });
+    java.resolve({ component: "java-runtime-delta", version: { major: 21, minor: 0, security: 5, patch: 0, build: 11, raw: "21.0.5" }, java_executable: "C:/jdk21/bin/java.exe" });
     await settle();
     expect(callsOf(ipc, "set_instance_settings").map((a) => a.id)).toEqual(["生存二"]);
   });
@@ -881,7 +1129,7 @@ describe("改名迁移任务", () => {
       throw new IpcError("download_failed", "下载源暂时不可用");
     });
     const failShader = (instanceId: string) =>
-      store.actions.installResource({ resourceType: "shader", platform: "modrinth", projectId: "bsl", name: "BSL", targets: [{ instanceId, fileVersionId: "b1", world: null }] });
+      store.actions.installResource({ resourceType: "shader", platform: "modrinth", projectId: "bsl", name: "BSL", targets: [{ instanceId, fileVersionId: "b1", world: null, optional: [] }] });
     await failShader("生存");
     await failShader("创造");
     await settle();
@@ -962,7 +1210,7 @@ describe("改名迁移任务", () => {
       loaderVersion: "0.16.5",
     } as never);
     const incomplete: InstanceDto["incomplete"] = { kind: "modpack", outcome: "failed", started_at: 1_720_000_000_000, spec: null, error: { code: "network_failed", message: "连接超时" } };
-    instances = [...instances, instanceDto("整合包", { status: "broken", broken_reason: "缺少版本 JSON", mc_version: null, incomplete })];
+    instances = [...instances, instanceDto("整合包", { status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null, incomplete })];
     await settle();
     const [failed] = store.getState().tasks;
     expect(failed.status).toBe("failed");
@@ -981,9 +1229,9 @@ describe("改名迁移任务", () => {
     ipc.overrides.set("install_version", () => {
       throw new IpcError("network_failed", "连接超时");
     });
-    const incomplete: InstanceDto["incomplete"] = { kind: "install", outcome: "failed", started_at: 1_720_000_000_000, spec: { mc_version: "1.21.1", loader: null, loader_version: null }, error: { code: "network_failed", message: "连接超时" } };
+    const incomplete: InstanceDto["incomplete"] = { kind: "install", outcome: "failed", started_at: 1_720_000_000_000, spec: { mc_version: "1.21.1", loader: null, loader_version: null, optifine: null }, error: { code: "network_failed", message: "连接超时" } };
     await store.actions.createInstance({ name: "新世界", mcVersion: "1.21.1", loader: "vanilla", loaderVersion: null, cover: "c1" });
-    instances = [...instances, instanceDto("新世界", { status: "broken", broken_reason: "缺少版本 JSON", mc_version: null, incomplete })];
+    instances = [...instances, instanceDto("新世界", { status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null, incomplete })];
     await settle();
     const [failed] = store.getState().tasks;
     expect(failed.status).toBe("failed");
@@ -1043,7 +1291,7 @@ describe("改名已落盘、之后的读取失败：内存里挂在旧 id 上的
       platform: "modrinth",
       projectId: "bsl",
       name: "BSL",
-      targets: [{ instanceId: "生存", fileVersionId: "b1", world: null }],
+      targets: [{ instanceId: "生存", fileVersionId: "b1", world: null, optional: [] }],
     });
     const java = deferred<unknown>();
     ipc.overrides.set("install_java", () => java.promise);
@@ -1090,7 +1338,7 @@ describe("改名已落盘、之后的读取失败：内存里挂在旧 id 上的
     for (const ids of frames) expect(ids).toContain("生存二");
     expect(state.sidebarPins).toEqual(["生存二"]);
     expect(state.selectedInstanceId).toBe("生存二");
-    expect(state.session).toMatchObject({ instanceId: "生存二", phase: "failed" });
+    expect(state.sessions).toMatchObject([{ instanceId: "生存二", phase: "failed" }]);
     expect(state.tasks.find((t) => t.id === failedTaskId)).toMatchObject({ instanceId: "生存二", spec: { args: { versionId: "生存二" } } });
     expect(state.toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["error", "无法刷新实例列表", "读取失败：拒绝访问。 (os error 5)"]);
     expect(error).toHaveBeenCalledWith("无法刷新实例列表", expect.objectContaining({ code: "io_error" }));
@@ -1098,7 +1346,7 @@ describe("改名已落盘、之后的读取失败：内存里挂在旧 id 上的
     const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
     ipc.overrides.set("get_instance_settings", () => settings);
     ipc.overrides.set("set_instance_settings", (args) => args.settings);
-    java.resolve({ component: "java-runtime-delta", version: { major: 21, minor: 0, security: 5, build: 11, raw: "21.0.5" }, java_executable: "C:/jdk21/bin/java.exe" });
+    java.resolve({ component: "java-runtime-delta", version: { major: 21, minor: 0, security: 5, patch: 0, build: 11, raw: "21.0.5" }, java_executable: "C:/jdk21/bin/java.exe" });
     await settle();
     expect(callsOf(ipc, "set_instance_settings").map((a) => a.id)).toEqual(["生存二"]);
   });
@@ -1194,7 +1442,7 @@ describe("删除实例时取消它的全部任务", () => {
         platform: "modrinth",
         projectId: project,
         name: `材质 ${project}`,
-        targets: [{ instanceId: "生存", fileVersionId: `${project}-1`, world: null }],
+        targets: [{ instanceId: "生存", fileVersionId: `${project}-1`, world: null, optional: [] }],
       });
     }
     // 另一个实例的任务不受影响
@@ -1203,7 +1451,7 @@ describe("删除实例时取消它的全部任务", () => {
       platform: "modrinth",
       projectId: "f",
       name: "材质 f",
-      targets: [{ instanceId: "创造", fileVersionId: "f-1", world: null }],
+      targets: [{ instanceId: "创造", fileVersionId: "f-1", world: null, optional: [] }],
     });
     await settle();
     expect(store.getState().tasks.map((t) => t.status)).toEqual(["running", "running", "running", "queued", "queued", "queued"]);
@@ -1417,7 +1665,7 @@ describe("新建实例入队即成为当前实例，侧栏有空位时安装期�
     {
       ending: "失败，盘上留下未完成的目录",
       end: () => install.reject(new IpcError("download_failed", "下载源暂时不可用")),
-      onDisk: () => [...instances.filter((i) => i.id !== "新世界"), instanceDto("新世界", { status: "broken", broken_reason: "安装失败", mc_version: null, loaders: [] })],
+      onDisk: () => [...instances.filter((i) => i.id !== "新世界"), instanceDto("新世界", { status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null, loaders: [] })],
       left: ["生存", "创造", "新世界"],
     },
     {
@@ -1519,7 +1767,7 @@ describe("新建与导入结束后，占位项留到这次结束触发的重扫�
     install.reject(new IpcError("download_failed", "下载源暂时不可用"));
     await settle();
     expect(entry()).toMatchObject({ placeholder: true });
-    instances = [...instances, instanceDto("新世界", { status: "broken", broken_reason: "安装失败" })];
+    instances = [...instances, instanceDto("新世界", { status: "broken", broken_reason: { kind: "missing_json" } })];
     scan.resolve(instances);
     await settle();
     expect(entry()).toMatchObject({ placeholder: false, status: "broken" });
@@ -1605,7 +1853,7 @@ describe("装好或补全好之后、落地重扫回来之前，实例照旧按�
 
   /** 「生存」在盘上是损坏的，先重扫一次让列表里是这一份。 */
   async function brokenOnDisk(): Promise<void> {
-    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { status: "broken", broken_reason: "缺少版本 JSON" }) : i));
+    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" } }) : i));
     await store.actions.reload("instances");
     await settle();
     expect(find("生存")).toMatchObject({ status: "broken" });
@@ -1637,7 +1885,7 @@ describe("装好或补全好之后、落地重扫回来之前，实例照旧按�
     await store.actions.createInstance({ name: "新世界", mcVersion: "1.21.1", loader: "fabric", loaderVersion: "0.16.10", cover: "grass" });
     await settle();
     // 后端写完版本 JSON 之前、放开实例名之后的那一刻扫到的：损坏、没有版本
-    instances = [...instances, instanceDto("新世界", { status: "broken", broken_reason: "安装失败", mc_version: null, loaders: [] })];
+    instances = [...instances, instanceDto("新世界", { status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null, loaders: [] })];
     await store.actions.reload("instances");
     await settle();
     expect(find("新世界")).toMatchObject({ placeholder: false, status: "installing" });
@@ -1673,7 +1921,7 @@ describe("装好或补全好之后、落地重扫回来之前，实例照旧按�
       excludedOptional: [],
     });
     await settle();
-    instances = [...instances, instanceDto("整合包", { status: "broken", broken_reason: "整合包没有导入完", mc_version: null, loaders: [] })];
+    instances = [...instances, instanceDto("整合包", { status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null, loaders: [] })];
     await store.actions.reload("instances");
     await settle();
 
@@ -1711,7 +1959,7 @@ describe("装好或补全好之后、落地重扫回来之前，实例照旧按�
     scan.resolve(instances);
     await settle();
     expect(find("生存")).toMatchObject({ status: "ready", brokenReason: null });
-    expect(viewOf("生存")).toEqual({ kind: "ready", busyElsewhere: false });
+    expect(viewOf("生存")).toEqual({ kind: "ready", admission: null });
     expect(landing()).toEqual([]);
     expect(store.getState().toasts.map((t) => t.title)).toContain(TASK_TOAST.repaired("生存").title);
   });
@@ -1737,9 +1985,9 @@ describe("装好或补全好之后、落地重扫回来之前，实例照旧按�
 
   it("补全修不好的实例排着补全时按安装中派生、不带修不好的原因、种类与改名目标；补全被拒之后三者跟着损坏回来", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const reason = "缺少版本 JSON，也没有记下当初装的是什么。目录中有名为 1.20.1.json 的版本文件，将实例重命名为 1.20.1 后即可识别";
+    const reason = "缺少版本 JSON，且未记录原先安装的内容。目录中有名为 1.20.1.json 的版本文件，将实例重命名为 1.20.1 后即可识别";
     instances = instances.map((i) =>
-      i.id === "生存" ? instanceDto("生存", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: reason, unrepairable_kind: "no_record", rename_to: "1.20.1" }) : i,
+      i.id === "生存" ? instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: "1.20.1" } }) : i,
     );
     await store.actions.reload("instances");
     await settle();
@@ -1750,7 +1998,8 @@ describe("装好或补全好之后、落地重扫回来之前，实例照旧按�
     await settle();
     expect(find("生存")).toMatchObject({ status: "installing", brokenReason: null, unrepairableReason: null, unrepairableKind: null, renameTo: null });
 
-    repair.reject(new IpcError("instance_failed", `实例 生存 无法补全：${reason}`, { id: "生存", reason }));
+    const refusal = { kind: "unrepairable", unrepairable: { kind: "no_record", rename_to: "1.20.1" }, broken_reason: { kind: "missing_json" } };
+    repair.reject(new IpcError("instance_failed", `实例 生存 无法补全：${reason}`, { id: "生存", reason: refusal }));
     await settle();
     expect(store.getState().tasks.map((t) => t.status)).toEqual(["failed"]);
     expect(find("生存")).toMatchObject({ status: "broken", brokenReason: "缺少版本 JSON", unrepairableReason: reason, unrepairableKind: "no_record", renameTo: "1.20.1" });
@@ -1811,7 +2060,7 @@ describe("装到一半被重扫扫到半成品目录", () => {
     await store.actions.createInstance({ name: "新世界", mcVersion: "1.20.1", loader: "neoforge", loaderVersion: "47.1.106", cover: "grass" });
     await settle();
     // 处理器在跑：扫到的是给处理器读的那份原版版本 JSON，带着安装标记
-    const pending = { kind: "install" as const, outcome: "pending" as const, started_at: 1_700_000_000_000, spec: { mc_version: "1.20.1", loader: "neoforge" as const, loader_version: "47.1.106" }, error: null };
+    const pending = { kind: "install" as const, outcome: "pending" as const, started_at: 1_700_000_000_000, spec: { mc_version: "1.20.1", loader: "neoforge" as const, loader_version: "47.1.106", optifine: null }, error: null };
     instances = [...instances, instanceDto("新世界", { mc_version: "1.20.1", loaders: [], activity: "installing", incomplete: pending })];
     await store.actions.reload("instances");
     await settle();
@@ -1831,7 +2080,7 @@ describe("装到一半被重扫扫到半成品目录", () => {
     ipc.overrides.set("repair_instance", () => repair.promise);
     await store.actions.repairInstance("生存");
     await settle();
-    const pending = { kind: "install" as const, outcome: "pending" as const, started_at: 1_700_000_000_000, spec: { mc_version: "1.20.1", loader: "forge" as const, loader_version: "47.4.29" }, error: null };
+    const pending = { kind: "install" as const, outcome: "pending" as const, started_at: 1_700_000_000_000, spec: { mc_version: "1.20.1", loader: "forge" as const, loader_version: "47.4.29", optifine: null }, error: null };
     instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { mc_version: "1.20.1", loaders: [], activity: "repairing", incomplete: pending }) : i));
     await store.actions.reload("instances");
     await settle();
@@ -1841,7 +2090,7 @@ describe("装到一半被重扫扫到半成品目录", () => {
   it("补全中的实例扫不出版本时不套用别的任务的内容", async () => {
     const repair = deferred<unknown>();
     ipc.overrides.set("repair_instance", () => repair.promise);
-    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { status: "broken", broken_reason: "缺少版本 JSON", mc_version: null, loaders: [] }) : i));
+    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null, loaders: [] }) : i));
     await store.actions.reload("instances");
     await settle();
     await store.actions.repairInstance("生存");
@@ -1868,7 +2117,7 @@ describe("装到一半被重扫扫到半成品目录", () => {
     await settle();
     const marker = { kind: "modpack" as const, outcome: "pending" as const, started_at: 1_720_000_000_000, spec: null, error: null };
     const find = () => store.getState().instances.find((i) => i.id === "整合包");
-    instances = [...instances, instanceDto("整合包", { status: "broken", broken_reason: "缺少版本 JSON", mc_version: null, loaders: [], activity: "installing", incomplete: marker })];
+    instances = [...instances, instanceDto("整合包", { status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null, loaders: [], activity: "installing", incomplete: marker })];
     await store.actions.reload("instances");
     await settle();
     expect(find()).toMatchObject({ placeholder: false, status: "installing", mcVersion: "1.20.1", loader: "forge", loaderVersion: null });
@@ -1883,7 +2132,7 @@ describe("装到一半被重扫扫到半成品目录", () => {
 
 describe("带着 install 标记、没有任务在跑的实例", () => {
   // 重装 Forge 途中确认退出：盘上留着只合并了原版的版本 JSON，旁边是记着这次要装 Forge 的 install 标记
-  const pending = { kind: "install" as const, outcome: "pending" as const, started_at: 1_700_000_000_000, spec: { mc_version: "1.20.1", loader: "forge" as const, loader_version: "47.4.29" }, error: null };
+  const pending = { kind: "install" as const, outcome: "pending" as const, started_at: 1_700_000_000_000, spec: { mc_version: "1.20.1", loader: "forge" as const, loader_version: "47.4.29", optifine: null }, error: null };
   const find = (id: string) => store.getState().instances.find((i) => i.id === id);
 
   beforeEach(async () => {
@@ -1907,8 +2156,8 @@ describe("带着 install 标记、没有任务在跑的实例", () => {
   });
 
   it("新建失败、还没写下版本 JSON：照扫到的显示成没有版本的原版；补全详情写标记里的", async () => {
-    const failed = { kind: "install" as const, outcome: "failed" as const, started_at: 1_700_000_000_000, spec: { mc_version: "1.21.4", loader: "neoforge" as const, loader_version: "21.4.120" }, error: { code: "network_failed", message: "连接超时" } };
-    instances = [...instances, instanceDto("新世界", { status: "broken", broken_reason: "缺少版本 JSON", mc_version: null, loaders: [], incomplete: failed })];
+    const failed = { kind: "install" as const, outcome: "failed" as const, started_at: 1_700_000_000_000, spec: { mc_version: "1.21.4", loader: "neoforge" as const, loader_version: "21.4.120", optifine: null }, error: { code: "network_failed", message: "连接超时" } };
+    instances = [...instances, instanceDto("新世界", { status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null, loaders: [], incomplete: failed })];
     await store.actions.reload("instances");
     await settle();
     expect(find("新世界")).toMatchObject({ status: "broken", mcVersion: null, loader: "vanilla", loaderVersion: null });
@@ -1924,7 +2173,7 @@ describe("install 标记里的加载器这一版认不出（降级后读到新�
     kind: "install",
     outcome: "pending",
     started_at: 1_700_000_000_000,
-    spec: { mc_version: "1.20.1", loader: "legacyfabric" as never, loader_version: "1.0.0" },
+    spec: { mc_version: "1.20.1", loader: "legacyfabric" as never, loader_version: "1.0.0", optifine: null },
     error: null,
   };
   const find = () => store.getState().instances.find((i) => i.id === "生存");
@@ -1969,15 +2218,163 @@ describe("补全失败的通知", () => {
   });
 });
 
+describe("单独安装 OptiFine 的实例", () => {
+  it("补全与重新安装加载器的任务详情带上 OptiFine，写法与新建时选的一样", async () => {
+    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { mc_version: "1.20.1", loaders: [{ kind: "optifine", version: "1.20.1_HD_U_I6" }] }) : i));
+    await store.actions.reload("instances");
+    await settle();
+    ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+    await store.actions.repairInstance("生存", { reinstallLoader: true });
+    await settle();
+    expect(store.getState().tasks.map((t) => [t.title, t.detail])).toEqual([["重新安装「生存」的加载器", "1.20.1 · OptiFine HD U I6"]]);
+  });
+
+  it("带着 install 标记、盘上还是原版时，补全详情照标记写上 OptiFine", async () => {
+    // 重新安装 OptiFine 途中退出：盘上是补丁前的原版 JSON，标记里记着要装回的 OptiFine
+    const pending = { kind: "install" as const, outcome: "pending" as const, started_at: 1_700_000_000_000, spec: { mc_version: "1.20.1", loader: null, loader_version: null, optifine: "HD_U_I6" }, error: null };
+    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { mc_version: "1.20.1", loaders: [], incomplete: pending }) : i));
+    await store.actions.reload("instances");
+    await settle();
+    ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+    await store.actions.repairInstance("生存");
+    await settle();
+    expect(store.getState().tasks.map((t) => [t.title, t.detail])).toEqual([["补全「生存」的游戏文件", "1.20.1 · OptiFine HD U I6"]]);
+  });
+
+  it("重新安装期间重扫到补丁前的原版 JSON：实例照标记带着 OptiFine 标签，与任务详情一致", async () => {
+    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { mc_version: "1.20.1", loaders: [{ kind: "optifine", version: "1.20.1_HD_U_I6" }] }) : i));
+    await store.actions.reload("instances");
+    await settle();
+    const repair = deferred<unknown>();
+    ipc.overrides.set("repair_instance", () => repair.promise);
+    await store.actions.repairInstance("生存", { reinstallLoader: true });
+    await settle();
+    const pending = { kind: "install" as const, outcome: "pending" as const, started_at: 1_700_000_000_000, spec: { mc_version: "1.20.1", loader: null, loader_version: null, optifine: "HD_U_I6" }, error: null };
+    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { mc_version: "1.20.1", loaders: [], activity: "repairing", incomplete: pending }) : i));
+    await store.actions.reload("instances");
+    await settle();
+    expect(store.getState().instances.find((i) => i.id === "生存")).toMatchObject({
+      status: "installing",
+      mcVersion: "1.20.1",
+      loader: "vanilla",
+      extraLoaders: [{ kind: "optifine", version: "1.20.1_HD_U_I6" }],
+    });
+  });
+
+  it("与 Forge 一起安装的 OptiFine 放进 mods、装好后扫不出：照标记补全期间同样不给 OptiFine 标签", async () => {
+    // 新建 Forge 加 OptiFine 中途失败留下的标记，之后点修复照它补全
+    const pending = { kind: "install" as const, outcome: "pending" as const, started_at: 1_700_000_000_000, spec: { mc_version: "1.20.1", loader: "forge" as const, loader_version: "47.2.18", optifine: "HD_U_I6" }, error: null };
+    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { mc_version: "1.20.1", loaders: [], incomplete: pending }) : i));
+    await store.actions.reload("instances");
+    await settle();
+    const repair = deferred<unknown>();
+    ipc.overrides.set("repair_instance", () => repair.promise);
+    await store.actions.repairInstance("生存");
+    await settle();
+    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { mc_version: "1.20.1", loaders: [], activity: "repairing", incomplete: pending }) : i));
+    await store.actions.reload("instances");
+    await settle();
+    expect(store.getState().instances.find((i) => i.id === "生存")).toMatchObject({
+      status: "installing",
+      mcVersion: "1.20.1",
+      loader: "forge",
+      loaderVersion: "47.2.18",
+      extraLoaders: [],
+    });
+  });
+
+  it("新建时单独安装 OptiFine：安装期间占位项与扫到的半成品目录都带 OptiFine 标签，装好后以扫到的为准", async () => {
+    const install = deferred<{ id: string }>();
+    ipc.overrides.set("install_version", () => install.promise);
+    ipc.overrides.set("set_sidebar_pins", (args) => args.pins);
+    stubInstanceSettings();
+    const find = () => store.getState().instances.find((i) => i.id === "新世界");
+    await store.actions.createInstance({ name: "新世界", mcVersion: "1.20.1", loader: "vanilla", loaderVersion: null, cover: "grass", optifine: "HD_U_I6" });
+    await settle();
+    expect(find()).toMatchObject({ placeholder: true, status: "installing", mcVersion: "1.20.1", loader: "vanilla", extraLoaders: [{ kind: "optifine", version: "1.20.1_HD_U_I6" }] });
+
+    // 还没打上 OptiFine 的补丁：盘上是原版 JSON，扫不出 OptiFine
+    instances = [...instances, instanceDto("新世界", { mc_version: "1.20.1", loaders: [], activity: "installing" })];
+    await store.actions.reload("instances");
+    await settle();
+    expect(find()).toMatchObject({ placeholder: false, status: "installing", mcVersion: "1.20.1", loader: "vanilla", extraLoaders: [{ kind: "optifine", version: "1.20.1_HD_U_I6" }] });
+
+    instances = instances.map((i) => (i.id === "新世界" ? instanceDto("新世界", { mc_version: "1.20.1", loaders: [{ kind: "optifine", version: "1.20.1_HD_U_I5" }] }) : i));
+    install.resolve({ id: "新世界" });
+    await settle();
+    expect(find()).toMatchObject({ status: "ready", loader: "vanilla", extraLoaders: [{ kind: "optifine", version: "1.20.1_HD_U_I5" }] });
+  });
+
+  it("新建时与 Forge 一起安装 OptiFine：放进 mods、装好后扫不出，安装期间同样不给 OptiFine 标签", async () => {
+    ipc.overrides.set("install_version", () => new Promise(() => undefined));
+    ipc.overrides.set("set_sidebar_pins", (args) => args.pins);
+    await store.actions.createInstance({ name: "新世界", mcVersion: "1.20.1", loader: "forge", loaderVersion: "47.2.18", cover: "grass", optifine: "HD_U_I6" });
+    await settle();
+    expect(store.getState().instances.find((i) => i.id === "新世界")).toMatchObject({ placeholder: true, status: "installing", loader: "forge", extraLoaders: [] });
+  });
+});
+
+describe("少量资源文件没下完", () => {
+  const toasts = () => store.getState().toasts.map((t) => [t.tone, t.title, t.body]);
+
+  it("补全照常完成，完成通知之后再说缺几个、什么时候补", async () => {
+    ipc.overrides.set("repair_instance", () => ({ reinstalled: false, libraries: 40, assets: 3400, natives: 0, missing_assets: 3 }));
+    await store.actions.repairInstance("生存");
+    await settle();
+    expect(store.getState().tasks.map((t) => [t.spec.command, t.status])).toEqual([["repair_instance", "done"]]);
+    expect(toasts()).toEqual([
+      ["success", "「生存」已修复", undefined],
+      ["info", "「生存」有 3 个资源文件未下载完", "启动游戏前会自动补全"],
+    ]);
+  });
+
+  it("新建照常完成，同样带一条", async () => {
+    ipc.overrides.set("install_version", () => {
+      instances = [...instances, instanceDto("新世界", { mc_version: "1.21.1" })];
+      return { id: "新世界", mc_version: "1.21.1", loader: null, libraries: 40, assets: 3400, natives: 0, template: null, missing_assets: 12 };
+    });
+    ipc.overrides.set("set_sidebar_pins", (args) => args.pins);
+    stubInstanceSettings();
+    await store.actions.createInstance({ name: "新世界", mcVersion: "1.21.1", loader: "vanilla", loaderVersion: null, cover: "grass" });
+    await settle();
+    expect(toasts()).toEqual([
+      ["success", "「新世界」已安装完成", undefined],
+      ["info", "「新世界」有 12 个资源文件未下载完", "启动游戏前会自动补全"],
+    ]);
+  });
+});
+
+describe("启动前没补全的资源文件", () => {
+  const warnings = () =>
+    store
+      .getState()
+      .toasts.filter((t) => t.tone === "warning")
+      .map((t) => [t.title, t.body]);
+
+  it("波及整局游戏时，游戏起来后说清会看到什么", async () => {
+    ipc.overrides.set("launch_game", () => ({ pid: 7, offline: false, asset_effects: ["glyphs", "language"] }));
+    await store.actions.launch("生存");
+    expect(sessionOf(store.getState(), "生存")).toMatchObject({ phase: "running" });
+    expect(warnings()).toEqual([["「生存」的部分资源文件未下载完", "本次游戏可能中文显示为方块、界面变为英文。下次启动前将再次补全"]]);
+  });
+
+  it("只少几段声音或一个不缺时后端不带这一项，也就没有通知", async () => {
+    ipc.overrides.set("launch_game", () => ({ pid: 7, offline: false }));
+    await store.actions.launch("生存");
+    expect(sessionOf(store.getState(), "生存")).toMatchObject({ phase: "running" });
+    expect(warnings()).toEqual([]);
+  });
+});
+
 describe("重试失败的新建", () => {
   const spec = { name: "新世界", mcVersion: "1.21.1", loader: "fabric" as const, loaderVersion: "0.16.10", cover: "grass" };
   /** 后端失败时保留的目录：带着安装标记，结局是失败。 */
   const leftover = () =>
     instanceDto("新世界", {
       status: "broken",
-      broken_reason: "缺少版本 JSON",
+      broken_reason: { kind: "missing_json" },
       mc_version: null,
-      incomplete: { kind: "install", outcome: "failed", started_at: 1_720_000_000_000, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" }, error: { code: "network_failed", message: "连接超时" } },
+      incomplete: { kind: "install", outcome: "failed", started_at: 1_720_000_000_000, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null }, error: { code: "network_failed", message: "连接超时" } },
     });
 
   beforeEach(() => {
@@ -2145,7 +2542,7 @@ describe("删除还在安装的新建实例", () => {
     await store.actions.createInstance(spec);
     await settle();
     const deleting = store.actions.deleteInstance("新世界", 0);
-    instances = [...instances, instanceDto("新世界", { status: "broken", broken_reason: "缺少版本 JSON" })];
+    instances = [...instances, instanceDto("新世界", { status: "broken", broken_reason: { kind: "missing_json" } })];
     install.reject(new IpcError("download_failed", "下载源暂时不可用"));
     await deleting;
     await settle();
@@ -2252,6 +2649,17 @@ describe("重启后重试上次关闭时中断的新建与导入", () => {
     expect(entry("新世界")).toMatchObject({ placeholder: false, status: "ready" });
     expect(store.getState().instances.filter((i) => i.id === "新世界")).toHaveLength(1);
     expect(callsOf(ipc, "set_sidebar_pins")).toEqual([{ pins: ["新世界"] }]);
+  });
+
+  it("新建时单独安装了 OptiFine：重试期间的占位项按参数里的 optifine 带上 OptiFine 标签", async () => {
+    await restartWith(
+      interrupted("t-old", "game", "新世界", "install_version", { id: "1.20.1", loader: null, loaderVersion: null, targetName: "新世界", useTemplate: false, optifine: "HD_U_I6" }),
+    );
+    ipc.overrides.set("install_version", () => new Promise(() => undefined));
+    ipc.overrides.set("set_sidebar_pins", (args) => args.pins);
+    store.actions.retryTask("t-old");
+    await settle();
+    expect(entry("新世界")).toMatchObject({ placeholder: true, status: "installing", mcVersion: "1.20.1", loader: "vanilla", extraLoaders: [{ kind: "optifine", version: "1.20.1_HD_U_I6" }] });
   });
 
   it("中断前其实已经装完：重试撤下这一行并提示，不重跑 install_version 撞名", async () => {

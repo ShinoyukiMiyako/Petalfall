@@ -3,10 +3,10 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
-import { LAUNCH_COPY } from "../../copy/flows";
+import { AVATAR_LINE, LAUNCH_COPY } from "../../copy/flows";
 import type { InstanceDto } from "../../ipc/instances";
 import { IpcError } from "../../ipc/errors";
-import { GAME_EXIT_EVENT } from "../../ipc/launch";
+import { GAME_EXIT_EVENT, type GameExitEvent } from "../../ipc/launch";
 import { CORE_EVENT } from "../../ipc/tasks";
 import { APP_NAME } from "../../lib/app-info";
 import { TOOLTIP_TIMING } from "../../lib/motion";
@@ -18,8 +18,9 @@ import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/lau
 import { DEFAULT_UI_SHAPE, UI_SHAPE_WRITE_DELAY_MS, UiShapeProvider, type UiShape } from "../../state/ui-shape";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcArgs, IpcRecorder } from "../../test/fake-bridge";
-import { accountDto, bootOverrides, callsOf, configDto, deferred, emit, instanceDto, resetRecorder, settle } from "../../test/launcher";
+import { accountDto, bootOverrides, callsOf, configDto, deferred, emit, instanceDto, resetRecorder, runningGameInfo, settle } from "../../test/launcher";
 import { heatLevel } from "../../ui/CalendarHeatmap";
+import { MENU_MAX_ACTIONS } from "../../ui/Menu";
 import { RemoteImageProvider } from "../../ui/remote-image";
 import { barValue } from "./activity";
 import s from "./home.module.css";
@@ -210,6 +211,15 @@ const dialog = () => {
   const all = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')];
   return all.length === 0 ? null : all[all.length - 1];
 };
+function typeInto(input: HTMLInputElement, value: string) {
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+  if (descriptor === undefined || descriptor.set === undefined) throw new Error("jsdom 的 input 没有 value 设置器");
+  const set = descriptor.set;
+  act(() => {
+    set.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
 const statLabel = (prefix: string) => {
   const el = [...document.querySelectorAll<HTMLElement>('[role="group"][aria-label]')].find((g) => g.getAttribute("aria-label")?.startsWith(prefix));
   if (el === undefined) throw new Error(`找不到数据块 ${prefix}`);
@@ -251,6 +261,80 @@ describe("主页：问候与继续游玩", () => {
     expect(text()).toContain("3 天连续游玩");
   });
 
+  it("继续游玩的「实例详情」保留大号点击区域，透明底，点击打开当前实例的概览", async () => {
+    await mount();
+    const details = buttonByText("实例详情");
+    expect(details.dataset.variant).toBe("ghost");
+    expect(details.dataset.size).toBe("lg");
+    expect(details.classList.contains(s.heroDetails)).toBe(true);
+    click(details);
+    expect(nav.route).toEqual({ page: "instance", id: "生存", tab: "overview" });
+  });
+
+  it("下载行：暂停着的单列，不算下载中；开始了的全都暂停着时总进度条换成 warn", async () => {
+    ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+    await mount();
+    await act(async () => {
+      await launcher.actions.repairInstance("创造");
+      await launcher.actions.repairInstance("红石");
+      await settle();
+    });
+    const [first, second] = launcher.state.tasks;
+    const bar = () => buttonByLabel("下载总进度");
+    expect(text()).toContain("2 个下载中");
+    expect(bar().dataset.tone).toBe("info");
+
+    await act(async () => {
+      await launcher.actions.pauseTask(first.id);
+      await settle();
+    });
+    expect(text()).toContain("1 个下载中，1 个已暂停");
+    expect(bar().dataset.tone).toBe("info");
+
+    await act(async () => {
+      await launcher.actions.pauseTask(second.id);
+      await settle();
+    });
+    expect(text()).toContain("2 个下载已暂停");
+    expect(text()).not.toContain("个下载中");
+    expect(bar().dataset.tone).toBe("warn");
+  });
+
+  it("下载行：只有存档备份这类本地任务在跑时说任务进行中，不说成下载", async () => {
+    ipc.overrides.set("backup_world", () => new Promise(() => undefined));
+    await mount();
+    await act(async () => {
+      await launcher.actions.backupWorld("生存", "New World", "海岛据点");
+      await settle();
+    });
+    expect(launcher.state.tasks.map((t) => t.status)).toEqual(["running"]);
+    expect(text()).toContain("1 个任务进行中");
+    expect(text()).not.toContain("个下载中");
+  });
+
+  it("下载行：开始了的全都暂停着、另有任务在排队时，排队的单列，不算进下载中", async () => {
+    ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+    ipc.overrides.set("backup_world", () => new Promise(() => undefined));
+    await mount();
+    // 补全占着「生存」，同一实例上的备份只能排队
+    await act(async () => {
+      await launcher.actions.repairInstance("生存");
+      await launcher.actions.backupWorld("生存", "New World", "海岛据点");
+      await settle();
+    });
+    const [repair] = launcher.state.tasks;
+    expect(launcher.state.tasks.map((t) => t.status)).toEqual(["running", "queued"]);
+    expect(text()).toContain("1 个下载中，1 个排队");
+
+    await act(async () => {
+      await launcher.actions.pauseTask(repair.id);
+      await settle();
+    });
+    expect(text()).toContain("1 个下载已暂停，1 个排队");
+    expect(text()).not.toContain("个下载中");
+    expect(buttonByLabel("下载总进度").dataset.tone).toBe("warn");
+  });
+
   it("大卡显示当前实例的名称、版本、加载器、Mod 数、累计时长与最近玩的存档", async () => {
     await mount();
     expect(document.querySelector("h2")?.textContent).toBe("生存");
@@ -266,14 +350,27 @@ describe("主页：问候与继续游玩", () => {
     expect(text()).not.toContain("存档「");
 
     instances = instances.map((i) => (i.id === "生存" ? { ...i, world_count: 1, last_played_at: NOW } : i));
-    act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 30 * MINUTE }));
+    act(() => emit(GAME_EXIT_EVENT, { session_id: "reattach-4242-133000000000000000", version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 30 * MINUTE } satisfies GameExitEvent));
     await flush();
     expect(callsOf(ipc, "list_instance_content")).toEqual([{ id: "生存" }]);
     expect(text()).toContain("存档「海岛据点」");
   });
 
   it("大卡落到缺版本 JSON 的实例且存档数不出来：工作目录解析不出来，不读存档目录，也不弹错误", async () => {
-    instances = instances.map((i) => (i.id === "生存" ? { ...i, status: "broken", broken_reason: "缺少版本 JSON", mc_version: null, world_count: null, mod_count: null } : i));
+    instances = instances.map((i) => (i.id === "生存" ? { ...i, status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null, world_count: null, mod_count: null } : i));
+    ipc.overrides.set("list_instance_content", () => {
+      throw new IpcError("instance_failed", "实例 生存 的版本 JSON 不可用：缺少版本 JSON");
+    });
+    await mount();
+    expect(document.querySelector("h2")?.textContent).toBe("生存");
+    expect(callsOf(ipc, "list_instance_content")).toEqual([]);
+    expect(launcher.state.toasts).toEqual([]);
+  });
+
+  it("大卡落到正在安装的实例（目录已建好、版本 JSON 还没写）：不读存档目录，也不弹错误", async () => {
+    instances = instances.map((i) =>
+      i.id === "生存" ? { ...i, status: "broken", broken_reason: { kind: "missing_json" }, activity: "installing", mc_version: null, world_count: null, mod_count: null } : i,
+    );
     ipc.overrides.set("list_instance_content", () => {
       throw new IpcError("instance_failed", "实例 生存 的版本 JSON 不可用：缺少版本 JSON");
     });
@@ -329,6 +426,15 @@ describe("主页：问候与继续游玩", () => {
     click(buttonByText("添加账户"));
     expect(nav.route).toEqual({ page: "accounts" });
   });
+
+  it("没有实例：空状态的「导入整合包」去发现页的整合包", async () => {
+    bootOverrides(ipc, { instances: [] });
+    instances = [];
+    await mount();
+    expect(buttonByText("导入整合包").getAttribute("data-variant")).toBe("secondary");
+    click(buttonByText("导入整合包"));
+    expect(nav.route).toEqual({ page: "discover", kind: "modpack" });
+  });
 });
 
 describe("主页：当前目录没有实例", () => {
@@ -354,6 +460,8 @@ describe("主页：当前目录没有实例", () => {
     expect(text()).not.toContain("暂无可继续的实例");
     expect(buttonByText("切换到 PCL2").getAttribute("data-variant")).toBe("primary");
     expect(buttonByText("新建实例").getAttribute("data-variant")).toBe("secondary");
+    // 这一面的正文不提整合包，也不给导入按钮
+    expect(() => buttonByText("导入整合包")).toThrow();
   });
 
   it("主按钮走切换流程：确认之后才切到那个目录", async () => {
@@ -653,7 +761,7 @@ describe("主页：最近游玩", () => {
 
   it("最近卡上的实例无法通过补全修复：角上的修复按钮带原因禁用，提示第二行是后端给的原因，点了不发补全", async () => {
     const reason = "缺少版本 JSON，且未记录原先安装的内容";
-    instances = instances.map((i) => (i.id === "创造" ? { ...i, status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: reason, unrepairable_kind: "no_record", mc_version: null, world_count: null, mod_count: null } : i));
+    instances = instances.map((i) => (i.id === "创造" ? { ...i, status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null, world_count: null, mod_count: null } : i));
     await mount();
     const card = buttonByLabel("打开「创造」").closest<HTMLElement>("[data-clip]");
     if (card === null) throw new Error("找不到「创造」的最近卡");
@@ -676,6 +784,70 @@ describe("主页：最近游玩", () => {
     expect(launcher.state.tasks).toEqual([]);
     // 点击漏到状态容器的话，启动拦截同样不排补全，却会报一条错：没有新的错误通知才说明点击在入口就被拦下了
     expect(launcher.state.toasts.filter((t) => t.tone === "error")).toEqual(errorsBefore);
+  });
+
+  describe("最近卡的进度环：整合包的更新与回滚借安装中的占用，名称按任务换说法；补全照旧", () => {
+    const PACK = { instanceId: "创造", packName: "Fabulously Optimized" };
+    const starts: [string, string, () => Promise<void>, (pct: string) => string][] = [
+      [
+        "更新",
+        "update_modpack",
+        () =>
+          launcher.actions.updateModpack({
+            ...PACK,
+            fromVersion: "6.4.1",
+            target: { versionId: "fo-650", versionNumber: "6.5.0" },
+            planDigest: "digest-1",
+            confirmed: [],
+            choices: { restore_missing: [], keep_missing: [], adopt_pack: [] },
+          }),
+        AVATAR_LINE.updating,
+      ],
+      ["回滚", "rollback_modpack", () => launcher.actions.rollbackModpack({ ...PACK, fromVersion: "6.5.0", toVersion: "6.4.1", backupId: "bk-641", allowUnlisted: false }), AVATAR_LINE.rollingBack],
+      ["继续完成中断的更新", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), AVATAR_LINE.updating],
+      ["回到中断前的版本", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), AVATAR_LINE.rollingBack],
+      ["中断的改用配置回到中断前：写恢复配置，不写回滚", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "adopt", pendingFrom: "6.4.1", pendingTo: "6.4.1" }), AVATAR_LINE.restoringConfig],
+      ["继续完成中断的回滚：写回滚", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingKind: "rollback", pendingFrom: "6.5.0", pendingTo: "6.4.1" }), AVATAR_LINE.rollingBack],
+      ["中断的回滚回到中断前：写更新", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "rollback", pendingFrom: "6.5.0", pendingTo: "6.4.1" }), AVATAR_LINE.updating],
+      ["不知道中断的是哪种操作：不分方向", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "unknown", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), AVATAR_LINE.processing],
+      ["补全", "repair_instance", () => launcher.actions.repairInstance("创造"), AVATAR_LINE.installing],
+    ];
+
+    it.each(starts)("%s", async (_name, command, start, line) => {
+      ipc.overrides.set(command, () => new Promise(() => undefined));
+      await mount();
+      await act(async () => {
+        await start();
+        await settle();
+      });
+      const [task] = launcher.state.tasks;
+      expect([task.spec.command, task.status]).toEqual([command, "running"]);
+      act(() => emit(CORE_EVENT, { kind: "download", task_id: `${task.id}#1`, total: 10, finished: 0, bytes: 40_000, total_bytes: 100_000, speed: 1_000 }));
+      await flush();
+      const card = buttonByLabel("打开「创造」").closest<HTMLElement>("[data-clip]");
+      const ring = card?.querySelector<HTMLElement>('[role="progressbar"]');
+      if (ring === null || ring === undefined) throw new Error("「创造」的最近卡上没有进度环");
+      expect(ring.getAttribute("aria-label")).toBe(line("40%"));
+    });
+
+    it("暂停着：进度环写已暂停，换成 warn 色调", async () => {
+      ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+      await mount();
+      await act(async () => {
+        await launcher.actions.repairInstance("创造");
+        await settle();
+      });
+      const [task] = launcher.state.tasks;
+      act(() => emit(CORE_EVENT, { kind: "download", task_id: `${task.id}#1`, total: 10, finished: 0, bytes: 40_000, total_bytes: 100_000, speed: 1_000 }));
+      await act(async () => {
+        await launcher.actions.pauseTask(task.id);
+        await settle();
+      });
+      await flush();
+      const ring = buttonByLabel("打开「创造」").closest<HTMLElement>("[data-clip]")?.querySelector<HTMLElement>('[role="progressbar"]');
+      if (ring === null || ring === undefined) throw new Error("「创造」的最近卡上没有进度环");
+      expect([ring.getAttribute("aria-label"), ring.dataset.tone]).toEqual(["已暂停 · 40%", "warn"]);
+    });
   });
 });
 
@@ -706,7 +878,7 @@ describe("主页：游玩日历与洞察", () => {
     expect(text()).not.toContain("继续保持");
 
     days = [...days, day("2026-10-30", [["生存", 30]])];
-    act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 30 * MINUTE }));
+    act(() => emit(GAME_EXIT_EVENT, { session_id: "reattach-4242-133000000000000000", version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 30 * MINUTE } satisfies GameExitEvent));
     await flush();
     expect(statLabel("连续游玩")).toBe("连续游玩 1 天，继续保持");
   });
@@ -775,8 +947,8 @@ describe("主页：游玩日历与洞察", () => {
       "10月30日 周五，游玩 3 小时 20 分钟，今天",
     ]);
     expect(week.map(bloomLevel)).toEqual([0, 1, 1, 2, 2, 3, 4]);
-    // 图形区上方是当天时长的短写：不足 1 小时写分钟，满 1 小时写一位小数的小时、整点不写 .0（119 分钟进位成 2h）；无记录那天空着
-    expect(week.map(dayValue)).toEqual(["", "1m", "59m", "1h", "2h", "2h", "3.3h"]);
+    // 图形区上方是当天时长的短写：不足 1 小时写分钟，满 1 小时写一位小数的小时、整点不写 .0、只舍不入（119 分钟写 1.9h，不进位）；无记录那天空着
+    expect(week.map(dayValue)).toEqual(["", "1m", "59m", "1h", "1.9h", "2h", "3.3h"]);
     for (const b of week) expect([...b.children].map((el) => el.className)).toEqual([s.weekValue, s.weekSlot, s.weekLabel]);
     // 只有今天带今天标记，星期写「今」；其余写星期
     expect(week.map((b) => b.hasAttribute("data-today"))).toEqual([false, false, false, false, false, false, true]);
@@ -784,7 +956,7 @@ describe("主页：游玩日历与洞察", () => {
   });
 
   it("夜樱下日历格、图例与近 7 天的花期图形都按夜樱画，切回日樱一起换回来", async () => {
-    ipc.overrides.set("set_appearance", (args: IpcArgs) => ({ mode: "night", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture", ...(args.patch as object) }));
+    ipc.overrides.set("set_appearance", (args: IpcArgs) => ({ mode: "night", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture", performance_mode: false, ui_scale: "100", ...(args.patch as object) }));
     await mount({ ...DEFAULT_APPEARANCE, mode: "night" });
     // 带 data-level 又带 data-mode 的只有花期图形：日历里玩过的 5 天、图例 4 枚、近 7 天里玩过的 4 天
     const modes = () => [...document.querySelectorAll<HTMLElement>("[data-level][data-mode]")].map((el) => el.dataset.mode);
@@ -876,7 +1048,7 @@ describe("主页：游玩日历与洞察", () => {
       shader_packs: [],
       worlds: [world("New World", { name: "海岛据点", last_played: NOW - 2 * MINUTE }), world("新家", { name: "山顶小屋", last_played: NOW })],
     }));
-    act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 30 * MINUTE }));
+    act(() => emit(GAME_EXIT_EVENT, { session_id: "reattach-4242-133000000000000000", version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 30 * MINUTE } satisfies GameExitEvent));
     await flush();
     expect(callsOf(ipc, "play_stats")).toHaveLength(stats + 1);
     expect(callsOf(ipc, "list_instance_content").slice(content)).toEqual([{ id: "生存" }]);
@@ -884,7 +1056,7 @@ describe("主页：游玩日历与洞察", () => {
   });
 
   it("游玩记录读不出但统计读得出：大卡与洞察写无法读取，不写尚未游玩与 0 分钟", async () => {
-    instances = instances.map((i) => ({ ...i, playtime_min: null, last_played_at: null, play_error: "解析 游玩记录 失败" }));
+    instances = instances.map((i) => ({ ...i, playtime_min: null, last_played_at: null, play_error: { kind: "play_records", path: "playtime.json", error: "EOF" } }));
     await mount();
     expect(text()).toContain("无法读取上次游玩时间");
     expect(text()).toContain("无法读取累计时长");
@@ -1066,7 +1238,7 @@ describe("主页：固定的服务器", () => {
     expect(text()).toContain("127/500 在线");
     expect(text()).toContain("38 ms");
     await openMenu(buttonByLabel("固定服务器"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["本地localhost"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["本地localhost", "输入地址…"]);
     click(menuItem("本地"));
     await flush();
     expect(callsOf(ipc, "set_pinned_servers").at(-1)).toEqual({
@@ -1109,28 +1281,56 @@ describe("主页：固定的服务器", () => {
     expect(document.activeElement).toBe(buttonByLabel("晨星 的更多操作"));
   });
 
-  it("全部已固定时加号菜单只有一条禁用说明", async () => {
+  it("全部已固定时加号菜单只有一条禁用说明，「输入地址…」照常可用", async () => {
     pinned = [
       { name: "晨星", address: "play.example", instance: null },
       { name: "本地", address: "localhost", instance: null },
     ];
     await mount();
     await openMenu(buttonByLabel("固定服务器"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["所有服务器都已固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["所有服务器都已固定", "输入地址…"]);
     expect(menuItems()[0].getAttribute("aria-disabled")).toBe("true");
+    expect(menuItems()[1].hasAttribute("aria-disabled")).toBe(false);
   });
 
-  it("多人列表里没固定的超过菜单上限：菜单列前 9 台加「全部 N 台服务器…」，弹窗里每台都能固定，固定一台少一台", async () => {
-    const many: KnownServerDto[] = Array.from({ length: 12 }, (_, i) => ({ name: `服${i + 1}`, address: `s${i + 1}.example`, pinned: false }));
+  it("多人列表为空也能输入地址固定：名称留空交给后端用地址代替，地址去掉首尾空白；固定后关掉弹窗", async () => {
+    ipc.overrides.set("list_known_servers", () => []);
+    await mount();
+    await openMenu(buttonByLabel("固定服务器"));
+    expect(menuItems().map((el) => el.textContent)).toEqual(["多人游戏列表中暂无服务器", "输入地址…"]);
+    click(menuItem("输入地址…"));
+    await flush();
+    const form = dialog();
+    if (form === null) throw new Error("输入地址的弹窗没有打开");
+    const pinButton = buttonByText("固定", form);
+    // 没填地址时主按钮带原因禁用
+    expect(pinButton.getAttribute("aria-disabled")).toBe("true");
+    const [, address] = [...form.querySelectorAll<HTMLInputElement>("input")];
+    typeInto(address, "  friend.example:25566 ");
+    click(buttonByText("固定", form));
+    await flush();
+    expect(callsOf(ipc, "set_pinned_servers").at(-1)).toEqual({
+      servers: [
+        { name: "晨星", address: "play.example", instance: null },
+        { name: "", address: "friend.example:25566", instance: null },
+      ],
+    });
+    expect(form.closest("[inert]")).not.toBeNull();
+  });
+
+  it("多人列表里没固定的超过菜单上限：菜单列前几台加「全部 N 台服务器…」，弹窗里每台都能固定，固定一台少一台", async () => {
+    const total = MENU_MAX_ACTIONS + 2;
+    const inlineCount = MENU_MAX_ACTIONS - 2;
+    const many: KnownServerDto[] = Array.from({ length: total }, (_, i) => ({ name: `服${i + 1}`, address: `s${i + 1}.example`, pinned: false }));
     ipc.overrides.set("list_known_servers", () => many.map((k) => ({ ...k, pinned: pinned.some((p) => p.address === k.address) })));
     await mount();
     await openMenu(buttonByLabel("固定服务器"));
     const labels = menuItems().map((el) => el.textContent);
-    expect(labels).toHaveLength(10);
-    expect(labels.slice(0, 9)).toEqual(many.slice(0, 9).map((k) => `${k.name}${k.address}`));
-    expect(labels[9]).toBe("全部 12 台服务器…");
+    expect(labels).toHaveLength(MENU_MAX_ACTIONS);
+    expect(labels.slice(0, inlineCount)).toEqual(many.slice(0, inlineCount).map((k) => `${k.name}${k.address}`));
+    expect(labels.slice(inlineCount)).toEqual([`全部 ${total} 台服务器…`, "输入地址…"]);
 
-    click(menuItem("全部 12 台服务器"));
+    click(menuItem(`全部 ${total} 台服务器`));
     await flush();
     const picker = () => {
       const el = dialog();
@@ -1141,31 +1341,32 @@ describe("主页：固定的服务器", () => {
     const pickRows = () => [...picker().querySelectorAll<HTMLButtonElement>('li:not([inert]) > button[aria-label^="固定 "]')];
     expect(pickRows().map((b) => b.getAttribute("aria-label"))).toEqual(many.map((k) => `固定 ${k.name}`));
 
-    click(pickRows()[11]);
+    click(pickRows()[total - 1]);
     await flush();
     expect(callsOf(ipc, "set_pinned_servers").at(-1)).toEqual({
       servers: [
         { name: "晨星", address: "play.example", instance: null },
-        { name: "服12", address: "s12.example", instance: null },
+        { name: `服${total}`, address: `s${total}.example`, instance: null },
       ],
     });
     // 弹窗不自动关闭：刚固定的这台从列表里消失，其余照常可选
-    expect(pickRows()).toHaveLength(11);
-    expect(pickRows().some((b) => b.getAttribute("aria-label") === "固定 服12")).toBe(false);
+    expect(pickRows()).toHaveLength(total - 1);
+    expect(pickRows().some((b) => b.getAttribute("aria-label") === `固定 服${total}`)).toBe(false);
 
     click(buttonByText("关闭", picker()));
     await flush();
     await openMenu(buttonByLabel("固定服务器"));
-    expect(menuItems().at(-1)?.textContent).toBe("全部 11 台服务器…");
+    expect(menuItems().at(-2)?.textContent).toBe(`全部 ${total - 1} 台服务器…`);
   });
 
   // 固定的那一行连同焦点一起从列表里拿掉：焦点不能掉到 body，连续固定多台时停在原位置附近
   it("挑选弹窗：键盘固定一台后焦点移到同一位置的下一行，最后一行移到上一行，列表空了移到「关闭」", async () => {
-    const many: KnownServerDto[] = Array.from({ length: 11 }, (_, i) => ({ name: `服${i + 1}`, address: `s${i + 1}.example`, pinned: false }));
+    const total = MENU_MAX_ACTIONS + 1;
+    const many: KnownServerDto[] = Array.from({ length: total }, (_, i) => ({ name: `服${i + 1}`, address: `s${i + 1}.example`, pinned: false }));
     ipc.overrides.set("list_known_servers", () => many.map((k) => ({ ...k, pinned: pinned.some((p) => p.address === k.address) })));
     await mount();
     await openMenu(buttonByLabel("固定服务器"));
-    click(menuItem("全部 11 台服务器"));
+    click(menuItem(`全部 ${total} 台服务器`));
     await flush();
     const picker = dialog() as HTMLElement;
     // 挑空时整个列表连同最后一行淡出，那一层带 inert：里面的行同样不算
@@ -1180,13 +1381,13 @@ describe("主页：固定的服务器", () => {
 
     act(() => rows()[2].focus());
     await pickFocused();
-    expect(rows()).toHaveLength(10);
+    expect(rows()).toHaveLength(total - 1);
     expect(focused()).toBe("固定 服4");
 
-    act(() => rows()[9].focus());
-    expect(focused()).toBe("固定 服11");
+    act(() => rows()[total - 2].focus());
+    expect(focused()).toBe(`固定 服${total}`);
     await pickFocused();
-    expect(focused()).toBe("固定 服10");
+    expect(focused()).toBe(`固定 服${total - 1}`);
 
     act(() => rows()[0].focus());
     for (let left = rows().length; left > 0; left--) await pickFocused();
@@ -1197,11 +1398,12 @@ describe("主页：固定的服务器", () => {
     expect(leftover).not.toBeNull();
     expect(leftover?.closest("[inert]")).not.toBeNull();
     expect(document.activeElement).toBe(buttonByText("关闭", picker));
-    expect(pinned).toHaveLength(12);
+    expect(pinned).toHaveLength(total + 1);
   });
 
   it("挑选弹窗：同一行连点两下只固定一次；固定失败报错后这一行回到列表里，可以再点", async () => {
-    const many: KnownServerDto[] = Array.from({ length: 12 }, (_, i) => ({ name: `服${i + 1}`, address: `s${i + 1}.example`, pinned: false }));
+    const total = MENU_MAX_ACTIONS + 2;
+    const many: KnownServerDto[] = Array.from({ length: total }, (_, i) => ({ name: `服${i + 1}`, address: `s${i + 1}.example`, pinned: false }));
     ipc.overrides.set("list_known_servers", () => many.map((k) => ({ ...k, pinned: pinned.some((p) => p.address === k.address) })));
     let failNext = false;
     ipc.overrides.set("set_pinned_servers", (args: IpcArgs) => {
@@ -1215,7 +1417,7 @@ describe("主页：固定的服务器", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     await mount();
     await openMenu(buttonByLabel("固定服务器"));
-    click(menuItem("全部 12 台服务器"));
+    click(menuItem(`全部 ${total} 台服务器`));
     await flush();
     const pickRow = (name: string) => (dialog() as HTMLElement).querySelector<HTMLButtonElement>(`li:not([inert]) > button[aria-label="固定 ${name}"]`);
 
@@ -1542,10 +1744,11 @@ describe("主页：固定服务器的「加入」", () => {
 
   const joinButton = () => buttonByText("加入");
   /** 正在退场的面板还在文档里，取未在退场的那一个。 */
-  const picker = () => {
-    const el = [...document.querySelectorAll<HTMLElement>('[role="dialog"]:not([data-exiting])')].find((d) => d.getAttribute("aria-label")?.startsWith("选择用于加入"));
+  const picker = (labelPrefix = "选择用于加入") => {
+    const el = [...document.querySelectorAll<HTMLElement>('[role="dialog"]:not([data-exiting])')].find((d) => d.getAttribute("aria-label")?.startsWith(labelPrefix));
     return el === undefined ? null : el;
   };
+  const shortcutPicker = () => picker("选择「晨星」快捷方式");
   const radios = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('[role="radio"]')];
   const commandIndex = (cmd: string) => ipc.calls.findIndex((c) => c.cmd === cmd);
 
@@ -1560,6 +1763,41 @@ describe("主页：固定服务器的「加入」", () => {
     expect(calls[0].versionId).toBe("创造");
     expect(calls[0].quickPlay).toEqual(SERVER);
     expect(callsOf(ipc, "set_pinned_server_instance")).toHaveLength(0);
+  });
+
+  it("创建桌面快捷方式：用「加入」记住的实例，名称写成「实例名 - 服务器名」，不弹实例选择", async () => {
+    pinned = [{ name: "晨星", address: "play.example", instance: "创造" }];
+    ipc.overrides.set("create_desktop_shortcut", () => "C:\\Users\\Player\\Desktop\\创造 - 晨星.lnk");
+    await mount();
+    await openMenu(buttonByLabel("晨星 的更多操作"));
+    click(menuItem("创建桌面快捷方式"));
+    await flush();
+    expect(picker()).toBeNull();
+    expect(callsOf(ipc, "create_desktop_shortcut")).toEqual([{ versionId: "创造", quickPlay: SERVER, name: "创造 - 晨星" }]);
+    expect(callsOf(ipc, "launch_game")).toHaveLength(0);
+  });
+
+  it("创建桌面快捷方式：还没选加入用的实例时先在面板里选，标题与读屏名称说快捷方式，确认键是建快捷方式、不问记不记住，不启动也不保存选择", async () => {
+    ipc.overrides.set("create_desktop_shortcut", () => "C:\\Users\\Player\\Desktop\\创造 - 晨星.lnk");
+    await mount();
+    await openMenu(buttonByLabel("晨星 的更多操作"));
+    click(menuItem("创建桌面快捷方式"));
+    await flush();
+    expect(picker()).toBeNull();
+    const panel = shortcutPicker();
+    if (panel === null) throw new Error("没有弹出实例选择");
+    expect(panel.getAttribute("aria-label")).toBe("选择「晨星」快捷方式使用的实例");
+    expect(panel.textContent).toContain("选择快捷方式使用的实例");
+    expect(panel.textContent).not.toContain("选择加入用的实例");
+    expect(panel.querySelector('[role="radiogroup"]')?.getAttribute("aria-label")).toBe("选择快捷方式使用的实例");
+    expect(panel.querySelector('[role="checkbox"]')).toBeNull();
+    click(radios(panel)[1]);
+    click(buttonByText("创建快捷方式", panel));
+    await flush();
+    expect(callsOf(ipc, "create_desktop_shortcut")).toEqual([{ versionId: "创造", quickPlay: SERVER, name: "创造 - 晨星" }]);
+    expect(callsOf(ipc, "launch_game")).toHaveLength(0);
+    expect(callsOf(ipc, "set_pinned_server_instance")).toHaveLength(0);
+    expect(shortcutPicker()).toBeNull();
   });
 
   it("没记住：弹出锚在「加入」上的实例选择，只列能加入的实例（按上次游玩倒序），默认选中当前实例", async () => {
@@ -1638,7 +1876,7 @@ describe("主页：固定服务器的「加入」", () => {
     expect(picker()).toBeNull();
 
     await openMenu(buttonByLabel("晨星 的更多操作"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "更换加入用的实例红石", "不再记住实例", "取消固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "更换加入用的实例红石", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
   });
 
   it("不勾选「记住」：不保存，直接以选定的实例启动", async () => {
@@ -1686,7 +1924,7 @@ describe("主页：固定服务器的「加入」", () => {
     pinned = [{ name: "晨星", address: "play.example", instance: "已删除" }];
     await mount();
     await openMenu(buttonByLabel("晨星 的更多操作"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "重新选择实例原实例已不存在", "不再记住实例", "取消固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "重新选择实例原实例已不存在", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
     click(menuItem("重新选择实例"));
     await flush();
     const panel = picker();
@@ -1698,7 +1936,7 @@ describe("主页：固定服务器的「加入」", () => {
     expect(callsOf(ipc, "launch_game").map((a) => [a.versionId, a.quickPlay])).toEqual([["生存", SERVER]]);
 
     await openMenu(buttonByLabel("晨星 的更多操作"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "更换加入用的实例生存", "不再记住实例", "取消固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "更换加入用的实例生存", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
   });
 
   it("实例列表没读出来：手里的列表是空的，不能断定记住的实例不在了，菜单照旧写它的名字", async () => {
@@ -1708,18 +1946,19 @@ describe("主页：固定服务器的「加入」", () => {
     });
     await mount();
     await openMenu(buttonByLabel("晨星 的更多操作"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "更换加入用的实例生存", "不再记住实例", "取消固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "更换加入用的实例生存", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
   });
 
   it("记住的实例损坏或版本不支持：它还在列表里，菜单照旧写它的名字，不说它不在了", async () => {
     pinned = [{ name: "晨星", address: "play.example", instance: "空岛" }];
     await mount();
     await openMenu(buttonByLabel("晨星 的更多操作"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "更换加入用的实例空岛", "不再记住实例", "取消固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "更换加入用的实例空岛", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
   });
 
-  it("记住的实例正在运行：「加入」aria-disabled 并写明原因，点了不启动；别的实例运行时照常走替换确认", async () => {
+  it("记住的实例正在运行：「加入」aria-disabled 并写明原因，点了不启动；换成记住隔离的另一个实例时照常以它进服，两局并存", async () => {
     pinned = [{ name: "晨星", address: "play.example", instance: "创造" }];
+    instances = instances.map((i) => (i.id === "生存" ? { ...i, isolated: true } : i));
     await mount();
     await act(async () => {
       await launcher.actions.launch("创造");
@@ -1740,7 +1979,7 @@ describe("主页：固定服务器的「加入」", () => {
     await flush();
     expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["创造"]);
 
-    // 换成记住生存：创造仍在运行，点「加入」弹替换确认，确认里带着这次的 quickPlay
+    // 换成记住生存：创造仍在运行，生存隔离、账户是离线的，点「加入」直接以生存进服
     pinned = [{ name: "晨星", address: "play.example", instance: "生存" }];
     await act(async () => {
       await launcher.actions.setPinnedServerInstance("play.example", "生存");
@@ -1748,7 +1987,46 @@ describe("主页：固定服务器的「加入」", () => {
     await flush();
     click(joinButton());
     await flush();
-    expect(launcher.state.launchPrompt).toEqual({ instanceId: "生存", occupantId: "创造", occupantPhase: "running", quickPlay: SERVER });
+    expect(launcher.state.launchPrompt).toBeNull();
+    expect(callsOf(ipc, "launch_game").map((a) => [a.versionId, a.quickPlay])).toEqual([
+      ["创造", null],
+      ["生存", SERVER],
+    ]);
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([
+      ["创造", "running"],
+      ["生存", "running"],
+    ]);
+  });
+
+  it("两局同时在跑：记住的实例是其中任一局时「加入」都带原因禁用，记住别的隔离实例的照常可点", async () => {
+    pinned = [
+      { name: "晨星", address: "play.example", instance: "创造" },
+      { name: "本地", address: "localhost", instance: "生存" },
+      { name: "红石服", address: "redstone.example", instance: "红石" },
+    ];
+    instances = instances.map((i) => (i.id === "红石" ? { ...i, isolated: true } : i));
+    ipc.overrides.set("running_game", () => ({
+      games: [
+        runningGameInfo({ session_id: "reattach-4242-133000000000000000", version_id: "生存", pid: 4242 }),
+        runningGameInfo({ session_id: "reattach-5151-133000000000000001", version_id: "创造", pid: 5151 }),
+      ],
+      broken_records: [],
+    }));
+    await mount();
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([
+      ["生存", "running"],
+      ["创造", "running"],
+    ]);
+    const joinOf = (address: string) => {
+      const row = document.querySelector(`[data-server-row="${address}"]`);
+      if (row === null) throw new Error(`找不到服务器行 ${address}`);
+      return buttonByText("加入", row);
+    };
+    expect(["play.example", "localhost", "redstone.example"].map((address) => joinOf(address).getAttribute("aria-disabled"))).toEqual(["true", "true", null]);
+    click(joinOf("play.example"));
+    click(joinOf("localhost"));
+    await flush();
+    expect(callsOf(ipc, "launch_game")).toHaveLength(0);
   });
 
   it("记住的实例在备份或恢复存档：「加入」aria-disabled 并写明原因，点了不启动", async () => {
@@ -1765,10 +2043,34 @@ describe("主页：固定服务器的「加入」", () => {
     });
     const tipId = join.getAttribute("aria-describedby");
     if (tipId === null) throw new Error("「加入」悬停后没有关联提示气泡");
-    expect(document.getElementById(tipId)?.textContent).toBe("「创造」正在备份或恢复存档，完成后才能加入");
+    expect(document.getElementById(tipId)?.textContent).toBe("「创造」正在处理存档，完成后才能加入");
     click(join);
     await flush();
     expect(callsOf(ipc, "launch_game")).toHaveLength(0);
+    expect(picker()).toBeNull();
+  });
+
+  it("别的实例在运行、记住的实例与它共用游戏目录（都不隔离）：「加入」aria-disabled，原因与启动入口同一句，点了不启动", async () => {
+    pinned = [{ name: "晨星", address: "play.example", instance: "红石" }];
+    await mount();
+    await act(async () => {
+      await launcher.actions.launch("创造");
+    });
+    await flush();
+    const join = joinButton();
+    expect(join.getAttribute("aria-disabled")).toBe("true");
+    act(() => {
+      join.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const tipId = join.getAttribute("aria-describedby");
+    if (tipId === null) throw new Error("「加入」悬停后没有关联提示气泡");
+    expect(document.getElementById(tipId)?.textContent).toBe("「创造」正在运行，与此实例共用游戏目录。请为其中一个实例开启隔离后再同时运行");
+    click(join);
+    await flush();
+    expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["创造"]);
     expect(picker()).toBeNull();
   });
 
@@ -1793,7 +2095,8 @@ describe("主页：固定服务器的「加入」", () => {
     expect(picker()).toBeNull();
   });
 
-  it("实例选择里选中的正是运行中的实例：「加入服务器」aria-disabled 并写明原因，点了既不保存也不启动；换一个实例就能加入", async () => {
+  it("实例选择里选中的正是运行中的实例：「加入服务器」aria-disabled 并写明原因，点了既不保存也不启动；换一个隔离的实例就能加入", async () => {
+    instances = instances.map((i) => (i.id === "创造" ? { ...i, isolated: true } : i));
     await mount();
     await act(async () => {
       await launcher.actions.launch("生存");
@@ -1831,7 +2134,15 @@ describe("主页：固定服务器的「加入」", () => {
     click(enabled);
     await flush();
     expect(callsOf(ipc, "set_pinned_server_instance")).toEqual([{ address: "play.example", instance: "创造" }]);
-    expect(launcher.state.launchPrompt).toEqual({ instanceId: "创造", occupantId: "生存", occupantPhase: "running", quickPlay: SERVER });
+    expect(launcher.state.launchPrompt).toBeNull();
+    expect(callsOf(ipc, "launch_game").map((a) => [a.versionId, a.quickPlay])).toEqual([
+      ["生存", null],
+      ["创造", SERVER],
+    ]);
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([
+      ["生存", "running"],
+      ["创造", "running"],
+    ]);
   });
 
   it("实例选择里选中的实例正在移动到其他游戏目录：照常列出，「加入服务器」带同一句原因禁用，点了既不保存也不启动；换一个实例就能加入", async () => {
@@ -1889,7 +2200,7 @@ describe("主页：固定服务器的「加入」", () => {
     await flush();
     expect(callsOf(ipc, "set_pinned_server_instance")).toEqual([{ address: "play.example", instance: null }]);
     await openMenu(buttonByLabel("晨星 的更多操作"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "取消固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "创建桌面快捷方式", "取消固定"]);
   });
 
   it("只有一个能加入的实例：不给单选组，直接写明用它", async () => {
@@ -1932,6 +2243,19 @@ describe("主页：固定服务器的「加入」", () => {
     expect(panel.querySelector('[role="checkbox"]')).toBeNull();
     expect(radios(panel)).toHaveLength(0);
     expect([...panel.querySelectorAll("button")].some((b) => b.textContent === "加入服务器")).toBe(false);
+  });
+
+  it("为建快捷方式选实例、一个能用的实例都没有：空状态说快捷方式，不说加入，也不给建快捷方式的主按钮", async () => {
+    instances = instances.map((i) => ({ ...i, quick_play: { singleplayer: false, multiplayer: false } }));
+    await mount();
+    await openMenu(buttonByLabel("晨星 的更多操作"));
+    click(menuItem("创建桌面快捷方式"));
+    await flush();
+    const panel = shortcutPicker();
+    if (panel === null) throw new Error("没有弹出实例选择");
+    expect(panel.textContent).toBe("暂无可供快捷方式使用的实例请新建 1.6 及以上版本的实例后创建快捷方式。");
+    expect([...panel.querySelectorAll("button")].some((b) => b.textContent === "创建快捷方式")).toBe(false);
+    expect(callsOf(ipc, "create_desktop_shortcut")).toHaveLength(0);
   });
 });
 

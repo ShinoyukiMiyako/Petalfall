@@ -373,7 +373,7 @@ impl JavaRuntimeInstaller {
                     tracing::warn!(
                         context,
                         url = %candidate,
-                        error = %err,
+                        error = %petalfall_base::error_with_causes(&err),
                         "Java 运行时清单在该下载源上没取到"
                     );
                     failures.push((candidate, err));
@@ -481,6 +481,17 @@ fn select_component(
         .max_by(|(_, a), (_, b)| {
             JavaVersion::parse(&a.version.name).cmp(&JavaVersion::parse(&b.version.name))
         })
+}
+
+/// 清单为某平台、某主版本给出的运行时版本，也就是 [`JavaRuntimeInstaller::plan`] 会装的那一份；清单里没有
+/// 这个平台或这个主版本时为 `None`。比较托管运行时有没有新版本只要这一项，不用再拉组件清单。
+pub fn offered_version(
+    manifest: &JavaRuntimeManifest,
+    platform: &str,
+    required_major: u32,
+) -> Option<JavaVersion> {
+    let (_, component) = select_component(manifest.get(platform)?, required_major)?;
+    JavaVersion::parse(&component.version.name)
 }
 
 /// 取一个组件里版本号最高的条目（通常只有一条）。
@@ -840,6 +851,23 @@ mod tests {
         assert_eq!(name, "java-runtime-delta");
 
         assert!(select_component(&map, 8).is_none(), "无 8 应返回 None");
+    }
+
+    /// 2026-11-30 的总清单写法：同一主版本有几个组件时取版本最高的，紧急修复的第四段也算数。
+    #[test]
+    fn offered_version_is_what_a_plan_would_install() {
+        let json = r#"{"windows-x64": {
+            "java-runtime-beta":  [{"manifest":{"sha1":"aa","url":"u1"},"version":{"name":"17.0.1.12.1"}}],
+            "java-runtime-gamma": [{"manifest":{"sha1":"bb","url":"u2"},"version":{"name":"17.0.21.1"}}],
+            "java-runtime-delta": [{"manifest":{"sha1":"cc","url":"u3"},"version":{"name":"21.0.13.1-1"}}]
+        }}"#;
+        let manifest: JavaRuntimeManifest = serde_json::from_str(json).unwrap();
+
+        let offered = |major| offered_version(&manifest, "windows-x64", major).map(|v| v.numbers());
+        assert_eq!(offered(17), Some([17, 0, 21, 1, 0]));
+        assert_eq!(offered(21), Some([21, 0, 13, 1, 0]));
+        assert_eq!(offered(8), None);
+        assert_eq!(offered_version(&manifest, "linux", 17), None);
     }
 
     // ---- 完整下载安装：本地 mock ----

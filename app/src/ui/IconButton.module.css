@@ -136,6 +136,11 @@
   cursor: not-allowed;
 }
 
+.button[data-loading]:not(:disabled) {
+  opacity: 1;
+  cursor: progress;
+}
+
 .badge {
   position: absolute;
   top: calc(var(--sk-space-4) * -1);

@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use petalfall_modplatform::{
     CurseForgeClient, CurseForgeFile, ModLoader, ModVersionInfo, ModrinthClient, ModrinthVersion,
-    Platform,
+    Platform, ResourceType,
 };
 use serde::Serialize;
 
@@ -35,6 +35,12 @@ const VERSION_LIST_TTL: Duration = Duration::from_secs(5 * 60);
 /// 缓存条目上限，防止长时间浏览大量工程把进程内存慢慢撑大。
 const VERSION_LIST_CAPACITY: usize = 256;
 
+/// Modrinth 库类工程的分类标签。
+const MODRINTH_LIBRARY_CATEGORY: &str = "library";
+
+/// CurseForge「API and Library」分类的 id（取自 `GET /v1/categories?gameId=432` 的真实响应）。
+const CURSEFORGE_LIBRARY_CATEGORY: u32 = 421;
+
 /// 工程摘要：给安装计划、卷宗与列表页一个能读的名字和图标。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProjectInfo {
@@ -42,6 +48,8 @@ pub struct ProjectInfo {
     pub title: String,
     /// 工程图标地址；平台没给为 `None`。
     pub icon_url: Option<String>,
+    /// 平台把它归为库：Modrinth 的分类含 `library`，CurseForge 的分类含「API and Library」。
+    pub library: bool,
 }
 
 /// 某工程的版本列表，连同它是不是全的。
@@ -51,6 +59,29 @@ pub struct ModVersionList {
     pub versions: Vec<ModVersionInfo>,
     /// 平台上的文件太多、只取到了页数上限：页外的版本不在 `versions` 里。只有 CurseForge 会出现。
     pub truncated: bool,
+}
+
+impl ModVersionList {
+    /// 只留能当 `resource_type` 这种资源装进实例的版本（[`ModVersionInfo::fits_kind`]），与落位矩阵自动挑版本同一口径：
+    /// 同一工程下几种资源并存时，选版本的列表里不出现别种资源的文件。截断标记照旧。
+    ///
+    /// 整合包的版本同样标 Mod 加载器，按种类筛会筛空；整合包与插件不装进已有实例，传入即报
+    /// [`CoreError::InvalidResourceTarget`]。
+    pub fn of_kind(self, resource_type: ResourceType) -> Result<Self> {
+        if matches!(resource_type, ResourceType::Modpack | ResourceType::Plugin) {
+            return Err(CoreError::InvalidResourceTarget(format!(
+                "{resource_type:?} 不装进已有实例，不按资源种类筛选版本"
+            )));
+        }
+        Ok(Self {
+            versions: self
+                .versions
+                .into_iter()
+                .filter(|version| version.fits_kind(resource_type))
+                .collect(),
+            truncated: self.truncated,
+        })
+    }
 }
 
 impl Petalfall {
@@ -199,21 +230,32 @@ impl Petalfall {
     }
 
     pub(crate) fn modrinth_client(&self) -> ModrinthClient {
-        ModrinthClient::new(self.http()).with_base_url(self.modrinth_base())
+        self.modrinth_client_with_http(self.http())
+    }
+
+    pub(crate) fn modrinth_client_with_http(&self, http: reqwest::Client) -> ModrinthClient {
+        ModrinthClient::new(http).with_base_url(self.modrinth_base())
     }
 
     /// CurseForge 客户端；未配置 API key 时报 [`petalfall_modplatform::Error::CurseForgeKeyMissing`]。
     pub(crate) fn curseforge_client(&self) -> Result<CurseForgeClient> {
+        self.curseforge_client_with_http(self.http())
+    }
+
+    /// 使用指定 HTTP 客户端构造 CurseForge 客户端（供启动前门禁挂短首字节超时客户端）。
+    pub(crate) fn curseforge_client_with_http(
+        &self,
+        http: reqwest::Client,
+    ) -> Result<CurseForgeClient> {
         #[cfg(test)]
         if let Some(key) = self.injected_curseforge_key() {
-            let client =
-                CurseForgeClient::new(self.http(), key).with_base_url(self.curseforge_base());
+            let client = CurseForgeClient::new(http, key).with_base_url(self.curseforge_base());
             return Ok(match self.injected_curseforge_cdn_base() {
                 Some(cdn) => client.with_cdn_base_url(cdn),
                 None => client,
             });
         }
-        Ok(CurseForgeClient::from_env(self.http())?.with_base_url(self.curseforge_base()))
+        Ok(CurseForgeClient::from_env(http)?.with_base_url(self.curseforge_base()))
     }
 
     /// 与 `client` 同一个 key 的 CDN 下载凭据，CurseForge 的三条下载路径（资源与平台整合包本体、Mod、
@@ -379,6 +421,10 @@ async fn modrinth_project_infos(
             (
                 project.id,
                 ProjectInfo {
+                    library: project
+                        .categories
+                        .iter()
+                        .any(|category| category == MODRINTH_LIBRARY_CATEGORY),
                     title: project.title,
                     icon_url: project.icon_url,
                 },
@@ -403,6 +449,10 @@ async fn curseforge_project_infos(
             (
                 item.id.to_string(),
                 ProjectInfo {
+                    library: item
+                        .categories
+                        .iter()
+                        .any(|category| category.id == CURSEFORGE_LIBRARY_CATEGORY),
                     title: item.name,
                     icon_url: item.logo.map(|logo| logo.url),
                 },
@@ -552,6 +602,7 @@ mod tests {
             release_channel: ReleaseChannel::Release,
             game_versions: vec!["1.20.1".to_owned()],
             loaders: Vec::new(),
+            kinds: Vec::new(),
             file_name: format!("{id}.jar"),
             file_size: None,
             sha1: None,
@@ -739,6 +790,42 @@ mod tests {
             tagged("b", "2026-01-03T00:00:00Z", &[], &[]),
         ];
         assert_eq!(ids(&refine(list, &[], &[])), vec!["b", "a"]);
+    }
+
+    // ---- 按资源种类 ----
+
+    /// 数据包工程另发了资源包与 Mod 版本：数据包的版本下拉只列标着数据包的与没标种类的，顺序与截断标记照旧。
+    #[test]
+    fn of_kind_keeps_versions_of_that_kind_and_untagged_ones() {
+        let kinded = |id: &str, kinds: &[ResourceType]| ModVersionInfo {
+            kinds: kinds.to_vec(),
+            ..version(id, "2026-01-01T00:00:00Z")
+        };
+        let list = ModVersionList {
+            versions: vec![
+                kinded("pack", &[ResourceType::ResourcePack]),
+                kinded("both", &[ResourceType::DataPack, ResourceType::Mod]),
+                kinded("jar", &[ResourceType::Mod]),
+                kinded("untagged", &[]),
+                kinded("data", &[ResourceType::DataPack]),
+            ],
+            truncated: true,
+        };
+
+        let data_packs = list.clone().of_kind(ResourceType::DataPack).unwrap();
+        assert_eq!(ids(&data_packs.versions), vec!["both", "untagged", "data"]);
+        assert!(data_packs.truncated);
+        let mods = list.clone().of_kind(ResourceType::Mod).unwrap();
+        assert_eq!(ids(&mods.versions), vec!["both", "jar", "untagged"]);
+        let packs = list.clone().of_kind(ResourceType::ResourcePack).unwrap();
+        assert_eq!(ids(&packs.versions), vec!["pack", "untagged"]);
+
+        for unplaced in [ResourceType::Modpack, ResourceType::Plugin] {
+            assert!(matches!(
+                list.clone().of_kind(unplaced),
+                Err(CoreError::InvalidResourceTarget(_))
+            ));
+        }
     }
 
     // ---- 缓存 ----
@@ -1005,24 +1092,42 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/projects"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                {
                     "id": "AANobbMI", "slug": "sodium", "title": "Sodium", "description": "d",
-                    "project_type": "mod", "downloads": 1, "icon_url": "https://cdn/s.png"
-                }])),
-            )
+                    "project_type": "mod", "downloads": 1, "icon_url": "https://cdn/s.png",
+                    "categories": ["optimization", "fabric"]
+                },
+                {
+                    "id": "9s6osm5g", "slug": "cloth-config", "title": "Cloth Config API",
+                    "description": "d", "project_type": "mod", "downloads": 1,
+                    "categories": ["library", "fabric"]
+                }
+            ])))
             .mount(&server)
             .await;
         let infos = test_petalfall(&server.uri())
-            .project_infos(Platform::Modrinth, &["AANobbMI".to_owned(), "x".to_owned()])
+            .project_infos(
+                Platform::Modrinth,
+                &["AANobbMI".to_owned(), "9s6osm5g".to_owned(), "x".to_owned()],
+            )
             .await
             .unwrap();
-        assert_eq!(infos.len(), 1);
+        assert_eq!(infos.len(), 2);
         assert_eq!(
             infos["AANobbMI"],
             ProjectInfo {
                 title: "Sodium".to_owned(),
                 icon_url: Some("https://cdn/s.png".to_owned()),
+                library: false,
+            }
+        );
+        assert_eq!(
+            infos["9s6osm5g"],
+            ProjectInfo {
+                title: "Cloth Config API".to_owned(),
+                icon_url: None,
+                library: true,
             }
         );
     }
@@ -1527,21 +1632,32 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/v1/mods"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "data": [{
-                    "id": 238222, "name": "Just Enough Items", "slug": "jei", "summary": "s",
-                    "logo": {"url": "https://cf/jei.png"}
-                }]
+                "data": [
+                    {
+                        "id": 238222, "name": "Just Enough Items", "slug": "jei", "summary": "s",
+                        "logo": {"url": "https://cf/jei.png"},
+                        "categories": [{"id": 421, "name": "API and Library"}]
+                    },
+                    {
+                        "id": 306612, "name": "Fabric API", "slug": "fabric-api", "summary": "s",
+                        "categories": [{"id": 423, "name": "Map and Information"}]
+                    }
+                ]
             })))
             .mount(&server)
             .await;
-        let infos =
-            curseforge_project_infos(&curseforge_client(&server.uri()), &["238222".to_owned()])
-                .await
-                .unwrap();
+        let infos = curseforge_project_infos(
+            &curseforge_client(&server.uri()),
+            &["238222".to_owned(), "306612".to_owned()],
+        )
+        .await
+        .unwrap();
         assert_eq!(infos["238222"].title, "Just Enough Items");
         assert_eq!(
             infos["238222"].icon_url.as_deref(),
             Some("https://cf/jei.png")
         );
+        assert!(infos["238222"].library);
+        assert!(!infos["306612"].library);
     }
 }

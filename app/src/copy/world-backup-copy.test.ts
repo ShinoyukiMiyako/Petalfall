@@ -47,6 +47,7 @@ describe("通知与确认", () => {
   it("恢复完成：原存档没进回收站时不带正文", () => {
     expect(TASK_TOAST.worldRestored("新的世界", true)).toEqual({ title: "已恢复「新的世界」", body: "原存档已移至回收站" });
     expect(TASK_TOAST.worldRestored("新的世界", false)).toEqual({ title: "已恢复「新的世界」" });
+    expect(TASK_TOAST.worldRestoredAs("新的世界", "New World (1)")).toEqual({ title: "已恢复「新的世界」", body: "与现有存档同名，已另存为「New World (1)」" });
   });
 
   it("恢复确认：标题不超过 20 字、时刻写在正文里，确认键是「恢复备份」", () => {
@@ -63,8 +64,10 @@ describe("通知与确认", () => {
     expect(TOAST_COPY.backupDeleted).toEqual({ title: "已删除一份备份", body: "已移至回收站" });
   });
 
-  it("删除实例确认的末句：有备份时说备份留在哪，没有时指向存档菜单", () => {
-    expect(`${DELETE_INSTANCE_COPY.backupsKeptLead(4)}D:/b${DELETE_INSTANCE_COPY.backupsKeptTail}`).toBe("这些存档已有 4 份备份，保留在 D:/b，不会随实例删除。");
+  it("删除实例确认的末句：有备份时说备份留在哪、之后可在别的实例里恢复，没有时指向存档菜单", () => {
+    expect(`${DELETE_INSTANCE_COPY.backupsKeptLead(4)}D:/b${DELETE_INSTANCE_COPY.backupsKeptTail}`).toBe(
+      "这些存档已有 4 份备份，保留在 D:/b，不会随实例删除。删除后可在其他实例的存档卡中选择「从备份恢复」。",
+    );
     expect(DELETE_INSTANCE_COPY.backupHint).toBe("如需保留存档，请先在概览的存档菜单中选择「备份存档」。");
   });
 });

@@ -1,4 +1,4 @@
-// 实例设置：外观、内存、Java、JVM 参数、版本隔离与窗口、实例管理。
+// 实例设置：外观、内存、Java、JVM 参数、版本隔离与窗口、启动前后命令与环境变量、实例管理。
 // 除 JVM 参数外都是改了立即保存：JVM 参数是自由文本，留一个显式的保存，免得半句参数被存下来。
 // 保存是乐观的：控件先显示新值，失败时统一错误处理报错、控件回到磁盘上的值。
 
@@ -8,7 +8,7 @@ import { ACTION_ERROR, lockReason, MODPACK_REIMPORT_COPY, REINSTALL_LOADER_LABEL
 import { MEMORY_BASIS_COPY } from "../../copy/memory";
 import { JAVA_SOURCE_LABEL } from "../../copy/settings";
 import { JAVA_AUTO, type InstanceSettings, type InstanceSummary } from "../../domain/adapt";
-import { formatMemory } from "../../domain/format";
+import { formatMemory, javaVersionText } from "../../domain/format";
 import { memoryBasis } from "../../domain/memory";
 import { canReinstallLoader, isolationByPolicy, needsReimport, runtimeComplete } from "../../domain/rules";
 import { useLoadingGate, type LoadingView } from "../../lib/loading-gate";
@@ -19,11 +19,11 @@ import { useNav, useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import { describeError } from "../../state/errors";
 import { useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
-import { useInstanceSettings } from "../../state/queries/instance";
+import { isolationMoveKey, readIsolationMove, useInstanceSettings, useLaunchHooks } from "../../state/queries/instance";
 import { useTemplateInfo } from "../../state/queries/starter";
-import type { ResourceResult } from "../../state/resource";
+import { invalidate, type ResourceResult } from "../../state/resource";
 import { reimportRoute } from "../../state/route";
-import { canPinMore } from "../../state/selectors";
+import { canPinMore, isolationSwitching } from "../../state/selectors";
 import { Appear } from "../../ui/Appear";
 import { Banner, BannerSlot } from "../../ui/Banner";
 import { Button } from "../../ui/Button";
@@ -41,17 +41,22 @@ import { Tag } from "../../ui/Tag";
 import { Textarea } from "../../ui/Textarea";
 import { TextInput } from "../../ui/TextInput";
 import { Toggle } from "../../ui/Toggle";
+import { isolationLabel } from "../settings/copy";
 import { NoteSlot } from "../shared/NoteSlot";
 import { AppearanceCard } from "./AppearanceCard";
-import { ISOLATION_POLICY_LABEL, JVM_PRESET_LABEL, SETTINGS_COPY } from "./copy";
+import { JVM_PRESET_LABEL, SETTINGS_COPY } from "./copy";
 import { useJavaInfo, useMemoryInfo, type JavaInfo, type JavaInfoSource, type MemoryInfo } from "./hooks";
 import styles from "./instance.module.css";
+import { ISOLATION_SWITCH_COPY } from "./isolation-copy";
+import { IsolationSwitchModal } from "./IsolationSwitchModal";
+import { LaunchHooksCards } from "./LaunchHooksCards";
 import {
   chosenRuntime,
   deletableWorldCount,
   effectiveJavaMajor,
   hasFlags,
   instanceFolderPath,
+  isolationSwitchStep,
   javaFit,
   JVM_PRESET_KEYS,
   overridesHeap,
@@ -64,6 +69,7 @@ import {
 } from "./model";
 import type { InstanceOps } from "./ops";
 import { ModuleError, SlowHint } from "./parts";
+import { useWorldOps } from "./WorldBackupsModal";
 
 export interface SettingsTabProps {
   inst: InstanceSummary;
@@ -136,11 +142,13 @@ const PRESS_RELEASE_EVENTS = ["pointerup", "pointercancel", "blur"] as const;
 export function SettingsTab({ inst, queryId, ops }: SettingsTabProps) {
   const settings = useInstanceSettings(queryId);
   const editor = useSettingsEditor(inst.id, settings, ops.settingsReason);
+  const switching = useLauncherSelector((s) => isolationSwitching(s, inst.id));
   const java = useJavaInfo(inst, settings);
   const memory = useMemoryInfo(inst, settings, queryId);
+  const hooks = useLaunchHooks(queryId);
   // 整页一个加载门：300 ms 内都读到就不出骨架；骨架出现后至少停留 300 ms，几张卡一起换成内容。
   // 等待期间各卡照样画同尺寸的骨架、只是看不见：数据到了原位交叉淡入，不先塌成卡头、再一齐撑开把下面推走
-  const gate = useLoadingGate(editor === null || java.status === "loading" || memory.status === "loading");
+  const gate = useLoadingGate(editor === null || java.status === "loading" || memory.status === "loading" || hooks.status === "loading");
   // 横幅出入、某张卡变高变矮（数据到达、切换模式、提示出没）时，下面的内容从旧位置滑过去
   const stack = useReflow<HTMLDivElement>();
   const reflowGrid = useReflow<HTMLDivElement>();
@@ -198,13 +206,15 @@ export function SettingsTab({ inst, queryId, ops }: SettingsTabProps) {
       <BannerSlot>
         {ops.busy && <Banner key="running" tone="info" title={SETTINGS_COPY.runningNote} />}
         {ops.settingsReason !== undefined && <Banner key="locked" tone="info" title={ops.settingsReason} />}
+        {switching && <Banner key="isolating" tone="info" title={ISOLATION_SWITCH_COPY.switching} />}
       </BannerSlot>
       <div ref={grid} className={styles.settingsGrid}>
         <AppearanceCard inst={inst} editor={editor} view={gate.view} slow={gate.slow} />
         <MemoryCard inst={inst} editor={editor} memory={memory} view={gate.view} />
         <JavaCard inst={inst} editor={editor} java={java} view={gate.view} />
         <JvmCard editor={editor} java={java} view={gate.view} slow={gate.slow} onPress={press} />
-        <WindowCard inst={inst} editor={editor} view={gate.view} />
+        <WindowCard inst={inst} editor={editor} view={gate.view} ops={ops} />
+        <LaunchHooksCards id={inst.id} hooks={hooks} locked={ops.settingsReason} view={gate.view} />
         <ManageCard inst={inst} ops={ops} />
       </div>
     </div>
@@ -384,7 +394,7 @@ function MemoryBody({ inst, editor, memory }: { inst: InstanceSummary; editor: S
         </>
       );
     }
-    // 被封顶时建议值只是本机上限：单独设得比它高，也可能还不到估算的需求，这时不能说「足够」
+    // 被封顶时建议值就是本机上限（滑杆的最大值）：设满了也还不到估算的需求，这时不能说「足够」
     const note = draft < recommended ? SETTINGS_COPY.belowRecommended(basis.summary) : draft < need ? SETTINGS_COPY.belowNeed(need) : SETTINGS_COPY.enough(basis.summary);
     return (
       <MemorySlider
@@ -471,13 +481,13 @@ function JavaBody({ editor, java }: { editor: SettingsEditor; java: ReturnType<t
         const label = SETTINGS_COPY.javaOption(r.version.major, r.vendor);
         // 缺运行时文件的不让选；已经固定成它的照常显示为当前值，让人看清现状
         if (!runtimeComplete(r)) {
-          return { value: r.path, label, hint: SETTINGS_COPY.javaIncomplete(r.version.raw), icon: FIT_ICON[fit], disabled: r.path !== value };
+          return { value: r.path, label, hint: SETTINGS_COPY.javaIncomplete(javaVersionText(r.version)), icon: FIT_ICON[fit], disabled: r.path !== value };
         }
         const suffix = fit === "match" ? SETTINGS_COPY.javaFitMatch : fit === "lower" ? SETTINGS_COPY.javaFitLower : "";
         return {
           value: r.path,
           label,
-          hint: `${r.version.raw} · ${JAVA_SOURCE_LABEL[r.source]}${suffix}`,
+          hint: `${javaVersionText(r.version)} · ${JAVA_SOURCE_LABEL[r.source]}${suffix}`,
           icon: FIT_ICON[fit],
         };
       }),
@@ -541,10 +551,11 @@ function JavaState({ info, autoDownload, locked, onUseAuto }: { info: JavaInfo; 
     if (fit === "higher") return { tone: "warn", icon: "alert", title: SETTINGS_COPY.fitHigher(info.required), body: SETTINGS_COPY.fitHigherBody, action: fix };
     return { tone: "danger", icon: "x-circle", title: SETTINGS_COPY.fitLower(info.required), body: globalPin ? SETTINGS_COPY.fitLowerGlobalBody : SETTINGS_COPY.fitLowerBody, action: fix };
   })();
-  // 换了 Java（或改用自动）后结论变了：旧说明原地淡出、新说明淡入落位，不同帧硬换色调与文字；同一结论只换文字时原位更新
+  // 换了 Java（或改用自动）后结论变了：旧说明原地淡出、新说明淡入落位，不同帧硬换色调与文字；同一结论只换文字时原位更新。
+  // 说明是一句话时写全：标题占一行，截成两行的话正文只剩一行，英文与带按钮的几条放不下；正文是路径时照旧截断
   return (
     <Appear>
-      <Callout key={`${state.tone}|${state.title}`} tone={state.tone} icon={state.icon} action={state.action}>
+      <Callout key={`${state.tone}|${state.title}`} tone={state.tone} icon={state.icon} action={state.action} fullText={typeof state.body === "string"}>
         <strong className={styles.calloutTitle}>{state.title}</strong>
         {state.body !== null && <span className={styles.calloutBody}>{state.body}</span>}
       </Callout>
@@ -697,20 +708,46 @@ function JvmCard({
 
 // ---------------------------------------------------------------- 版本隔离与窗口
 
-function WindowCard({ inst, editor, view }: { inst: InstanceSummary; editor: SettingsEditor | null; view: LoadingView }) {
+function WindowCard({ inst, editor, view, ops }: { inst: InstanceSummary; editor: SettingsEditor | null; view: LoadingView; ops: InstanceOps }) {
   return (
     <Card padding="lg">
       <CardHeader icon="monitor" title={SETTINGS_COPY.windowTitle} />
       <Loadable view={view} skeleton={<WindowSkeleton />}>
-        {() => <WindowRows inst={inst} editor={readyEditor(editor, "版本隔离与窗口卡")} />}
+        {() => <WindowRows inst={inst} editor={readyEditor(editor, "版本隔离与窗口卡")} ops={ops} />}
       </Loadable>
     </Card>
   );
 }
 
-function WindowRows({ inst, editor }: { inst: InstanceSummary; editor: SettingsEditor }) {
+function WindowRows({ inst, editor, ops }: { inst: InstanceSummary; editor: SettingsEditor; ops: InstanceOps }) {
   const policy = useLauncherSelector((state) => (state.settings === null ? null : state.settings.isolationPolicy));
+  // 切换隔离的任务复制完才写设置：期间这一行不可改，原因在页顶横幅
+  const switching = useLauncherSelector((state) => isolationSwitching(state, inst.id));
+  const worldOps = useWorldOps(inst, ops);
+  // 要从共用的 .minecraft 换到自己的文件夹、原位置有存档或游戏设置时，先弹窗说明去向；弹窗关上后为 null
+  const [switchTo, setSwitchTo] = useState<InstanceSettings["isolation"] | null>(null);
   const s = editor.value;
+  const changeIsolation = (isolation: InstanceSettings["isolation"]) => {
+    const step = isolationSwitchStep(inst, policy, isolation);
+    if (step === "save") {
+      void editor.save({ isolation });
+      return;
+    }
+    // 每次打开都重新读原位置，不拿上次打开时的
+    invalidate(isolationMoveKey(inst.id));
+    if (step === "dialog") {
+      setSwitchTo(isolation);
+      return;
+    }
+    // 共用处没有存档时，原位置什么都不用带才直接切换。读不出时照样弹窗：弹窗订阅同一份结果，错误与重试都在那里
+    void readIsolationMove(inst.id, isolation).then(
+      (moving) => {
+        if (moving === null || (moving.worlds.length === 0 && moving.settings_files.length === 0)) void editor.save({ isolation });
+        else setSwitchTo(isolation);
+      },
+      () => setSwitchTo(isolation),
+    );
+  };
   // 跟随全局时说此刻实际隔离与否：列表里后端给的生效值算上了「版本目录的 mods 或 saves 里有内容就强制隔离」，
   // 前端看不到目录、推断不出这一条；后端没给出（实例设置读不出）时才按全局策略推断
   const followIsolated = policy === null ? null : inst.isolated === null ? isolationByPolicy(policy, inst) : inst.isolated;
@@ -721,8 +758,8 @@ function WindowRows({ inst, editor }: { inst: InstanceSummary; editor: SettingsE
       ? null
       : // 生效值隔离而策略不隔离，只能是强制隔离：照策略写「独立存放」读起来和「不隔离」自相矛盾，要把原因说出来
         followIsolated && !isolationByPolicy(policy, inst)
-        ? SETTINGS_COPY.isolationFollowForcedNote(ISOLATION_POLICY_LABEL[policy])
-        : SETTINGS_COPY.isolationFollowNote(ISOLATION_POLICY_LABEL[policy], followIsolated);
+        ? SETTINGS_COPY.isolationFollowForcedNote(isolationLabel(policy))
+        : SETTINGS_COPY.isolationFollowNote(isolationLabel(policy), followIsolated);
   const isolationNote = s.isolation === "enabled" ? SETTINGS_COPY.isolationOnNote : s.isolation === "disabled" ? offNote : followNote;
   // 三种说明行数不同：说明槽按最长的那条占位，切换隔离时这一行不变高，分段控件不在指针下跳
   const isolationNotes = followNote === null ? [SETTINGS_COPY.isolationOnNote, offNote] : [SETTINGS_COPY.isolationOnNote, offNote, followNote];
@@ -733,8 +770,8 @@ function WindowRows({ inst, editor }: { inst: InstanceSummary; editor: SettingsE
         <SegmentedControl
           size="sm"
           value={s.isolation}
-          disabled={editor.locked !== undefined}
-          onChange={(isolation) => void editor.save({ isolation })}
+          disabled={editor.locked !== undefined || switching}
+          onChange={changeIsolation}
           ariaLabel={SETTINGS_COPY.isolation}
           options={[
             { value: "follow_global", label: SETTINGS_COPY.isolationFollow },
@@ -743,6 +780,19 @@ function WindowRows({ inst, editor }: { inst: InstanceSummary; editor: SettingsE
           ]}
         />
       </SettingRow>
+      <AnimatePresence>
+        {switchTo !== null && (
+          <IsolationSwitchModal
+            key="isolation"
+            inst={inst}
+            isolation={switchTo}
+            settingsLock={editor.locked}
+            copyLock={worldOps.manageReason}
+            onSwitchOnly={() => void editor.save({ isolation: switchTo })}
+            onClose={() => setSwitchTo(null)}
+          />
+        )}
+      </AnimatePresence>
       <ResolutionRow editor={editor} />
       <SettingRow title={SETTINGS_COPY.fullscreen} description={SETTINGS_COPY.fullscreenNote}>
         <Toggle checked={s.fullscreen} onChange={(fullscreen) => void editor.save({ fullscreen })} ariaLabel={SETTINGS_COPY.fullscreen} disabledReason={editor.locked} />
@@ -843,6 +893,8 @@ function ManageCard({ inst, ops }: { inst: InstanceSummary; ops: InstanceOps }) 
   useEffect(() => setName(inst.name), [inst.name]);
   const changed = name.trim() !== inst.name;
   const error = changed ? ops.nameError(name) : null;
+  const hint = changed ? ops.nameNote(name) : null;
+  const nameNote = error !== null ? error : hint !== null ? hint : SETTINGS_COPY.nameNote;
   const renameReason = lockReason(ops.locks.rename, "rename");
   const repairReason = ops.repairReason;
   const deleteReason = lockReason(ops.locks.delete, "delete");
@@ -862,14 +914,14 @@ function ManageCard({ inst, ops }: { inst: InstanceSummary; ops: InstanceOps }) 
     <Card padding="lg" className={styles.settingsWide}>
       <CardHeader icon="box" title={SETTINGS_COPY.manageTitle} />
       <div>
-        {/* 校验错误换进说明位：说明槽常驻原来的说明占位，格高取它与当前错误里高的那条（现有的错误都比它短），
+        {/* 校验错误与提示换进说明位：说明槽常驻原来的说明占位，格高取它与当前这条里高的那条（现有的错误与提示都比它短），
             出错、改对时这一行不变高，下面的行与危险区不跳 */}
         <SettingRow
           title={SETTINGS_COPY.nameTitle}
           description={
             <NoteSlot
-              current={error === null ? SETTINGS_COPY.nameNote : error}
-              options={error === null ? [SETTINGS_COPY.nameNote] : [SETTINGS_COPY.nameNote, error]}
+              current={nameNote}
+              options={[SETTINGS_COPY.nameNote, nameNote]}
               tone={error === null ? undefined : "danger"}
             />
           }
@@ -1062,7 +1114,7 @@ function DeleteNote({ inst, busy }: { inst: InstanceSummary; busy: boolean }) {
   const worlds = deletableWorldCount(inst);
   const base = worlds === null ? null : worlds > 0 ? SETTINGS_COPY.deleteWorlds(worlds) : SETTINGS_COPY.deleteNoWorlds;
   // 游戏运行中在后面追加一句：说明槽按追加之后的那条占位，游戏启动、退出时危险区不因多出一行而变高
-  const running = base === null ? SETTINGS_COPY.deleteRunning : `${base}${SETTINGS_COPY.deleteRunning}`;
+  const running = base === null ? SETTINGS_COPY.deleteRunning : SETTINGS_COPY.deleteNoteRunning(base);
   // 存档数读不出（实例损坏、设置或工作目录读不出，都是要等用户处理的持久状态，不是加载中）时没运行就没有说明，
   // 仍按运行中那条占位：危险区标题下常驻一行空白，换来游戏启动、退出时危险区不变高。按 null 不占位会在启动的那一刻撑高一行。
   // 目录恢复、存档数从读不出变成读得出的那一下，候选从一条换成两条，行数可能变一次；这种恢复很少见，不另做处理

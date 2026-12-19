@@ -481,14 +481,14 @@ export interface MockZhEntry {
 }
 
 /**
- * 目录里几个工程的中文名。「优化」同时落在极致优化的主名与钠、锂的别名上，用来看多个候选（含整合包）；
- * 别的中文词对不上任何一条，走「未找到」。
+ * 模组主名和平台键取自实际对照表。「极致优化」和钠、锂的别名是模拟样例，用来覆盖跨类型的多候选排序。
  */
 const ZH_TABLE: readonly MockZhEntry[] = [
   { kind: "mod", mcmod_id: 2785, zh: ["钠", "钠优化"], en: "Sodium", mr: "sodium", cf: "sodium" },
-  { kind: "mod", mcmod_id: 2787, zh: ["锂", "锂优化"], en: "Lithium", mr: "lithium", cf: null },
-  { kind: "mod", mcmod_id: 2021, zh: ["机械动力"], en: "Create", mr: "create", cf: null },
-  { kind: "mod", mcmod_id: 459, zh: ["JEI物品管理器"], en: "Just Enough Items", mr: null, cf: "jei" },
+  { kind: "mod", mcmod_id: 2292, zh: ["锂", "锂优化"], en: "Lithium", mr: "lithium", cf: "lithium" },
+  { kind: "mod", mcmod_id: 1675, zh: ["模组菜单"], en: "Mod Menu", mr: "modmenu", cf: "modmenu" },
+  { kind: "mod", mcmod_id: 2021, zh: ["机械动力"], en: "Create", mr: "create", cf: "create" },
+  { kind: "mod", mcmod_id: 459, zh: ["JEI物品管理器"], en: "Just Enough Items", mr: "jei", cf: "jei" },
   { kind: "modpack", mcmod_id: 365, zh: ["极致优化"], en: "Fabulously Optimized", mr: "fabulously-optimized", cf: "fabulously-optimized" },
 ];
 

@@ -337,6 +337,8 @@
   flex-direction: column;
   gap: var(--sk-space-8);
   box-sizing: border-box;
+  /* 行名不折行：不写 0 的话长行名会把这张卡撑出自己的格子 */
+  min-width: 0;
   min-height: 236px;
   padding: var(--sk-space-14);
   border: 1.5px dashed var(--sk-line-2);
@@ -382,13 +384,6 @@
 }
 
 /* ---------------------------------------------------------------- 空、错、加载 */
-
-.emptyActions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--sk-space-8);
-}
 
 .errorTitle {
   display: block;

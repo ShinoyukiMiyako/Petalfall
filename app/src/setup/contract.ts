@@ -30,6 +30,18 @@ export type NewerReason = "same_channel" | "faster_channel" | "slower_channel" |
 /** too_new：数据记着的格式号高于安装包认得的号；unreadable：记号读不懂。 */
 export type DataProblem = "too_new" | "unreadable";
 
+/** 一个 JSON 值是哪一种。 */
+export type JsonKind = "null" | "bool" | "number" | "string" | "array" | "object";
+
+/** 记号读不懂的原因：种类加参数，另一半是 petalfall-release 的 StampProblem。error 是系统或解析器的原文，out_of_range 的 found 是文件里那个数字的写法。 */
+export type StampProblem =
+  | { kind: "read_failed"; error: string }
+  | { kind: "not_json"; error: string }
+  | { kind: "not_object"; found: JsonKind }
+  | { kind: "no_number" }
+  | { kind: "not_integer"; found: JsonKind }
+  | { kind: "out_of_range"; found: string };
+
 /** 数据关拦下时的详情，探测结果与目录校验结果共用。 */
 export interface DataBlock {
   problem: DataProblem;
@@ -39,8 +51,8 @@ export interface DataBlock {
   recorded: number | null;
   /** 安装包认得的号。 */
   supported: number;
-  /** 读不懂的原因原文，太新时为 null。 */
-  reason: string | null;
+  /** 读不懂的原因，太新时为 null。 */
+  reason: StampProblem | null;
   /** 把号抬上去的版本。只有形状是落樱发过的版本号才有值，可以直接显示。 */
   writtenBy: string | null;
   /** writtenBy 所属的通道，与它同时有值。 */
@@ -104,17 +116,18 @@ export interface Progress {
   slow: boolean;
 }
 
-export type FailureCode = "dir_unwritable" | "disk_full" | "extract_failed" | "payload_exit" | "verify_failed";
+export type FailureCode = "dir_unwritable" | "disk_full" | "exe_in_use" | "extract_failed" | "payload_exit" | "verify_failed";
 
 export interface Failure {
   code: FailureCode;
-  /** payload_exit 时是十进制退出码，其余是给日志和反馈看的原文。 */
+  /** payload_exit 时是十进制退出码，其余是后端按系统显示语言写好的详情，反馈问题时用。 */
   detail: string;
 }
 
 const FAILURE_CODES: Readonly<Record<FailureCode, true>> = {
   dir_unwritable: true,
   disk_full: true,
+  exe_in_use: true,
   extract_failed: true,
   payload_exit: true,
   verify_failed: true,

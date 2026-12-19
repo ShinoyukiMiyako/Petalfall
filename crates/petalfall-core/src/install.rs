@@ -1,21 +1,23 @@
 //! 版本安装编排：原版补全 + 可选 Mod 加载器（Fabric / Quilt / Forge / NeoForge）。
 //!
-//! 门面把 petalfall-install 的原版安装器与加载器安装器串起来，按当前配置的下载源策略与并发跑批量下载，
-//! 并在关键节点发出阶段事件。Fabric / Quilt 的 meta 服务直接合成版本 JSON，无需本地安装器；
-//! Forge / NeoForge 则先读该版本要求的 Java 主版本、备妥运行时，再下载并执行官方 installer
-//! （内含 processors 子进程），故这两者的分支多一步 Java 解析。
+//! 门面先取下原版版本 JSON，再让原版文件与加载器的下载同时跑、合用一份文件名额，都下完才落加载器的版本
+//! JSON：一路失败时另一路随即停下，加载器不会挂在没装上的原版上出现。Fabric / Quilt 的 meta 服务直接合成版本
+//! JSON，无需本地安装器；Forge / NeoForge 要下官方 installer 并在下完之后排队执行它的处理器，处理器要用 Java，
+//! 运行时按原版版本 JSON 要求的主版本与 installer 同时备妥。
 
 use std::path::{Path, PathBuf};
 
+use petalfall_download::{CancellationToken, join_or_stop};
 use petalfall_install::error::JavaExecutable;
+use petalfall_install::fabric::LoaderDownloads;
 use petalfall_install::forge::{FallbackJava, FallbackJavaError, ForgeTurn};
 use petalfall_install::{
-    ForgeInstaller, InstallContext, LoaderInstaller, LoaderSummary, VanillaInstaller,
-    VanillaSummary, forge_installer_url, neoforge_installer_url,
+    ForgeDownloads, ForgeInstaller, InstallContext, LoaderInstaller, LoaderSummary,
+    VanillaInstaller, VanillaSummary, download_forge, forge_installer_url, neoforge_installer_url,
 };
 use petalfall_java::JavaInstallation;
-use petalfall_version::VersionJson;
 
+use crate::download_stage::{DownloadStage, StageHold};
 use crate::error::{CoreError, Result};
 use crate::event::{CoreEvent, EventSink, InstallPhase, emit};
 use crate::facade::{Petalfall, make_context};
@@ -116,7 +118,8 @@ pub struct InstallOutcome {
 impl Petalfall {
     /// 安装指定原版版本，并可选叠加一个 Mod 加载器。
     ///
-    /// `loader_version` 仅在指定了 `loader` 时有意义，缺省取该加载器对该游戏版本的推荐版。
+    /// `loader_version` 仅在指定了 `loader` 时有意义，缺省取该加载器对该游戏版本的推荐版。不报步骤，只发阶段文字与
+    /// 下载进度。
     pub async fn install(
         &self,
         id: &str,
@@ -124,147 +127,191 @@ impl Petalfall {
         loader_version: Option<&str>,
         events: Option<&EventSink>,
     ) -> Result<InstallOutcome> {
-        self.install_reporting(id, loader, loader_version, events, None)
+        let grouped = self.group_downloads(events);
+        let stage = grouped.stage(None);
+        grouped
+            .petalfall()
+            .install_base(id, loader, loader_version, events, &stage, None)
             .await
     }
 
-    /// 同 [`Petalfall::install`]，另把走到的每一步经 `phases` 报出，供把安装嵌进自己步骤表的任务（导入整合包）
-    /// 接着报步骤。依次报 Metadata、Libraries、Assets、Natives，Fabric / Quilt 接着报 LoaderProfile、
-    /// LoaderLibraries，Forge / NeoForge 接着报 LoaderQueue、Java、LoaderInstaller、LoaderLibraries、LoaderProcessors。
-    /// `phases` 为 `None` 时一步都不报。
-    pub(crate) async fn install_reporting(
+    /// 装原版与加载器，步骤经 `stage` 报：元数据（`stage` 还没有哪一路开工时才报）、下载，Forge / NeoForge 另有排队与
+    /// 执行安装器。`self` 要是 [`Petalfall::group_downloads`] 派生的那份，`stage` 由同一组交出。
+    ///
+    /// 与别的下载同时跑的调用方（导入整合包的 Mod）先把 `hold` 拿好交进来，这一路的下载都完了就放下；传 `None` 时
+    /// 自己拿。
+    pub(crate) async fn install_base(
         &self,
         id: &str,
         loader: Option<LoaderChoice>,
         loader_version: Option<&str>,
         events: Option<&EventSink>,
-        phases: Option<&(dyn Fn(InstallPhase) + Send + Sync)>,
+        stage: &DownloadStage<'_>,
+        hold: Option<StageHold<'_>>,
     ) -> Result<InstallOutcome> {
         // 测速选源可能要等几秒，算在读元数据这一步里，不让上一步的进度停在那里。
-        if let Some(report) = phases {
-            report(InstallPhase::Metadata);
+        if stage.idle() {
+            stage.enter(InstallPhase::Metadata);
         }
+        let plan = LoaderPlan::new(id, loader, loader_version)?;
         self.prepare_sources().await?;
-        let layout = self.layout();
-        let pool = self.download_pool_reporting(events);
-        let policy = self.retry_policy();
-        let http = self.http();
+
+        // 原版与加载器两路的子令牌：一路失败只停这两路，不碰调用方的任务（导入整合包时 Mod 那一路归调用方停）。
+        // 原版补全用的上下文在取版本 JSON 时就定了，所以从这里起就挂上它。
+        let stop = match self.cancel_token() {
+            Some(token) => token.child_token(),
+            None => CancellationToken::new(),
+        };
+        let branch = self.clone().with_cancel(stop.clone());
+        let layout = branch.layout();
+        let pool = branch.download_pool_reporting(events);
+        let policy = branch.retry_policy();
+        let http = branch.http();
         let cx = make_context(
             &http,
             &pool,
             &layout,
-            self.runtime(),
+            branch.runtime(),
             &policy,
-            self.cancel_token(),
-        )
-        .with_phases(phases);
-
-        emit(events, CoreEvent::stage(format!("开始安装原版 {id}")));
-        let vanilla = VanillaInstaller::new(cx)
-            .with_manifest_url(self.manifest_url())
-            .with_sources(self.source_plan(self.config().version_list_source))
-            .install(id)
-            .await?;
-        emit(
-            events,
-            CoreEvent::stage(format!(
-                "原版 {} 安装完成：库 {} / 资源 {} / natives {}",
-                vanilla.id, vanilla.libraries, vanilla.assets, vanilla.natives
-            )),
+            Some(&stop),
         );
 
-        let loader = match loader {
-            Some(choice) => {
-                emit(
-                    events,
-                    CoreEvent::stage(format!("开始安装 {} 加载器", choice.display_name())),
-                );
-                let summary = match choice {
-                    LoaderChoice::Fabric => {
-                        LoaderInstaller::fabric(cx)
-                            .with_base_url(self.fabric_base())
-                            .install(id, loader_version)
-                            .await?
-                    }
-                    LoaderChoice::Quilt => {
-                        LoaderInstaller::quilt(cx)
-                            .with_base_url(self.quilt_base())
-                            .install(id, loader_version)
-                            .await?
-                    }
-                    // Forge/NeoForge 无「最新版」查询接口，版本必须由调用方显式给出。
-                    LoaderChoice::Forge => {
-                        let forge_version = require_loader_version(choice, id, loader_version)?;
-                        let url = forge_installer_url(id, forge_version);
-                        self.install_forge(id, choice, forge_version, &url, cx, events)
-                            .await?
-                    }
-                    LoaderChoice::NeoForge => {
-                        let neoforge_version = require_loader_version(choice, id, loader_version)?;
-                        let url = neoforge_installer_url(neoforge_version);
-                        self.install_forge(id, choice, neoforge_version, &url, cx, events)
-                            .await?
-                    }
-                };
+        emit(events, CoreEvent::stage(format!("开始安装原版 {id}")));
+        let installer = VanillaInstaller::new(cx)
+            .with_manifest_url(self.manifest_url())
+            .with_sources(self.source_plan(self.config().version_list_source));
+        let entry = installer.find_entry(id).await?;
+        let vanilla = installer.begin(&entry).await?;
+        // 缺省回落 8，与启动时取 Java 的口径一致。
+        let required_major = vanilla
+            .version()
+            .java_version
+            .as_ref()
+            .map_or(8, |java| java.major_version);
+
+        let hold = hold.unwrap_or_else(|| stage.hold());
+        // 下完之后还有处理器要跑，别让整合包的文件把名额占满。
+        let reserve = hold.reserve();
+        let base = async {
+            let summary = vanilla.finish().await?;
+            emit(
+                events,
+                CoreEvent::stage(format!(
+                    "原版 {} 安装完成：库 {} / 资源 {} / natives {}",
+                    summary.id, summary.libraries, summary.assets, summary.natives
+                )),
+            );
+            Ok::<_, CoreError>(summary)
+        };
+        let loader_part = async {
+            match &plan {
+                Some(plan) => branch
+                    .download_loader(id, plan, required_major, cx, events, &stop)
+                    .await
+                    .map(Some),
+                None => Ok(None),
+            }
+        };
+        // 两路的状态机都很大，装箱放到堆上：基底安装还要嵌进导入、订阅与更新这些更长的流程里，留在栈上会把线程栈撑爆。
+        let (vanilla, fetched) = join_or_stop(
+            &stop,
+            CoreError::is_cancelled,
+            Box::pin(base),
+            Box::pin(loader_part),
+        )
+        .await?;
+        drop(reserve);
+        drop(hold);
+
+        let (Some(plan), Some(fetched)) = (plan, fetched) else {
+            return Ok(InstallOutcome {
+                vanilla,
+                loader: None,
+            });
+        };
+        let choice = plan.choice();
+        let summary = match fetched {
+            // 原版已经装好，加载器的版本 JSON 这时才落盘，它才出现在版本列表里。
+            LoaderFetched::Profile(downloads) => downloads.commit(&layout).await?,
+            LoaderFetched::Installer {
+                version,
+                downloads,
+                java,
+                java_major,
+            } => {
+                // 排队与执行安装器在下载之后报；调用方还有下载在跑时由 `stage` 先记着。
+                let to_stage = |phase: InstallPhase| stage.enter(phase);
+                let cx = cx.with_phases(Some(&to_stage));
+                let turn = ForgeTurn::acquire(&cx).await?;
+                let summary = self
+                    .forge_installer(cx, required_major, java, java_major, events)
+                    .with_turn(turn)
+                    .finish(*downloads)
+                    .await?;
                 emit(
                     events,
                     CoreEvent::stage(format!(
-                        "{} 加载器安装完成：{}（loader {}）",
+                        "{} 安装器执行完成：库 {} / 处理器 {}",
                         choice.display_name(),
-                        summary.id,
-                        summary.loader_version
+                        summary.libraries,
+                        summary.processors
                     )),
                 );
-                Some(summary)
+                LoaderSummary {
+                    id: summary.id,
+                    loader_version: version.to_owned(),
+                    libraries: summary.libraries,
+                }
             }
-            None => None,
         };
-
-        Ok(InstallOutcome { vanilla, loader })
+        emit(
+            events,
+            CoreEvent::stage(format!(
+                "{} 加载器安装完成：{}（loader {}）",
+                choice.display_name(),
+                summary.id,
+                summary.loader_version
+            )),
+        );
+        Ok(InstallOutcome {
+            vanilla,
+            loader: Some(summary),
+        })
     }
 
-    /// 安装 Forge/NeoForge：先据原版版本 JSON 定 Java 主版本，排到队（同一时刻只装一个，见 [`ForgeTurn`]）之后备妥
-    /// 运行时，再下载并执行官方 installer。
-    ///
-    /// 与 Fabric/Quilt 不同，Forge/NeoForge 的 installer 内含需 Java 子进程执行的 processors，故本步依赖
-    /// [`Petalfall::resolve_java`] 取得可执行 java。`installer_url` 由调用方按风味拼好（Forge 需 mc+loader
-    /// 两段，NeoForge 只需 loader 一段），本方法只负责 Java 解析、执行与把 [`petalfall_install::ForgeSummary`]
-    /// 收敛成 [`LoaderSummary`]。`processors` 计数在 [`LoaderSummary`] 中无对应字段，改由阶段事件保留。
-    async fn install_forge(
+    /// 加载器这一路的下载，与原版文件同时跑，版本 JSON 都不落盘。Fabric / Quilt 取 profile、下它的库；Forge /
+    /// NeoForge 下 installer 与它的库，同时按原版要求的 `required_major` 备妥 Java，一边失败经 `stop` 叫停所有路。
+    async fn download_loader<'v>(
         &self,
         id: &str,
-        choice: LoaderChoice,
-        loader_version: &str,
-        installer_url: &str,
+        plan: &LoaderPlan<'v>,
+        required_major: u32,
         cx: InstallContext<'_>,
         events: Option<&EventSink>,
-    ) -> Result<LoaderSummary> {
-        // 原版安装已把版本 JSON 落在 versions/<id>/<id>.json，读回它取该版本要求的 Java 主版本
-        // （缺省回落 8，与 launch 路径一致）。processors 用它执行 Forge 安装逻辑。
-        let json_path = cx.layout.version_json(id);
-        let bytes =
-            tokio::fs::read(&json_path)
-                .await
-                .map_err(|source| petalfall_base::Error::Io {
-                    path: json_path.clone(),
-                    source,
-                })?;
-        // 直接按字节解析：有损转换会把坏字节换成替换符，让损坏的 JSON 看起来能读。
-        let version: VersionJson =
-            serde_json::from_slice(&bytes).map_err(|source| petalfall_version::Error::Json {
-                context: "版本 JSON",
-                source,
-            })?;
-        let required_major = version
-            .java_version
-            .as_ref()
-            .map(|j| j.major_version)
-            .unwrap_or(8);
-
-        // 先排队再进 Java：前一个 Forge / NeoForge 安装跑处理器可能要好几分钟，这段时间界面停在排队一步，
-        // 不停在准备 Java 上像卡住了。凭据交给安装器，装完随它放下。
-        let turn = ForgeTurn::acquire(&cx).await?;
-        cx.enter(InstallPhase::Java);
+        stop: &CancellationToken,
+    ) -> Result<LoaderFetched<'v>> {
+        let choice = plan.choice();
+        emit(
+            events,
+            CoreEvent::stage(format!("开始安装 {} 加载器", choice.display_name())),
+        );
+        let (version, url) = match plan {
+            LoaderPlan::Fabric(version) => {
+                let downloads = LoaderInstaller::fabric(cx)
+                    .with_base_url(self.fabric_base())
+                    .download(id, *version)
+                    .await?;
+                return Ok(LoaderFetched::Profile(downloads));
+            }
+            LoaderPlan::Quilt(version) => {
+                let downloads = LoaderInstaller::quilt(cx)
+                    .with_base_url(self.quilt_base())
+                    .download(id, *version)
+                    .await?;
+                return Ok(LoaderFetched::Profile(downloads));
+            }
+            LoaderPlan::Installer { version, url, .. } => (*version, url.as_str()),
+        };
         emit(
             events,
             CoreEvent::stage(format!(
@@ -272,35 +319,31 @@ impl Petalfall {
                 choice.display_name()
             )),
         );
-        let (found, java_path) = self.resolve_java(required_major, events).await?;
-
         emit(
             events,
             CoreEvent::stage(format!(
-                "下载并执行 {} 安装器：{installer_url}",
+                "下载并执行 {} 安装器：{url}",
                 choice.display_name()
             )),
         );
-        let java_major = found.first().map(|picked| picked.version.major);
-        let summary = self
-            .forge_installer(cx, required_major, java_path, java_major, events)
-            .with_turn(turn)
-            .install(installer_url)
-            .await?;
-        emit(
-            events,
-            CoreEvent::stage(format!(
-                "{} 安装器执行完成：库 {} / 处理器 {}",
-                choice.display_name(),
-                summary.libraries,
-                summary.processors
-            )),
-        );
-
-        Ok(LoaderSummary {
-            id: summary.id,
-            loader_version: loader_version.to_owned(),
-            libraries: summary.libraries,
+        let sources = self.source_plan(self.config().download_source);
+        let installer = async {
+            download_forge(cx, Some(&sources), url)
+                .await
+                .map_err(CoreError::from)
+        };
+        let (downloads, (found, java)) = join_or_stop(
+            stop,
+            CoreError::is_cancelled,
+            installer,
+            self.resolve_java(required_major, events),
+        )
+        .await?;
+        Ok(LoaderFetched::Installer {
+            version,
+            downloads: Box::new(downloads),
+            java,
+            java_major: found.first().map(|picked| picked.version.major),
         })
     }
 
@@ -402,6 +445,73 @@ fn fallback_outcome(
             Err(FallbackJavaError::Unavailable(Box::new(err)))
         }
     }
+}
+
+/// 加载器这一路怎么装，在任何下载之前定好：Forge / NeoForge 缺版本号时这里就报错，不白下原版。
+enum LoaderPlan<'v> {
+    /// Fabric，版本缺省取推荐版。
+    Fabric(Option<&'v str>),
+    /// Quilt，版本缺省取推荐版。
+    Quilt(Option<&'v str>),
+    /// Forge / NeoForge：官方 installer 的地址按风味拼好（Forge 需 mc+loader 两段，NeoForge 只需 loader 一段）。
+    Installer {
+        choice: LoaderChoice,
+        version: &'v str,
+        url: String,
+    },
+}
+
+impl<'v> LoaderPlan<'v> {
+    fn new(
+        game_version: &str,
+        loader: Option<LoaderChoice>,
+        loader_version: Option<&'v str>,
+    ) -> Result<Option<Self>> {
+        let plan = match loader {
+            None => return Ok(None),
+            Some(LoaderChoice::Fabric) => Self::Fabric(loader_version),
+            Some(LoaderChoice::Quilt) => Self::Quilt(loader_version),
+            Some(choice @ LoaderChoice::Forge) => {
+                let version = require_loader_version(choice, game_version, loader_version)?;
+                Self::Installer {
+                    choice,
+                    version,
+                    url: forge_installer_url(game_version, version),
+                }
+            }
+            Some(choice @ LoaderChoice::NeoForge) => {
+                let version = require_loader_version(choice, game_version, loader_version)?;
+                Self::Installer {
+                    choice,
+                    version,
+                    url: neoforge_installer_url(version),
+                }
+            }
+        };
+        Ok(Some(plan))
+    }
+
+    fn choice(&self) -> LoaderChoice {
+        match self {
+            Self::Fabric(_) => LoaderChoice::Fabric,
+            Self::Quilt(_) => LoaderChoice::Quilt,
+            Self::Installer { choice, .. } => *choice,
+        }
+    }
+}
+
+/// 加载器这一路下好的东西，等原版也装好才落定。
+enum LoaderFetched<'v> {
+    /// Fabric / Quilt：库已下好，只差写版本 JSON。
+    Profile(LoaderDownloads),
+    /// Forge / NeoForge：installer 与库已下好、Java 已备妥，只差排队跑处理器。`java_major` 是这个 Java 实际的主版本，
+    /// 只用来写报错正文。
+    Installer {
+        version: &'v str,
+        downloads: Box<ForgeDownloads>,
+        java: PathBuf,
+        java_major: Option<u32>,
+    },
 }
 
 /// 取出 Forge/NeoForge 的显式 loader 版本；缺省即报错，绝不静默兜底一个版本。
@@ -775,7 +885,8 @@ mod tests {
         assert_eq!(scan, petalfall_instance::VersionScan::default());
     }
 
-    /// 原版装好了、加载器库下不下来：原版是真的装好了，留着；加载器版本不出现。
+    /// 原版装好了、加载器库下不下来：原版是真的装好了，留着；加载器版本不出现。库的失败拖后一点，确保原版那一路
+    /// 先装完，不在它途中把它叫停。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_failed_loader_leaves_only_the_finished_vanilla() {
         let server = MockServer::start().await;
@@ -806,7 +917,9 @@ mod tests {
             .await;
         Mock::given(method("GET"))
             .and(path("/net/example/loader/0.15.0/loader-0.15.0.jar"))
-            .respond_with(ResponseTemplate::new(404))
+            .respond_with(
+                ResponseTemplate::new(404).set_delay(std::time::Duration::from_millis(500)),
+            )
             .mount(&server)
             .await;
         let tmp = tempfile::tempdir().unwrap();
@@ -914,59 +1027,8 @@ mod tests {
         assert_eq!(sha1_requests, 1, "官方取不到时应换镜像取 .sha1");
     }
 
-    /// 原版 JSON 声明 javaVersion.majorVersion，Forge 分支须读回它并据此解析 Java；这里给一个
-    /// 不存在的主版本（999）且关闭自动下载，令 resolve_java 必然报 NoJava。断言：
-    /// (1) 选择 Forge 走到了 Java 解析（Fabric/Quilt 分支不碰 Java），
-    /// (2) java 主版本正是从原版 JSON 读出的 999（非硬编码 8），
-    /// (3) 失败发生在下载 installer（硬编码 maven 地址）之前，故测试不触网。
-    /// 删掉「读版本 JSON 定 Java 主版本 + resolve_java」逻辑，本断言即挂。
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn install_forge_reads_java_major_before_installer_download() {
-        let server = MockServer::start().await;
-        let base = server.uri();
-
-        Mock::given(method("GET"))
-            .and(path("/manifest.json"))
-            .respond_with(ResponseTemplate::new(200).set_body_string(format!(
-                r#"{{"latest":{{"release":"test","snapshot":"test"}},
-                    "versions":[{{"id":"test","type":"release","url":"{base}/test.json",
-                    "time":"t","releaseTime":"t"}}]}}"#
-            )))
-            .mount(&server)
-            .await;
-        // 版本 JSON 携带 javaVersion.majorVersion=999（本机不可能装有 Java 999）。
-        Mock::given(method("GET"))
-            .and(path("/test.json"))
-            .respond_with(ResponseTemplate::new(200).set_body_string(
-                r#"{"id":"test","type":"release","mainClass":"net.minecraft.client.main.Main",
-                    "javaVersion":{"component":"jre-legacy","majorVersion":999}}"#,
-            ))
-            .mount(&server)
-            .await;
-
-        let tmp = tempfile::tempdir().unwrap();
-        let mc = tmp.path().to_path_buf();
-        let mut petalfall = Petalfall::for_test(PetalfallConfig::default(), mc.clone(), mc.clone())
-            .with_manifest_url(format!("{base}/manifest.json"));
-        // 关闭自动下载：无匹配 Java 时直接报 NoJava，而非去拉 Mojang 运行时（避免触网）。
-        petalfall.set_auto_download_java(false);
-
-        let err = petalfall
-            .install("test", Some(LoaderChoice::Forge), Some("47.2.0"), None)
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(err, crate::error::CoreError::NoJava { major: 999 }),
-            "应因缺 Java 999 而在下载 installer 前失败，实际：{err:?}"
-        );
-
-        // 原版 JSON 确已落盘（Forge 分支正是读它取 Java 主版本）。
-        let json_path = mc.join("versions").join("test").join("test.json");
-        assert!(json_path.is_file());
-    }
-
-    /// Forge/NeoForge 无「最新版」查询，缺省 loader 版本必须显式报错，绝不静默兜底。
-    /// 删掉 require_loader_version 的缺省校验（放任继续），错误类型将变（NoJava/下载失败），本断言即挂。
+    /// Forge/NeoForge 无「最新版」查询，缺省 loader 版本必须显式报错，绝不静默兜底；在任何下载之前就报，连版本清单
+    /// 都不取。删掉 require_loader_version 的缺省校验（放任继续），错误类型将变（下载失败），本断言即挂。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn install_forge_without_version_reports_loader_version_missing() {
         let server = MockServer::start().await;
@@ -1009,6 +1071,7 @@ mod tests {
             }
             other => panic!("应报 LoaderVersionNotFound，实际：{other:?}"),
         }
+        assert!(server.received_requests().await.unwrap().is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1077,43 +1140,10 @@ mod tests {
             .count()
     }
 
-    /// 带回调装原版：依次报读元数据、库、资源、natives，各一次；步骤只经回调报，不自己发步骤事件（步骤表归
-    /// 调用方）。同一版本再装一遍（原版已装过）报的步骤一模一样，不跳、不倒退、不重复。
+    /// 经下载组装原版与 Fabric：只报读元数据与下载两步，步骤只经 `stage` 报，不自己发步骤事件（步骤表归调用方）。
+    /// 已装过时再装一遍，步骤照旧。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn install_reporting_announces_the_vanilla_steps_in_order() {
-        use InstallPhase::*;
-        let server = MockServer::start().await;
-        mount_vanilla_and_fabric(&server).await;
-        let tmp = tempfile::tempdir().unwrap();
-        let mc = tmp.path().to_path_buf();
-        let petalfall = Petalfall::for_test(PetalfallConfig::default(), mc.clone(), mc.clone())
-            .with_manifest_url(format!("{}/manifest.json", server.uri()));
-
-        for round in ["首次", "原版已装过"] {
-            let seen = std::sync::Mutex::new(Vec::new());
-            let record = |phase: InstallPhase| seen.lock().unwrap().push(phase);
-            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-            let outcome = petalfall
-                .install_reporting("test", None, None, Some(&tx), Some(&record))
-                .await
-                .unwrap();
-            drop(tx);
-
-            assert_eq!(outcome.vanilla.id, "test", "{round}");
-            assert!(outcome.loader.is_none(), "{round}");
-            assert_eq!(
-                *seen.lock().unwrap(),
-                vec![Metadata, Libraries, Assets, Natives],
-                "{round}"
-            );
-            let events = std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>();
-            assert_eq!(phase_events(&events), 0, "{round}: {events:?}");
-        }
-    }
-
-    /// 带回调装 Fabric：原版四步之后报取 profile、下加载器库；加载器已装过时再装一遍，步骤照旧。
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn install_reporting_announces_the_fabric_steps_after_the_vanilla_ones() {
+    async fn install_base_announces_metadata_then_downloads() {
         use InstallPhase::*;
         let server = MockServer::start().await;
         mount_vanilla_and_fabric(&server).await;
@@ -1123,34 +1153,34 @@ mod tests {
             .with_manifest_url(format!("{}/manifest.json", server.uri()))
             .with_fabric_base(server.uri());
 
-        for round in ["首次", "加载器已装过"] {
+        for (loader, round) in [
+            (None, "首次装原版"),
+            (None, "原版已装过"),
+            (Some(LoaderChoice::Fabric), "首次装 Fabric"),
+            (Some(LoaderChoice::Fabric), "Fabric 已装过"),
+        ] {
             let seen = std::sync::Mutex::new(Vec::new());
             let record = |phase: InstallPhase| seen.lock().unwrap().push(phase);
-            let outcome = petalfall
-                .install_reporting(
-                    "test",
-                    Some(LoaderChoice::Fabric),
-                    Some("0.15.0"),
-                    None,
-                    Some(&record),
-                )
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let grouped = petalfall.group_downloads(Some(&tx));
+            let stage = grouped.stage(Some(&record));
+            let outcome = grouped
+                .petalfall()
+                .install_base("test", loader, Some("0.15.0"), Some(&tx), &stage, None)
                 .await
                 .unwrap();
+            drop(grouped);
+            drop(tx);
 
-            let loader = outcome.loader.expect("应装上 Fabric 加载器");
-            assert_eq!(loader.id, "fabric-loader-0.15.0-test", "{round}");
+            assert_eq!(outcome.vanilla.id, "test", "{round}");
             assert_eq!(
-                *seen.lock().unwrap(),
-                vec![
-                    Metadata,
-                    Libraries,
-                    Assets,
-                    Natives,
-                    LoaderProfile,
-                    LoaderLibraries
-                ],
+                outcome.loader.map(|loader| loader.id),
+                loader.map(|_| "fabric-loader-0.15.0-test".to_owned()),
                 "{round}"
             );
+            assert_eq!(*seen.lock().unwrap(), vec![Metadata, Downloads], "{round}");
+            let events = std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>();
+            assert_eq!(phase_events(&events), 0, "{round}: {events:?}");
         }
         assert!(
             mc.join("versions")
@@ -1158,6 +1188,131 @@ mod tests {
                 .join("fabric-loader-0.15.0-test.json")
                 .is_file()
         );
+    }
+
+    /// 空壳原版 test 声明了资源索引、索引的响应由用例拖住，它上面的 Fabric 0.15.0 有一个加载器库，库的响应由用例定。
+    async fn mount_stalled_vanilla_and_fabric(server: &MockServer, library: ResponseTemplate) {
+        const INDEX: &str = r#"{"objects":{}}"#;
+        let base = server.uri();
+        Mock::given(method("GET"))
+            .and(path("/manifest.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(format!(
+                r#"{{"latest":{{"release":"test","snapshot":"test"}},
+                    "versions":[{{"id":"test","type":"release","url":"{base}/test.json",
+                    "time":"t","releaseTime":"t"}}]}}"#
+            )))
+            .mount(server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/test.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(format!(
+                r#"{{"id":"test","type":"release","mainClass":"net.minecraft.client.main.Main",
+                    "assets":"test","assetIndex":{{"id":"test",
+                    "sha1":"62ea787c1f800c091b98678b050453a5ae59d7bc","size":{size},
+                    "url":"{base}/index.json"}}}}"#,
+                size = INDEX.len()
+            )))
+            .mount(server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/index.json"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string(INDEX)
+                    .set_delay(std::time::Duration::from_secs(60)),
+            )
+            .mount(server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v2/versions/loader/test/0.15.0/profile/json"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(format!(
+                r#"{{"id":"fabric-loader-0.15.0-test","inheritsFrom":"test","mainClass":"Knot",
+                    "libraries":[{{"name":"net.example:loader:0.15.0","url":"{base}/"}}]}}"#
+            )))
+            .mount(server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/net/example/loader/0.15.0/loader-0.15.0.jar"))
+            .respond_with(library)
+            .mount(server)
+            .await;
+    }
+
+    /// 原版与加载器的版本 JSON 都不在正式位置上。
+    fn assert_no_version_json(mc: &Path) {
+        for id in ["test", "fabric-loader-0.15.0-test"] {
+            let json = mc.join("versions").join(id).join(format!("{id}.json"));
+            assert!(!json.exists(), "{} 不该落位", json.display());
+        }
+    }
+
+    /// 原版的资源索引迟迟不回时，Fabric 的库照样下完，不排在原版后面；这时取消，原版与加载器都没装上。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn loader_libraries_finish_while_the_vanilla_assets_stall() {
+        let server = MockServer::start().await;
+        mount_stalled_vanilla_and_fabric(
+            &server,
+            ResponseTemplate::new(200).set_body_bytes(b"loader-jar".to_vec()),
+        )
+        .await;
+        let tmp = tempfile::tempdir().unwrap();
+        let mc = tmp.path().to_path_buf();
+        let token = petalfall_download::CancellationToken::new();
+        let petalfall = Petalfall::for_test(PetalfallConfig::default(), mc.clone(), mc.clone())
+            .with_manifest_url(format!("{}/manifest.json", server.uri()))
+            .with_fabric_base(server.uri())
+            .with_cancel(token.clone());
+        let attempt = petalfall.install("test", Some(LoaderChoice::Fabric), Some("0.15.0"), None);
+        tokio::pin!(attempt);
+
+        let library = mc.join(r"libraries/net/example/loader/0.15.0/loader-0.15.0.jar");
+        let library_landed = async {
+            while !library.is_file() {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        };
+        tokio::select! {
+            outcome = &mut attempt => panic!("资源索引还没回来，安装不该结束：{outcome:?}"),
+            () = library_landed => {}
+        }
+        assert_eq!(std::fs::read(&library).unwrap(), b"loader-jar");
+
+        token.cancel();
+        let err = attempt.await.unwrap_err();
+        assert!(err.is_cancelled(), "实际：{err:?}");
+        assert_no_version_json(&mc);
+    }
+
+    /// 加载器的库下不下来：原版那一路随即停下，不等拖住的资源索引；报的是库的错误而不是取消，原版的版本 JSON 不落位。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_failed_loader_download_stops_the_vanilla_and_is_the_error_reported() {
+        let server = MockServer::start().await;
+        mount_stalled_vanilla_and_fabric(&server, ResponseTemplate::new(404)).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let mc = tmp.path().to_path_buf();
+        let petalfall = Petalfall::for_test(PetalfallConfig::default(), mc.clone(), mc.clone())
+            .with_manifest_url(format!("{}/manifest.json", server.uri()))
+            .with_fabric_base(server.uri());
+
+        let err = tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            petalfall.install("test", Some(LoaderChoice::Fabric), Some("0.15.0"), None),
+        )
+        .await
+        .expect("加载器失败后原版那一路应随即停下")
+        .unwrap_err();
+
+        assert!(
+            matches!(
+                err,
+                crate::error::CoreError::Install(petalfall_install::Error::BatchIncomplete {
+                    stage: "加载器库",
+                    ..
+                })
+            ),
+            "实际：{err:?}"
+        );
+        assert_no_version_json(&mc);
     }
 
     /// 原版要求 Java 999 的清单与版本 JSON：没有这个 Java、又关着自动下载，Forge 走到解析 Java 就以 NoJava 停下。
@@ -1182,53 +1337,31 @@ mod tests {
             .await;
     }
 
-    /// Forge 先排队、轮到之后在解析 Java 之前报 Java 这一步：找不到 Java 999 时停在这一步，后面的安装器、库、处理器
-    /// 都没报。
+    /// Java 按原版版本 JSON 要求的主版本（这里是 999，不是缺省的 8）在下载那一步备妥，不排在别的 Forge / NeoForge
+    /// 安装后面：另一个安装占着队时照样当场找不到 Java 999、以 NoJava 结束，同时开工的 installer 那一路（被拖住）随之
+    /// 停下；步骤只走到下载，没进排队。installer 与 `.sha1` 的官方地址经源计划落到 mock，不触网。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn install_reporting_announces_java_before_resolving_it_for_forge() {
+    async fn forge_resolves_java_alongside_the_downloads_without_waiting_for_the_turn() {
         use InstallPhase::*;
         let server = MockServer::start().await;
         mount_vanilla_needing_java_999(&server).await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(404).set_delay(std::time::Duration::from_secs(60)))
+            .with_priority(10)
+            .mount(&server)
+            .await;
         let tmp = tempfile::tempdir().unwrap();
         let mc = tmp.path().to_path_buf();
         let mut petalfall = Petalfall::for_test(PetalfallConfig::default(), mc.clone(), mc)
-            .with_manifest_url(format!("{}/manifest.json", server.uri()));
-        petalfall.set_auto_download_java(false);
-
-        let seen = std::sync::Mutex::new(Vec::new());
-        let record = |phase: InstallPhase| seen.lock().unwrap().push(phase);
-        let err = petalfall
-            .install_reporting(
-                "test",
-                Some(LoaderChoice::Forge),
-                Some("47.2.0"),
-                None,
-                Some(&record),
-            )
-            .await
-            .unwrap_err();
-
-        assert!(
-            matches!(err, crate::error::CoreError::NoJava { major: 999 }),
-            "实际：{err:?}"
-        );
-        assert_eq!(
-            *seen.lock().unwrap(),
-            vec![Metadata, Libraries, Assets, Natives, LoaderQueue, Java]
-        );
-    }
-
-    /// 另一个 Forge / NeoForge 安装占着时，停在排队一步等它，还没进 Java；它放下之后才进 Java。改回先进 Java 再排队，
-    /// 等的那段时间报的就是 Java。
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn forge_waits_in_the_queue_before_java_while_another_install_holds_the_turn() {
-        use InstallPhase::*;
-        let server = MockServer::start().await;
-        mount_vanilla_needing_java_999(&server).await;
-        let tmp = tempfile::tempdir().unwrap();
-        let mc = tmp.path().to_path_buf();
-        let mut petalfall = Petalfall::for_test(PetalfallConfig::default(), mc.clone(), mc)
-            .with_manifest_url(format!("{}/manifest.json", server.uri()));
+            .with_manifest_url(format!("{}/manifest.json", server.uri()))
+            .with_source_routes(
+                std::sync::Arc::new(crate::sources::tests::Routes {
+                    official: server.uri(),
+                    mirror: server.uri(),
+                }),
+                std::time::Duration::from_secs(600),
+                std::time::Duration::from_secs(2),
+            );
         petalfall.set_auto_download_java(false);
         let (http, pool, layout, policy) = (
             petalfall.http(),
@@ -1249,47 +1382,29 @@ mod tests {
 
         let seen = std::sync::Mutex::new(Vec::new());
         let record = |phase: InstallPhase| seen.lock().unwrap().push(phase);
-        let install = petalfall.install_reporting(
-            "test",
-            Some(LoaderChoice::NeoForge),
-            Some("21.1.0"),
-            None,
-            Some(&record),
-        );
-        tokio::pin!(install);
-        // 原版那几步快慢看机器，轮询到报出排队一步为止；之后再给它一段时间，确认它在等、没有接着进 Java。
-        tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            while !seen.lock().unwrap().contains(&LoaderQueue) {
-                assert!(
-                    tokio::time::timeout(std::time::Duration::from_millis(20), &mut install)
-                        .await
-                        .is_err(),
-                    "前一个安装没放下时不该结束"
-                );
-            }
-        })
+        let grouped = petalfall.group_downloads(None);
+        let stage = grouped.stage(Some(&record));
+        let err = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            grouped.petalfall().install_base(
+                "test",
+                Some(LoaderChoice::NeoForge),
+                Some("21.1.0"),
+                None,
+                &stage,
+                None,
+            ),
+        )
         .await
-        .expect("10 秒内没报出排队一步");
-        assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(300), &mut install)
-                .await
-                .is_err()
-        );
-        assert_eq!(
-            *seen.lock().unwrap(),
-            vec![Metadata, Libraries, Assets, Natives, LoaderQueue]
-        );
+        .expect("占着队时也不该等它")
+        .unwrap_err();
 
-        drop(held);
-        let err = install.await.unwrap_err();
         assert!(
             matches!(err, crate::error::CoreError::NoJava { major: 999 }),
             "实际：{err:?}"
         );
-        assert_eq!(
-            *seen.lock().unwrap(),
-            vec![Metadata, Libraries, Assets, Natives, LoaderQueue, Java]
-        );
+        assert_eq!(*seen.lock().unwrap(), vec![Metadata, Downloads]);
+        drop(held);
     }
 
     /// 不带回调的 install 一条步骤事件都不发：装原版与装 Fabric 都只有阶段文字与下载快照。
@@ -1767,6 +1882,7 @@ mod tests {
             loader: Some(LoaderChoice::Forge),
             loader_version: Some(RERUN_FORGE.to_owned()),
             use_template: false,
+            optifine: None,
         };
         petalfall
             .create_instance_dir("旧版铁砧", &request)
@@ -2004,6 +2120,7 @@ mod tests {
             loader: Some(LoaderChoice::Forge),
             loader_version: Some(RERUN_FORGE.to_owned()),
             use_template: false,
+            optifine: None,
         };
         petalfall
             .create_instance_dir("旧版铁砧", &request)

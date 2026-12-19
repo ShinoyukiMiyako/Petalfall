@@ -24,6 +24,38 @@ pub const CURSEFORGE_BASE: &str = "https://api.curseforge.com";
 /// CurseForge Minecraft 的 gameId。
 pub const MINECRAFT_GAME_ID: u32 = 432;
 
+/// 整合包工程的大类 classId。
+pub const CLASS_MODPACKS: u32 = 4471;
+
+/// CurseForge 官方 `FileStatus` 中判定用得到的取值。
+///
+/// 数值按官方文档定义写入；检出恶意、删除及审核中等野外罕见状态未实测，若线上响应有出入需同步调整。
+pub mod file_status {
+    /// 已批准。
+    pub const APPROVED: u8 = 4;
+    /// 平台检出恶意（未实测）。
+    pub const MALWARE_DETECTED: u8 = 6;
+    /// 已删除（未实测）。
+    pub const DELETED: u8 = 7;
+    /// 已归档（未实测）。
+    pub const ARCHIVED: u8 = 8;
+    /// 已发布。
+    pub const RELEASED: u8 = 10;
+}
+
+/// 一个文件在整合包跟随里的用途。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CurseForgeFileState {
+    /// 已批准或已发布，且标着可下载：可以当候选。
+    Usable,
+    /// 平台检出恶意：按吊销处理，不论 `isAvailable`。
+    Malware,
+    /// 删除或归档：下架信号。
+    Withdrawn,
+    /// 审核中、被拒等其余状态，或 `fileStatus`、`isAvailable` 缺失：不当候选，也不算下架。
+    Unusable,
+}
+
 /// 环境变量名：CurseForge API key。
 pub const API_KEY_ENV: &str = "PETALFALL_CURSEFORGE_API_KEY";
 
@@ -148,6 +180,30 @@ impl CurseForgeClient {
         let envelope: Envelope<CurseForgeMod> =
             send_json(&self.retry, "curseforge.get_mod", || self.get(url.as_str())).await?;
         Ok(envelope.data)
+    }
+
+    /// 按大类与 slug 查工程；取 slug 完全相等的那一个，没有返回 `None`。
+    ///
+    /// 对应 `GET /v1/mods/search?gameId=432&classId={class_id}&slug={slug}`。
+    pub async fn mod_by_slug(&self, class_id: u32, slug: &str) -> Result<Option<CurseForgeMod>> {
+        if slug.trim().is_empty() {
+            return Ok(None);
+        }
+        let url = format!("{}/v1/mods/search", self.base_url);
+        let params = [
+            ("gameId", MINECRAFT_GAME_ID.to_string()),
+            ("classId", class_id.to_string()),
+            ("slug", slug.to_string()),
+        ];
+        let response: CurseForgeSearchResponse =
+            send_json(&self.retry, "curseforge.mod_by_slug", || {
+                self.get(url.as_str()).query(&params)
+            })
+            .await?;
+        Ok(response
+            .data
+            .into_iter()
+            .find(|item| item.slug.eq_ignore_ascii_case(slug)))
     }
 
     /// 批量取工程详情（一次请求）。空批次不发请求。
@@ -409,20 +465,16 @@ impl CurseForgeClient {
     /// 文件名为空、是 `.` 或 `..`、含 `/` 或 `\`、含控制字符。这些名字要么会改变地址的路径层级，要么不是
     /// 平台会给出的文件名，拼进地址只会取到别的东西或者发出一个莫名其妙的请求。
     pub fn derived_download_url(&self, file_id: u32, file_name: &str) -> Option<String> {
-        if file_id < 1000
-            || matches!(file_name, "" | "." | "..")
-            || file_name.contains(['/', '\\'])
-            || file_name.chars().any(char::is_control)
-        {
-            return None;
-        }
-        Some(format!(
-            "{}/files/{}/{}/{}",
-            self.cdn_base_url,
-            file_id / 1000,
-            file_id % 1000,
-            escape_cdn_file_name(file_name)
-        ))
+        cdn_download_url(&self.cdn_base_url, file_id, file_name)
+    }
+
+    /// 线上 CDN 根（https://edge.forgecdn.net）下的地址，不随构造时换掉的 CDN 根变化。
+    /// 规则、返回 None 的情形与 [`Self::derived_download_url`] 完全相同。
+    ///
+    /// 要写进整合包清单、或拿来与清单里的地址比对时用它：清单发给别的机器，地址必须是线上的；
+    /// [`Self::derived_download_url`] 跟着客户端的 CDN 根走，测试里指向 mock，只适合拿去探测。
+    pub fn canonical_download_url(file_id: u32, file_name: &str) -> Option<String> {
+        cdn_download_url(CURSEFORGE_CDN_BASE, file_id, file_name)
     }
 
     /// 探测 [`Self::derived_download_url`] 拼出的地址能不能下：发一个 HEAD，跟随跳转，看最终状态。
@@ -502,6 +554,25 @@ impl CurseForgeClient {
     }
 }
 
+/// [`CurseForgeClient::derived_download_url`] 与 [`CurseForgeClient::canonical_download_url`] 共用的拼法，
+/// 规则与返回 `None` 的情形见前者。`base` 末尾不带斜杠。
+fn cdn_download_url(base: &str, file_id: u32, file_name: &str) -> Option<String> {
+    if file_id < 1000
+        || matches!(file_name, "" | "." | "..")
+        || file_name.contains(['/', '\\'])
+        || file_name.chars().any(char::is_control)
+    {
+        return None;
+    }
+    Some(format!(
+        "{}/files/{}/{}/{}",
+        base,
+        file_id / 1000,
+        file_id % 1000,
+        escape_cdn_file_name(file_name)
+    ))
+}
+
 /// CDN 地址里文件名段的转义：字母数字与 `-_.!*()` 原样，其余按 UTF-8 逐字节写成小写十六进制的 `%xx`。
 /// 逐字节照抄平台的写法：CDN 对等价写法（十六进制大小写、加号转不转义）是否一视同仁没有核对过。
 /// `url` 与 `percent-encoding` 都写大写十六进制，`url` 还不转义路径里的加号，对不上，所以手写。
@@ -536,11 +607,12 @@ fn resolve_api_key(runtime: Option<String>, embedded: Option<&str>) -> Result<St
 /// CurseForge 单次搜索请求的分类参数。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CurseForgeSearchPlan {
-    /// 只搜一种类型时带上它的 classId；多类型时不带（CurseForge 只收单个 classId）。
+    /// 只搜一种类型时带上它的 classId；多类型时不带（CurseForge 只收单个 classId）。带分类条件时只按第一种类型搜，
+    /// 多类型也带上第一种类型的 classId。
     pub class_id: Option<u32>,
-    /// 分类条件换算出的分类 id（每个 id 只属于一个 class）。
+    /// 分类条件换算出的分类 id，要同时满足（都属于 `class_id` 那一个 class）。
     pub category_ids: Vec<u32>,
-    /// 本次请求的类型对应的全部 classId，用于筛掉多类型搜索混进来的其他 class。
+    /// 本次请求的类型对应的全部 classId，用于筛掉多类型搜索混进来的其他 class。带分类条件时只有第一种类型的 classId。
     pub accepted_classes: Vec<u32>,
 }
 
@@ -551,28 +623,30 @@ impl CurseForgeSearchPlan {
     }
 }
 
-/// 把统一查询换算成 CurseForge 的分类参数；分类条件在这些类型下都没有同义分类时返回 `None`，
-/// 表示该次搜索不该发往 CurseForge（发出去只会得到不带分类过滤的无关结果）。
-pub fn search_plan(query: &SearchQuery) -> Option<CurseForgeSearchPlan> {
+/// 把统一查询换算成 CurseForge 的分类参数。选中的分类里有在 CurseForge 一侧没有同义分类的，
+/// 返回这些分类键，表示该次搜索不该发往 CurseForge（发出去只会得到少了这几个条件的结果）。
+///
+/// 带分类条件时只按查询的第一种类型搜（「全部」即 Mod）：`categoryIds` 里的 id 要同时满足，而每个 id
+/// 只属于一个 class，把几种类型各自的 id 放在一起什么都搜不到，见 [`crate::category_map::curseforge_categories`]。
+pub fn search_plan(query: &SearchQuery) -> std::result::Result<CurseForgeSearchPlan, Vec<String>> {
     let types = query.effective_types();
-    let category_ids = match &query.category {
-        Some(key) => {
-            let ids = crate::category_map::curseforge_categories(&types, key);
-            if ids.is_empty() {
-                return None;
-            }
-            ids
-        }
-        None => Vec::new(),
-    };
-    let class_id = match types.as_slice() {
-        [only] => Some(only.curseforge_class_id()),
-        _ => None,
-    };
-    Some(CurseForgeSearchPlan {
-        class_id,
+    if query.categories.is_empty() {
+        let class_id = match types.as_slice() {
+            [only] => Some(only.curseforge_class_id()),
+            _ => None,
+        };
+        return Ok(CurseForgeSearchPlan {
+            class_id,
+            category_ids: Vec::new(),
+            accepted_classes: types.iter().map(|t| t.curseforge_class_id()).collect(),
+        });
+    }
+    let primary = types[0];
+    let category_ids = crate::category_map::curseforge_categories(primary, &query.categories)?;
+    Ok(CurseForgeSearchPlan {
+        class_id: Some(primary.curseforge_class_id()),
         category_ids,
-        accepted_classes: types.iter().map(|t| t.curseforge_class_id()).collect(),
+        accepted_classes: vec![primary.curseforge_class_id()],
     })
 }
 
@@ -727,6 +801,12 @@ pub struct CurseForgeMod {
     /// 作者是否允许第三方启动器分发文件；为 `false` 时文件没有下载地址，只能去网页手动下载。
     #[serde(default)]
     pub allow_mod_distribution: Option<bool>,
+    /// 工程状态数值；缺失为 `None`。
+    #[serde(default)]
+    pub status: Option<u8>,
+    /// 工程是否可用；缺失为 `None`。
+    #[serde(default)]
+    pub is_available: Option<bool>,
 }
 
 impl CurseForgeMod {
@@ -804,7 +884,7 @@ pub fn file_page_url(project: &CurseForgeMod, file_id: u32) -> String {
         Some(12) => "texture-packs",
         Some(6552) => "shaders",
         Some(6945) => "data-packs",
-        Some(4471) => "modpacks",
+        Some(CLASS_MODPACKS) => "modpacks",
         other => {
             tracing::warn!(
                 project_id = project.id,
@@ -922,9 +1002,35 @@ pub struct CurseForgeFile {
     /// 文件指纹。
     #[serde(default)]
     pub file_fingerprint: u64,
+    /// 官方 `FileStatus` 的数值；老响应、裁剪响应里可能缺失。
+    #[serde(default)]
+    pub file_status: Option<u8>,
+    /// 平台标的「可下载」；缺失按不可用处理。
+    #[serde(default)]
+    pub is_available: Option<bool>,
 }
 
 impl CurseForgeFile {
+    /// 判定这个文件在整合包跟随里的用途。
+    ///
+    /// 依据官方 `FileStatus` 定义（恶意、删除、归档及审核中等状态未实测）：
+    /// 6 为 [`CurseForgeFileState::Malware`]（不论 `is_available`）；
+    /// 7、8 为 [`CurseForgeFileState::Withdrawn`]；
+    /// 4、10 且 `is_available == Some(true)` 为 [`CurseForgeFileState::Usable`]；
+    /// 其余取值或字段缺失为 [`CurseForgeFileState::Unusable`]。
+    pub fn state(&self) -> CurseForgeFileState {
+        match self.file_status {
+            Some(file_status::MALWARE_DETECTED) => CurseForgeFileState::Malware,
+            Some(file_status::DELETED | file_status::ARCHIVED) => CurseForgeFileState::Withdrawn,
+            Some(file_status::APPROVED | file_status::RELEASED)
+                if self.is_available == Some(true) =>
+            {
+                CurseForgeFileState::Usable
+            }
+            _ => CurseForgeFileState::Unusable,
+        }
+    }
+
     /// 取 SHA-1（算法编码 1）。
     pub fn sha1(&self) -> Option<&str> {
         self.hashes
@@ -969,6 +1075,8 @@ impl CurseForgeFile {
                 .unwrap_or(ReleaseChannel::Alpha),
             game_versions,
             loaders,
+            // 一个工程只属于一个分类，文件不另标种类。
+            kinds: Vec::new(),
             file_name: self.file_name.clone(),
             file_size: self.file_length,
             sha1: self.sha1().map(|value| value.to_string()),
@@ -1126,7 +1234,9 @@ mod tests {
     }
 
     fn params_of(query: &SearchQuery) -> Option<Vec<(&'static str, String)>> {
-        search_plan(query).map(|plan| build_search_params(query, &plan))
+        search_plan(query)
+            .ok()
+            .map(|plan| build_search_params(query, &plan))
     }
 
     fn param<'a>(params: &'a [(&'static str, String)], key: &str) -> Option<&'a str> {
@@ -1152,18 +1262,23 @@ mod tests {
     }
 
     #[test]
-    fn all_types_drop_class_and_union_category_ids() {
+    fn several_categories_go_out_as_one_list_that_must_all_match() {
         let query = SearchQuery::default()
-            .with_resource_types(Vec::new())
-            .with_category("technology");
-        let plan = search_plan(&query).unwrap();
-        assert_eq!(plan.class_id, None);
-        assert_eq!(plan.category_ids, vec![412, 4472, 6951]);
-        assert_eq!(plan.accepted_classes, vec![6, 4471, 12, 6552, 6945]);
-        let params = build_search_params(&query, &plan);
-        assert_eq!(param(&params, "classId"), None);
-        assert_eq!(param(&params, "categoryIds"), Some("[412,4472,6951]"));
+            .with_resource_type(ResourceType::Mod)
+            .with_category("food")
+            .with_category("storage");
+        let params = params_of(&query).unwrap();
+        assert_eq!(param(&params, "classId"), Some("6"));
+        assert_eq!(param(&params, "categoryIds"), Some("[436,420]"));
         assert_eq!(param(&params, "categoryId"), None);
+    }
+
+    #[test]
+    fn all_types_without_category_drop_class_and_filter_by_class_afterwards() {
+        let plan = search_plan(&SearchQuery::default().with_resource_types(Vec::new())).unwrap();
+        assert_eq!(plan.class_id, None);
+        assert!(plan.category_ids.is_empty());
+        assert_eq!(plan.accepted_classes, vec![6, 4471, 12, 6552, 6945]);
         // 世界（17）与插件（5）不在「全部」里。
         assert!(plan.accepts(Some(6945)));
         assert!(!plan.accepts(Some(17)));
@@ -1172,13 +1287,38 @@ mod tests {
     }
 
     #[test]
-    fn unmapped_category_means_curseforge_is_skipped() {
+    fn all_types_with_category_search_only_the_first_type() {
+        // Mod、整合包、数据包都有 technology，三个 id 一起发出去要同时满足，什么都搜不到；只按 Mod 搜。
+        let query = SearchQuery::default()
+            .with_resource_types(Vec::new())
+            .with_category("technology");
+        let plan = search_plan(&query).unwrap();
+        assert_eq!(plan.class_id, Some(6));
+        assert_eq!(plan.category_ids, vec![412]);
+        assert_eq!(plan.accepted_classes, vec![6]);
+        let params = build_search_params(&query, &plan);
+        assert_eq!(param(&params, "classId"), Some("6"));
+        assert_eq!(param(&params, "categoryId"), Some("412"));
+        assert!(!plan.accepts(Some(4471)));
+    }
+
+    #[test]
+    fn unmapped_category_means_curseforge_is_skipped_naming_the_keys() {
         let query = SearchQuery::default()
             .with_resource_type(ResourceType::ResourcePack)
+            .with_category("32x")
             .with_category("gui");
-        assert_eq!(search_plan(&query), None);
+        assert_eq!(search_plan(&query), Err(vec!["gui".to_owned()]));
         let unknown = SearchQuery::default().with_category("not-a-category");
-        assert_eq!(search_plan(&unknown), None);
+        assert_eq!(
+            search_plan(&unknown),
+            Err(vec!["not-a-category".to_owned()])
+        );
+        // 「全部」按 Mod 查：只有整合包对得上的分类同样不发往 CurseForge。
+        let pack_only = SearchQuery::default()
+            .with_resource_types(Vec::new())
+            .with_category("quests");
+        assert_eq!(search_plan(&pack_only), Err(vec!["quests".to_owned()]));
     }
 
     #[test]
@@ -2262,6 +2402,90 @@ mod tests {
         );
     }
 
+    #[test]
+    fn canonical_download_url_matches_the_urls_the_platform_gave() {
+        assert_eq!(
+            CurseForgeClient::canonical_download_url(
+                9752012,
+                "jei-1.21.11-neoforge-27.55.0.122.jar"
+            )
+            .as_deref(),
+            Some("https://edge.forgecdn.net/files/9752/12/jei-1.21.11-neoforge-27.55.0.122.jar")
+        );
+        for &(file_id, file_name, expected) in PLATFORM_URLS {
+            assert_eq!(
+                CurseForgeClient::canonical_download_url(file_id, file_name).as_deref(),
+                Some(expected),
+                "{file_id} {file_name:?}"
+            );
+        }
+        // 空格与加号的转义与探测用例里拼出的路径一致。
+        assert_eq!(
+            CurseForgeClient::canonical_download_url(3819445, "a b+c.jar").as_deref(),
+            Some("https://edge.forgecdn.net/files/3819/445/a%20b%2bc.jar")
+        );
+    }
+
+    /// 换了 CDN 根的客户端：探测用的地址跟着换，写进清单的地址仍在线上 CDN 下，路径部分两者逐字节相同。
+    #[test]
+    fn canonical_download_url_ignores_the_client_cdn_base() {
+        let client = offline_client().with_cdn_base_url("http://127.0.0.1:8080/");
+        for (file_id, file_name, path) in [
+            (
+                9752012,
+                "jei-1.21.11-neoforge-27.55.0.122.jar",
+                "/files/9752/12/jei-1.21.11-neoforge-27.55.0.122.jar",
+            ),
+            (3819445, "a b+c.jar", "/files/3819/445/a%20b%2bc.jar"),
+        ] {
+            assert_eq!(
+                client.derived_download_url(file_id, file_name),
+                Some(format!("http://127.0.0.1:8080{path}")),
+                "{file_name:?}"
+            );
+            assert_eq!(
+                CurseForgeClient::canonical_download_url(file_id, file_name),
+                Some(format!("https://edge.forgecdn.net{path}")),
+                "{file_name:?}"
+            );
+        }
+    }
+
+    /// 返回 None 的情形两者一致：编号与文件名的拦法只有一份，换了 CDN 根也不改变拦不拦。
+    #[test]
+    fn canonical_download_url_refuses_what_derived_download_url_refuses() {
+        let client = offline_client().with_cdn_base_url("http://cdn.test");
+        let cases = [
+            (0, "a.jar", false),
+            (1, "a.jar", false),
+            (999, "a.jar", false),
+            (1000, "a.jar", true),
+            (9773637, "", false),
+            (9773637, ".", false),
+            (9773637, "..", false),
+            (9773637, "mods/a.jar", false),
+            (9773637, "..\\a.jar", false),
+            (9773637, "a\nb.jar", false),
+            (9773637, "a\tb.jar", false),
+            (9773637, "a\0b.jar", false),
+            (9773637, "a\u{7f}.jar", false),
+            (9773637, "a\u{85}.jar", false),
+            (9773637, "..jar", true),
+        ];
+        for (file_id, file_name, accepted) in cases {
+            assert_eq!(
+                CurseForgeClient::canonical_download_url(file_id, file_name).is_some(),
+                accepted,
+                "{file_id} {file_name:?}"
+            );
+            assert_eq!(
+                client.derived_download_url(file_id, file_name).is_some(),
+                accepted,
+                "{file_id} {file_name:?}"
+            );
+        }
+    }
+
     /// CDN 指到 mock，退避几乎不等，好数清请求次数。客户端的策略许试 5 次，比探测的封顶宽，探测只试 2 次
     /// 才能看出封顶生效。
     fn probe_client(server: &MockServer) -> CurseForgeClient {
@@ -2555,5 +2779,222 @@ mod tests {
             matches!(&err, Error::Http { context, .. } if context == "curseforge.probe_derived_download"),
             "{err:?}"
         );
+    }
+
+    fn file_with_status(file_status: Option<u8>, is_available: Option<bool>) -> CurseForgeFile {
+        let mut obj = serde_json::json!({
+            "id": 5000,
+            "modId": 238222,
+            "displayName": "Pack 1.0",
+            "fileName": "pack-1.0.zip"
+        });
+        if let Some(status) = file_status {
+            obj["fileStatus"] = serde_json::json!(status);
+        }
+        if let Some(available) = is_available {
+            obj["isAvailable"] = serde_json::json!(available);
+        }
+        serde_json::from_value(obj).unwrap()
+    }
+
+    #[test]
+    fn file_state_classifies_status_and_availability_combinations() {
+        // 4（已批准）与 10（已发布）且标着可下载才可用；isAvailable 为 false 或缺失均不可用。
+        for status in [file_status::APPROVED, file_status::RELEASED] {
+            let usable = file_with_status(Some(status), Some(true));
+            assert_eq!(usable.file_status, Some(status));
+            assert_eq!(usable.is_available, Some(true));
+            assert_eq!(usable.state(), CurseForgeFileState::Usable);
+
+            assert_eq!(
+                file_with_status(Some(status), Some(false)).state(),
+                CurseForgeFileState::Unusable
+            );
+            assert_eq!(
+                file_with_status(Some(status), None).state(),
+                CurseForgeFileState::Unusable
+            );
+        }
+
+        // 6（检出恶意）不论 isAvailable 为真、为假还是缺失，一律判 Malware。
+        for avail in [Some(true), Some(false), None] {
+            assert_eq!(
+                file_with_status(Some(file_status::MALWARE_DETECTED), avail).state(),
+                CurseForgeFileState::Malware,
+                "avail={avail:?}"
+            );
+        }
+
+        // 7（删除）与 8（归档）不论 isAvailable，一律判 Withdrawn。
+        for status in [file_status::DELETED, file_status::ARCHIVED] {
+            for avail in [Some(true), Some(false), None] {
+                assert_eq!(
+                    file_with_status(Some(status), avail).state(),
+                    CurseForgeFileState::Withdrawn,
+                    "status={status}, avail={avail:?}"
+                );
+            }
+        }
+
+        // 其余官方文档状态（处理中、审核中、被拒、废弃等）与未知值即使 isAvailable 为真也不可用。
+        for status in [
+            0u8, 1, 2, 3, 5, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 255,
+        ] {
+            assert_eq!(
+                file_with_status(Some(status), Some(true)).state(),
+                CurseForgeFileState::Unusable,
+                "status={status}"
+            );
+        }
+
+        // fileStatus 缺失一律不可用。
+        for avail in [Some(true), Some(false), None] {
+            let missing = file_with_status(None, avail);
+            assert_eq!(missing.file_status, None);
+            assert_eq!(missing.is_available, avail);
+            assert_eq!(missing.state(), CurseForgeFileState::Unusable);
+        }
+    }
+
+    #[test]
+    fn mod_parses_status_and_is_available_or_defaults_to_none() {
+        let with = project(serde_json::json!({
+            "status": 4,
+            "isAvailable": true
+        }));
+        assert_eq!(with.status, Some(4));
+        assert_eq!(with.is_available, Some(true));
+
+        let unavailable = project(serde_json::json!({
+            "status": 11,
+            "isAvailable": false
+        }));
+        assert_eq!(unavailable.status, Some(11));
+        assert_eq!(unavailable.is_available, Some(false));
+
+        let without = project(serde_json::json!({}));
+        assert_eq!(without.status, None);
+        assert_eq!(without.is_available, None);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mod_by_slug_queries_class_and_slug_and_picks_exact_match() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/search"))
+            .and(header("x-api-key", "test-key"))
+            .and(query_param("gameId", "432"))
+            .and(query_param("classId", "4471"))
+            .and(query_param("slug", "all-the-mods-9"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [
+                    {
+                        "id": 999999,
+                        "name": "All the Mods 9 - To the Sky",
+                        "slug": "all-the-mods-9-to-the-sky",
+                        "summary": "空岛版",
+                        "classId": 4471
+                    },
+                    {
+                        "id": 925200,
+                        "name": "All the Mods 9",
+                        "slug": "all-the-mods-9",
+                        "summary": "整合包",
+                        "classId": 4471,
+                        "status": 4,
+                        "isAvailable": true
+                    }
+                ]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let got = client(&server)
+            .mod_by_slug(CLASS_MODPACKS, "all-the-mods-9")
+            .await
+            .unwrap()
+            .expect("应精确命中同名工程");
+        assert_eq!(got.id, 925200);
+        assert_eq!(got.slug, "all-the-mods-9");
+        assert_eq!(got.status, Some(4));
+        assert_eq!(got.is_available, Some(true));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mod_by_slug_handles_case_mismatch_missing_and_blank_slug() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/search"))
+            .and(header("x-api-key", "test-key"))
+            .and(query_param("gameId", "432"))
+            .and(query_param("classId", "4471"))
+            .and(query_param("slug", "ATM9"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [{
+                    "id": 925200,
+                    "name": "All the Mods 9",
+                    "slug": "atm9",
+                    "summary": "整合包"
+                }]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/search"))
+            .and(query_param("slug", "nonexistent"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [{
+                    "id": 1,
+                    "name": "Other",
+                    "slug": "nonexistent-extra",
+                    "summary": ""
+                }]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let c = client(&server);
+        let matched = c
+            .mod_by_slug(CLASS_MODPACKS, "ATM9")
+            .await
+            .unwrap()
+            .expect("大小写不同应照样命中");
+        assert_eq!(matched.id, 925200);
+
+        assert!(
+            c.mod_by_slug(CLASS_MODPACKS, "nonexistent")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        // 空或纯空白 slug 直接返回 None，不发搜索请求。
+        assert!(c.mod_by_slug(CLASS_MODPACKS, "").await.unwrap().is_none());
+        assert!(
+            c.mod_by_slug(CLASS_MODPACKS, "   ")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mod_by_slug_bubbles_status_errors() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/search"))
+            .respond_with(ResponseTemplate::new(403))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let err = client(&server)
+            .mod_by_slug(CLASS_MODPACKS, "atm9")
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Status { status: 403, .. }));
     }
 }

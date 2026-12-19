@@ -12,11 +12,12 @@ import { fade } from "../lib/motion";
 import { useMounted } from "../lib/useMounted";
 import { isImeComposing } from "../lib/util";
 import { useEscapeLayer } from "../shell/overlay";
+import { CONTROL_COPY } from "./copy";
 import { KeyHint } from "./KeyHint";
 import styles from "./SearchInput.module.css";
 import { TextInput, type TextInputProps } from "./TextInput";
 
-export const SEARCH_PLACEHOLDER = "搜索";
+export const SEARCH_PLACEHOLDER = CONTROL_COPY.search;
 
 const OVERLAY_ROOT_SELECTOR = "[data-sk-overlay-root]";
 

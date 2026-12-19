@@ -1,8 +1,13 @@
 // 整合包：预览本地整合包文件，把平台或本地整合包导入为新实例。
 
 import type { Platform } from "../domain/types";
+import type { UnsupportedComponentDto } from "./backend-reasons";
 import { invoke } from "./bridge";
 import { isIpcError } from "./errors";
+import type { UnreachableReason } from "./modpack-sync";
+import type { ModLoader, ReleaseChannel } from "./mods";
+
+export type { UnreachableReason } from "./modpack-sync";
 
 export type PackFormat = "modrinth" | "curseforge";
 export type PackLoaderKind = "fabric" | "quilt" | "forge" | "neoforge";
@@ -53,6 +58,16 @@ export interface BlockedFileDto {
   size: number | null;
 }
 
+/** 覆盖层里随包自带的一个 jar（任意深度），未经平台验证。 */
+export interface BundledJarDto {
+  /** 相对实例目录、正斜杠的落点；各覆盖层按落点不分大小写去重，上层胜出。 */
+  path: string;
+  /** 解压后的字节数。 */
+  size: number;
+  /** 落点直接在 mods/ 下，会被加载器加载。 */
+  loaded: boolean;
+}
+
 export interface ModpackPreviewDto {
   format: PackFormat;
   name: string;
@@ -61,10 +76,11 @@ export interface ModpackPreviewDto {
   author: string | null;
   minecraft: string;
   loader: PackLoader | null;
+  /** 导入要下载的远程文件数，与 remote_bytes 同一批文件：落点被覆盖层盖住的不算。 */
   remote_files: number;
   /** 导入后落进 mods/ 的 Mod 数：落进 mods/ 的远程文件加上覆盖层 mods/ 下的 .jar，与平台摘要同一口径。 */
   mod_files: number;
-  /** 远程文件总字节数；平台没给齐每个文件的大小时为 null。 */
+  /** 导入要下载的远程文件总字节数，落点被覆盖层盖住的不算；平台没给齐每个文件的大小时为 null。 */
   remote_bytes: number | null;
   override_files: number;
   override_bytes: number;
@@ -74,7 +90,22 @@ export interface ModpackPreviewDto {
   optional_extras: PackModDto[];
   /** 需要手动下载、还没认领到的文件。 */
   blocked_files: BlockedFileDto[];
+  /** 覆盖层里随包自带的 jar，按落点不分大小写排序。mods/ 直下的那些同时以「包内自带」列在 mods 里。 */
+  bundled_jars: BundledJarDto[];
+  /** 包里写着、导入时不采用的内容。 */
+  left_out: LeftOutDto[];
 }
+
+/**
+ * 整合包里写着、导入时不采用的一项：JVM 参数、游戏参数、启动前后执行的命令、服务器自动更新地址，
+ * 以及装不了的组件和对组件的自定义修改（与从其他启动器导入同一种写法）。
+ */
+export type LeftOutDto =
+  | { kind: "jvm_args" }
+  | { kind: "game_args" }
+  | { kind: "commands" }
+  | { kind: "update_server" }
+  | UnsupportedComponentDto;
 
 /** 平台整合包某个版本的清单摘要：不下载整包，只读包末尾的目录与清单。 */
 export interface ModpackSummaryDto {
@@ -85,14 +116,16 @@ export interface ModpackSummaryDto {
   loader: PackLoader | null;
   /** 整合包文件本身的字节数。 */
   pack_bytes: number;
-  /** 导入时要另外下载的远程文件数。 */
+  /** 导入时要另外下载的远程文件数，与 remote_bytes 同一批文件：落点被覆盖层盖住的不算。 */
   remote_files: number;
   /** 导入后落进 mods/ 的 Mod 数，与本地预览同一口径；CurseForge 的远程文件按工程大类认，与导入的落点一致。 */
   mod_files: number;
-  /** 远程文件总字节数；平台没给齐每个文件的大小时为 null。 */
+  /** 导入要下载的远程文件总字节数，落点被覆盖层盖住的不算；平台没给齐每个文件的大小时为 null。 */
   remote_bytes: number | null;
   override_files: number;
   override_bytes: number;
+  /** 覆盖层里随包自带的 jar，与本地预览同一口径。 */
+  bundled_jars: BundledJarDto[];
 }
 
 /** 实例里记下的整合包信息。 */
@@ -119,6 +152,8 @@ export interface ModpackInstallOutcomeDto {
   version_id: string;
   version_dir: string;
   modpack: InstanceModpack;
+  /** 没下完、先放过的资源文件数，启动前会再补；一个都没缺时没有这个键。 */
+  missing_assets?: number;
 }
 
 export interface ClaimedFileDto {
@@ -139,6 +174,8 @@ export const DISTRIBUTION_BLOCKED = "distribution_blocked";
 export const CURSEFORGE_KEY_REJECTED = "curseforge_key_rejected";
 /** 整合包用了不支持的压缩方式（detail.path、entry、method）。 */
 export const MODPACK_UNSUPPORTED_COMPRESSION = "modpack_unsupported_compression";
+/** 整合包的这一版引用了平台上已经不可用的文件（detail.platform、project_id、file_id、state）。 */
+export const PACK_FILE_UNAVAILABLE = "pack_file_unavailable";
 
 /**
  * 读本地整合包的清单与条目表（不解压）。CurseForge 清单有远程文件时后端另问两个批量接口来数 Mod、算下载量，
@@ -164,8 +201,22 @@ export const summarizePlatformModpack = (platform: Platform, projectId: string, 
  * 一个别的版本报 modpack_base_occupied（detail.id、detail.inherited_by）。这两种的出路写在错误原文里，界面显示原文。
  * modpack_unsafe_path 与读包阶段的几种失败原样重试必然同样失败，界面上的重试置灰（见 state/tasks.ts 的 retryRepeatsReason）。
  */
-export const installModpack = (taskId: string, gameDir: string, source: ModpackSource, name: string | null, excludedOptional: readonly string[]): Promise<ModpackInstallOutcomeDto> =>
-  invoke<ModpackInstallOutcomeDto>("install_modpack", { taskId, gameDir, source, name, excludedOptional });
+export const installModpack = (
+  taskId: string,
+  gameDir: string,
+  source: ModpackSource,
+  name: string | null,
+  excludedOptional: readonly string[],
+  expectedPackHash: string | null = null,
+): Promise<ModpackInstallOutcomeDto> =>
+  invoke<ModpackInstallOutcomeDto>("install_modpack", {
+    taskId,
+    gameDir,
+    source,
+    name,
+    excludedOptional,
+    ...(expectedPackHash === null ? {} : { expectedPackHash }),
+  });
 
 /**
  * 从用户选的文件夹里认领手动下载的文件：只看文件夹顶层，按文件名或大小挑候选，再按 sha1 或指纹校验，
@@ -176,6 +227,45 @@ export const claimBlockedFiles = (folder: string, files: readonly BlockedFileDto
 
 /** 系统的下载文件夹，选文件夹对话框的默认位置；找不到时报 io。 */
 export const downloadsFolder = (): Promise<string> => invoke<string>("downloads_folder");
+
+/**
+ * 「自动识别下载文件夹中的 CurseForge 文件」开着时，手动下载清单打开期间定期调用：只看系统下载文件夹的顶层，
+ * 只认文件名与清单一致（浏览器给重名下载加的「 (N)」编号也算）、哈希匹配的文件，命中的复制进暂存位（原文件不动）。
+ * 出参同 claimBlockedFiles。设置关着、清单为空、文件名不是单个文件名、file_id 重复报 invalid_argument；
+ * 找不到或无法读取系统下载文件夹报 io。
+ */
+export const claimBlockedFilesFromDownloads = (files: readonly BlockedFileDto[]): Promise<ClaimReportDto> =>
+  invoke<ClaimReportDto>("claim_blocked_files_from_downloads", { files });
+
+/** 平台上的一个整合包版本（check_modpack_update 的出参用）。 */
+export interface ModpackVersionBriefDto {
+  version_id: string;
+  version_number: string;
+  name: string;
+  release_channel: ReleaseChannel;
+  /** ISO 8601。 */
+  date_published: string;
+  game_versions: string[];
+  loaders: ModLoader[];
+}
+
+export type ModpackUpdateCheckDto =
+  | { kind: "not_checked" }
+  | { kind: "current_missing"; checked_at_ms: number }
+  | {
+      kind: "checked";
+      checked_at_ms: number;
+      newer: ModpackVersionBriefDto | null;
+      other_line: ModpackVersionBriefDto | null;
+      /** 当前版本在平台的原始版本列表里且状态为 listed；只靠按 id 直查取到、或在列表里但已被作者收起时为 false。 */
+      current_listed: boolean;
+    }
+  | { kind: "unreachable"; checked_at_ms: number; reason: UnreachableReason }
+  | { kind: "platform_malware"; checked_at_ms: number; version_id: string };
+
+/** 整合包实例在平台上有没有新版本；只读。 */
+export const checkModpackUpdate = (versionId: string): Promise<ModpackUpdateCheckDto> =>
+  invoke<ModpackUpdateCheckDto>("check_modpack_update", { versionId });
 
 function field(record: Record<string, unknown>, key: string, where: string): unknown {
   if (!(key in record)) throw new Error(`${where} 缺少 ${key}`);
@@ -227,8 +317,19 @@ export function blockedFilesOf(error: unknown): BlockedFileDto[] | null {
 // ---------------------------------------------------------------- 导出
 
 /** 随整合包一起打包的实例内容；顺序即界面顺序，也是发给后端的顺序。 */
-export type ExportExtra = "config" | "defaultconfigs" | "kubejs" | "resourcepacks" | "shaderpacks" | "options" | "saves";
-export const EXPORT_EXTRAS: readonly ExportExtra[] = ["config", "defaultconfigs", "kubejs", "resourcepacks", "shaderpacks", "options", "saves"];
+export type ExportExtra = "config" | "defaultconfigs" | "kubejs" | "scripts" | "datapacks" | "resourcepacks" | "shaderpacks" | "tacz" | "options" | "saves";
+export const EXPORT_EXTRAS: readonly ExportExtra[] = [
+  "config",
+  "defaultconfigs",
+  "kubejs",
+  "scripts",
+  "datapacks",
+  "resourcepacks",
+  "shaderpacks",
+  "tacz",
+  "options",
+  "saves",
+];
 
 /** 在 Modrinth 上找得到的启用 Mod：只写进索引，导入的人从 Modrinth 下载。 */
 export interface ExportIndexedModDto {
@@ -254,7 +355,7 @@ export interface ExportBundledModDto {
 
 export interface ExportExtraStatDto {
   extra: ExportExtra;
-  /** 过滤后的文件数；为 0 即实例里没有这一项。 */
+  /** 过滤后的文件数；为 0 即实例里没有这一项。tacz 只数直接放在目录下的 zip，目录在、枪包一个没有时也是 0。 */
   files: number;
   bytes: number;
   /** 存档以外、实例里有的项默认勾选。 */

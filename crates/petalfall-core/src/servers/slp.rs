@@ -48,16 +48,24 @@ pub enum PingError {
     Json(#[from] serde_json::Error),
 }
 
-/// 在 `timeout` 内完成一次完整查询（含解析域名与建连）。
-pub async fn ping(address: &ServerAddress, timeout: Duration) -> Result<PingResponse, PingError> {
-    match tokio::time::timeout(timeout, ping_inner(address)).await {
+/// 在 `timeout` 内完成一次完整查询（含解析域名与建连）。`target` 是实际要连的主机与端口，域名有 SRV 记录时与玩家写的
+/// `address` 不同；握手里仍报 `address`，与游戏的多人列表一致：按域名分流的代理靠它认出玩家要进哪台服。
+pub async fn ping(
+    address: &ServerAddress,
+    target: &ServerAddress,
+    timeout: Duration,
+) -> Result<PingResponse, PingError> {
+    match tokio::time::timeout(timeout, ping_inner(address, target)).await {
         Ok(result) => result,
         Err(_) => Err(PingError::Timeout(format!("{} ms", timeout.as_millis()))),
     }
 }
 
-async fn ping_inner(address: &ServerAddress) -> Result<PingResponse, PingError> {
-    let mut stream = TcpStream::connect((address.host.as_str(), address.port)).await?;
+async fn ping_inner(
+    address: &ServerAddress,
+    target: &ServerAddress,
+) -> Result<PingResponse, PingError> {
+    let mut stream = TcpStream::connect((target.host.as_str(), target.port)).await?;
     stream.set_nodelay(true)?;
 
     let mut handshake = Vec::new();
@@ -86,7 +94,7 @@ async fn ping_inner(address: &ServerAddress) -> Result<PingResponse, PingError> 
     let latency = match measure_ping(&mut stream).await {
         Ok(rtt) => rtt,
         Err(err) => {
-            tracing::debug!(host = %address.host, error = %err, "ping 包没有回应，延迟改用状态请求往返");
+            tracing::debug!(host = %target.host, error = %err, "ping 包没有回应，延迟改用状态请求往返");
             status_rtt
         }
     };
@@ -419,7 +427,7 @@ pub(crate) mod tests {
             connections,
         )
         .await;
-        let parsed = ping(&local(addr), Duration::from_millis(3000))
+        let parsed = ping(&local(addr), &local(addr), Duration::from_millis(3000))
             .await
             .unwrap();
         assert_eq!(parsed.online, Some(3));
@@ -432,10 +440,34 @@ pub(crate) mod tests {
     async fn server_without_pong_still_reports_status() {
         let connections = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let addr = fake_server(json!({"description": "no pong"}), false, connections).await;
-        let parsed = ping(&local(addr), Duration::from_millis(3000))
+        let parsed = ping(&local(addr), &local(addr), Duration::from_millis(3000))
             .await
             .unwrap();
         assert_eq!(parsed.motd.as_deref(), Some("no pong"));
+    }
+
+    #[tokio::test]
+    async fn handshake_carries_the_address_the_player_wrote() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target = local(listener.local_addr().unwrap());
+        let written = ServerAddress {
+            host: "mc.example.invalid".to_owned(),
+            port: 25565,
+        };
+        let server = async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            read_test_packet(&mut socket).await
+        };
+        let (handshake, _) =
+            tokio::join!(server, ping(&written, &target, Duration::from_millis(3000)));
+
+        let mut expected = Vec::new();
+        write_varint(&mut expected, 0x00);
+        write_varint(&mut expected, STATUS_PROTOCOL);
+        write_string(&mut expected, "mc.example.invalid");
+        expected.extend_from_slice(&25565u16.to_be_bytes());
+        write_varint(&mut expected, 1);
+        assert_eq!(handshake, expected);
     }
 
     #[tokio::test]
@@ -448,7 +480,7 @@ pub(crate) mod tests {
             tokio::time::sleep(Duration::from_secs(30)).await;
             drop(held);
         });
-        let err = ping(&local(addr), Duration::from_millis(200))
+        let err = ping(&local(addr), &local(addr), Duration::from_millis(200))
             .await
             .unwrap_err();
         assert!(matches!(err, PingError::Timeout(_)), "实际：{err:?}");

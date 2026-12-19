@@ -3,10 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   artStatusFromDto,
   artUrl,
+  capeUrl,
   createThumbResolver,
+  draftSkinUrl,
   getArtStatus,
   NO_ART,
   onArtInvalidated,
+  packIconUrl,
   panoramaUrl,
   setArtStatus,
   skinUrl,
@@ -127,7 +130,7 @@ describe("artUrl", () => {
   });
 });
 
-describe("panoramaUrl / skinUrl / thumbUrl", () => {
+describe("panoramaUrl / skinUrl / capeUrl / draftSkinUrl / thumbUrl", () => {
   it("全景只在对象可用时有地址，且只有正面一张", () => {
     expect(panoramaUrl()).toBeNull();
     setArtStatus({ source: null, panorama: true });
@@ -140,6 +143,28 @@ describe("panoramaUrl / skinUrl / thumbUrl", () => {
     expect(() => skinUrl(key.toUpperCase())).toThrow("40 位");
     expect(() => skinUrl(key.slice(1))).toThrow("40 位");
     expect(() => skinUrl("../" + key.slice(3))).toThrow("40 位");
+  });
+
+  it("远程披风按 sha1 走 /cape/，与皮肤分开寻址，键必须是 40 位小写十六进制", () => {
+    const key = "fedcba9876543210fedcba9876543210fedcba98";
+    expect(capeUrl(key)).toBe(`${ORIGIN}/cape/${key}.png`);
+    expect(capeUrl(key)).not.toBe(skinUrl(key));
+    expect(() => capeUrl(key.toUpperCase())).toThrow("披风缓存键");
+    expect(() => capeUrl(key.slice(1))).toThrow("40 位");
+    expect(() => capeUrl(`${key}0`)).toThrow("40 位");
+    expect(() => capeUrl("../" + key.slice(3))).toThrow("40 位");
+    expect(() => capeUrl(`${key.slice(0, 39)}g`)).toThrow("40 位");
+    expect(() => capeUrl("")).toThrow("40 位");
+  });
+
+  it("皮肤草稿按草稿键走 /draft/，键必须是 40 位小写十六进制", () => {
+    const key = "89abcdef0123456789abcdef0123456789abcdef";
+    expect(draftSkinUrl(key)).toBe(`${ORIGIN}/draft/${key}.png`);
+    expect(() => draftSkinUrl(key.toUpperCase())).toThrow("40 位");
+    expect(() => draftSkinUrl(key.slice(1))).toThrow("40 位");
+    expect(() => draftSkinUrl(`${key}0`)).toThrow("40 位");
+    expect(() => draftSkinUrl("../" + key.slice(3))).toThrow("40 位");
+    expect(() => draftSkinUrl("")).toThrow("40 位");
   });
 
   it("远程缩略图地址是 sha1(原始 URL)，与 Node 的实现一致", () => {
@@ -195,7 +220,8 @@ describe("createThumbResolver", () => {
     const resolve = createThumbResolver(register);
     const inline = "data:image/png;base64,iVBORw0KGgo=";
     await expect(resolve(inline)).resolves.toBe(inline);
-    await expect(resolve(`${ORIGIN}/modicon/a/b.png`)).resolves.toBe(`${ORIGIN}/modicon/a/b.png`);
+    const packIcon = packIconUrl("a".repeat(40));
+    await expect(resolve(packIcon)).resolves.toBe(packIcon);
     expect(register).not.toHaveBeenCalled();
   });
 

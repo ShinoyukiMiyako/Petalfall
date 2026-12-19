@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use petalfall_modpack::{
-    Error, PackFormat, PathValidationError, RemoteFiles, extract_overrides, read_pack,
+    ArchiveKind, CurseForgeFileRef, Error, LeftOut, ManifestFormat, ManifestLayout, OverrideEntry,
+    PackFormat, PackLoader, PackLoaderKind, PackZip, PathValidationError, RemoteFiles,
+    SourceFormat, extract_entries_to, extract_overrides, identify_archive, read_pack,
 };
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -170,14 +172,14 @@ fn rejects_wrong_extension_missing_manifest_and_non_zip() {
         Err(Error::ManifestMissing { path }) if path == empty
     ));
 
-    // 清单不在根目录也不算：格式约定只认根目录。
-    let nested = pack(
+    // 再往下一层就不找了：外面多套一层文件夹的才是常见的样子。
+    let deep = pack(
         tmp.path(),
-        "nested.zip",
-        &[Entry::File("pack/manifest.json", CF_MANIFEST)],
+        "deep.zip",
+        &[Entry::File("a/b/manifest.json", CF_MANIFEST)],
     );
     assert!(matches!(
-        read_pack(&nested),
+        read_pack(&deep),
         Err(Error::ManifestMissing { .. })
     ));
 
@@ -335,6 +337,56 @@ fn extraction_stops_when_cancelled_and_detects_a_swapped_pack() {
         extract_overrides(&path, &archive.overrides, &dest, &never),
         Err(Error::Corrupt { .. })
     ));
+}
+
+/// 覆盖文件带着中央目录里的 CRC32。解到调用方给的扁平位置，不按实例目录的树铺；目标已在时不截断它，报错。
+#[test]
+fn entries_extract_to_given_targets_and_never_overwrite() {
+    let tmp = tempfile::tempdir().unwrap();
+    let body = sample_bytes(256 * 1024, 3);
+    let path = pack(
+        tmp.path(),
+        "pack.mrpack",
+        &[
+            Entry::File("modrinth.index.json", MRPACK_INDEX),
+            Entry::File("overrides/config/check.txt", b"123456789"),
+            Entry::Compressed(
+                "overrides/mods/bundled.jar",
+                &body,
+                CompressionMethod::Deflated,
+            ),
+        ],
+    );
+    let archive = read_pack(&path).unwrap();
+    let check = archive
+        .overrides
+        .iter()
+        .find(|e| e.path.as_str() == "config/check.txt")
+        .unwrap();
+    assert_eq!(check.crc32, 0xCBF4_3926, "标准校验串 123456789 的 CRC32");
+
+    let files = tmp.path().join("staging").join("files");
+    let targets: Vec<(OverrideEntry, PathBuf)> = archive
+        .overrides
+        .iter()
+        .enumerate()
+        .map(|(n, entry)| (entry.clone(), files.join(format!("{n}.bin"))))
+        .collect();
+    assert_eq!(extract_entries_to(&path, &targets, &never).unwrap(), 2);
+    let contents: Vec<Vec<u8>> = targets
+        .iter()
+        .map(|(_, target)| fs::read(target).unwrap())
+        .collect();
+    assert_eq!(contents, vec![b"123456789".to_vec(), body]);
+    assert!(!files.join("config").exists(), "不镜像实例目录的树");
+
+    fs::write(&targets[1].1, b"left here").unwrap();
+    let err = extract_entries_to(&path, &targets[1..], &never).unwrap_err();
+    assert!(
+        matches!(&err, Error::Io { path, source } if path == &targets[1].1 && source.kind() == std::io::ErrorKind::AlreadyExists),
+        "{err:?}"
+    );
+    assert_eq!(fs::read(&targets[1].1).unwrap(), b"left here");
 }
 
 /// 取消宽限期满时任务的 future 被丢弃，解压线程却还在跑；一个大文件解到底才停的话，它会一直往调用方
@@ -729,5 +781,417 @@ fn utf8_and_gbk_spellings_of_the_same_name_in_one_layer_are_duplicates() {
     assert!(matches!(
         read_pack(&path),
         Err(Error::DuplicatePath { path }) if path == "overrides/中文.txt"
+    ));
+}
+
+// ---- 各家的格式与外面多套一层的包 ----
+
+/// HMCL 导出 MCBBS 格式时写的清单：游戏、加载器、OptiFine 在 addons 里，CurseForge 文件与覆盖文件的清单都在
+/// files 里，另带启动参数与服务器自动更新地址。
+const MCBBS_PACKMETA: &str = r#"{
+  "manifestType": "minecraftModpack", "manifestVersion": 2,
+  "name": "樱花林", "version": "2.1", "author": "作者", "description": "测试用的整合包",
+  "fileApi": "https://pack.example.com/api", "url": "https://pack.example.com", "forceUpdate": false,
+  "origin": [], "libraries": [],
+  "addons": [
+    {"id": "game", "version": "1.20.1"},
+    {"id": "forge", "version": "47.2.0"},
+    {"id": "optifine", "version": "HD_U_I6"}
+  ],
+  "files": [
+    {"type": "curse", "force": false, "projectID": 238222, "fileID": 4712866, "fileName": "jei.jar"},
+    {"type": "addon", "force": true, "path": "config/a.toml", "hash": "0f4a890d07402280686a518579fa9fa02309e315"},
+    {"type": "curse", "force": false, "projectID": 238222, "fileID": 4712866}
+  ],
+  "settings": {"install_mods": true, "install_resourcepack": true},
+  "launchInfo": {"minMemory": 6144, "supportJava": [17], "launchArgument": ["--fullscreen"], "javaArgument": ["-XX:+UseG1GC"]}
+}"#;
+
+/// HMCL 同时写的那份 CurseForge 式清单：没有文件列表，只认得出 Forge。
+const MCBBS_SIDE_MANIFEST: &str = r#"{
+  "manifestType": "minecraftModpack", "manifestVersion": 1, "name": "樱花林", "version": "2.1",
+  "author": "作者", "overrides": "overrides", "files": [],
+  "minecraft": {"version": "1.20.1", "modLoaders": [{"id": "forge-47.2.0", "primary": true}]}
+}"#;
+
+#[test]
+fn mcbbs_packmeta_wins_over_the_curseforge_manifest_beside_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = pack(
+        tmp.path(),
+        "mcbbs.zip",
+        &[
+            Entry::File("mcbbs.packmeta", MCBBS_PACKMETA.as_bytes()),
+            Entry::File("manifest.json", MCBBS_SIDE_MANIFEST.as_bytes()),
+            Entry::File("overrides/config/a.toml", b"a=1"),
+        ],
+    );
+    assert_eq!(
+        identify_archive(&path).unwrap(),
+        ArchiveKind::Pack(ManifestLayout {
+            format: ManifestFormat::Mcbbs,
+            root: String::new()
+        })
+    );
+
+    let archive = read_pack(&path).unwrap();
+    let manifest = &archive.manifest;
+    assert_eq!(manifest.format, PackFormat::CurseForge);
+    assert_eq!(manifest.source_format, Some(SourceFormat::Mcbbs));
+    assert_eq!(
+        (manifest.name.as_str(), manifest.version.as_deref()),
+        ("樱花林", Some("2.1"))
+    );
+    assert_eq!(manifest.author.as_deref(), Some("作者"));
+    assert_eq!(manifest.summary.as_deref(), Some("测试用的整合包"));
+    assert_eq!(manifest.minecraft, "1.20.1");
+    assert_eq!(
+        manifest.loader,
+        Some(PackLoader {
+            kind: PackLoaderKind::Forge,
+            version: "47.2.0".into()
+        })
+    );
+    // 覆盖文件清单（addon）不下载；同一个 CurseForge 文件写了两遍只装一次。
+    assert_eq!(
+        manifest.remote,
+        RemoteFiles::CurseForge(vec![CurseForgeFileRef {
+            project_id: 238222,
+            file_id: 4712866
+        }])
+    );
+    assert_eq!(manifest.recommended_ram_mb, Some(6144));
+    let paths: Vec<_> = archive.overrides.iter().map(|e| e.path.as_str()).collect();
+    assert_eq!(paths, vec!["config/a.toml"]);
+    assert_eq!(
+        archive.left_out,
+        vec![
+            LeftOut::Component {
+                name: "OptiFine".into()
+            },
+            LeftOut::JvmArgs,
+            LeftOut::GameArgs,
+            LeftOut::UpdateServer,
+        ]
+    );
+}
+
+/// 只有一份带 addons 的 manifest.json 的也是 MCBBS；没有 addons 的照旧是 CurseForge。
+#[test]
+fn a_manifest_with_addons_is_mcbbs_and_one_without_is_curseforge() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mcbbs = pack(
+        tmp.path(),
+        "mcbbs-in-manifest.zip",
+        &[Entry::File("manifest.json", MCBBS_PACKMETA.as_bytes())],
+    );
+    assert_eq!(
+        identify_archive(&mcbbs).unwrap(),
+        ArchiveKind::Pack(ManifestLayout {
+            format: ManifestFormat::Mcbbs,
+            root: String::new()
+        })
+    );
+    assert_eq!(read_pack(&mcbbs).unwrap().manifest.minecraft, "1.20.1");
+
+    let curseforge = pack(
+        tmp.path(),
+        "cf.zip",
+        &[Entry::File("manifest.json", MCBBS_SIDE_MANIFEST.as_bytes())],
+    );
+    assert_eq!(
+        identify_archive(&curseforge).unwrap(),
+        ArchiveKind::Pack(ManifestLayout {
+            format: ManifestFormat::CurseForge,
+            root: String::new()
+        })
+    );
+}
+
+/// MCBBS 里 Cleanroom 一类落樱装不了的加载器整体拒收：没有它包里的 Mod 加载不起来。
+#[test]
+fn mcbbs_packs_needing_a_loader_petalfall_cannot_install_are_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let packmeta = MCBBS_PACKMETA.replace(
+        r#"{"id": "forge", "version": "47.2.0"}"#,
+        r#"{"id": "cleanroom", "version": "0.2.4"}"#,
+    );
+    let path = pack(
+        tmp.path(),
+        "cleanroom.zip",
+        &[Entry::File("mcbbs.packmeta", packmeta.as_bytes())],
+    );
+    assert!(matches!(
+        read_pack(&path),
+        Err(Error::ManifestInvalid { document: "mcbbs.packmeta", reason }) if reason.contains("cleanroom")
+    ));
+}
+
+/// MCBBS 里的 Fabric API 一类组件是当 Mod 装的：覆盖层 mods/ 里已带着它的 jar 时不列；没带着的照列，名字写正式名称。
+#[test]
+fn mcbbs_api_components_bundled_in_mods_are_not_left_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let packmeta = MCBBS_PACKMETA.replace(
+        r#"{"id": "forge", "version": "47.2.0"},"#,
+        r#"{"id": "fabric", "version": "0.15.11"},
+    {"id": "fabric-api", "version": "0.92.2+1.20.1"},
+    {"id": "quilt-api", "version": "7.6.0+0.92.2-1.20.1"},"#,
+    );
+    let bundled = pack(
+        tmp.path(),
+        "bundled.zip",
+        &[
+            Entry::File("mcbbs.packmeta", packmeta.as_bytes()),
+            Entry::File("overrides/mods/Fabric-API-0.92.2+1.20.1.jar", b"jar"),
+            Entry::File("overrides/mods/fabric-api-base-0.4.31.jar", b"jar"),
+        ],
+    );
+    let left_out = read_pack(&bundled).unwrap().left_out;
+    assert_eq!(
+        left_out
+            .iter()
+            .filter(|item| matches!(item, LeftOut::Component { .. }))
+            .collect::<Vec<_>>(),
+        vec![
+            &LeftOut::Component {
+                name: "Quilted Fabric API".into()
+            },
+            &LeftOut::Component {
+                name: "OptiFine".into()
+            },
+        ]
+    );
+
+    // 只带着 Fabric API 的一个模块，不算带着 Fabric API。
+    let partial = pack(
+        tmp.path(),
+        "partial.zip",
+        &[
+            Entry::File("mcbbs.packmeta", packmeta.as_bytes()),
+            Entry::File("overrides/mods/fabric-api-base-0.4.31.jar", b"jar"),
+            Entry::File("overrides/mods/qsl-6.1.2+1.20.1.jar", b"jar"),
+        ],
+    );
+    let left_out = read_pack(&partial).unwrap().left_out;
+    assert_eq!(
+        left_out
+            .iter()
+            .filter(|item| matches!(item, LeftOut::Component { .. }))
+            .collect::<Vec<_>>(),
+        vec![
+            &LeftOut::Component {
+                name: "Fabric API".into()
+            },
+            &LeftOut::Component {
+                name: "OptiFine".into()
+            },
+        ]
+    );
+}
+
+const HMCL_MODPACK: &str = r#"{"name": "旧整合包", "author": "某人", "version": "1.0", "gameVersion": "1.12.2", "description": "HMCL 旧格式"}"#;
+const HMCL_VERSION_JSON: &str = r#"{
+  "id": "旧整合包", "jar": "1.12.2", "mainClass": "net.minecraft.launchwrapper.Launch",
+  "minecraftArguments": "--tweakClass net.minecraftforge.fml.common.launcher.FMLTweaker --tweakClass optifine.OptiFineForgeTweaker",
+  "libraries": [
+    {"name": "net.minecraftforge:forge:1.12.2-14.23.5.2859"},
+    {"name": "optifine:OptiFine:1.12.2_HD_U_G5"}
+  ]
+}"#;
+
+/// HMCL 旧格式：加载器从 minecraft/pack.json 的库里认，OptiFine 不带入；pack.json 本身不落进实例。
+#[test]
+fn hmcl_packs_read_the_loader_from_their_version_json() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = pack(
+        tmp.path(),
+        "hmcl.zip",
+        &[
+            Entry::File("modpack.json", HMCL_MODPACK.as_bytes()),
+            Entry::File("minecraft/pack.json", HMCL_VERSION_JSON.as_bytes()),
+            Entry::File("minecraft/mods/jei.jar", b"jar"),
+            Entry::File("minecraft/options.txt", b"lang:zh_cn"),
+        ],
+    );
+    let archive = read_pack(&path).unwrap();
+    let manifest = &archive.manifest;
+    assert_eq!(manifest.name, "旧整合包");
+    assert_eq!(
+        (manifest.format, manifest.source_format),
+        (PackFormat::Modrinth, Some(SourceFormat::Hmcl))
+    );
+    assert_eq!(manifest.minecraft, "1.12.2");
+    assert_eq!(
+        manifest.loader,
+        Some(PackLoader {
+            kind: PackLoaderKind::Forge,
+            version: "14.23.5.2859".into()
+        })
+    );
+    assert!(manifest.remote.is_empty());
+    let paths: Vec<_> = archive.overrides.iter().map(|e| e.path.as_str()).collect();
+    assert_eq!(paths, vec!["mods/jei.jar", "options.txt"]);
+    assert_eq!(archive.overrides_bytes, 13);
+    assert_eq!(
+        archive.left_out,
+        vec![LeftOut::Component {
+            name: "OptiFine".into()
+        }]
+    );
+}
+
+/// 解压后重新打包、外面多套一层文件夹的：那一层当根目录，覆盖目录也在它下面。中文系统上打的包这一层的名字常是
+/// GBK，按解码后的名字找。
+#[test]
+fn packs_wrapped_in_one_more_folder_are_read_from_that_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = pack(
+        tmp.path(),
+        "wrapped.zip",
+        &[
+            Entry::File("QQQQ/manifest.json", CF_MANIFEST),
+            Entry::File("WWWW/overrides/config/a.txt", b"a"),
+        ],
+    );
+    // 两个条目的外层文件夹是同一个 GBK 名字。
+    patch_name(&path, "QQQQ", &GBK_CONFIG_NAME[..4]);
+    patch_name(&path, "WWWW", &GBK_CONFIG_NAME[..4]);
+
+    assert_eq!(
+        identify_archive(&path).unwrap(),
+        ArchiveKind::Pack(ManifestLayout {
+            format: ManifestFormat::CurseForge,
+            root: "配置/".into()
+        })
+    );
+    let archive = read_pack(&path).unwrap();
+    assert_eq!(archive.manifest.override_layers, vec!["配置/overrides/"]);
+    let landed: Vec<_> = archive
+        .overrides
+        .iter()
+        .map(|e| (e.entry_name.as_str(), e.path.as_str()))
+        .collect();
+    assert_eq!(
+        landed,
+        vec![("配置/overrides/config/a.txt", "config/a.txt")]
+    );
+
+    let dest = tmp.path().join("instance");
+    extract_overrides(&path, &archive.overrides, &dest, &never).unwrap();
+    assert_eq!(fs::read(dest.join("config").join("a.txt")).unwrap(), b"a");
+}
+
+/// 根目录的清单先于下一层；同一层按约定的先后认。
+#[test]
+fn the_root_is_searched_before_folders_and_keys_keep_their_order() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root_first = pack(
+        tmp.path(),
+        "root-first.zip",
+        &[
+            Entry::File("inner/modrinth.index.json", MRPACK_INDEX),
+            Entry::File("manifest.json", CF_MANIFEST),
+        ],
+    );
+    assert_eq!(
+        identify_archive(&root_first).unwrap(),
+        ArchiveKind::Pack(ManifestLayout {
+            format: ManifestFormat::CurseForge,
+            root: String::new()
+        })
+    );
+
+    // 实例里带着别的平台的清单时仍是 MultiMC 实例；缺 instance.cfg 的 mmc-pack.json 不算。
+    let instance = pack(
+        tmp.path(),
+        "instance.zip",
+        &[
+            Entry::File("Pack/instance.cfg", b"InstanceType=OneSix\n"),
+            Entry::File("Pack/mmc-pack.json", b"{}"),
+            Entry::File("Pack/manifest.json", CF_MANIFEST),
+        ],
+    );
+    assert_eq!(
+        identify_archive(&instance).unwrap(),
+        ArchiveKind::MultiMcInstance {
+            root: "Pack/".into()
+        }
+    );
+    // MultiMC 实例由上层读，这里与不是整合包一样报。
+    assert!(matches!(
+        read_pack(&instance),
+        Err(Error::ManifestMissing { .. })
+    ));
+    let half = pack(
+        tmp.path(),
+        "half.zip",
+        &[Entry::File("mmc-pack.json", b"{}")],
+    );
+    assert_eq!(identify_archive(&half).unwrap(), ArchiveKind::Unknown);
+}
+
+/// 带启动器的压缩包：PCL 把 modpack.mrpack 放在根目录，HMCL 新版放在 .hmcl/modpack/ 下。取出来的里层包与原包
+/// 逐字节相同。
+#[test]
+fn launcher_bundles_point_at_the_pack_inside_and_extract_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let inner = pack(
+        tmp.path(),
+        "inner.mrpack",
+        &[
+            Entry::File("modrinth.index.json", MRPACK_INDEX),
+            Entry::File("overrides/options.txt", b"fov:70"),
+        ],
+    );
+    let inner_bytes = fs::read(&inner).unwrap();
+
+    let pcl = pack(
+        tmp.path(),
+        "pcl.zip",
+        &[
+            Entry::File("Plain Craft Launcher 2.exe", b"MZ"),
+            Entry::Compressed("modpack.mrpack", &inner_bytes, CompressionMethod::Deflated),
+        ],
+    );
+    assert_eq!(
+        identify_archive(&pcl).unwrap(),
+        ArchiveKind::Bundled {
+            entry: "modpack.mrpack".into()
+        }
+    );
+    assert!(matches!(
+        read_pack(&pcl),
+        Err(Error::ManifestMissing { .. })
+    ));
+
+    let hmcl = pack(
+        tmp.path(),
+        "hmcl-bundle.zip",
+        &[
+            Entry::File("HMCL-3.6.jar", b"PK"),
+            Entry::File(".hmcl/config/launcher-settings.json", b"{}"),
+            Entry::File(".hmcl/modpack/modpack.zip", &inner_bytes),
+        ],
+    );
+    assert_eq!(
+        identify_archive(&hmcl).unwrap(),
+        ArchiveKind::Bundled {
+            entry: ".hmcl/modpack/modpack.zip".into()
+        }
+    );
+
+    let dest = tmp.path().join("out.mrpack");
+    PackZip::open(&pcl)
+        .unwrap()
+        .extract_entry("modpack.mrpack", &dest, &never)
+        .unwrap();
+    assert_eq!(fs::read(&dest).unwrap(), inner_bytes);
+    assert_eq!(read_pack(&dest).unwrap().overrides.len(), 1);
+    // 落点已有文件不覆盖。
+    assert!(matches!(
+        PackZip::open(&pcl)
+            .unwrap()
+            .extract_entry("modpack.mrpack", &dest, &never),
+        Err(Error::Io { .. })
     ));
 }

@@ -1,10 +1,11 @@
 // Java：自动下载开关、默认 Java（自动选择或固定一个探测到的运行时）、手动添加与移除 Java、按条件出现的提醒、
-// 手动下载运行时，以及让游戏用独立显卡。
+// 手动下载运行时、更新托管的 Java，以及让游戏用独立显卡。
 
 import { useReducedMotionConfig } from "framer-motion";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../../art/Icon";
 import { JAVA_AUTO, type InstanceSummary } from "../../../domain/adapt";
+import { javaVersionText } from "../../../domain/format";
 import { runtimeComplete } from "../../../domain/rules";
 import { useLoadingGate } from "../../../lib/loading-gate";
 import { useReflow } from "../../../lib/reflow";
@@ -12,8 +13,10 @@ import { cssVars } from "../../../lib/util";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
 import { ACTION_ERROR } from "../../../copy/flows";
+import { errorText } from "../../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
-import { useGpuAdapters, useJavaRuntimes, type JavaInstallationDto } from "../../../state/queries/catalog";
+import { useGpuAdapters, useJavaRuntimes, useJavaUpdates, type JavaInstallationDto, type JavaUpdateDto } from "../../../state/queries/catalog";
+import { isActiveTask, UPDATE_JAVA_COMMAND } from "../../../state/tasks";
 import { Appear } from "../../../ui/Appear";
 import { announceRole } from "../../../ui/Banner";
 import { Button } from "../../../ui/Button";
@@ -30,7 +33,7 @@ import { Skeleton } from "../../../ui/Skeleton";
 import { Tag } from "../../../ui/Tag";
 import { Toggle } from "../../../ui/Toggle";
 import { JAVA_SOURCE_LABEL } from "../../../copy/settings";
-import { GPU_COPY, JAVA_COPY, LOAD_COPY } from "../copy";
+import { autoJavaDesc, GPU_COPY, JAVA_COPY, LOAD_COPY } from "../copy";
 import { InstanceStack } from "../InstanceStack";
 import {
   defaultDownloadMajor,
@@ -59,7 +62,7 @@ function RuntimeTitle({ runtime }: { runtime: JavaInstallationDto }) {
     <span className={s.titleWithTag}>
       {JAVA_COPY.runtime(runtime.version.major)}
       <Tag size="sm" tone="outline">
-        {runtime.vendor} {runtime.version.raw}
+        {runtime.vendor} {javaVersionText(runtime.version)}
       </Tag>
       <Tag size="sm" tone={runtime.is_64bit ? "neutral" : "warn"}>
         {runtime.is_64bit ? JAVA_COPY.bits64 : JAVA_COPY.bits32}
@@ -115,12 +118,14 @@ function noteText(note: JavaNote): string {
  */
 function PinnedMissingNote({ path, onUseAuto, onPickAgain }: { path: string; onUseAuto(): void; onPickAgain: (() => void) | null }) {
   return (
+    // 英文的标题在窄窗口里要占两行，截成两行就把路径整行吞掉，所以不限行数
     <Callout
       tone="warn"
       icon="alert"
       announce
+      fullText
       action={
-        <span className={s.calloutActions}>
+        <>
           <Button size="sm" variant="ghost" onClick={onUseAuto}>
             {JAVA_COPY.useAuto}
           </Button>
@@ -129,7 +134,7 @@ function PinnedMissingNote({ path, onUseAuto, onPickAgain }: { path: string; onU
               {JAVA_COPY.pickAgain}
             </Button>
           )}
-        </span>
+        </>
       }
     >
       <span className={s.calloutTitle}>{JAVA_COPY.pinnedMissing}</span>
@@ -263,7 +268,7 @@ function RuntimeList({ runtimes, autoDownload }: { runtimes: readonly JavaInstal
                     </Tag>
                   </span>
                 ),
-                description: JAVA_COPY.autoDesc(majors, autoDownload),
+                description: autoJavaDesc(majors, autoDownload),
               },
               ...sorted.map((runtime) => ({
                 value: runtime.path,
@@ -311,7 +316,7 @@ function ManualRow({ entry }: { entry: ManualJava }) {
           </span>
         ) : (
           <span className={s.manualMeta}>
-            {JAVA_COPY.manualDetail(runtime.version.major, runtime.vendor, runtime.version.raw)}
+            {JAVA_COPY.manualDetail(runtime.version.major, runtime.vendor, javaVersionText(runtime.version))}
             {!runtimeComplete(runtime) && (
               <Tag size="sm" tone="warn">
                 {JAVA_COPY.incomplete}
@@ -365,7 +370,7 @@ function useAddJava() {
     setAdding(false);
     if (result.ok) {
       const java = result.value;
-      actions.toast("success", JAVA_COPY.added(java.version.major), JAVA_COPY.addedBody(java.vendor, java.version.raw));
+      actions.toast("success", JAVA_COPY.added(java.version.major), JAVA_COPY.addedBody(java.vendor, javaVersionText(java.version)));
     }
   };
   return { adding, add };
@@ -423,7 +428,7 @@ function RuntimeCard() {
           }
         >
           <span className={s.calloutTitle}>{JAVA_COPY.scanFailed}</span>
-          <span className={s.errorText}>{java.error.message}</span>
+          <span className={s.errorText}>{errorText(java.error)}</span>
         </Callout>
       );
     }
@@ -460,6 +465,71 @@ function RuntimeCard() {
   );
 }
 
+/** 一个有新版本的托管 Java：排上或正在更新时按钮转圈，更新完成后这一行随检查结果移走。 */
+function UpdateRow({ update }: { update: JavaUpdateDto }) {
+  const actions = useLauncherActions();
+  const run = useRunner();
+  const queued = useLauncherSelector((s) => s.tasks.some((t) => isActiveTask(t) && t.spec.command === UPDATE_JAVA_COMMAND && t.spec.args.requiredMajor === update.major));
+  const start = () =>
+    void run(async () => {
+      await actions.updateJava(update.major);
+      actions.toast("info", JAVA_COPY.updateEnqueued(update.major));
+    }, ACTION_ERROR.updateJava);
+  return (
+    <ListRow
+      title={JAVA_COPY.runtime(update.major)}
+      meta={JAVA_COPY.versionChange(update.installed, update.latest)}
+      trailing={
+        <Button size="sm" icon="download" loading={queued} onClick={start}>
+          {JAVA_COPY.update}
+        </Button>
+      }
+    />
+  );
+}
+
+/**
+ * 托管 Java 的更新：断网时不检查，也就不出现。检查失败原位说明并给重试；没有新版本时整块不占位置。
+ * 检查与界面无关的后台自动更新共用同一份结果，自动更新到点时这里随之换成那一次的结果。
+ */
+function JavaUpdates() {
+  const online = useOnline();
+  const run = useRunner();
+  const updates = useJavaUpdates(online);
+  return (
+    <Appear>
+      {updates.status === "error" && (
+        <Callout
+          key="error"
+          tone="danger"
+          announce
+          action={
+            <Button size="sm" variant="ghost" onClick={() => void run(() => updates.reload(), JAVA_COPY.updatesFailed)}>
+              {LOAD_COPY.retry}
+            </Button>
+          }
+        >
+          <span className={s.calloutTitle}>{JAVA_COPY.updatesFailed}</span>
+          <span className={s.errorText}>{errorText(updates.error)}</span>
+        </Callout>
+      )}
+      {updates.status === "ready" && updates.data.length > 0 && (
+        <div key="updates" className={s.manualBlock}>
+          <span className={s.subsectionText}>
+            <span className={s.subheading}>{JAVA_COPY.updatesTitle}</span>
+            <span className={s.mutedText}>{JAVA_COPY.updatesDesc}</span>
+          </span>
+          <List aria-label={JAVA_COPY.updatesTitle}>
+            {updates.data.map((update) => (
+              <UpdateRow key={update.major} update={update} />
+            ))}
+          </List>
+        </div>
+      )}
+    </Appear>
+  );
+}
+
 function DownloadCard() {
   const instances = useLauncherSelector((s) => s.instances);
   const actions = useLauncherActions();
@@ -472,30 +542,23 @@ function DownloadCard() {
   const major = picked !== null && majors.includes(Number(picked)) ? Number(picked) : defaultDownloadMajor(instances, java.data);
   // 同一主版本已在队列里时状态层会自己提示，这里只在真正入队时报「已加入」
   const alreadyQueued = useLauncherSelector((s) =>
-    s.tasks.some((t) => (t.status === "queued" || t.status === "running") && t.spec.command === "install_java" && t.spec.args.requiredMajor === major),
+    s.tasks.some((t) => isActiveTask(t) && t.spec.command === "install_java" && t.spec.args.requiredMajor === major),
   );
+  // 更新块出现、移走时下面的内容跟着滑
+  const reflow = useReflow<HTMLDivElement>();
 
-  if (major === null) {
+  const picker = () => {
+    // 没有实例要求的主版本时没有可下载的，托管的 Java 照样可能有新版本
+    if (major === null) return <p className={s.mutedText}>{JAVA_COPY.noMajors}</p>;
+    const managed = java.status === "ready" && hasManaged(java.data, major);
+    // 首次扫描回来前下拉显示的是实例要求里最高的，点了入队的就是它，而不是缺的那个
+    const reason = !online ? LOAD_COPY.offlineReason : java.status === "loading" ? JAVA_COPY.scanPending : managed ? JAVA_COPY.managedInstalled(major) : undefined;
+    const download = () =>
+      void run(async () => {
+        await actions.installJava(major);
+        if (!alreadyQueued) actions.toast("info", JAVA_COPY.enqueued(major));
+      }, ACTION_ERROR.installJava);
     return (
-      <Card>
-        <CardHeader title={JAVA_COPY.downloadTitle} icon="download" />
-        <p className={s.mutedText}>{JAVA_COPY.noMajors}</p>
-      </Card>
-    );
-  }
-
-  const managed = java.status === "ready" && hasManaged(java.data, major);
-  // 首次扫描回来前下拉显示的是实例要求里最高的，点了入队的就是它，而不是缺的那个
-  const reason = !online ? LOAD_COPY.offlineReason : java.status === "loading" ? JAVA_COPY.scanPending : managed ? JAVA_COPY.managedInstalled(major) : undefined;
-  const download = () =>
-    void run(async () => {
-      await actions.installJava(major);
-      if (!alreadyQueued) actions.toast("info", JAVA_COPY.enqueued(major));
-    }, ACTION_ERROR.installJava);
-
-  return (
-    <Card>
-      <CardHeader title={JAVA_COPY.downloadTitle} icon="download" />
       <div className={s.inlineEditor}>
         <Select<string>
           className={s.select}
@@ -508,6 +571,16 @@ function DownloadCard() {
         <Button size="sm" icon="download" disabledReason={reason} onClick={download}>
           {JAVA_COPY.download}
         </Button>
+      </div>
+    );
+  };
+
+  return (
+    <Card>
+      <CardHeader title={JAVA_COPY.downloadTitle} icon="download" />
+      <div ref={reflow} className={s.cardBody}>
+        {picker()}
+        <JavaUpdates />
       </div>
     </Card>
   );
@@ -541,7 +614,7 @@ function GpuCard() {
         }
       >
         <span className={s.calloutTitle}>{GPU_COPY.readFailed}</span>
-        <span className={s.errorText}>{gpu.error.message}</span>
+        <span className={s.errorText}>{errorText(gpu.error)}</span>
       </Callout>
     );
     description = GPU_COPY.descGeneric;
@@ -549,7 +622,8 @@ function GpuCard() {
     const summary = gpuSummary(gpu.data);
     if (summary.kind === "switchable") {
       notice = (
-        <Callout key="switchable" tone="info" icon="info">
+        // 显卡名长短不定，后半句才是要说的影响，所以不截断
+        <Callout key="switchable" tone="info" icon="info" fullText>
           {GPU_COPY.dualNote(summary.powerSaving.name, summary.highPerformance.name)}
         </Callout>
       );

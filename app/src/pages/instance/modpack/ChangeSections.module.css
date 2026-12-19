@@ -1,0 +1,56 @@
+.sections {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-16);
+}
+
+/* 铺与弹窗同色的底：展开时下方分区从原位滑下，揭开正在淡入的条目；收起时滑回来盖住淡出中的条目，不透明地叠出两层字 */
+.section {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-6);
+  min-width: 0;
+  background: var(--sk-surface);
+}
+
+.title {
+  margin: 0;
+  color: var(--sk-text);
+  font-size: var(--sk-fs-body);
+  font-weight: var(--sk-w-medium);
+  line-height: var(--sk-lh-body);
+}
+
+.note,
+.count {
+  margin: 0;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+  color: var(--sk-text);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+/* 展开键靠左贴着清单，不撑满整行 */
+.toggle {
+  display: flex;
+  justify-content: flex-start;
+}

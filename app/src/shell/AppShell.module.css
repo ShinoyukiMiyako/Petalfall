@@ -76,6 +76,15 @@
   container: sk-page / inline-size;
 }
 
+/* 与滚动区同级，避开卡片裁切，不影响页面层里的按钮和焦点。 */
+.flyingBlock {
+  position: fixed;
+  z-index: var(--sk-z-page);
+  pointer-events: none;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+
 /* ---- 首次启动向导 ---- */
 .onboarding {
   position: relative;

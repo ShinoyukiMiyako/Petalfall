@@ -8,8 +8,10 @@ import { act, type ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { SLOW_LOADING_HINT } from "../../copy/flows";
-import type { LaunchLogDto } from "../../ipc/diagnostics";
+import type { LaunchLogDto, LaunchSessionDto } from "../../ipc/diagnostics";
+import { clock, formatRelativeLabel } from "../../domain/format";
 import { IpcError } from "../../ipc/errors";
+import type { RollbackBlockDto } from "../../ipc/backend-reasons";
 import type { HistoryEvent, RollbackCheck } from "../../ipc/history";
 import type { InstanceSettingsDto } from "../../ipc/instances";
 import { GAME_EXIT_EVENT, GAME_LOG_EVENT } from "../../ipc/launch";
@@ -17,8 +19,10 @@ import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
+import { resources } from "../../state/resource";
 import { routeKey } from "../../state/route";
-import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
+import { sessionOf } from "../../state/selectors";
+import { keydown, render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, deferred, emit, instanceDto, memoryAdviceDto, resetRecorder, settle, type Deferred } from "../../test/launcher";
 import { RemoteImageProvider } from "../../ui/remote-image";
@@ -161,6 +165,18 @@ function button(name: string): HTMLButtonElement {
   return found;
 }
 
+/** 经状态层启动这个实例的一局，等它进入运行，交回会话 id。 */
+async function play(id: string): Promise<string> {
+  await act(async () => {
+    await launcher.actions.launch(id);
+    await settle(20);
+  });
+  const session = sessionOf(launcher.state, id);
+  expect(session).toMatchObject({ instanceId: id, phase: "running" });
+  if (session === null) throw new Error(`「${id}」启动后应有会话`);
+  return session.taskId;
+}
+
 function launchLog(texts: readonly string[], startedAt: number): LaunchLogDto {
   return {
     path: "latest.log",
@@ -171,11 +187,11 @@ function launchLog(texts: readonly string[], startedAt: number): LaunchLogDto {
   };
 }
 
-function checksOf(events: readonly HistoryEvent[]): RollbackCheck[] {
+function checksOf(events: readonly HistoryEvent[]): RollbackCheck<RollbackBlockDto>[] {
   const reverted = new Set(events.flatMap((e) => (e.kind === "rollback" ? [e.reverted_event] : [])));
   return events.map((e) => {
     const can = e.kind === "update" && !reverted.has(e.id);
-    return { event_id: e.id, can_rollback: can, reason: can ? null : e.kind === "update" ? "已经回滚过" : "安装事件不支持回滚" };
+    return { event_id: e.id, can_rollback: can, reason: can ? null : e.kind === "update" ? { kind: "reverted" } : { kind: e.kind } };
   });
 }
 
@@ -221,7 +237,7 @@ beforeEach(() => {
   ipc.overrides.set("launch_game", () => ({ pid: 4242 }));
   ipc.overrides.set("get_instance_settings", () => SETTINGS);
   ipc.overrides.set("list_mods", () => []);
-  ipc.overrides.set("check_updates", () => []);
+  ipc.overrides.set("check_updates", () => ({ checked: [], candidates: [] }));
   ipc.overrides.set("list_instance_content", () => ({ resource_packs: [], shader_packs: [], worlds: [] }));
   ipc.overrides.set("detect_java", () => []);
   ipc.overrides.set("memory_advice", () => memoryAdviceDto({ version_id: ID }));
@@ -248,14 +264,12 @@ afterEach(() => {
 });
 
 describe("日志控制台：会话结束与留底的交接", () => {
-  async function playAndExit() {
-    await act(async () => {
-      await launcher.actions.launch(ID);
-      await settle(20);
-    });
-    expect(launcher.state.session).toMatchObject({ instanceId: ID, phase: "running" });
-    act(() => emit(GAME_LOG_EVENT, { version_id: ID, lines: [{ level: "info", source: "game", text: "这一局的输出" }] }));
+  /** 启动这一局并推一行输出，交回会话 id。 */
+  async function playAndExit(): Promise<string> {
+    const sessionId = await play(ID);
+    act(() => emit(GAME_LOG_EVENT, { session_id: sessionId, version_id: ID, lines: [{ level: "info", source: "game", text: "这一局的输出" }] }));
     await flush();
+    return sessionId;
   }
 
   it("正常退出：一离开实时就去读留底；停留期满会话清空、留底还没回来时接着画这一局，控制台不重挂、换行开关不复位", async () => {
@@ -263,17 +277,17 @@ describe("日志控制台：会话结束与留底的交接", () => {
     click(button("自动换行"));
     const area = logArea();
     if (area === null) throw new Error("控制台没有画出来");
-    await playAndExit();
+    const sessionId = await playAndExit();
     const log = deferred<LaunchLogDto>();
     ipc.overrides.set("last_launch_log", () => log.promise);
     const before = callsOf(ipc, "last_launch_log").length;
 
-    act(() => emit(GAME_EXIT_EVENT, { version_id: ID, exit_code: 0, crashed: false, killed: false, duration_ms: 60_000 }));
+    act(() => emit(GAME_EXIT_EVENT, { session_id: sessionId, version_id: ID, exit_code: 0, crashed: false, killed: false, duration_ms: 60_000 }));
     await flush();
     expect(callsOf(ipc, "last_launch_log")).toHaveLength(before + 1);
 
     await pass(2000);
-    expect(launcher.state.session).toBeNull();
+    expect(launcher.state.sessions).toEqual([]);
     expect(consoleCard().querySelector('[aria-busy="true"]')).toBeNull();
     expect(logArea()).toBe(area);
     expect(textOf(consoleCard())).toContain("本次会话 · 已结束");
@@ -283,6 +297,262 @@ describe("日志控制台：会话结束与留底的交接", () => {
     expect(logArea()).toBe(area);
     expect(textOf(consoleCard())).toContain("最近一次启动 · ");
     expect(button("自动换行").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  // jsdom 不做布局，控制台的虚拟列表画不出行：按级别筛选上的计数核对画的是哪一份日志
+  it("别的实例那一局崩溃后还停着、本实例又开了一局：控制台只画本实例这一局的输出", async () => {
+    const OTHER = "创造";
+    ipc.overrides.set("list_instances", () => [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], mod_count: 0, last_played_at: NOW - DAY }), instanceDto(OTHER)]);
+    await open();
+    const other = await play(OTHER);
+    const warn = (text: string) => ({ level: "warn", source: "game", text });
+    act(() => emit(GAME_LOG_EVENT, { session_id: other, version_id: OTHER, lines: [warn("别的实例的第一行"), warn("别的实例的第二行"), warn("别的实例的第三行")] }));
+    act(() => emit(GAME_EXIT_EVENT, { session_id: other, version_id: OTHER, exit_code: 1, crashed: true, killed: false, duration_ms: 60_000 }));
+    await flush();
+    expect(textOf(consoleCard())).toContain("最近一次启动 · ");
+    expect(textOf(consoleCard())).toContain("全部2警告及以上0错误0");
+
+    const mine = await play(ID);
+    act(() => emit(GAME_LOG_EVENT, { session_id: mine, version_id: ID, lines: [{ level: "info", source: "game", text: "这一局的输出" }] }));
+    await flush();
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([
+      [OTHER, "crashed"],
+      [ID, "running"],
+    ]);
+    expect(textOf(consoleCard())).toContain("实时 · ");
+    expect(textOf(consoleCard())).toContain("全部1警告及以上0错误0");
+  });
+});
+
+describe("日志控制台：对局选择、搜索与打开日志文件", () => {
+  const EARLIER = NOW - 2 * DAY;
+  const sessions: LaunchSessionDto[] = [
+    { started_at: NOW - DAY, ended: { at: NOW - DAY + 60_000, outcome: "exited" }, latest: true },
+    { started_at: EARLIER, ended: { at: EARLIER + 3_723_000, outcome: "crashed" }, latest: false },
+    { started_at: NOW - 3 * DAY, ended: null, latest: false },
+  ];
+  beforeEach(() => {
+    ipc.overrides.set("list_launch_logs", () => sessions);
+    ipc.overrides.set("launch_log", (args) => ({
+      ...launchLog(["前天那一局的输出"], Number(args.startedAt)),
+      lines: [{ at: EARLIER, level: "error", source: "game", text: "前天那一局的报错" }],
+      ended: { at: EARLIER + 3_723_000, outcome: "crashed" },
+    }));
+    ipc.overrides.set("reveal_launch_log", () => null);
+  });
+  const picker = () => consoleCard().querySelector<HTMLButtonElement>('[role="combobox"][aria-label="选择启动记录"]') as HTMLButtonElement;
+  /** 打开着的列表里的选项：收起中的上一份列表带 inert，不算。 */
+  const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')].filter((o) => o.closest("[inert]") === null);
+  async function pick(index: number) {
+    click(picker());
+    await flush();
+    click(options()[index]);
+    // 等列表收起的退场走完
+    await pass(1000);
+  }
+  const label = (startedAt: number) => `${formatRelativeLabel(startedAt, NOW)} · ${clock(startedAt)}`;
+
+  it("列出保留着的各局，新的在前：开始时间、时长与结局，没写下结局的写明未记录", async () => {
+    await open();
+    expect(textOf(picker())).toContain(label(NOW - DAY));
+    click(picker());
+    await flush();
+    expect(options().map(textOf)).toEqual([
+      `${label(NOW - DAY)}时长 01:00 · 正常退出`,
+      `${label(EARLIER)}时长 1:02:03 · 已崩溃`,
+      `${label(NOW - 3 * DAY)}未记录结束情况`,
+    ]);
+  });
+
+  it("选以前的一局：读那一份，副标题写较早的启动与崩溃；打开日志文件定位的也是那一份，回到默认后定位最近一次", async () => {
+    await open();
+    click(button("打开日志文件"));
+    await flush();
+    expect(callsOf(ipc, "reveal_launch_log").at(-1)).toEqual({ versionId: ID, startedAt: null });
+
+    await pick(1);
+    expect(callsOf(ipc, "launch_log").at(-1)).toEqual({ versionId: ID, startedAt: EARLIER });
+    expect(textOf(consoleCard())).toContain(`较早的启动 · ${formatRelativeLabel(EARLIER, NOW)} · 以崩溃结束`);
+    expect(textOf(consoleCard())).toContain("全部1警告及以上1错误1");
+    click(button("打开日志文件"));
+    await flush();
+    expect(callsOf(ipc, "reveal_launch_log").at(-1)).toEqual({ versionId: ID, startedAt: EARLIER });
+
+    await pick(0);
+    expect(textOf(consoleCard())).toContain("最近一次启动 · ");
+    click(button("打开日志文件"));
+    await flush();
+    expect(callsOf(ipc, "reveal_launch_log").at(-1)).toEqual({ versionId: ID, startedAt: null });
+  });
+
+  it("那一局的日志已被轮换掉：定位时报无法打开文件夹，原因照后端的说法", async () => {
+    await open();
+    await pick(1);
+    ipc.overrides.set("reveal_launch_log", () => {
+      throw new IpcError("invalid_argument", "该次启动的日志已不再保留", { field: "started_at", reason: "launch_log_missing" });
+    });
+    click(button("打开日志文件"));
+    await flush();
+    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["error", "无法打开文件夹", "该次启动的日志已不再保留"]);
+  });
+
+  it("看着以前的一局时开了新的一局：回到默认，看这一局的实时输出", async () => {
+    await open();
+    await pick(1);
+    expect(textOf(consoleCard())).toContain("较早的启动 · ");
+    await play(ID);
+    expect(textOf(consoleCard())).toContain("实时 · ");
+    expect(textOf(picker())).not.toContain(label(EARLIER));
+  });
+
+  it("开了新的一局、对局列表还没重读回来：默认项写这一局的开始时刻与进行中，列表里仍标着 latest 的上一局排进以前各局、选得到；读回来后这一局不重复列出", async () => {
+    await open();
+    expect(textOf(picker())).toContain(label(NOW - DAY));
+    // 隔一段再开局，两局的钟点不同
+    await pass(90 * 60_000);
+    const relist = deferred<LaunchSessionDto[]>();
+    ipc.overrides.set("list_launch_logs", () => relist.promise);
+    await play(ID);
+    act(() => resources.invalidate(`log:${ID}`));
+    await flush();
+    const session = sessionOf(launcher.state, ID);
+    if (session === null) throw new Error("开局后应有会话");
+    const start = session.startedAt;
+    const now = Date.now();
+    const at = (startedAt: number) => `${formatRelativeLabel(startedAt, now)} · ${clock(startedAt)}`;
+    const listedOptions = [`${at(start)}进行中`, `${at(NOW - DAY)}时长 01:00 · 正常退出`, `${at(EARLIER)}时长 1:02:03 · 已崩溃`, `${at(NOW - 3 * DAY)}未记录结束情况`];
+    expect(clock(start)).not.toBe(clock(NOW - DAY));
+    expect(textOf(picker())).toBe(at(start));
+    click(picker());
+    await flush();
+    expect(options().map(textOf)).toEqual(listedOptions);
+    click(options()[1]);
+    await pass(1000);
+    expect(callsOf(ipc, "launch_log").at(-1)).toEqual({ versionId: ID, startedAt: NOW - DAY });
+    expect(textOf(consoleCard())).toContain("较早的启动 · ");
+    expect(textOf(picker())).toBe(at(NOW - DAY));
+
+    // 后端在调启动之后才取这一局的开始时刻，比界面记下的晚一点
+    relist.resolve([{ started_at: start + 37, ended: null, latest: true }, ...sessions.map((s) => ({ ...s, latest: false }))]);
+    await flush();
+    expect(textOf(picker())).toBe(at(NOW - DAY));
+    click(picker());
+    await flush();
+    expect(options().map(textOf)).toEqual(listedOptions);
+  });
+
+  it("开局时上一局没能归档、重读回来的列表里它仍标着 latest：游戏运行中选了它，这一局结束后它成了默认项，下拉框回到默认，不重复列出", async () => {
+    await open();
+    await pass(90 * 60_000);
+    const sessionId = await play(ID);
+    // 后端没能把 latest.log 改名归档：重读回来的列表与开局前相同
+    act(() => resources.invalidate(`log:${ID}`));
+    await flush();
+    const now = Date.now();
+    const at = (startedAt: number) => `${formatRelativeLabel(startedAt, now)} · ${clock(startedAt)}`;
+    click(picker());
+    await flush();
+    expect(options().map(textOf)[1]).toBe(`${at(NOW - DAY)}时长 01:00 · 正常退出`);
+    click(options()[1]);
+    await pass(1000);
+    expect(callsOf(ipc, "launch_log").at(-1)).toEqual({ versionId: ID, startedAt: NOW - DAY });
+    expect(textOf(consoleCard())).toContain("较早的启动 · ");
+
+    act(() => emit(GAME_EXIT_EVENT, { session_id: sessionId, version_id: ID, exit_code: 0, crashed: false, killed: false, duration_ms: 60_000 }));
+    await flush();
+    expect(textOf(consoleCard())).toContain("本次会话 · 已结束");
+    expect(textOf(picker())).toBe(at(NOW - DAY));
+    click(picker());
+    await flush();
+    expect(options().map(textOf)).toEqual([`${at(NOW - DAY)}时长 01:00 · 正常退出`, `${at(EARLIER)}时长 1:02:03 · 已崩溃`, `${at(NOW - 3 * DAY)}未记录结束情况`]);
+  });
+
+  it("latest.log 头部写坏、列表里没有它：默认视图报读不出，下拉框显示占位，排第一的那份归档按开始时刻读", async () => {
+    ipc.overrides.set("last_launch_log", () => {
+      throw new IpcError("internal", "会话日志 latest.log 第 0 行格式无效");
+    });
+    ipc.overrides.set("list_launch_logs", () => sessions.slice(1));
+    await open();
+    expect(textOf(consoleCard())).toContain("无法读取上次的日志");
+    expect(textOf(picker())).toBe("选择启动记录");
+    await pick(0);
+    expect(callsOf(ipc, "launch_log").at(-1)).toEqual({ versionId: ID, startedAt: EARLIER });
+    expect(textOf(consoleCard())).toContain(`较早的启动 · ${formatRelativeLabel(EARLIER, NOW)} · 以崩溃结束`);
+  });
+
+  it("latest.log 没建出来、以前各局还在：空状态不说没有启动记录，提示到下拉框里选，下拉框列出以前各局", async () => {
+    ipc.overrides.set("last_launch_log", () => null);
+    ipc.overrides.set("list_launch_logs", () => sessions.slice(1));
+    await open();
+    const shown = textOf(consoleCard());
+    expect(shown).toContain("未找到最近一次启动的日志");
+    expect(shown).toContain("可查看以前的启动记录");
+    expect(shown).toContain("请在右上角的下拉列表中选择要查看的启动记录。");
+    expect(shown).not.toContain("暂无启动记录");
+    expect(shown).not.toContain("游戏启动后");
+    click(picker());
+    await flush();
+    expect(options().map(textOf)).toEqual([`${label(EARLIER)}时长 1:02:03 · 已崩溃`, `${label(NOW - 3 * DAY)}未记录结束情况`]);
+  });
+
+  it("latest.log 没建出来、对局列表比它晚读回来：列表到之前接着占位，不先写暂无启动记录再换成提示到下拉框里选", async () => {
+    const relist = deferred<LaunchSessionDto[]>();
+    ipc.overrides.set("last_launch_log", () => null);
+    ipc.overrides.set("list_launch_logs", () => relist.promise);
+    await open();
+    expect(callsOf(ipc, "last_launch_log")).toEqual([{ versionId: ID }]);
+    const busy = () => consoleCard().querySelector('[aria-busy="true"]');
+    expect(busy()).not.toBeNull();
+    await pass(300);
+    expect(busy()).not.toBeNull();
+    expect(textOf(consoleCard())).not.toContain("暂无启动记录");
+
+    relist.resolve(sessions.slice(1));
+    await flush();
+    await pass(300);
+    expect(busy()).toBeNull();
+    const shown = textOf(consoleCard());
+    expect(shown).toContain("未找到最近一次启动的日志");
+    expect(shown).toContain("可查看以前的启动记录");
+    expect(shown).not.toContain("暂无启动记录");
+  });
+
+  it("一局都没有：空状态写暂无启动记录与开局后在此处显示输出，不带下拉框", async () => {
+    ipc.overrides.set("last_launch_log", () => null);
+    ipc.overrides.set("list_launch_logs", () => []);
+    await open();
+    const shown = textOf(consoleCard());
+    expect(shown).toContain("暂无启动记录");
+    expect(shown).toContain("游戏启动后，此处将实时滚动显示输出，并在游戏结束后保留完整日志。");
+    expect(shown).not.toContain("可查看以前的启动记录");
+    expect(picker()).toBeNull();
+  });
+
+  it("看着以前的一局时对局列表重读失败：沿用上一份列表，仍停在那一局", async () => {
+    await open();
+    await pick(1);
+    ipc.overrides.set("list_launch_logs", () => {
+      throw new IpcError("internal", "读不出会话日志目录");
+    });
+    act(() => resources.invalidate(`log:${ID}`));
+    await flush();
+    expect(textOf(consoleCard())).toContain(`较早的启动 · ${formatRelativeLabel(EARLIER, NOW)} · 以崩溃结束`);
+    expect(textOf(picker())).toContain(label(EARLIER));
+  });
+
+  it("Ctrl+F 聚焦日志的搜索框；搜索词换一局也保留", async () => {
+    await open();
+    keydown(window, "f", { ctrlKey: true });
+    const search = consoleCard().querySelector<HTMLInputElement>('input[aria-label="搜索日志"]');
+    expect(document.activeElement).toBe(search);
+    act(() => {
+      const input = search as HTMLInputElement;
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      set?.call(input, "报错");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await pick(1);
+    expect(consoleCard().querySelector<HTMLInputElement>('input[aria-label="搜索日志"]')?.value).toBe("报错");
   });
 });
 

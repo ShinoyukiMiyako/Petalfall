@@ -1,0 +1,136 @@
+/* ---------------------------------------------------------------- 依赖检查卡 */
+
+.groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-16);
+  min-width: 0;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+/* 组标题与组内动作（安装缺少的前置、移除这些前置）同一行，动作靠右 */
+.groupHead {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-12);
+  min-width: 0;
+}
+
+.groupTitle {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--sk-text);
+  font-size: var(--sk-fs-body);
+  font-weight: var(--sk-w-medium);
+  line-height: var(--sk-lh-body);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-12);
+  min-width: 0;
+}
+
+/* 要求方可能有好几个、文件名又长：文字折行，右侧的按钮不被挤走 */
+.itemText,
+.note {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  overflow-wrap: anywhere;
+}
+
+.itemAction {
+  flex: none;
+}
+
+.error {
+  margin: 0;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  overflow-wrap: anywhere;
+}
+
+/* ---------------------------------------------------------------- 依赖关系弹窗 */
+
+.relations {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sk-space-20);
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+.columnTitle {
+  margin: 0;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  font-weight: var(--sk-w-medium);
+  line-height: var(--sk-lh-caption);
+}
+
+.entry {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+  color: var(--sk-text);
+  font-size: var(--sk-fs-body);
+  line-height: var(--sk-lh-body);
+}
+
+.entryName {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.missing {
+  color: var(--sk-warn);
+}
+
+.empty {
+  margin: 0;
+  color: var(--sk-text-3);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+/* ---------------------------------------------------------------- 补装确认框正文 */
+
+.confirmBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-8);
+}
+
+.confirmBody p {
+  margin: 0;
+}

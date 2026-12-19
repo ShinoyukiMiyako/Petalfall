@@ -15,14 +15,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use petalfall_base::error_with_causes;
 use petalfall_instance::{
-    BrokenReason, BrokenVersion, DiscoveredVersion, Disposer, IncompleteMarker, InstanceContent,
-    MarkerStore, PETALFALL_META_DIR, PinsViolation, VersionProbe, VersionScan, VersionSettings,
-    VersionSettingsStore, WorldEntry, check_instance_name, count_mod_files, count_resource_packs,
-    count_worlds, dir_footprint, discover_versions, has_existing_mods_or_saves,
-    is_backup_file_name, is_safe_instance_id, list_version_dirs, list_worlds, probe_version,
-    read_instance_content, resolve_isolation,
+    BrokenReason, BrokenVersion, DiscoveredVersion, Disposer, FileFault, IncompleteMarker,
+    InstanceContent, LaunchHooks, LaunchHooksStore, MarkerStore, NameViolation, PETALFALL_META_DIR,
+    PinsViolation, VersionProbe, VersionScan, VersionSettings, VersionSettingsStore, WorldEntry,
+    check_instance_name, count_mod_files, count_resource_packs, count_worlds, dir_footprint,
+    discover_versions, has_existing_mods_or_saves, is_backup_file_name, is_safe_instance_id,
+    list_version_dirs, list_worlds, probe_version, read_instance_content, resolve_isolation,
 };
-use petalfall_launch::{QuickPlaySupport, quick_play_support};
+use petalfall_launch::{QuickPlaySupport, path_char_outside_code_page, quick_play_support};
 use petalfall_version::{LoaderInfo, VersionJson, identify_mc_version};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
@@ -33,11 +33,12 @@ use crate::crashdiag::last_crash_at;
 use crate::data_format::{GameDirCheck, GuardMode, is_missing};
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
+use crate::failure::FailureReason;
 use crate::folders::same_path;
 use crate::instance_install::Unrepairable;
 use crate::modfs::try_exists;
 use crate::modpack::{InstanceModpack, read_instance_modpack};
-use crate::workdir::read_version_json;
+use crate::workdir::{read_version_json, version_json_path};
 
 /// 侧栏最多固定的实例数。
 pub const MAX_SIDEBAR_PINS: usize = 5;
@@ -53,7 +54,7 @@ const LIST_CONCURRENCY: usize = 8;
 const MAX_INHERIT_DEPTH: usize = 16;
 
 /// 改名时旧版本 JSON 先挪到这个后缀的文件，新 JSON 写成功、其余文件也改完才删，失败时据此还原。
-const RENAME_STAGED_SUFFIX: &str = concat!(".", petalfall_base::app_slug!(), "-rename");
+pub(crate) const RENAME_STAGED_SUFFIX: &str = concat!(".", petalfall_base::app_slug!(), "-rename");
 
 /// 依赖版本记录的文件名，放在游戏目录的元数据目录下：换一个游戏目录就是另一批版本。
 const BASE_RECORD_FILE: &str = "base-versions.json";
@@ -62,10 +63,11 @@ const BASE_RECORD_FILE: &str = "base-versions.json";
 static BASE_RECORD_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// 一个附属文件的读取结果。读不出来时带原因，不让一个坏文件拖垮整张列表，也不假装它是默认值。
-#[derive(Debug, Clone, PartialEq)]
-pub enum Readable<T> {
+/// 原因是种类加参数，界面按语言写句子；未完成标记带的是 [`FileFault`]。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Readable<T, E = FailureReason> {
     Read(T),
-    Unreadable(String),
+    Unreadable(E),
 }
 
 /// 列表里的一个实例。
@@ -79,17 +81,19 @@ pub struct InstanceSummary {
     /// 实例设置（介绍、封面、隔离覆盖等）。
     pub settings: Readable<VersionSettings>,
     /// 未完成标记；`None` 表示文件齐全（或至少没有中断过的安装与修复）。
-    pub incomplete: Option<Readable<IncompleteMarker>>,
+    pub incomplete: Option<Readable<IncompleteMarker, FileFault>>,
     /// 实例目录的创建时刻（Unix 毫秒）；文件系统不记录创建时间或目录读不出时为 `None`。
     pub created_at: Option<u64>,
     /// 实例目录或工作目录读不出来的原因；此时 `created_at` 或 Mod 数、存档数、隔离生效值为 `None`。
-    pub dir_error: Option<String>,
+    pub dir_error: Option<FailureReason>,
     /// 从整合包导入时记下的整合包信息；`Read(None)` 表示不是整合包实例。
     pub modpack: Readable<Option<InstanceModpack>>,
+    /// 是否为自托管签名整合包实例（检测 `<version_dir>/.petalfall/pack-sync-signed.json` 是否存在）。
+    pub signed_pack: bool,
     /// 最近一次崩溃的时刻（Unix 毫秒）；`Read(None)` 表示没崩溃过。
     pub last_crash_at: Readable<Option<u64>>,
     /// 补全修不好的判定：只有版本 JSON 用不了（`version` 为 [`InstanceVersion::Broken`]）且补全会被拒绝时才有，
-    /// 其中的原因与补全报的 [`InstanceError::NotRepairable`] 里的 `reason` 逐字相同；修得好的损坏实例为 `None`。
+    /// 其中的原因与补全报的 [`CoreError::NotRepairable`] 里的逐字相同；修得好的损坏实例为 `None`。
     /// 版本 JSON 可用的实例不看，一律为 `None`（整合包没导入完这类拒绝从 `incomplete` 就看得出）。
     ///
     /// 版本 JSON 读不出来（[`BrokenReason::Unreadable`]）时，除了未完成标记是 modpack 的给重新导入那句，不论标记是不是
@@ -103,6 +107,19 @@ pub struct InstanceSummary {
 pub enum InstanceVersion {
     Ready(ReadyVersion),
     Broken(BrokenReason),
+}
+
+impl InstanceVersion {
+    /// 实例的名字是否落在启动时交给 Java 的路径上：没有继承别的版本时客户端 jar 与 natives 就在 `versions/<名字>` 里，
+    /// 隔离时工作目录是它。落在路径上的名字含 Java 读不了的字符就一定启动不了。说不准的（损坏、读不出隔离）为 false。
+    pub fn name_is_on_java_path(&self) -> bool {
+        match self {
+            InstanceVersion::Ready(version) => {
+                version.bases.is_empty() || version.isolated == Some(true)
+            }
+            InstanceVersion::Broken(_) => false,
+        }
+    }
 }
 
 /// 版本 JSON 可用的实例。
@@ -283,6 +300,26 @@ impl Petalfall {
             })?;
         let dir = self.existing_instance_dir(id).await?;
         crate::cover_image::save_settings_and_prune(&dir, &settings).await
+    }
+
+    /// 读取实例的启动前后命令与环境变量；没设过时为默认值。
+    pub async fn launch_hooks(&self, id: &str) -> Result<LaunchHooks> {
+        let dir = self.existing_instance_dir(id).await?;
+        Ok(LaunchHooksStore::for_version_dir(&dir).load().await?)
+    }
+
+    /// 整份写入实例的启动前后命令与环境变量；任一项不合法报 [`InstanceError::InvalidSettings`]，不改动文件。
+    /// 与实例设置一样先以「使用」方式核对游戏目录的数据格式记号。
+    pub async fn set_launch_hooks(&self, id: &str, hooks: &LaunchHooks) -> Result<()> {
+        self.guard_game_dir(GuardMode::Use).await?;
+        hooks
+            .validate()
+            .map_err(|violation| InstanceError::InvalidSettings {
+                field: violation.field,
+                reason: violation.reason,
+            })?;
+        let dir = self.existing_instance_dir(id).await?;
+        Ok(LaunchHooksStore::for_version_dir(&dir).save(hooks).await?)
     }
 
     /// 版本 JSON 可用的实例；目录不在报未安装，JSON 缺失或损坏报 [`InstanceError::Broken`]。
@@ -474,21 +511,19 @@ impl Petalfall {
     ///
     /// 新名字按命名规则校验（不分大小写重名，自己除外）；有实例依赖它时拒绝，启动器自己落下、没人用的依赖版本
     /// 目录不算（`blocking_dependents`）。中途失败时把已经改掉的逐项改回去再报错。只处理文件；配置里的引用由调用方随后经 [`Petalfall::rename_instance_refs`] 同步。
+    /// 名字落在交给 Java 的路径上时，还要 Java 读得了（[`java_readable_name`]）。
     /// 改成之后依赖版本记录里的旧名随之去掉（见 [`forget_departed_base_version`]），新名不记：改名后的实例是玩家的。
     /// 先核对游戏目录的数据格式记号，规则同 [`Petalfall::set_instance_settings`]。
     pub async fn rename_instance_files(&self, old: &str, new: &str) -> Result<()> {
         self.guard_game_dir(GuardMode::Use).await?;
         let old_dir = self.existing_instance_dir(old).await?;
         let names = self.instance_names().await?;
-        check_instance_name(new, names.iter().map(String::as_str), Some(old)).map_err(
-            |violation| InstanceError::InvalidName {
-                name: new.to_owned(),
-                violation,
-            },
-        )?;
+        check_instance_name(new, names.iter().map(String::as_str), Some(old))
+            .map_err(|violation| invalid_name(new, violation))?;
         if old == new {
             return Ok(());
         }
+        self.check_readable_like(old, new).await?;
         let scan = discover_versions(self.game_dir()).await?;
         ensure_no_dependents(self.game_dir(), &scan, old).await?;
         let new_dir = self.instance_dir(new)?;
@@ -639,16 +674,78 @@ impl Petalfall {
         Ok(())
     }
 
-    /// 新建实例时的名称校验：命名规则 + 不分大小写不与现有实例重名。
+    /// 新建实例时的名称校验：命名规则 + 不分大小写不与现有实例重名 + Java 读得了。新建的实例自带客户端 jar 与 natives，
+    /// 隔不隔离名字都落在路径上，Java 读不了的名字装完也启动不了。
     pub async fn check_new_instance_name(&self, name: &str) -> Result<()> {
-        let names = self.instance_names().await?;
-        check_instance_name(name, names.iter().map(String::as_str), None).map_err(|violation| {
-            InstanceError::InvalidName {
-                name: name.to_owned(),
-                violation,
-            }
-        })?;
+        self.check_name_is_free(name).await?;
+        java_readable_name(name).map_err(|violation| invalid_name(name, violation))?;
         Ok(())
+    }
+
+    /// 复制实例 `id` 时副本的名称校验：同新建，只是 Java 读不了的名字按副本实际的去处定：副本带着原实例的版本 JSON 与
+    /// 隔离设置，原实例的名字不在路径上的，副本的也不在。
+    pub async fn check_clone_name(&self, id: &str, name: &str) -> Result<()> {
+        self.check_name_is_free(name).await?;
+        self.check_readable_like(id, name).await
+    }
+
+    async fn check_name_is_free(&self, name: &str) -> Result<()> {
+        let names = self.instance_names().await?;
+        check_instance_name(name, names.iter().map(String::as_str), None)
+            .map_err(|violation| invalid_name(name, violation))?;
+        Ok(())
+    }
+
+    /// 把 `name` 用在与现有实例 `id` 同样布局的实例上：名字确定落在交给 Java 的路径上、Java 又读不了时报错。
+    /// 不在路径上的照常放行，界面另给提示。
+    async fn check_readable_like(&self, id: &str, name: &str) -> Result<()> {
+        match java_readable_name(name) {
+            Err(violation) if self.name_is_on_java_path(id).await? => {
+                Err(invalid_name(name, violation).into())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// 实例的名字是否落在启动时交给 Java 的路径上，口径同 [`InstanceVersion::name_is_on_java_path`]。
+    async fn name_is_on_java_path(&self, id: &str) -> Result<bool> {
+        let VersionProbe::Found(version) = probe_version(self.game_dir(), id).await? else {
+            return Ok(false);
+        };
+        let inherits = version
+            .json
+            .inherits_from
+            .as_deref()
+            .is_some_and(|parent| !parent.trim().is_empty());
+        if !inherits {
+            return Ok(true);
+        }
+        let settings = self.version_settings(id).await?;
+        let resolved = self
+            .resolve_working_dir_from(
+                id,
+                settings.isolation,
+                version.has_mod_loader(),
+                version.is_release(),
+            )
+            .await?;
+        Ok(resolved.isolated)
+    }
+}
+
+/// 名字里有没有 Java 读不了的字符。启动时 `versions/<名字>` 下的路径要过的是同一个函数，这里说读得了，启动时就不会
+/// 因为实例名报 `path_unsupported`。
+pub(crate) fn java_readable_name(name: &str) -> std::result::Result<(), NameViolation> {
+    match path_char_outside_code_page(Path::new(name)) {
+        Some(ch) => Err(NameViolation::UnreadableByJava(ch)),
+        None => Ok(()),
+    }
+}
+
+fn invalid_name(name: &str, violation: NameViolation) -> InstanceError {
+    InstanceError::InvalidName {
+        name: name.to_owned(),
+        violation,
     }
 }
 
@@ -690,12 +787,22 @@ fn missing_by_lookup(dir: PathBuf, looked: std::io::Result<()>) -> Result<bool> 
     }
 }
 
-/// 损坏原因的人类可读说明（列表、错误信息共用）。
+/// 损坏原因的中文说明，错误信息与诊断包用。实例列表交出去的是 [`BrokenReason`] 的种类与参数，句子由界面按语言写，
+/// 简体中文那一份（`app/src/copy/instance-state.zh-CN.ts`）与这里逐字相同，改的时候两边一起改。
 pub fn broken_reason_text(reason: &BrokenReason) -> String {
     match reason {
         BrokenReason::MissingJson => "缺少版本 JSON".to_owned(),
-        BrokenReason::Parse(detail) => format!("版本 JSON 损坏：{detail}"),
-        BrokenReason::Unreadable(detail) => format!("无法读取版本 JSON：{detail}"),
+        BrokenReason::Parse { message, .. } => format!("版本 JSON 损坏：{message}"),
+        BrokenReason::Unreadable(fault) => format!("无法读取版本 JSON：{}", fault.message),
+    }
+}
+
+/// 读实例目录里的未完成标记，读不出来的带上是哪个文件、底层给的原因。没有标记为 `None`。
+pub(crate) async fn read_marker(dir: &Path) -> Option<Readable<IncompleteMarker, FileFault>> {
+    let store = MarkerStore::for_version_dir(dir);
+    match store.load().await {
+        Ok(marker) => marker.map(Readable::Read),
+        Err(err) => Some(Readable::Unreadable(FileFault::new(store.path(), &err))),
     }
 }
 
@@ -731,32 +838,39 @@ async fn summarize(
     let settings = match VersionSettingsStore::for_version_dir(&dir).load().await {
         Ok(settings) => Readable::Read(settings),
         Err(err) => {
-            let reason = error_with_causes(&err);
+            let reason = FailureReason::from(&CoreError::from(err));
             tracing::warn!(id, error = %reason, "实例设置读不出来");
             Readable::Unreadable(reason)
         }
     };
-    let incomplete = match MarkerStore::for_version_dir(&dir).load().await {
-        Ok(marker) => marker.map(Readable::Read),
-        Err(err) => {
-            let reason = error_with_causes(&err);
-            tracing::warn!(id, error = %reason, "未完成标记读不出来");
-            Some(Readable::Unreadable(reason))
-        }
-    };
+    let incomplete = read_marker(&dir).await;
+    if let Some(Readable::Unreadable(fault)) = &incomplete {
+        tracing::warn!(id, error = %fault.message, "未完成标记读不出来");
+    }
     // 整合包信息与崩溃记录是附属文件：读不出来只标在这一个实例上，和设置文件同一口径。
     let modpack = match read_instance_modpack(&dir).await {
         Ok(modpack) => Readable::Read(modpack),
         Err(err) => {
-            let reason = error_with_causes(&err);
+            let reason = FailureReason::from(&err);
             tracing::warn!(id, error = %reason, "整合包信息读不出来");
             Readable::Unreadable(reason)
+        }
+    };
+    let signed_pack_path = dir
+        .join(PETALFALL_META_DIR)
+        .join(crate::pack_signed::BINDING_FILE);
+    let signed_pack = match try_exists(&signed_pack_path).await {
+        Ok(exists) => exists,
+        Err(err) => {
+            let reason = error_with_causes(&err);
+            tracing::warn!(id, error = %reason, "签名整合包绑定探测失败");
+            false
         }
     };
     let last_crash_at = match last_crash_at(&dir).await {
         Ok(at) => Readable::Read(at),
         Err(err) => {
-            let reason = error_with_causes(&err);
+            let reason = FailureReason::from(&err);
             tracing::warn!(id, error = %reason, "崩溃记录读不出来");
             Readable::Unreadable(reason)
         }
@@ -766,10 +880,10 @@ async fn summarize(
         // created() 报错只意味着这个文件系统不记录创建时间。
         Ok(meta) => meta.created().ok().and_then(unix_millis),
         Err(source) => {
-            let reason = error_with_causes(&petalfall_base::Error::Io {
+            let reason = FailureReason::Io {
                 path: dir.clone(),
-                source,
-            });
+                error: error_with_causes(&source),
+            };
             tracing::warn!(id, error = %reason, "实例目录读不出来");
             dir_error = Some(reason);
             None
@@ -795,7 +909,7 @@ async fn summarize(
                     match workdir_facts(game_dir, &id, policy, settings, &version).await {
                         Ok(facts) => Some(facts),
                         Err(err) => {
-                            let reason = error_with_causes(&err);
+                            let reason = FailureReason::from(&err);
                             tracing::warn!(id, error = %reason, "工作目录读不出来");
                             dir_error.get_or_insert(reason);
                             None
@@ -828,6 +942,7 @@ async fn summarize(
         created_at,
         dir_error,
         modpack,
+        signed_pack,
         last_crash_at,
         unrepairable,
     }
@@ -1024,7 +1139,7 @@ impl Petalfall {
     }
 
     /// 补全开局要占住的基底版本：同 [`inheritance_chain`](Self::inheritance_chain)，只是实例自己的版本 JSON
-    /// 读盘出错时直接报不可补全（[`InstanceError::NotRepairable`]），原因与实例列表给的同一句：整合包没导入完的是
+    /// 读盘出错时直接报不可补全（[`CoreError::NotRepairable`]），原因与实例列表给的同一句：整合包没导入完的是
     /// 重新导入那句，其余是「版本 JSON 读不出来：」后接这一次读盘的错误连同系统给的原因。链读不出就不知道该占哪些
     /// 基底，不能放行到后面：定补全怎么做时的探测走带缓存的 `probe_version`，文件被占用时仍可能拿到上次解析的
     /// 结果，补全就会在基底没占住时去写基底目录。链上别的环读盘出错照实报错：基底占不全时同样不能开始补全。
@@ -1050,16 +1165,16 @@ impl Petalfall {
                 Ok(None) | Err(CoreError::Version(_)) => break,
                 // 判环保证链上不会再出现实例自己的 id：与它相同的只有第一环。
                 Err(err) if refuse_unreadable_self && current == id => {
-                    let detail = error_with_causes(&err);
+                    let fault = FileFault::new(&version_json_path(&versions_dir, id), &err);
                     tracing::warn!(
                         id,
-                        error = %detail,
+                        error = %fault.message,
                         "实例自己的版本 JSON 读不出来，补全在占锁这一步就拒绝"
                     );
                     return Err(crate::instance_install::unreadable_repair_refusal(
                         &versions_dir.join(id),
                         id,
-                        detail,
+                        fault,
                     )
                     .await);
                 }
@@ -1101,6 +1216,11 @@ async fn read_base_record(game_dir: &Path) -> Result<BaseRecord> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(BaseRecord::default()),
         Err(source) => Err(petalfall_base::Error::Io { path, source }.into()),
     }
+}
+
+/// 依赖版本记录里的名字；记录文件不在时为空，读不出来、读不懂照实报错。
+pub(crate) async fn read_base_versions(game_dir: &Path) -> Result<Vec<String>> {
+    Ok(read_base_record(game_dir).await?.versions)
 }
 
 /// 改写记录。读不懂的旧内容作废重记：记录只管哪些目录不当实例列出、不拦着别的版本，不该让导入失败。
@@ -1185,7 +1305,7 @@ pub(crate) async fn forget_base_versions_in(game_dir: &Path, ids: &[String]) -> 
 /// 实例删掉或改了名之后，从 `game_dir` 的依赖版本记录里去掉它原来的名字：这个名字下已经没有目录了，留着的话，
 /// 日后别的启动器装出同名、没有实例痕迹的版本会被当成依赖版本藏起来。文件已经处理完，记录没改成不能让删除或
 /// 改名报失败（调用方随后还要改配置引用），只记日志。
-async fn forget_departed_base_version(game_dir: &Path, id: &str) {
+pub(crate) async fn forget_departed_base_version(game_dir: &Path, id: &str) {
     if let Err(err) = forget_base_versions_in(game_dir, &[id.to_owned()]).await {
         let error = error_with_causes(&err);
         tracing::warn!(
@@ -1204,6 +1324,18 @@ async fn forget_departed_base_version(game_dir: &Path, id: &str) {
 /// 记录里的目录缺版本 JSON 时一样隐藏：导入下载途中它就是这样，进程被杀后也会这样留下。记录读不出来时只有记录这
 /// 一条不生效，目录上有实例痕迹的不隐藏，痕迹读不出来的也不隐藏：宁可多列一个，也不把看不清的目录藏起来。
 pub(crate) async fn hide_base_versions(game_dir: &Path, scan: &mut VersionScan) {
+    let hidden = hidden_base_version_ids(game_dir, scan).await;
+    scan.versions
+        .retain(|version| !hidden.contains(&version.id));
+    scan.broken.retain(|broken| !hidden.contains(&broken.id));
+}
+
+/// [`hide_base_versions`] 要从扫描结果里去掉的版本 id，判据见那里。实例库与依赖版本卡（`crate::base_versions`）
+/// 共用这一份判定。
+pub(crate) async fn hidden_base_version_ids(
+    game_dir: &Path,
+    scan: &VersionScan,
+) -> HashSet<String> {
     let recorded: HashSet<String> = match read_base_record(game_dir).await {
         Ok(record) => record.versions.into_iter().collect(),
         Err(err) => {
@@ -1239,9 +1371,7 @@ pub(crate) async fn hide_base_versions(game_dir: &Path, scan: &mut VersionScan) 
             }
         }
     }
-    scan.versions
-        .retain(|version| !hidden.contains(&version.id));
-    scan.broken.retain(|broken| !hidden.contains(&broken.id));
+    hidden
 }
 
 /// `versions/<id>` 是不是启动器自己落下、玩家没拿来当实例用的依赖版本目录：记在依赖版本记录里，目录上又没有
@@ -1304,7 +1434,7 @@ fn is_natural_loader_version(version: &DiscoveredVersion) -> bool {
 /// 目录上有没有当实例用过的痕迹：启动器只往实例的元数据目录里写东西（设置、卷宗、会话日志、安装记录、未完成
 /// 标记），自带 `mods`、`saves` 时里面是玩家的东西。依赖版本记录里的名字也看它：原目录在启动器之外被删掉后，
 /// 玩家可以用这个名字建实例。
-async fn has_instance_traces(dir: &Path) -> Result<bool> {
+pub(crate) async fn has_instance_traces(dir: &Path) -> Result<bool> {
     Ok(has_existing_mods_or_saves(dir).await? || try_exists(&dir.join(PETALFALL_META_DIR)).await?)
 }
 
@@ -1510,7 +1640,7 @@ fn io_error(path: &Path, source: std::io::Error) -> CoreError {
 ///
 /// 原版实例原先靠 id 本身就是版本号（`1.21.1`）认出 MC 版本，改名后就认不出了，所以没有
 /// `inheritsFrom` 与 `clientVersion` 时把识别出的版本号写进 `clientVersion`。
-fn rewrite_version_id(bytes: &[u8], new_id: &str, path: &Path) -> Result<Vec<u8>> {
+pub(crate) fn rewrite_version_id(bytes: &[u8], new_id: &str, path: &Path) -> Result<Vec<u8>> {
     let json_error = |source| InstanceError::Json {
         context: "版本 JSON",
         path: path.to_path_buf(),
@@ -1544,7 +1674,6 @@ pub(crate) mod tests {
     use crate::config::PetalfallConfig;
     use petalfall_instance::{
         IncompleteKind, IncompleteOutcome, InstallSpec, IsolationOverride, IsolationPolicy,
-        NameViolation,
     };
     use serde_json::json;
     use std::sync::Mutex;
@@ -1556,7 +1685,7 @@ pub(crate) mod tests {
     use tokio::time::Instant;
 
     use crate::data_format::testing::{GuardFixture, LookFn, with_fixture};
-    use crate::data_format::{DATA_FORMAT, DirLook, STAMP_FILE};
+    use crate::data_format::{DATA_FORMAT, DirLook, STAMP_FILE, StampProblem};
     use crate::error::GameDirProblem;
     use crate::folders::DIR_PROBE_TIMEOUT;
 
@@ -1640,6 +1769,7 @@ pub(crate) mod tests {
                         loader: None,
                         loader_version: None,
                         use_template: false,
+                        optifine: None,
                     },
                 },
                 42,
@@ -1738,8 +1868,10 @@ pub(crate) mod tests {
             assert_eq!(ready.world_count, None, "{blocked}");
             assert_eq!(ready.resource_pack_count, None, "{blocked}");
             assert_eq!(ready.isolated, None, "{blocked}");
-            let reason = list[1].dir_error.as_deref().unwrap();
-            assert!(reason.contains(blocked), "{reason}");
+            let Some(FailureReason::Io { path, .. }) = &list[1].dir_error else {
+                panic!("应报读不出目录：{:?}", list[1].dir_error);
+            };
+            assert_eq!(path, &bad.join(blocked));
             let InstanceVersion::Ready(healthy) = &list[0].version else {
                 panic!("原版应可用");
             };
@@ -1804,7 +1936,7 @@ pub(crate) mod tests {
         let gone = petalfall.game_dir().join("versions").join("刚删掉");
         let entry = Entry::Broken(BrokenVersion {
             id: "刚删掉".into(),
-            dir: gone,
+            dir: gone.clone(),
             reason: BrokenReason::MissingJson,
         });
 
@@ -1817,7 +1949,11 @@ pub(crate) mod tests {
 
         assert_eq!(summary.id, "刚删掉");
         assert_eq!(summary.created_at, None);
-        assert!(summary.dir_error.unwrap().contains("刚删掉"));
+        assert!(
+            matches!(&summary.dir_error, Some(FailureReason::Io { path, .. }) if *path == gone),
+            "{:?}",
+            summary.dir_error
+        );
     }
 
     /// 版本 JSON 读不出来的实例在列表里是损坏项，带上原因；同目录下别的实例不受影响。
@@ -1929,13 +2065,20 @@ pub(crate) mod tests {
             panic!("modpack.json 坏了应报读不出：{:?}", by_id("坏记录").modpack);
         };
         // 顶层文案只有路径，JSON 的行列在原因链里，界面与日志都要看得到
-        assert!(modpack_reason.contains("line 1"), "{modpack_reason}");
+        assert!(
+            matches!(modpack_reason, FailureReason::Json { error, .. } if error.contains("line 1")),
+            "{modpack_reason:?}"
+        );
+        let crash_file = bad_meta.join(crate::crashdiag::CRASH_REPORT_FILE);
         let Readable::Unreadable(reason) = &by_id("坏记录").last_crash_at else {
             panic!("格式版本不对应报读不出");
         };
-        assert!(
-            reason.contains(crate::crashdiag::CRASH_REPORT_FILE),
-            "{reason}"
+        assert_eq!(
+            reason.to_string(),
+            format!(
+                "解析 崩溃报告 失败: {}：格式版本为 99，当前只支持 [1, 2]",
+                crash_file.display()
+            )
         );
     }
 
@@ -2222,6 +2365,7 @@ pub(crate) mod tests {
                 loader: Some("fabric".into()),
                 loader_version: Some("0.16.10".into()),
                 use_template: false,
+                optifine: None,
             })
             .await
             .unwrap();
@@ -2347,6 +2491,7 @@ pub(crate) mod tests {
                 loader: None,
                 loader_version: None,
                 use_template: false,
+                optifine: None,
             })
             .await
             .unwrap();
@@ -2550,13 +2695,13 @@ pub(crate) mod tests {
 
     /// 收下装上订阅器之后当前线程打出的日志（不带颜色）。
     #[derive(Clone)]
-    struct Captured(Arc<Mutex<Vec<u8>>>);
+    pub(crate) struct Captured(Arc<Mutex<Vec<u8>>>);
 
     impl Captured {
         /// tracing-core 只登记着一个调度器时，日志点头一回被走到就按走到它的那条线程的默认调度器定兴趣并全局缓存：
         /// 并行的别的用例先走到同一个日志点，会把它缓存成「不启用」。先常驻登记一个级别上限为 OFF 的调度器，兴趣就
         /// 按所有存活的调度器合起来算。
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             use tracing_subscriber::layer::SubscriberExt as _;
             static GATE: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
             GATE.get_or_init(|| {
@@ -2569,7 +2714,7 @@ pub(crate) mod tests {
         }
 
         /// 在当前线程上装一个把日志写到这里的订阅器，守卫放掉时卸下。
-        fn install(&self) -> tracing::subscriber::DefaultGuard {
+        pub(crate) fn install(&self) -> tracing::subscriber::DefaultGuard {
             let writer = self.clone();
             tracing::subscriber::set_default(
                 tracing_subscriber::fmt()
@@ -2580,7 +2725,7 @@ pub(crate) mod tests {
             )
         }
 
-        fn lines_with(&self, needle: &str) -> Vec<String> {
+        pub(crate) fn lines_with(&self, needle: &str) -> Vec<String> {
             String::from_utf8(self.0.lock().unwrap().clone())
                 .unwrap()
                 .lines()
@@ -3069,11 +3214,15 @@ pub(crate) mod tests {
                 "{id} 在列表上"
             );
             match petalfall.repair_chain(id).await {
-                Err(CoreError::Instance(InstanceError::NotRepairable {
+                Err(CoreError::NotRepairable {
                     id: got,
                     reason: why,
-                })) => {
-                    assert_eq!((got.as_str(), why), (id, reason), "{id} 补全读链");
+                }) => {
+                    assert_eq!(
+                        (got.as_str(), why.to_string()),
+                        (id, reason),
+                        "{id} 补全读链"
+                    );
                 }
                 other => panic!("{id} 补全读链应报不可补全：{other:?}"),
             }
@@ -3979,6 +4128,55 @@ pub(crate) mod tests {
         ));
     }
 
+    /// 新建的实例名字总落在交给 Java 的路径上，读不了的不收；改名与复制看现有实例的布局：自带客户端 jar 的、隔离的不收，
+    /// 继承原版又不隔离的照收，它启动时路径上没有自己的名字。
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn names_java_cannot_read_are_refused_only_where_they_reach_the_launch_path() {
+        let name = "Sky\u{20BB7}";
+        // 系统代码页切成 UTF-8 的机器上什么名字都读得了。
+        let Err(expected) = java_readable_name(name) else {
+            return;
+        };
+        let refused = |result: Result<()>| match result {
+            Err(CoreError::Instance(InstanceError::InvalidName { violation, .. })) => {
+                assert_eq!(violation, expected)
+            }
+            other => panic!("应报名称里有 Java 读不了的字符，实际：{other:?}"),
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let mut petalfall = petalfall_at(tmp.path());
+        petalfall.set_isolation_policy(IsolationPolicy::Disabled);
+        let game = petalfall.game_dir().to_path_buf();
+        write_version(&game, "1.21.1", &vanilla_json("1.21.1"));
+        write_version(&game, "shared", &fabric_json("shared", "1.21.1"));
+        let isolated = write_version(&game, "isolated", &fabric_json("isolated", "1.21.1"));
+        std::fs::create_dir_all(isolated.join("saves").join("world")).unwrap();
+        write_version(&game, "own", &vanilla_json("own"));
+
+        let listed: BTreeMap<String, bool> = petalfall
+            .list_instances()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|one| (one.id, one.version.name_is_on_java_path()))
+            .collect();
+        assert!(listed["own"] && listed["isolated"] && !listed["shared"]);
+
+        refused(petalfall.check_new_instance_name(name).await);
+        for id in ["own", "isolated"] {
+            refused(petalfall.check_clone_name(id, name).await);
+            refused(petalfall.rename_instance_files(id, name).await);
+            assert!(game.join("versions").join(id).is_dir(), "{id} 应原样留着");
+        }
+        petalfall.check_clone_name("shared", name).await.unwrap();
+        petalfall
+            .rename_instance_files("shared", name)
+            .await
+            .unwrap();
+        assert!(game.join("versions").join(name).is_dir());
+    }
+
     // ---- 游戏目录的数据格式记号 ----
 
     /// 被更新的预览版抬到 3 的记号。测试经 [`with_fixture`] 把这一版的号当作 2，它就比这一版新。
@@ -4014,7 +4212,7 @@ pub(crate) mod tests {
             .collect()
     }
 
-    fn unreadable_reason(contents: &str) -> String {
+    fn unreadable_reason(contents: &str) -> StampProblem {
         match parse_stamp(StampFile::Contents(contents.as_bytes())) {
             StampRead::Unreadable { reason } => reason,
             other => panic!("夹具应当读不懂，实际是 {other:?}"),
@@ -4381,6 +4579,24 @@ pub(crate) mod tests {
             write.run(&petalfall).await.unwrap();
             write.assert_landed(&game).await;
         }
+    }
+
+    #[tokio::test]
+    async fn list_instances_marks_signed_pack_by_binding_file_presence() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let game = petalfall.game_dir().to_path_buf();
+        game_dir_with_instances(&game).await;
+
+        let meta_dir = game.join("versions").join("生存").join(PETALFALL_META_DIR);
+        std::fs::create_dir_all(&meta_dir).unwrap();
+        std::fs::write(meta_dir.join(crate::pack_signed::BINDING_FILE), b"{}").unwrap();
+
+        let list = petalfall.list_instances().await.unwrap();
+        let vanilla = list.iter().find(|item| item.id == "1.21.1").unwrap();
+        let signed = list.iter().find(|item| item.id == "生存").unwrap();
+        assert!(!vanilla.signed_pack);
+        assert!(signed.signed_pack);
     }
 
     fn walk(dir: &Path) -> Vec<PathBuf> {

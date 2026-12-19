@@ -35,7 +35,6 @@ describe("auditTextures", () => {
       <div data-sk-art="panorama"><div id="bg"></div></div>
       <div data-sk-art="cover"><div id="mask"></div></div>
       <div data-sk-art="skin"><svg><image id="svg" href="http://petalfall-tex.localhost/skin/0a1b.png"></image></svg></div>
-      <img id="modicon" src="http://petalfall-tex.localhost/modicon/My%20Pack/abc.png">
       <img id="thumb" src="http://petalfall-tex.localhost/thumb/def">
       <img id="remote" src="https://cdn.modrinth.com/data/x/icon.png">
       <div id="pseudo"></div>`;
@@ -65,7 +64,7 @@ describe("installDevDiagnostics", () => {
   it("在 window 上挂 __sk；没有花瓣层时 petals() 为 null", () => {
     const api = installDevDiagnostics(window);
     expect(window.__sk).toBe(api);
-    expect(Object.keys(api).sort()).toEqual(["accentArea", "accentAreaDetail", "mockLatency", "petals", "resetMockData", "textureAudit"]);
+    expect(Object.keys(api).sort()).toEqual(["accentArea", "accentAreaDetail", "gameSettings", "mockLatency", "modpackFault", "petals", "resetMockData", "textureAudit"]);
     expect(currentPetalStats()).toBeNull();
     expect(api.petals()).toBeNull();
   });
@@ -76,7 +75,7 @@ describe("installDevDiagnostics", () => {
     const api = installDevDiagnostics(target);
     await mockInvoke("set_appearance", { patch: { mode: "night", accent: "moss", petals: false, panorama: true, reduce_motion: true } });
     await api.resetMockData();
-    expect(await mockInvoke("get_appearance")).toEqual({ mode: "day", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture" });
+    expect(await mockInvoke("get_appearance")).toEqual({ mode: "day", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture", performance_mode: false, ui_scale: "100" });
     expect(reload).toHaveBeenCalledTimes(1);
   });
 

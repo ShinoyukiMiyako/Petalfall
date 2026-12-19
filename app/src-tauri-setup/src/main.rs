@@ -15,6 +15,7 @@ use petalfall_setup_lib::boot::{self, Claim, DesktopUser, Notice, Webview};
 use petalfall_setup_lib::cli;
 use petalfall_setup_lib::commands::{self, FallenBack, SetupContext};
 use petalfall_setup_lib::extract::WEBVIEW_DATA_PREFIX;
+use petalfall_setup_lib::failure::Failure;
 use petalfall_setup_lib::launcher;
 use petalfall_setup_lib::log::{self, SetupLog};
 use petalfall_setup_lib::overlay;
@@ -76,6 +77,7 @@ impl Interface {
         log: &Arc<SetupLog>,
     ) -> Result<ExitCode, Box<dyn Error>> {
         boot::disable_browser_accelerator_keys(&self.window, Arc::clone(log))?;
+        boot::end_drags(&self.window, log)?;
         boot::focus_on_request(instance, self.window.clone(), Arc::clone(log))?;
         boot::guard_visibility(self.window, Arc::clone(log))?;
         let code = self.app.run_return(|_, _| {});
@@ -102,13 +104,17 @@ fn main() -> ExitCode {
     let log = match log::default_root().and_then(|root| SetupLog::open(&root)) {
         Ok(log) => Arc::new(log),
         Err(err) => {
-            boot::alert(&Notice::StartFailed(format!("无法打开日志：{err}")));
+            boot::alert(&Notice::LogUnavailable(err.to_string()));
             return ExitCode::FAILURE;
         }
     };
     run(webview, &log).unwrap_or_else(|err| {
         log.error(&err);
-        boot::alert(&Notice::StartFailed(err.to_string()));
+        let detail = match err.downcast_ref::<Failure>() {
+            Some(failure) => failure.text(boot::system_language()),
+            None => err.to_string(),
+        };
+        boot::alert(&Notice::StartFailed(detail));
         ExitCode::FAILURE
     })
 }

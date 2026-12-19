@@ -74,7 +74,7 @@ export function ThroughputCard({ overview, track, history, frame }: ThroughputCa
           value={overview.fraction}
           size={84}
           track={track}
-          tone={active ? "accent" : "muted"}
+          tone={overview.label === "paused" ? "warn" : active ? "accent" : "muted"}
           label={TASKS_COPY.flow.ringLabel}
           emptyText={active ? TASKS_COPY.flow.ringEmpty.unknown : TASKS_COPY.flow.ringEmpty.idle}
         />

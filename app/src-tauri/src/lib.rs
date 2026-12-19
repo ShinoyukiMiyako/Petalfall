@@ -7,34 +7,42 @@
 //!
 //! 本文件只做装配：日志、插件、managed state、主窗口兜底、命令注册与退出收尾（[`exit`]）。命令实现按领域分在
 //! [`commands`] 下；各领域共用的设施——门面锁 [`facade`]、长任务登记与取消 [`tasks`]、
-//! 事件转发 [`events`]、主窗口启动期处理 [`window`]、主窗口记住大小与位置 [`window_state`]、主窗口原生拖放 [`drop`]、渲染进程故障后的
+//! 事件转发 [`events`]、主窗口启动期处理 [`window`]、主窗口记住大小与位置 [`window_state`]、界面缩放 [`ui_scale`]、主窗口原生拖放 [`drop`]、渲染进程故障后的
 //! 自动重载 [`renderer`]、最小化时的页面可见性 [`page_visibility`]、同一数据目录只跑一个启动器
-//! [`single_instance`]、更新插件留下的安装包目录的清扫 [`update_leftovers`]、看上次拉起的安装程序有没有起来的
+//! [`single_instance`]、桌面快捷方式来的启动请求 [`external_launch`]、更新插件留下的安装包目录的清扫 [`update_leftovers`]、看上次拉起的安装程序有没有起来的
 //! 更新记录 [`update_attempt`]——各自成模块。
 //!
 //! 新增命令时在 `generate_handler!` 里本领域的分块内追加，块之间以 `// -- 领域 --` 分隔；
 //! 新增 managed state 同样写在 setup 里本领域的分块内。
 
 mod channel_handoff;
+#[cfg(windows)]
+mod clipboard;
 mod commands;
 mod data_gate;
 mod drop;
 mod events;
 mod exit;
+mod external_launch;
 mod facade;
 mod gpu;
 mod logging;
 #[cfg(windows)]
 mod page_visibility;
+mod plugin_host;
 mod renderer;
+mod revocation;
 #[cfg(windows)]
 mod single_instance;
 mod tasks;
 mod textures;
+mod ui_scale;
 mod update_attempt;
 #[cfg(windows)]
 mod update_leftovers;
 mod window;
+#[cfg(windows)]
+mod window_drag;
 mod window_state;
 
 use petalfall_core::{Petalfall, ServerMonitor};
@@ -46,9 +54,13 @@ use crate::tasks::{TaskJournal, TaskRegistry};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // 从桌面快捷方式打开时带着启动参数。落樱已经开着的话先把请求交给它再唤醒，`launch` 随之变空。
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut launch = external_launch::ExternalLaunch::from_args(std::env::args_os().skip(1));
+
     // 排在日志之前：每次启动都开一份新日志、清掉最旧的，连点几下图标就把正在用的那份挤掉了。
     #[cfg(windows)]
-    let claimed = match single_instance::claim() {
+    let claimed = match single_instance::claim(|| external_launch::hand_over(&mut launch)) {
         // 叫不到窗口又迟迟不退出的那个进程多半卡住了，这里也退出：不和它同时用一份数据。此时还没有日志，
         // 每次启动开一份新日志，为这次什么都没做的启动开一份会挤掉一份有用的。
         Ok(single_instance::Claim::Forwarded | single_instance::Claim::Unanswered) => return,
@@ -94,6 +106,13 @@ pub fn run() {
         return;
     }
 
+    // 这次要办的启动请求：自己带来的，连同别的进程写下、还没人取的（等上一个落樱退出时一起在等的那几个，以及更新
+    // 安装期间来的）。收取要删文件，排在数据目录的关卡之后。
+    let launches = external_launch::ExternalLaunches::default();
+    #[cfg(windows)]
+    launches.push(external_launch::collect());
+    launches.push(launch);
+
     let updater_support = commands::updater::detect_support(
         context.config().plugins.0.get("updater"),
         cfg!(debug_assertions),
@@ -102,6 +121,7 @@ pub fn run() {
     tracing::info!(?updater_support, "自更新");
 
     let mut builder = tauri::Builder::default()
+        .manage(external_launch::env_without_launch_args())
         .plugin(tauri_plugin_opener::init())
         // 更改游戏目录、导入本地整合包、选导出存档的位置要拿磁盘绝对路径，只能走系统对话框。
         .plugin(tauri_plugin_dialog::init())
@@ -124,6 +144,7 @@ pub fn run() {
             let petalfall = petalfall.with_app_version(&app.package_info().version.to_string())?;
             let server_monitor = ServerMonitor::new(petalfall.data_dir());
             let data_dir = petalfall.data_dir().to_path_buf();
+            let ui_scale = petalfall.appearance().ui_scale;
             // 在任何后台续期之前订阅，开头那次提前续期改了的账户也通知得到前端。
             let account_changes = petalfall.subscribe_account_changes();
             app.manage(Facade::new(petalfall));
@@ -148,8 +169,17 @@ pub fn run() {
             commands::instances::recover_moves_in_background(app.handle());
             // -- launch --
             app.manage(commands::launch::RunningGame::default());
-            // 门面与实例占用表都已就位；前端加载要几百毫秒，接回赶在它之前占住占用槽。
+            app.manage(launches);
+            // 门面与实例占用表都已就位；前端加载要几百毫秒，接回的各局赶在它之前进会话表，启动先等接回做完。
             commands::launch::reattach_in_background(app.handle());
+            // -- crash_bisect --
+            app.manage(commands::crash_bisect::CrashBisectSlot::default());
+            commands::crash_bisect::sweep_in_background(app.handle());
+            // -- modpack --
+            commands::modpack::sweep_pack_caches_in_background(app.handle());
+            // -- pack_gate --
+            app.manage(revocation::RevocationState::default());
+            app.manage(commands::pack_gate::PackGateCache::default());
             // -- accounts --
             app.manage(commands::accounts::MicrosoftLoginSlot::default());
             app.manage(commands::accounts::AuthlibPendingSlot::default());
@@ -171,9 +201,76 @@ pub fn run() {
             if updater_support == UpdaterSupport::Supported {
                 update_leftovers::sweep_in_background(app.package_info().name.clone());
             }
+            // -- plugins --
+            // 只读登记表；引擎、索引与吊销列表都不在这里碰（冷启动不跑插件代码）。登记表读不了（坏表改名留存
+            // 之外的读盘失败）照样冒泡终止，与 config.json 一致。
+            let plugins =
+                tauri::async_runtime::block_on(petalfall_core::plugin::PluginSystem::open(
+                    petalfall_core::plugin::PluginSystemConfig {
+                        data_dir: data_dir.clone(),
+                        app_version: app.package_info().version.clone(),
+                        official_build: petalfall_core::plugins::OFFICIAL_BUILD,
+                        host: std::sync::Arc::new(plugin_host::ShellPluginHost::new(
+                            app.handle().clone(),
+                        )),
+                    },
+                ))?;
+            app.manage(plugins);
+            // 只记下运行时模块的位置：第一次激活插件时才读盘、编译。
+            let plugin_runtime = petalfall_core::plugin::runtime_manager::PluginRuntimeManager::new(
+                app.state::<petalfall_core::plugin::PluginSystem>()
+                    .inner()
+                    .clone(),
+                commands::plugins::runtime::runtime_module_path(app.handle())?,
+            );
+            tauri::async_runtime::spawn(plugin_runtime.housekeeping());
+            app.manage(plugin_runtime);
+            // 插件联网的出口：逐跳核对主机、解析后拒内网地址、直连钉住地址。拒绝原因与「经代理，未钉地址」交给
+            // 日志闭包，写进插件自己的日志；会话日志只记激活、崩溃、停用与限额命中。
+            {
+                let plugins = app.state::<petalfall_core::plugin::PluginSystem>();
+                let paths = plugins.paths().clone();
+                let net = petalfall_core::plugin::net::NetGate::new(
+                    plugins.host().clone(),
+                    &app.package_info().version,
+                    std::sync::Arc::new(
+                        move |plugin: &petalfall_core::plugin::PluginId,
+                              level: petalfall_core::plugin::LogLevel,
+                              line: &str| {
+                            // 写不进插件日志不影响这次联网，只能记进会话日志。
+                            if let Err(err) = petalfall_core::plugin::api::append_plugin_log(
+                                &paths, plugin, level, line,
+                            ) {
+                                tracing::warn!(plugin = plugin.as_str(), error = %err, "写插件日志失败");
+                            }
+                        },
+                    ),
+                );
+                plugins.install_net(std::sync::Arc::new(net));
+            }
+            // 后台清掉过期的安装预览暂存，之后每次索引刷新跑一遍自动更新；不可用的构建立即返回。
+            tauri::async_runtime::spawn(petalfall_core::plugin::install::run_auto_updates(
+                app.state::<petalfall_core::plugin::PluginSystem>()
+                    .inner()
+                    .clone(),
+            ));
+            // 索引客户端构造时不读盘不联网；后台检查启动 60 秒后才第一次去取。
+            commands::plugins::index::install(app.handle());
             // -- window --
+            // 缩放排在摆位之前、前端加载之前：首帧就是最终缩放，摆位用的最小尺寸也已放大。当前屏放不下这档时照样
+            // 应用，由摆位的「最小尺寸优先」处理。
+            let main_window = app.get_webview_window(window::MAIN_WINDOW).ok_or_else(|| {
+                format!(
+                    "找不到主窗口 {}，tauri.conf.json 与代码不一致",
+                    window::MAIN_WINDOW
+                )
+            })?;
+            if let Err(err) = ui_scale::apply(&main_window, ui_scale) {
+                // 与摆位一样只在窗口已销毁或事件循环已退出时发生，不拦启动
+                tracing::error!(error = %err, ?ui_scale, "按界面缩放设置主窗口失败");
+            }
             // 排在兜底显示之前：显示时要按这里记下的状态决定是否最大化
-            app.manage(window_state::install(app, &data_dir)?);
+            app.manage(window_state::install(app, &data_dir, ui_scale)?);
             window::setup_main_window(app)?;
             #[cfg(windows)]
             if let Some(instance) = instance {
@@ -192,11 +289,14 @@ pub fn run() {
             commands::ui_shape::set_ui_shape,
             // -- tasks --
             commands::tasks::cancel_task,
+            commands::tasks::pause_task,
+            commands::tasks::resume_task,
             commands::tasks::save_task_journal,
             commands::tasks::load_task_journal,
             commands::tasks::discard_export_leftovers,
             // -- config --
             commands::config::get_config,
+            commands::config::get_ui_language,
             commands::config::update_config,
             commands::config::set_game_directory,
             commands::config::list_game_directories,
@@ -207,6 +307,8 @@ pub fn run() {
             // -- java --
             commands::java::detect_java,
             commands::java::install_java,
+            commands::java::check_java_updates,
+            commands::java::update_java,
             commands::java::add_java_path,
             commands::java::remove_java_path,
             commands::java::gpu_adapters,
@@ -229,12 +331,33 @@ pub fn run() {
             commands::art::art_download,
             commands::art::skin_info,
             commands::art::thumb_register,
+            commands::art::body_image_register,
+            // -- skins --
+            commands::skins::prepare_skin_file,
+            commands::skins::skin_upload_options,
+            commands::skins::upload_skin,
+            commands::skins::reset_skin,
+            // -- capes --
+            commands::capes::list_owned_capes,
+            commands::capes::set_cape,
+            commands::capes::prepare_cape_file,
+            commands::capes::upload_cape,
+            commands::capes::reset_cape,
             // -- instances --
+            commands::instances::get_name_charset,
             commands::instances::list_instances,
             commands::instances::get_instance_settings,
             commands::instances::set_instance_settings,
+            commands::instances::get_launch_hooks,
+            commands::instances::set_launch_hooks,
             commands::instances::import_cover_image,
             commands::instances::list_instance_content,
+            commands::packs::list_packs,
+            commands::packs::set_resource_packs,
+            commands::packs::select_shader,
+            commands::packs::remove_pack,
+            commands::packs::add_local_packs,
+            commands::packs::check_pack_updates,
             commands::instances::get_sidebar_pins,
             commands::instances::set_sidebar_pins,
             commands::instances::install_version,
@@ -246,6 +369,7 @@ pub fn run() {
             commands::instances::move_instance,
             commands::instances::list_manifest,
             commands::instances::list_loader_versions,
+            commands::instances::list_optifine_builds,
             commands::instances::required_java,
             commands::instances::version_requirements,
             commands::instances::open_folder,
@@ -253,11 +377,50 @@ pub fn run() {
             commands::instances::template_info,
             commands::instances::save_instance_as_template,
             commands::instances::clear_template,
+            commands::game_settings::game_settings_plan,
+            commands::game_settings::apply_game_settings,
+            commands::game_settings::game_settings_backup,
+            commands::game_settings::restore_game_settings,
             commands::instances::backup_world,
             commands::instances::list_world_backups,
+            commands::instances::list_recoverable_worlds,
+            commands::data_packs::list_data_packs,
+            commands::data_packs::add_data_packs,
+            commands::data_packs::trash_data_pack,
+            commands::data_packs::set_data_pack_enabled,
+            commands::data_packs::check_data_pack_updates,
             commands::instances::restore_world_backup,
             commands::instances::delete_world_backup,
             commands::instances::export_world,
+            commands::worlds::find_importable_worlds,
+            commands::worlds::import_worlds,
+            commands::worlds::copy_worlds,
+            commands::worlds::rename_world,
+            commands::worlds::trash_world,
+            commands::worlds::preview_isolation_switch,
+            commands::worlds::switch_isolation,
+            commands::local_files::identify_local_file,
+            // -- shortcuts --
+            commands::shortcuts::create_desktop_shortcut,
+            commands::shortcuts::take_external_launches,
+            commands::instance_clone::preview_instance_clone,
+            commands::instance_clone::clone_instance,
+            commands::instance_upgrade::preview_instance_upgrade,
+            commands::instance_upgrade::upgrade_instance,
+            commands::instance_upgrade::get_upgrade_record,
+            commands::instance_upgrade::revert_instance_upgrade,
+            // -- hidden_versions --
+            commands::hidden_versions::list_hidden_versions,
+            commands::hidden_versions::delete_hidden_version,
+            // -- disk_usage --
+            commands::disk_usage::disk_usage,
+            commands::disk_usage::clean_unused_files,
+            // -- screenshots --
+            commands::screenshots::list_screenshots,
+            commands::screenshots::reveal_screenshot,
+            commands::screenshots::copy_screenshot,
+            commands::screenshots::set_screenshot_as_cover,
+            commands::screenshots::trash_screenshots,
             // -- launch --
             commands::launch::launch_game,
             commands::launch::stop_game,
@@ -266,9 +429,17 @@ pub fn run() {
             // -- diagnostics --
             commands::diagnostics::last_crash,
             commands::diagnostics::last_launch_log,
+            commands::diagnostics::list_launch_logs,
+            commands::diagnostics::launch_log,
+            commands::diagnostics::reveal_launch_log,
             commands::diagnostics::log_diagnostic,
+            commands::diagnostics::export_diagnostic_bundle,
+            // -- crash_bisect --
+            commands::crash_bisect::start_crash_bisect,
+            commands::crash_bisect::crash_bisect_status,
             // -- mods --
             commands::mods::list_mods,
+            commands::mods::mod_dependency_report,
             commands::mods::set_mod_enabled,
             commands::mods::set_mods_enabled,
             commands::mods::add_local_mods,
@@ -281,6 +452,8 @@ pub fn run() {
             commands::mods::match_instances,
             commands::mods::installed_sources,
             commands::mods::plan_install,
+            commands::mods::plan_dependency_repair,
+            commands::mods::install_missing_dependencies,
             commands::mods::starter_mods,
             // -- history --
             commands::history::list_history,
@@ -291,14 +464,51 @@ pub fn run() {
             commands::discover::project_detail,
             commands::discover::install_mod,
             commands::discover::install_resource,
+            commands::discover::save_resource_file,
             // -- modpack --
             commands::modpack::preview_modpack,
             commands::modpack::summarize_platform_modpack,
             commands::modpack::install_modpack,
             commands::modpack::claim_blocked_files,
             commands::modpack::downloads_folder,
+            commands::modpack::claim_blocked_files_from_downloads,
             commands::modpack::preview_modpack_export,
             commands::modpack::export_modpack,
+            commands::modpack::check_modpack_update,
+            // -- 从其他启动器导入 --
+            commands::foreign::scan_foreign_launchers,
+            commands::foreign::scan_foreign_folder,
+            commands::foreign::preview_foreign_import,
+            commands::foreign::import_foreign_instance,
+            commands::foreign::preview_launcher_settings,
+            commands::foreign::apply_launcher_settings,
+            // -- modpack sync --
+            commands::modpack_sync::modpack_sync_status,
+            commands::modpack_sync::list_modpack_versions,
+            commands::modpack_sync::plan_modpack_update,
+            commands::modpack_sync::update_modpack,
+            commands::modpack_sync::rollback_modpack,
+            commands::modpack_sync::finish_modpack_update,
+            commands::modpack_sync::modpack_update_history,
+            commands::modpack_sync::modpack_adoptable_files,
+            commands::modpack_sync::adopt_modpack_files,
+            commands::modpack_sync::clear_modpack_backups,
+            commands::modpack_sync::set_modpack_follow_level,
+            commands::modpack_sync::identify_modpack_origin,
+            // -- pack_gate --
+            commands::pack_gate::pack_gate_check,
+            commands::pack_gate::pack_gate_prefetch,
+            commands::pack_gate::pack_gate_forget_unreachable,
+            commands::pack_gate::pack_gate_acknowledge_takedown,
+            // -- pack_follow --
+            commands::pack_follow::resolve_pack_link,
+            commands::pack_follow::pack_version_link,
+            commands::pack_follow::auto_follow_preview,
+            commands::pack_follow::enable_auto_follow,
+            commands::pack_follow::set_auto_follow_delay,
+            commands::pack_follow::detach_modpack,
+            // -- revocation --
+            commands::revocation::revocation_status,
             // -- system --
             commands::system::memory_advice,
             commands::system::is_first_run,
@@ -320,9 +530,47 @@ pub fn run() {
             commands::updater::install_update,
             commands::updater::set_install_on_exit,
             commands::updater::set_update_channel,
+            commands::update_switch::prepare_channel_switch,
+            commands::update_switch::download_channel_switch,
+            commands::update_switch::cancel_channel_switch,
+            // -- plugins --
+            commands::plugins::plugin_overview,
+            commands::plugins::set_plugin_system,
+            commands::plugins::runtime::render_plugin_panel,
+            commands::plugins::runtime::plugin_panel_event,
+            commands::plugins::runtime::run_plugin_command,
+            commands::plugins::runtime::validate_plugin_view,
+            commands::plugins::runtime::plugin_log,
+            commands::plugins::open_url::open_plugin_url,
+            commands::plugins::install::preview_plugin_install,
+            commands::plugins::install::install_plugin,
+            commands::plugins::install::uninstall_plugin,
+            commands::plugins::install::rollback_plugin,
+            commands::plugins::install::accept_plugin_update,
+            commands::plugins::install::set_plugin_enabled,
+            commands::plugins::install::set_plugin_permission,
+            commands::plugins::install::set_plugin_setting,
+            commands::plugins::install::plugin_icon,
+            commands::plugins::index::plugin_index,
             // -- window --
             commands::window::restore_window_without_focus,
             commands::window::reveal_main_window,
+            // -- pack_signed --
+            commands::pack_signed::preview_signed_subscription,
+            commands::pack_signed::subscribe_signed,
+            commands::pack_signed::preview_signed_resubscribe,
+            commands::pack_signed::resubscribe_signed,
+            commands::pack_signed::get_signed_status,
+            commands::pack_signed::set_signed_mode,
+            commands::pack_signed::resume_signed_updates,
+            commands::pack_signed::set_signed_groups,
+            commands::pack_signed::unsubscribe_signed,
+            commands::pack_publish_keys::get_publisher_for_instance,
+            commands::pack_publish_keys::create_publisher_key,
+            commands::pack_publish_keys::import_publisher_backup,
+            commands::pack_publish_keys::rotate_publisher_key,
+            commands::pack_publish::preview_pack_publish,
+            commands::pack_publish::publish_pack,
         ])
         .build(context)
         .expect("error while building tauri application")
@@ -375,7 +623,7 @@ fn log_data_dir() {
 
 #[cfg(test)]
 mod tests {
-    use petalfall_base::brand::{APP_NAME, APP_NAME_EN, APP_SLUG};
+    use petalfall_base::brand::{APP_NAME, APP_NAME_EN, APP_NAME_ZH_TW, APP_SLUG};
 
     pub(crate) use log_capture::Captured;
 
@@ -517,11 +765,33 @@ mod tests {
         for (name, value) in [
             ("APP_NAME", APP_NAME),
             ("APP_NAME_EN", APP_NAME_EN),
+            ("APP_NAME_ZH_TW", APP_NAME_ZH_TW),
             ("APP_SLUG", APP_SLUG),
         ] {
             let decl = format!("export const {name} = \"{value}\";");
             assert!(app_info.contains(&decl), "app-info.ts 缺少 {decl}");
         }
+    }
+
+    // 主线程的栈保留量由 build.rs 经 /STACK 交给链接器。少了它主线程只有 1 MB 栈，前端调一条 future 大的命令
+    // （比如启动前的整合包检查）就栈溢出，整个进程退出。测试程序与 Petalfall.exe 带的是同一条链接参数。
+    #[cfg(windows)]
+    #[test]
+    fn the_main_thread_reserves_8_mib_of_stack() {
+        use std::io::Read as _;
+        let mut head = [0u8; 4096];
+        std::fs::File::open(std::env::current_exe().expect("取测试程序的路径"))
+            .expect("打开测试程序")
+            .read_exact(&mut head)
+            .expect("读 PE 头");
+        let pe = u32::from_le_bytes(head[0x3C..0x40].try_into().unwrap()) as usize;
+        assert_eq!(&head[pe..pe + 4], b"PE\0\0");
+        // 可选头紧跟 4 字节签名与 20 字节文件头；PE32+ 的 SizeOfStackReserve 在可选头偏移 72 处。
+        let optional = pe + 24;
+        assert_eq!(head[optional..optional + 2], [0x0B, 0x02], "应是 PE32+");
+        let at = optional + 72;
+        let reserve = u64::from_le_bytes(head[at..at + 8].try_into().unwrap());
+        assert_eq!(reserve, 8 * 1024 * 1024);
     }
 
     // 许可证只在根 Cargo.toml 的 [workspace.package] 写一次；关于页显示的 APP_LICENSE 引用不到

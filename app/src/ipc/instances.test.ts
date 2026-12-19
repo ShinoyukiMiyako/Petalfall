@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockGameDir } from "./mock/handlers/config";
 import { invoke } from "./bridge";
 import { IpcError, isCancelled } from "./errors";
-import { getConfig, updateConfig } from "./config";
+import { getConfig, setGameDirectory, updateConfig } from "./config";
 import {
   backupWorld,
   checkInstanceName,
@@ -19,6 +19,7 @@ import {
   listInstances,
   listLoaderVersions,
   listManifest,
+  listRecoverableWorlds,
   listWorldBackups,
   openFolder,
   previewInstanceDeletion,
@@ -27,6 +28,7 @@ import {
   requiredJava,
   saveInstanceAsTemplate,
   restoreWorldBackup,
+  revealInFolder,
   setInstanceSettings,
   setSidebarPins,
   TEMPLATE_FILES,
@@ -36,15 +38,23 @@ import {
 } from "./instances";
 import { resetMocks } from "./mock";
 import { clearMockEventListeners } from "./mock/events";
-import { acquireMockInstance, addMockInstance, loseMockCoverImage, loseMockLoaderLibrary, MOCK_INSTALL_STEPS, MOCK_STEP_MS, recordMockPack } from "./mock/handlers/instances";
+import { acquireMockInstance, addMockInstance, loseMockCoverImage, loseMockLoaderLibrary, MOCK_INSTALL_STEPS, MOCK_STEP_MS, recordMockPack, setMockUnreadableBackupIndexes, setMockVersionDirData } from "./mock/handlers/instances";
 import { endMockGame, reset as resetLaunchMock, setMockPlayRecordsUnreadable } from "./mock/handlers/launch";
 import { launchGame, playStats } from "./launch";
 import { exportModpack } from "./modpack";
 import { cancelTask, onCoreEvent, type CoreEvent } from "./tasks";
+import { importWorlds, previewIsolationSwitch, trashWorld } from "./worlds";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 
+/** 示例实例「网盘同步的」的版本 JSON 读不出来的原因。 */
+const LOCKED_JSON = {
+  kind: "unreadable",
+  message: "文件 IO 失败: D:\\Games\\Launcher\\.minecraft\\versions\\网盘同步的\\网盘同步的.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)",
+  path: "D:\\Games\\Launcher\\.minecraft\\versions\\网盘同步的\\网盘同步的.json",
+  cause: "另一个程序正在使用此文件，进程无法访问。 (os error 32)",
+};
 /** 一次假安装从开始到结束的总时长（查找原版一步 + 下载各步），多给一步余量。 */
 const INSTALL_SPAN_MS = MOCK_STEP_MS * (MOCK_INSTALL_STEPS + 2);
 
@@ -198,15 +208,15 @@ describe("Tauri 窗口里参数键与 Rust 形参一致", () => {
 
 describe("mock：列表、内容与元数据", () => {
   it("游玩记录读不懂：列表照常、每个实例带原因且时长为 null，统计报错；恢复后时长回来", async () => {
-    setMockPlayRecordsUnreadable("解析 游玩记录 失败");
+    setMockPlayRecordsUnreadable("EOF while parsing a value at line 1 column 0");
     const list = await listInstances();
     expect(list.length).toBeGreaterThan(0);
-    expect(list.every((i) => i.playtime_min === null && i.last_played_at === null && i.play_error === "解析 游玩记录 失败")).toBe(true);
+    expect(list.every((i) => i.playtime_min === null && i.last_played_at === null && i.play_error?.kind === "play_records")).toBe(true);
     await expect(playStats({ from: "2026-01-01", to: "2026-01-31" })).rejects.toMatchObject({ code: "instance_failed" });
     setMockPlayRecordsUnreadable(null);
     const restored = await listInstances();
     expect(restored.find((i) => i.id === "1.21")).toMatchObject({ playtime_min: 175, play_error: null, dir_error: null });
-    setMockPlayRecordsUnreadable("解析 游玩记录 失败");
+    setMockPlayRecordsUnreadable("EOF while parsing a value at line 1 column 0");
     resetLaunchMock();
     expect((await listInstances()).find((i) => i.id === "1.21")?.play_error).toBeNull();
   });
@@ -251,19 +261,12 @@ describe("mock：列表、内容与元数据", () => {
     expect(broken).toMatchObject({ status: "broken", mod_count: null, world_count: null, resource_pack_count: null, isolated: null, mc_version: null });
     expect(broken?.incomplete).toMatchObject({ kind: "install", outcome: "failed", spec: { loader: "neoforge" } });
     // 记着当初装的是什么，补全照着重装就能修好；没记下的、无法读取版本 JSON的补全修不好，就绪的实例一律不报
-    expect(broken).toMatchObject({ unrepairable_reason: null, unrepairable_kind: null, rename_to: null });
-    expect(list.filter((i) => i.unrepairable_reason !== null).map((i) => [i.id, i.status, i.unrepairable_reason, i.unrepairable_kind, i.rename_to])).toEqual([
-      ["旧电脑拷来的", "broken", "缺少版本 JSON，且未记录原先安装的内容", "no_record", null],
-      ["朋友发来的", "broken", "缺少版本 JSON，且未记录原先安装的内容。目录中有名为 1.20.1-NeoForge.json 的版本文件，将实例重命名为 1.20.1-NeoForge 后即可识别", "no_record", "1.20.1-NeoForge"],
-      [
-        "网盘同步的",
-        "broken",
-        "无法读取版本 JSON：文件 IO 失败: D:\\Games\\Launcher\\.minecraft\\versions\\网盘同步的\\网盘同步的.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)",
-        "unreadable",
-        null,
-      ],
+    expect(broken).toMatchObject({ broken_reason: { kind: "missing_json" }, unrepairable: null });
+    expect(list.filter((i) => i.unrepairable !== null).map((i) => [i.id, i.status, i.broken_reason, i.unrepairable])).toEqual([
+      ["旧电脑拷来的", "broken", { kind: "missing_json" }, { kind: "no_record", rename_to: null }],
+      ["朋友发来的", "broken", { kind: "missing_json" }, { kind: "no_record", rename_to: "1.20.1-NeoForge" }],
+      ["网盘同步的", "broken", LOCKED_JSON, { kind: "unreadable" }],
     ]);
-    expect(list.filter((i) => i.unrepairable_reason === null).every((i) => i.unrepairable_kind === null && i.rename_to === null)).toBe(true);
   });
 
   it("内容：资源包顺序、当前光影与读不出 level.dat 的存档；损坏实例报 instance_failed", async () => {
@@ -324,6 +327,19 @@ describe("mock：列表、内容与元数据", () => {
     expect((await rejection(versionRequirements("9.9.9"))).code).toBe("install_failed");
   });
 
+  it("种子里的原版 1.21 四种加载器都有可装的版本，新的在前", async () => {
+    expect(await listLoaderVersions("fabric", "1.21")).toEqual([
+      { version: "0.16.10", stable: true },
+      { version: "0.15.11", stable: true },
+    ]);
+    expect(await listLoaderVersions("neoforge", "1.21")).toEqual([
+      { version: "21.0.167", stable: true },
+      { version: "21.0.10-beta", stable: false },
+    ]);
+    expect(await listLoaderVersions("forge", "1.21")).toEqual([{ version: "51.0.33", stable: true }]);
+    expect(await listLoaderVersions("quilt", "1.21")).toEqual([{ version: "0.27.1", stable: true }]);
+  });
+
   it("打开文件夹的参数校验与后端一致", async () => {
     await openFolder("game_dir", null);
     // 数据目录与启动器日志目录不属于任何实例，不需要 id。
@@ -339,7 +355,7 @@ describe("mock：列表、内容与元数据", () => {
     expect(await field(openFolder("mods", null))).toEqual(["invalid_argument", "id", "missing"]);
     expect(await field(openFolder("desktop" as never, "a"))).toEqual(["invalid_argument", "target", "unknown"]);
     expect(await field(openFolder("world", "樱花生存", "..\\x"))).toEqual(["invalid_argument", "world", "unsafe"]);
-    expect(await field(openFolder("world", "樱花生存", "Nope"))).toEqual(["invalid_argument", "world", "not_found"]);
+    expect(await field(openFolder("world", "樱花生存", "Nope"))).toEqual(["invalid_argument", "world", "world_missing"]);
     expect((await rejection(openFolder("mods", "没装完"))).code).toBe("instance_failed");
   });
 });
@@ -376,7 +392,7 @@ describe("mock：新建与补全", () => {
     expect(last).toMatchObject({ finished: 40, total: 40 });
   });
 
-  it("新建与补全按后端的步骤表逐步报出：每条都带整份表，本体与库那一步在下载之前，之后各步在下载之后", async () => {
+  it("新建与补全按后端的步骤表逐步报出：每条都带整份表，下载所需文件那一步在下载之前，之后各步在下载之后", async () => {
     vi.useFakeTimers();
     const events: CoreEvent[] = [];
     await onCoreEvent((e) => events.push(e));
@@ -392,20 +408,45 @@ describe("mock：新建与补全", () => {
       return phases.map((e) => e.plan[e.index]);
     };
     await run(installVersion("t-fabric", mockGameDir(), "1.21.1", "fabric", null, "周末生存"));
-    expect(steps("t-fabric")).toEqual(["metadata", "loader_profile", "libraries", "assets", "natives"]);
+    expect(steps("t-fabric")).toEqual(["metadata", "downloads"]);
     const order = events.flatMap((e) => (e.task_id !== "t-fabric" ? [] : e.kind === "phase" ? [e.plan[e.index]] : e.kind === "download" ? ["download"] : []));
-    expect(order.indexOf("libraries")).toBeLessThan(order.indexOf("download"));
-    expect(order.lastIndexOf("download")).toBeLessThan(order.indexOf("assets"));
+    expect(order.indexOf("downloads")).toBeLessThan(order.indexOf("download"));
 
     await run(installVersion("t-vanilla", mockGameDir(), "1.21.1", null, null, "原版", true));
-    expect(steps("t-vanilla")).toEqual(["metadata", "libraries", "assets", "natives", "template"]);
+    expect(steps("t-vanilla")).toEqual(["metadata", "downloads", "template"]);
     await run(installVersion("t-forge", mockGameDir(), "1.20.1", "forge", "47.2.0", "锻造"));
-    expect(steps("t-forge")).toEqual(["metadata", "libraries", "assets", "natives", "loader_queue", "java", "loader_installer", "loader_libraries", "loader_processors", "verify"]);
-    // 只补全的实例走三步；照未完成标记重装的走新建那一份表，不套模板
+    expect(steps("t-forge")).toEqual(["metadata", "downloads", "loader_queue", "loader_processors", "verify"]);
+    const forgeOrder = events.flatMap((e) => (e.task_id !== "t-forge" ? [] : e.kind === "phase" ? [e.plan[e.index]] : e.kind === "download" ? ["download"] : []));
+    expect(forgeOrder.lastIndexOf("download")).toBeLessThan(forgeOrder.indexOf("loader_queue"));
+    // 单独安装的 OptiFine 下完打补丁；与 Forge 一起安装的在校验之后放进 mods
+    await run(installVersion("t-optifine", mockGameDir(), "1.20.1", null, null, "光影", false, "HD_U_I6"));
+    expect(steps("t-optifine")).toEqual(["metadata", "downloads", "optifine_patch", "verify"]);
+    await run(installVersion("t-forge-optifine", mockGameDir(), "1.20.1", "forge", "47.3.0", "锻造光影", false, "HD_U_I6"));
+    expect(steps("t-forge-optifine")).toEqual(["metadata", "downloads", "loader_queue", "loader_processors", "verify", "optifine_download"]);
+    // 只补全的实例只有下载一步；照未完成标记重装的走新建那一份表，不套模板
     await run(repairInstance("t-complete", mockGameDir(), "樱花生存"));
-    expect(steps("t-complete")).toEqual(["libraries", "assets", "natives"]);
+    expect(steps("t-complete")).toEqual(["downloads"]);
     await run(repairInstance("t-reinstall", mockGameDir(), "没装完"));
-    expect(steps("t-reinstall")).toEqual(["metadata", "libraries", "assets", "natives", "loader_queue", "java", "loader_installer", "loader_libraries", "loader_processors", "verify"]);
+    expect(steps("t-reinstall")).toEqual(["metadata", "downloads", "loader_queue", "loader_processors", "verify"]);
+  });
+
+  it("下载所需文件一步只报一批：同一个批次号，先认下库、再加上资源，总量变大后下完", async () => {
+    vi.useFakeTimers();
+    const events: CoreEvent[] = [];
+    await onCoreEvent((e) => events.push(e));
+    const done = installVersion("t-batch", mockGameDir(), "1.21.1", null, null, "合并下载");
+    await vi.advanceTimersByTimeAsync(INSTALL_SPAN_MS);
+    await done;
+    const downloads = events.flatMap((e) => (e.kind === "download" && e.task_id === "t-batch" ? [e] : []));
+    expect(downloads).toHaveLength(MOCK_INSTALL_STEPS);
+    expect(new Set(downloads.map((e) => e.batch))).toEqual(new Set([0]));
+    expect([...new Set(downloads.map((e) => e.total))]).toEqual([28, 40]);
+    expect(downloads.at(-1)).toMatchObject({ total: 40, finished: 40, bytes: 40 * 512 * 1024, total_bytes: 40 * 512 * 1024 });
+    for (const [prev, next] of downloads.slice(1).map((e, i) => [downloads[i], e] as const)) {
+      expect(next.finished).toBeGreaterThanOrEqual(prev.finished);
+      expect(next.bytes).toBeGreaterThanOrEqual(prev.bytes);
+    }
+    expect(downloads.every((e) => e.finished <= e.total && e.total_bytes !== null && e.bytes <= e.total_bytes)).toBe(true);
   });
 
   it("新建的实例不继承已经不在的同名旧实例留下的游玩记录，别的实例的记录不动", async () => {
@@ -464,18 +505,18 @@ describe("mock：新建与补全", () => {
     expect(await repaired).toEqual({ reinstalled: true, libraries: 12, assets: 0, natives: 0 });
     const fixed = (await listInstances()).find((i) => i.id === "没装完");
     expect(fixed).toMatchObject({ status: "ready", incomplete: null, mc_version: "1.20.1", loaders: [{ kind: "neoforge", version: "47.1.106" }] });
-    expect(fixed?.unrepairable_reason).toBeNull();
+    expect(fixed?.unrepairable).toBeNull();
   });
 
-  it("补全修不好的实例：补全以 instance_failed 拒绝，报的原因与列表给的逐字相同，实例原样留着、不占着", async () => {
+  it("补全修不好的实例：补全以 instance_failed 拒绝，报的判定与列表给的相同，实例原样留着、不占着", async () => {
     const ID = "旧电脑拷来的";
     const listed = (await listInstances()).find((i) => i.id === ID);
-    expect(listed).toMatchObject({ status: "broken", broken_reason: "缺少版本 JSON", incomplete: null, unrepairable_kind: "no_record", rename_to: null });
+    expect(listed).toMatchObject({ status: "broken", broken_reason: { kind: "missing_json" }, incomplete: null, unrepairable: { kind: "no_record", rename_to: null } });
     const error = await rejection(repairInstance("t-lost", mockGameDir(), ID));
     expect(error.code).toBe("instance_failed");
     expect(error.message).toBe(`实例 ${ID} 无法补全：缺少版本 JSON，且未记录原先安装的内容`);
-    expect(detail(error)).toEqual({ id: ID, reason: listed?.unrepairable_reason });
-    expect((await listInstances()).find((i) => i.id === ID)).toMatchObject({ status: "broken", incomplete: null, activity: null, unrepairable_reason: listed?.unrepairable_reason });
+    expect(detail(error)).toEqual({ id: ID, reason: { kind: "unrepairable", unrepairable: { kind: "no_record", rename_to: null }, broken_reason: { kind: "missing_json" } } });
+    expect((await listInstances()).find((i) => i.id === ID)).toMatchObject({ status: "broken", incomplete: null, activity: null, unrepairable: { kind: "no_record", rename_to: null } });
     // 被拒后既不占着实例也不留下任务：同一个 taskId 再来一次还是同一个拒绝，不是 instance_busy 或 task_conflict
     expect((await rejection(repairInstance("t-lost", mockGameDir(), ID))).code).toBe("instance_failed");
   });
@@ -486,33 +527,31 @@ describe("mock：新建与补全", () => {
     const listed = (await listInstances()).find((i) => i.id === ID);
     expect(listed).toMatchObject({
       status: "broken",
-      broken_reason: reason,
-      unrepairable_reason: reason,
-      unrepairable_kind: "unreadable",
-      rename_to: null,
+      broken_reason: LOCKED_JSON,
+      unrepairable: { kind: "unreadable" },
       incomplete: { kind: "install", outcome: "pending", spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" } },
     });
-    expect(listed?.unrepairable_reason).not.toContain("且未记录原先安装的内容");
     for (const opts of [{}, { reinstallLoader: true as const }]) {
       const error = await rejection(repairInstance("t-locked", mockGameDir(), ID, opts));
       expect(error.code, JSON.stringify(opts)).toBe("instance_failed");
       expect(error.message, JSON.stringify(opts)).toBe(`实例 ${ID} 无法补全：${reason}`);
-      expect(detail(error), JSON.stringify(opts)).toEqual({ id: ID, reason });
+      expect(detail(error), JSON.stringify(opts)).toEqual({ id: ID, reason: { kind: "unrepairable", unrepairable: { kind: "unreadable" }, broken_reason: LOCKED_JSON } });
     }
     // 没有照着标记去重装：标记、状态与原因原样留着，也不占着实例
     expect((await listInstances()).find((i) => i.id === ID)).toEqual(listed);
   });
 
-  it("名字对不上的版本 JSON：列表给出改名目标、原因里带那句提示，补全照样拒绝；改成别的名字认不出，照提示改名后成了完好的实例", async () => {
+  it("名字对不上的版本 JSON：列表给出改名目标，补全照样拒绝、原因里带那句提示；改成别的名字认不出，照提示改名后成了完好的实例", async () => {
     const ID = "朋友发来的";
     const TARGET = "1.20.1-NeoForge";
     const hint = `缺少版本 JSON，且未记录原先安装的内容。目录中有名为 ${TARGET}.json 的版本文件，将实例重命名为 ${TARGET} 后即可识别`;
-    expect((await listInstances()).find((i) => i.id === ID)).toMatchObject({ status: "broken", unrepairable_reason: hint, unrepairable_kind: "no_record", rename_to: TARGET });
+    expect((await listInstances()).find((i) => i.id === ID)).toMatchObject({ status: "broken", unrepairable: { kind: "no_record", rename_to: TARGET } });
     const refused = await rejection(repairInstance("t-moved", mockGameDir(), ID));
-    expect([refused.code, detail(refused)]).toEqual(["instance_failed", { id: ID, reason: hint }]);
+    expect([refused.code, refused.message]).toEqual(["instance_failed", `实例 ${ID} 无法补全：${hint}`]);
+    expect(detail(refused)).toEqual({ id: ID, reason: { kind: "unrepairable", unrepairable: { kind: "no_record", rename_to: TARGET }, broken_reason: { kind: "missing_json" } } });
 
     expect(await renameInstance(ID, "别的名字")).toEqual({ id: "别的名字" });
-    expect((await listInstances()).find((i) => i.id === "别的名字")).toMatchObject({ status: "broken", unrepairable_reason: hint, unrepairable_kind: "no_record", rename_to: TARGET });
+    expect((await listInstances()).find((i) => i.id === "别的名字")).toMatchObject({ status: "broken", unrepairable: { kind: "no_record", rename_to: TARGET } });
 
     expect(await renameInstance("别的名字", TARGET)).toEqual({ id: TARGET });
     const list = await listInstances();
@@ -524,18 +563,14 @@ describe("mock：新建与补全", () => {
       loaders: [{ kind: "neoforge", version: "47.1.106" }],
       java_major: 17,
       incomplete: null,
-      unrepairable_reason: null,
-      unrepairable_kind: null,
-      rename_to: null,
+      unrepairable: null,
     });
   });
 
   it("改名目标已被别的实例占了（不分大小写）就不提改名，原因只说没有记录", async () => {
     addMockInstance("1.20.1-neoforge", "1.20.1", { kind: "neoforge", version: "47.1.106" }, null);
     expect((await listInstances()).find((i) => i.id === "朋友发来的")).toMatchObject({
-      unrepairable_reason: "缺少版本 JSON，且未记录原先安装的内容",
-      unrepairable_kind: "no_record",
-      rename_to: null,
+      unrepairable: { kind: "no_record", rename_to: null },
     });
   });
 
@@ -607,7 +642,7 @@ describe("mock：新建与补全", () => {
       expect(error).toMatchObject({
         code: "instance_failed",
         message: "实例 1.21.1 无法补全：未安装加载器，无需重新安装",
-        detail: { id: "1.21.1", reason: "未安装加载器，无需重新安装" },
+        detail: { id: "1.21.1", reason: { kind: "no_loader" } },
       });
       expect(await find("1.21.1")).toMatchObject({ incomplete: null, activity: null });
     });
@@ -618,7 +653,7 @@ describe("mock：新建与补全", () => {
     });
 
     it("运行中与别的实例占着基底时都报 instance_busy", async () => {
-      await launchGame({ taskId: "t-run", versionId: FABRIC, accountUuid: null, offlineName: "Steve", offlineFallback: false, quickPlay: null });
+      await launchGame({ taskId: "t-run", versionId: FABRIC, accountUuid: null, offlineName: "Steve", offlineFallback: false, skipPreLaunch: false, quickPlay: null });
       expect((await rejection(repairInstance("t-busy", mockGameDir(), FABRIC, { reinstallLoader: true }))).detail).toEqual({ id: FABRIC, activity: "running" });
       endMockGame(0, MOCK_STEP_MS);
 
@@ -711,6 +746,66 @@ describe("mock：实例设置", () => {
     }
     expect(await getInstanceSettings("1.21.1")).toEqual(next);
     expect((await rejection(setInstanceSettings("ghost", next))).code).toBe("version_not_installed");
+  });
+
+  it("跟随全局的实例按配置里的全局档位判定隔离，单独安装的 OptiFine 也算加载器；改了档位，列表与切换隔离的预览都跟着变", async () => {
+    vi.useFakeTimers();
+    const done = installVersion("t-optifine", mockGameDir(), "1.20.1", null, null, "光影", false, "HD_U_I6");
+    await vi.advanceTimersByTimeAsync(INSTALL_SPAN_MS);
+    await done;
+    const isolated = async () => Object.fromEntries((await listInstances()).filter((i) => ["1.21.1", "1.20.1-Forge", "樱花生存", "光影", "RLCraft"].includes(i.id)).map((i) => [i.id, i.isolated]));
+    // 默认档位隔离装了加载器的与非正式版；RLCraft 自己设了开启，不跟档位走；樱花生存的版本目录里有 Mod 和存档，强制隔离
+    expect(await isolated()).toEqual({ "1.21.1": false, "1.20.1-Forge": true, 樱花生存: true, 光影: true, RLCraft: true });
+
+    await updateConfig({ isolationPolicy: "non_release_only" });
+    expect(await isolated()).toEqual({ "1.21.1": false, "1.20.1-Forge": false, 樱花生存: true, 光影: false, RLCraft: true });
+    // 跟随全局已经不隔离：改成关闭不挪存档，改成开启才把存档从共用的 saves 挪进实例目录
+    const game = mockGameDir().replace(/[\\/]+$/, "");
+    expect(await previewIsolationSwitch("1.20.1-Forge", "disabled")).toBeNull();
+    expect(await previewIsolationSwitch("1.20.1-Forge", "enabled")).toMatchObject({ from_saves: `${game}\\saves`, to_saves: `${game}\\versions\\1.20.1-Forge\\saves` });
+
+    await updateConfig({ isolationPolicy: "all" });
+    expect(await isolated()).toEqual({ "1.21.1": true, "1.20.1-Forge": true, 樱花生存: true, 光影: true, RLCraft: true });
+    expect(await previewIsolationSwitch("1.21.1", "enabled")).toBeNull();
+
+    await updateConfig({ isolationPolicy: "disabled" });
+    expect(await isolated()).toEqual({ "1.21.1": false, "1.20.1-Forge": false, 樱花生存: true, 光影: false, RLCraft: true });
+  });
+
+  it("版本目录的 mods 或 saves 里有内容就强制隔离，档位与实例设置都压不过；隔离时放进去的存档算在版本目录里，删光了才不再强制", async () => {
+    vi.useFakeTimers();
+    const isolated = async (id: string) => (await listInstances()).find((i) => i.id === id)?.isolated;
+    await updateConfig({ isolationPolicy: "disabled" });
+    // 种子里樱花生存的 Mod 与存档、1.20.1-Fabric 的 Mod 都在版本目录里
+    expect(await isolated("樱花生存")).toBe(true);
+    expect(await isolated("1.20.1-Fabric")).toBe(true);
+    const sakura = await getInstanceSettings("樱花生存");
+    await setInstanceSettings("樱花生存", { ...sakura, isolation: "disabled" });
+    expect(await isolated("樱花生存")).toBe(true);
+    // 生效值没变：改成关闭不挪存档，游戏照旧读写版本目录
+    expect(await previewIsolationSwitch("樱花生存", "follow_global")).toBeNull();
+
+    // 空的 Forge 实例开着隔离导入一个存档，存档落进版本目录：改回跟随关闭档位也照样隔离
+    const FORGE = "1.20.1-Forge";
+    const forge = await getInstanceSettings(FORGE);
+    await setInstanceSettings(FORGE, { ...forge, isolation: "enabled" });
+    const imported = importWorlds("t-import", mockGameDir(), FORGE, "D:\\下载\\空岛", [""]);
+    await vi.advanceTimersByTimeAsync(MOCK_STEP_MS * (MOCK_INSTALL_STEPS + 1));
+    expect(await imported).toEqual({ folders: ["空岛"] });
+    await setInstanceSettings(FORGE, { ...forge, isolation: "follow_global" });
+    expect(await isolated(FORGE)).toBe(true);
+    // 存档删光了，版本目录的 saves 是空的，回到档位的结论
+    await trashWorld(FORGE, "空岛");
+    expect(await isolated(FORGE)).toBe(false);
+
+    // 不隔离时放进去的存档在共用的 saves 里：档位改成全部隔离再改回关闭，照样不隔离
+    const shared = importWorlds("t-shared", mockGameDir(), "1.21.1", "D:\\下载\\共用", [""]);
+    await vi.advanceTimersByTimeAsync(MOCK_STEP_MS * (MOCK_INSTALL_STEPS + 1));
+    await shared;
+    await updateConfig({ isolationPolicy: "all" });
+    expect(await isolated("1.21.1")).toBe(true);
+    await updateConfig({ isolationPolicy: "disabled" });
+    expect(await isolated("1.21.1")).toBe(false);
   });
 
   it("卡面图片文件名与后端同一条规则：前缀、16 位小写十六进制、各位置认的扩展名；背景设为图片必须有图", async () => {
@@ -877,7 +972,7 @@ describe("mock：新实例的默认设置", () => {
     await onCoreEvent((e) => events.push(e));
     expect((await install("关了沿用", "1.21.1", "fabric", true)).template).toEqual({ status: "skipped", reason: "disabled" });
     const stages = events.flatMap((e) => (e.kind === "stage" && e.task_id === "t-关了沿用" ? [e.message] : []));
-    expect(stages).toContain("未沿用默认设置：新建实例时沿用默认设置已在设置的「游戏」分区关闭");
+    expect(stages).toContain("未沿用默认设置：新建实例时沿用默认设置已在「设置 · 游戏」中关闭");
   });
 
   it("useTemplate 只收布尔：别的类型在登记任务之前就以 invalid_argument 拒绝", async () => {
@@ -905,6 +1000,10 @@ describe("mock：存档备份", () => {
   const MB = 1_048_576;
   const ID = "樱花生存";
   const WORLD = "New World";
+  /** 种子里那份写坏了的备份清单所在的目录。 */
+  /** 模拟配置的默认游戏目录 D:\Games\Launcher\.minecraft 下的备份根。 */
+  const BACKUPS = "D:\\Games\\Launcher\\.minecraft\\.petalfall\\backups";
+  const SEEDED_UNREADABLE = `${BACKUPS}\\instances\\空岛整合包\\空岛`;
 
   async function backupDone(taskId: string): Promise<Awaited<ReturnType<typeof backupWorld>>> {
     const done = backupWorld(taskId, mockGameDir(), ID, WORLD);
@@ -915,7 +1014,7 @@ describe("mock：存档备份", () => {
   it("种子：两份自动一份手动，新的在前；隔离实例的备份在 instances/<id>/<存档> 下", async () => {
     const list = await listWorldBackups(ID, WORLD);
     expect(list.scope).toBe("instance");
-    expect(list.dir).toBe(`D:/Games/.minecraft/.petalfall/backups/instances/${ID}/${WORLD}`);
+    expect(list.dir).toBe(`${BACKUPS}\\instances\\${ID}\\${WORLD}`);
     expect(list.backups.map((b) => b.kind)).toEqual(["auto", "manual", "auto"]);
     const times = list.backups.map((b) => b.created_at);
     expect([...times].sort((a, b) => b - a)).toEqual(times);
@@ -928,13 +1027,42 @@ describe("mock：存档备份", () => {
     expect(await listWorldBackups("1.21.1-Fabric", "生存")).toMatchObject({ backups: [], total_bytes: 0, scope: "instance" });
     expect((await listWorldBackups(ID, "删掉了的存档")).backups).toEqual([]);
     // 1.21.1 是原版正式版，跟随全局时不隔离
-    expect(await listWorldBackups("1.21.1", "x")).toMatchObject({ scope: "shared", dir: "D:/Games/.minecraft/.petalfall/backups/shared/x" });
+    expect(await listWorldBackups("1.21.1", "x")).toMatchObject({ scope: "shared", dir: `${BACKUPS}\\shared\\x` });
     for (const world of ["../New World", "a/b", "", ".hidden"]) {
       const error = await rejection(listWorldBackups(ID, world));
       expect(error.code, world).toBe("invalid_argument");
       expect(detail(error).field, world).toBe("world");
     }
     expect((await rejection(listWorldBackups("ghost", WORLD))).code).toBe("version_not_installed");
+  });
+
+  it("清单读不懂的存档列备份报 json_file_invalid，detail.path 是清单文件；共用的那一层同样，别的存档照常列出", async () => {
+    setMockUnreadableBackupIndexes([
+      { source: { scope: "instance", id: ID }, world: WORLD },
+      { source: { scope: "shared" }, world: "共用" },
+    ]);
+    const own = await rejection(listWorldBackups(ID, WORLD));
+    expect(own.code).toBe("json_file_invalid");
+    expect(own.message).toBe(`无法解析存档备份清单 ${BACKUPS}\\instances\\${ID}\\${WORLD}\\index.json：expected value at line 1 column 1`);
+    expect(detail(own)).toEqual({ path: `${BACKUPS}\\instances\\${ID}\\${WORLD}\\index.json` });
+    // 1.21.1 不隔离，读的是共用那一层的清单
+    expect(detail(await rejection(listWorldBackups("1.21.1", "共用")))).toEqual({ path: `${BACKUPS}\\shared\\共用\\index.json` });
+    expect((await listWorldBackups(ID, "坏档")).backups).toEqual([]);
+
+    setMockUnreadableBackupIndexes([]);
+    expect((await listWorldBackups(ID, WORLD)).backups).toHaveLength(3);
+  });
+
+  it("备份根跟着当前游戏目录走：切换游戏目录后列备份、删除预览与在资源管理器里选中都按新目录的备份区", async () => {
+    const OFFICIAL = "C:\\Users\\player\\AppData\\Roaming\\.minecraft";
+    await setGameDirectory(OFFICIAL);
+    const root = `${OFFICIAL}\\.petalfall\\backups`;
+    expect((await listWorldBackups(ID, WORLD)).dir).toBe(`${root}\\instances\\${ID}\\${WORLD}`);
+    expect((await previewInstanceDeletion(ID)).backups_dir).toBe(`${root}\\instances\\${ID}`);
+    await revealInFolder(`${root}\\instances\\${ID}`);
+    // 原来那个目录的备份区已不是当前游戏目录的
+    const stale = await rejection(revealInFolder(`${BACKUPS}\\instances\\${ID}`));
+    expect(detail(stale)).toMatchObject({ field: "path", reason: "not_launcher_output" });
   });
 
   it("手动备份：进度事件带 task_id，结束后多一份 manual，记下当时的存档名；不存在的存档报 world_not_found", async () => {
@@ -1008,10 +1136,11 @@ describe("mock：存档备份", () => {
 
   it("共用存档跨实例互斥：另一个不隔离的实例开着游戏时备份、恢复、导出报 instance_busy（指向那个实例），不占任务 id；任一方隔离就不挡", async () => {
     vi.useFakeTimers();
-    // 1.21.1 是原版正式版，跟随全局时不隔离；樱花生存是 Fabric 实例，关掉隔离后与它共用存档
+    // 1.21.1 是原版正式版，跟随全局时不隔离；樱花生存是 Fabric 实例，Mod 与存档放在共用的 .minecraft 里时，关掉隔离后与它共用存档
     const OTHER = "1.21.1";
     const settings = await getInstanceSettings(ID);
     const [first] = (await listWorldBackups(ID, WORLD)).backups;
+    setMockVersionDirData(ID, false);
     await setInstanceSettings(ID, { ...settings, isolation: "disabled" });
     for (const activity of ["launching", "running"] as const) {
       const game = acquireMockInstance(OTHER, activity);
@@ -1049,9 +1178,10 @@ describe("mock：存档备份", () => {
     await vi.advanceTimersByTimeAsync(1000);
     await exporting;
 
-    // 共用存档：另一个不隔离的实例在导出带存档的整合包时，恢复同样被挡
+    // 共用存档：另一个不隔离的实例在导出带存档的整合包时，恢复同样被挡（樱花生存的 Mod 与存档放在共用的 .minecraft 里）
     const OTHER = "1.21.1";
     const settings = await getInstanceSettings(ID);
+    setMockVersionDirData(ID, false);
     await setInstanceSettings(ID, { ...settings, isolation: "disabled" });
     // 关了隔离就换到共用的那一层备份：先备一份共用的再恢复它
     const sharedBackup = backupWorld("bk-shared", mockGameDir(), ID, WORLD);
@@ -1070,20 +1200,22 @@ describe("mock：存档备份", () => {
     vi.useFakeTimers();
     const OTHER = "1.21.1";
     const settings = await getInstanceSettings(ID);
+    // 樱花生存的 Mod 与存档放在共用的 .minecraft 里
+    setMockVersionDirData(ID, false);
     await setInstanceSettings(ID, { ...settings, isolation: "disabled" });
     const shared = backupWorld("b-shared", mockGameDir(), ID, WORLD);
     await vi.advanceTimersByTimeAsync(MOCK_STEP_MS);
-    const refused = await rejection(launchGame({ taskId: "l-1", versionId: OTHER, accountUuid: null, offlineName: "Steve", offlineFallback: false, quickPlay: null }));
+    const refused = await rejection(launchGame({ taskId: "l-1", versionId: OTHER, accountUuid: null, offlineName: "Steve", offlineFallback: false, skipPreLaunch: false, quickPlay: null }));
     expect(refused.code).toBe("instance_busy");
     expect(detail(refused)).toEqual({ id: ID, activity: "backing_up" });
     expect((await listInstances()).find((i) => i.id === OTHER)?.activity).toBeNull();
     // 隔离的实例不碰共用存档
-    await expect(launchGame({ taskId: "l-2", versionId: "1.20.1-Fabric", accountUuid: null, offlineName: "Steve", offlineFallback: false, quickPlay: null })).resolves.toEqual({ pid: 4242, offline: false });
+    await expect(launchGame({ taskId: "l-2", versionId: "1.20.1-Fabric", accountUuid: null, offlineName: "Steve", offlineFallback: false, skipPreLaunch: false, quickPlay: null })).resolves.toEqual({ pid: 4242, offline: false });
     endMockGame(0, 1000);
     await vi.advanceTimersByTimeAsync(PACK_SPAN_MS);
     await shared;
     // 备份完了就放行，被拒的那次没占住任务 id
-    await expect(launchGame({ taskId: "l-1", versionId: OTHER, accountUuid: null, offlineName: "Steve", offlineFallback: false, quickPlay: null })).resolves.toEqual({ pid: 4242, offline: false });
+    await expect(launchGame({ taskId: "l-1", versionId: OTHER, accountUuid: null, offlineName: "Steve", offlineFallback: false, skipPreLaunch: false, quickPlay: null })).resolves.toEqual({ pid: 4242, offline: false });
     endMockGame(0, 1000);
   });
 
@@ -1140,6 +1272,65 @@ describe("mock：存档备份", () => {
     expect((await listInstanceContent(ID)).worlds.find((w) => w.dir_name === WORLD)).toMatchObject({ name: "樱花村", last_played: oldest.created_at });
     // 恢复不动备份表
     expect((await listWorldBackups(ID, WORLD)).backups).toHaveLength(3);
+  });
+
+  it("找回：删除实例后它的存档备份列给别的实例，恢复成新存档，撞上同名存档另起名字，备份留在原处", async () => {
+    vi.useFakeTimers();
+    const TARGET = "RLCraft";
+    // 种子里已删除的「空岛整合包」那份清单写坏了，哪个实例找回都报它
+    expect(await listRecoverableWorlds(ID)).toEqual({ worlds: [], unreadable: [SEEDED_UNREADABLE] });
+    const backups = (await listWorldBackups(ID, WORLD)).backups;
+    await deleteInstance(ID);
+
+    const found = await listRecoverableWorlds(TARGET);
+    expect(found.worlds).toEqual([
+      { world: WORLD, source: { scope: "instance", id: ID }, missing: false, instance_deleted: true, backups, total_bytes: (172 + 168 + 160) * MB },
+    ]);
+    const source = found.worlds[0].source;
+
+    const gone = await rejection(restoreWorldBackup("t-gone", mockGameDir(), TARGET, WORLD, "1-auto.zip", source));
+    expect(gone.code).toBe("world_backup_not_found");
+    expect(detail(gone)).toEqual({ id: ID, world: WORLD, file: "1-auto.zip" });
+
+    for (const [taskId, placed] of [
+      ["t-first", WORLD],
+      ["t-again", `${WORLD} (1)`],
+    ]) {
+      const done = restoreWorldBackup(taskId, mockGameDir(), TARGET, WORLD, backups[2].file, source);
+      await vi.advanceTimersByTimeAsync(PACK_SPAN_MS);
+      expect(await done).toEqual({ world: placed, previous_in_recycle_bin: false });
+    }
+    const worlds = (await listInstanceContent(TARGET)).worlds.filter((w) => w.dir_name.startsWith(WORLD));
+    expect(worlds.map((w) => [w.dir_name, w.name])).toEqual([
+      [WORLD, "樱花村"],
+      [`${WORLD} (1)`, "樱花村"],
+    ]);
+    expect((await listRecoverableWorlds(TARGET)).worlds[0].backups).toEqual(backups);
+  });
+
+  it("找回：清单无法解析的存档不列出，备份目录记进 unreadable；登记的整份换掉种子，空表即一个都没有", async () => {
+    await deleteInstance(ID);
+    setMockUnreadableBackupIndexes([
+      { source: { scope: "instance", id: ID }, world: WORLD },
+      { source: { scope: "shared" }, world: "共用" },
+    ]);
+    expect(await listRecoverableWorlds("RLCraft")).toEqual({
+      worlds: [],
+      unreadable: [`${BACKUPS}\\instances\\${ID}\\${WORLD}`, `${BACKUPS}\\shared\\共用`],
+    });
+
+    setMockUnreadableBackupIndexes([]);
+    const found = await listRecoverableWorlds("RLCraft");
+    expect(found.unreadable).toEqual([]);
+    expect(found.worlds.map((w) => [w.world, w.source])).toEqual([[WORLD, { scope: "instance", id: ID }]]);
+  });
+
+  it("找回：本实例里已经不在的存档排在别处的前面", async () => {
+    // 删除实例不动备份：另一个隔离实例改成这个名字后，备份还在，存档已经不在了
+    await deleteInstance(ID);
+    await renameInstance("RLCraft", ID);
+    const found = await listRecoverableWorlds(ID);
+    expect(found.worlds.map((w) => [w.world, w.source, w.missing, w.instance_deleted])).toEqual([[WORLD, { scope: "instance", id: ID }, true, false]]);
   });
 
   describe("恢复的步骤事件", () => {
@@ -1264,8 +1455,8 @@ describe("mock：存档备份", () => {
   });
 
   it("删除预览带上备份目录与份数；删除实例不动备份，改名时备份跟着挪到新名字下", async () => {
-    expect(await previewInstanceDeletion(ID)).toMatchObject({ backups_dir: `D:/Games/.minecraft/.petalfall/backups/instances/${ID}`, backup_count: 3 });
-    expect(await previewInstanceDeletion("1.21")).toMatchObject({ backups_dir: "D:/Games/.minecraft/.petalfall/backups/instances/1.21", backup_count: 0 });
+    expect(await previewInstanceDeletion(ID)).toMatchObject({ backups_dir: `${BACKUPS}\\instances\\${ID}`, backup_count: 3 });
+    expect(await previewInstanceDeletion("1.21")).toMatchObject({ backups_dir: `${BACKUPS}\\instances\\1.21`, backup_count: 0 });
     await renameInstance(ID, "樱花谷存档");
     expect((await listWorldBackups("樱花谷存档", WORLD)).backups).toHaveLength(3);
     expect((await previewInstanceDeletion("樱花谷存档")).backup_count).toBe(3);

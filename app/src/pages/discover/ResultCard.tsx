@@ -18,7 +18,7 @@ import { Thumb } from "../../ui/Thumb";
 import { CARD_COPY, KIND_LABEL, ZH_COPY } from "./copy";
 import styles from "./discover.module.css";
 import { entryHue, PAGE_SIZE, parsePlatformTime, resourceKindOf } from "./model";
-import { useShowZhName } from "./zh-names";
+import { showsZhName } from "./zh-names";
 
 /** 色带高度。 */
 export const BAND_HEIGHT = 78;
@@ -73,7 +73,7 @@ export const ResultCard = memo(function ResultCard({ entry, installed, now, onOp
   const author = entry.author === null ? CARD_COPY.authorUnknown : entry.author;
   const showLoaders = kind === "mod" || kind === "modpack";
   const loaders = dotLoaders(entry.loaders);
-  const zh = useShowZhName() ? entry.zh_name : null;
+  const zh = showsZhName() ? entry.zh_name : null;
   return (
     <Card padding="none" clip onClick={() => onOpen(entry)} ariaLabel={CARD_COPY.open(zh === null ? entry.title : ZH_COPY.nameWithEn(zh.zh, entry.title))} className={cx(styles.card, fresh && styles.fresh)}>
       <div className={styles.band}>

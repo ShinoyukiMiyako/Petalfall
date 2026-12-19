@@ -9,6 +9,8 @@ import { APP_NAME_EN } from "../lib/app-info";
 import { DEFAULT_APPEARANCE, AppearanceProvider } from "../state/appearance";
 import type { FlowProps } from "../state/flows";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
+import { askPackGate, resetPackGate } from "../state/pack-gate";
+import { MICROSOFT_ACCOUNT_SECURITY_URL, PACK_GATE_COPY } from "../copy/pack-follow";
 import { PAGE_IDS, type PageId, type Route } from "../state/route";
 import { keydown, render, stubMatchMedia, stubResizeObserver, type Rendered } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
@@ -159,6 +161,9 @@ beforeEach(async () => {
   warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 });
 afterEach(() => {
+  act(() => {
+    resetPackGate();
+  });
   view?.unmount();
   view = undefined;
   warn.mockRestore();
@@ -490,7 +495,7 @@ describe("外壳布局", () => {
     if (fire === null) throw new Error("外壳没有订阅文件拖放");
     const send: (event: WindowDropEvent) => void = fire;
     act(() => send({ type: "enter", content: { kind: "files", paths: ["D:\\pack.mrpack"] } }));
-    expect(document.querySelector('[role="status"][data-hint="modpack"]')?.textContent).toBe(DROP_COPY.modpackHint);
+    expect(document.querySelector('[role="status"][data-hint="import"]')?.textContent).toBe(DROP_COPY.importHint);
   });
 
   it("启动提示：启动后读一次，逐条以 warning 通知显示；重渲染不再读", async () => {
@@ -530,6 +535,38 @@ describe("外壳布局", () => {
     await flush();
     expect(shell.createInstance.open).toBe(false);
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("外壳挂载了启动前门禁弹窗：收到挂起请求时弹出，点击安全设置经外壳打开外部网址，作答后结算", async () => {
+    ipc.overrides.set("plugin:opener|open_url", () => undefined);
+    await mount();
+    let pending!: Promise<string>;
+    act(() => {
+      pending = askPackGate({
+        instanceId: "生存",
+        purpose: "launch",
+        verdict: {
+          kind: "blocked",
+          cause: { kind: "revoked_project" },
+          can_roll_back: true,
+        },
+      });
+    });
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain(PACK_GATE_COPY.blocked.title);
+
+    const linkBtn = dialog?.querySelector<HTMLButtonElement>("[data-gate-security-link]");
+    if (linkBtn === null || linkBtn === undefined) throw new Error("门禁弹窗缺少安全设置按钮");
+    act(() => linkBtn.click());
+    await flush();
+    expect(callsOf(ipc, "plugin:opener|open_url")).toEqual([{ url: MICROSOFT_ACCOUNT_SECURITY_URL }]);
+
+    const detachBtn = dialog?.querySelector<HTMLButtonElement>('button[data-gate-choice="detach"]');
+    if (detachBtn === null || detachBtn === undefined) throw new Error("门禁弹窗缺少转为普通实例按钮");
+    act(() => detachBtn.click());
+    await flush();
+    expect(await pending).toBe("detach");
   });
 });
 
@@ -698,18 +735,19 @@ describe("按片订阅", () => {
     });
     const [task] = launcher.state.tasks;
     expect(task.status).toBe("running");
-    expect(launcher.state.session).toMatchObject({ instanceId: "创造", phase: "running" });
+    expect(launcher.state.sessions).toMatchObject([{ instanceId: "创造", phase: "running" }]);
+    const sessionId = launcher.state.sessions[0].taskId;
     const before = pageRenders.home;
     for (let i = 1; i <= 20; i++) {
       act(() => {
         emit(CORE_EVENT, { kind: "download", task_id: `${task.id}#1`, total: 20, finished: i, bytes: i * 1000, total_bytes: 20_000, speed: 1_000_000 });
       });
       act(() => {
-        emit(GAME_LOG_EVENT, { version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
+        emit(GAME_LOG_EVENT, { session_id: sessionId, version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
       });
     }
     expect(launcher.state.tasks[0].progress).toBe(1);
-    expect(launcher.state.session?.logs).toHaveLength(20);
+    expect(launcher.state.sessions[0].logs).toHaveLength(20);
     expect(pageRenders.home).toBe(before);
   });
 

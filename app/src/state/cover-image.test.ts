@@ -115,3 +115,25 @@ describe("导入卡面图片：与设置的读改写排同一条链", () => {
     expect(callsOf(ipc, "list_instances").length - scans).toBe(0);
   });
 });
+
+describe("把截图设为卡面背景", () => {
+  it("同样排在还没写完的读改写后面，完成后设置失效、列表重扫，返回写下的设置", async () => {
+    ipc.overrides.set("set_screenshot_as_cover", () => importOnDisk());
+    const read = deferred<void>();
+    ipc.overrides.set("get_instance_settings", () => {
+      const snapshot = { ...disk };
+      return read.promise.then(() => snapshot);
+    });
+    const scans = callsOf(ipc, "list_instances").length;
+    const update = store.actions.updateInstanceSettings(ID, { fullscreen: true });
+    const saved = store.actions.setScreenshotAsCover(ID, "2026-12-14_21.40.00.png");
+    await settle();
+    expect(callsOf(ipc, "set_screenshot_as_cover")).toEqual([]);
+    read.resolve();
+    await Promise.all([update, saved]);
+    expect(callsOf(ipc, "set_screenshot_as_cover")).toEqual([{ id: ID, fileName: "2026-12-14_21.40.00.png" }]);
+    expect(await saved).toMatchObject({ background: "image", backgroundImage: NEW_IMAGE });
+    expect(disk).toMatchObject({ fullscreen: true, background: "image", background_image: NEW_IMAGE });
+    expect(callsOf(ipc, "list_instances").length - scans).toBe(1);
+  });
+});

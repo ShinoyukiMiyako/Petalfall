@@ -2,8 +2,12 @@
 //   /art/<路径>.png?v=<材质源版本>   方块材质与默认皮肤（规则见 whitelist）
 //   /panorama/0.png                  樱花林全景正面
 //   /skin/<sha1(皮肤 URL)>.png       已下载的远程皮肤
+//   /cape/<sha1(披风 URL)>.png       已下载的远程披风
+//   /draft/<sha1(PNG 字节)>.png      换皮肤、换披风时还没上传的草稿与换下的上一张皮肤（只在后端内存）
 //   /thumb/<sha1(远程图 URL)>        已登记并缓存的远程缩略图
 //   /cover/<sha1(本机路径)>          实例卡面的玩家图片（列实例时由后端登记）
+//   /shot/<键>、/shot-thumb/<键>      实例截图的原图与缩略图（列截图时由后端登记）
+//   /pack/<键>                       资源包与光影包自带的 pack.png（列资源包、光影包时由后端登记）
 // 材质只从玩家本机的游戏文件读取：材质源为 null（还没装任何游戏）时 artUrl 返回 null，调用方直接画回落图形，
 // 一个请求都不发。材质源版本写进 v 参数，协议响应是 immutable 缓存，换版本时旧缓存自然失效。
 
@@ -112,10 +116,40 @@ export function skinUrl(sha1: string): string {
   return `${texOrigin()}/skin/${sha1}.png`;
 }
 
+/** 远程披风：sha1 由后端的皮肤信息或披风列表给出（下载缓存的文件名）。 */
+export function capeUrl(sha1: string): string {
+  if (!SHA1_HEX.test(sha1)) throw new Error(`披风缓存键不是 40 位小写十六进制：${sha1}`);
+  return `${texOrigin()}/cape/${sha1}.png`;
+}
+
+/** 换皮肤的草稿或换下的上一张：键由 prepare_skin_file 与换皮肤的结果给出。 */
+export function draftSkinUrl(key: string): string {
+  if (!SHA1_HEX.test(key)) throw new Error(`皮肤草稿键不是 40 位小写十六进制：${key}`);
+  return `${texOrigin()}/draft/${key}.png`;
+}
+
 /** 实例卡面的玩家图片：键由实例列表给出（后端登记时算好）。 */
 export function coverImageUrl(key: string): string {
   if (!SHA1_HEX.test(key)) throw new Error(`卡面图片的取图键不是 40 位小写十六进制：${key}`);
   return `${texOrigin()}/cover/${key}`;
+}
+
+/** 实例截图的原图：键由截图列表给出（后端登记时算好）。 */
+export function shotUrl(key: string): string {
+  if (!SHA1_HEX.test(key)) throw new Error(`截图的取图键不是 40 位小写十六进制：${key}`);
+  return `${texOrigin()}/shot/${key}`;
+}
+
+/** 实例截图的缩略图：长边不超过 480 的 JPEG，由后端第一次取时生成并缓存。 */
+export function shotThumbUrl(key: string): string {
+  if (!SHA1_HEX.test(key)) throw new Error(`截图的取图键不是 40 位小写十六进制：${key}`);
+  return `${texOrigin()}/shot-thumb/${key}`;
+}
+
+/** 资源包、光影包自带的图标（pack.png）：键由 list_packs 给出（后端登记时算好）。 */
+export function packIconUrl(key: string): string {
+  if (!SHA1_HEX.test(key)) throw new Error(`资源包图标的取图键不是 40 位小写十六进制：${key}`);
+  return `${texOrigin()}/pack/${key}`;
 }
 
 /** 远程缩略图在协议里的地址。只接受 http(s) 地址；地址要先经后端登记、下载进缓存才取得到。 */

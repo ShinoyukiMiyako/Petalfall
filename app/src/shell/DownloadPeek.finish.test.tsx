@@ -134,7 +134,7 @@ async function openPeek() {
   await flush();
 }
 
-const javaResult = (major: number) => ({ component: "java-runtime-delta", version: { major, minor: 0, security: 1, build: 1, raw: `${major}.0.1` }, java_executable: `C:/java${major}.exe` });
+const javaResult = (major: number) => ({ component: "java-runtime-delta", version: { major, minor: 0, security: 1, patch: 0, build: 1, raw: `${major}.0.1` }, java_executable: `C:/java${major}.exe` });
 
 beforeEach(async () => {
   vi.useFakeTimers();
@@ -222,6 +222,36 @@ describe("快览行的进度文字", () => {
       expect(samples.map((el) => el.textContent)).toEqual([...ROW_STATE_WIDEST]);
       for (const el of samples) expect(el.getAttribute("aria-hidden")).toBe("true");
     }
+  });
+
+  it("排队中的行头预留暂停键的位置：占位不可见、读屏读不到；轮到运行时原位换成可用的暂停键，行头的键数不变", async () => {
+    await startJava(21);
+    for (const major of [17, 11, 8].slice(0, MAX_PARALLEL_TASKS)) await startJava(major);
+    await openPeek();
+    const queuedTask = launcher.state.tasks.find((t) => t.status === "queued");
+    if (queuedTask === undefined) throw new Error("同时进行的上限之外应当有一个排队中的任务");
+    const head = () => {
+      const found = row(queuedTask.title).querySelector<HTMLElement>(`.${styles.rowHead}`);
+      if (found === null) throw new Error(`「${queuedTask.title}」的行没有行头`);
+      return found;
+    };
+    const pauseKey = () => {
+      const found = [...head().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.getAttribute("aria-label") === PEEK_COPY.pause);
+      if (found === undefined) throw new Error(`「${queuedTask.title}」的行头没有暂停键`);
+      return found;
+    };
+    expect(head().querySelectorAll("button")).toHaveLength(2);
+    expect(pauseKey().closest(`.${styles.slotReserved}`)?.getAttribute("aria-hidden")).toBe("true");
+    expect(pauseKey().disabled).toBe(true);
+
+    await act(async () => {
+      runs.get(21)?.resolve(javaResult(21));
+      await settle();
+    });
+    expect(launcher.state.tasks.find((t) => t.id === queuedTask.id)?.status).toBe("running");
+    expect(head().querySelectorAll("button")).toHaveLength(2);
+    expect(pauseKey().closest("[aria-hidden]")).toBeNull();
+    expect(pauseKey().getAttribute("aria-disabled")).not.toBe("true");
   });
 });
 

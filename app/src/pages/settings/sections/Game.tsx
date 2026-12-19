@@ -1,4 +1,4 @@
-// 游戏：全局内存（推荐值全部来自后端的内存建议）、版本隔离档位、新实例沿不沿用默认设置、游戏目录与其他文件夹、存档备份。
+// 游戏：全局内存（推荐值全部来自后端的内存建议）、版本隔离档位、新实例沿不沿用默认设置、游戏目录与其他文件夹、依赖版本、存档备份。
 
 import { AnimatePresence, motion, useIsPresent } from "framer-motion";
 import { useState, type ReactNode, type Ref } from "react";
@@ -16,10 +16,11 @@ import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
 import { ACTION_ERROR, gameDirSwitchReason, GAME_DIR_SWITCH_COPY } from "../../../copy/flows";
 import { MEMORY_BASIS_COPY } from "../../../copy/memory";
+import { errorText } from "../../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
 import { useDiscoveredGameDirectories, useGameDirectories, useMemoryAdvice, type GameDirectoryDto } from "../../../state/queries/catalog";
 import { invalidate } from "../../../state/resource";
-import { gameDirectoryBusy } from "../../../state/selectors";
+import { gameDirInUse } from "../../../state/selectors";
 import { Appear } from "../../../ui/Appear";
 import { Button } from "../../../ui/Button";
 import { Callout } from "../../../ui/Callout";
@@ -42,6 +43,7 @@ import {
   GAME_DIR_COPY,
   ISOLATION_COPY,
   ISOLATION_OPTIONS,
+  isolationConfirmBody,
   KEEP_PER_WORLD_OPTIONS,
   LOAD_COPY,
   MAX_TOTAL_GB_OPTIONS,
@@ -50,11 +52,14 @@ import {
   RECOMMENDED_ISOLATION,
   WORLD_BACKUP_COPY,
 } from "../copy";
-import { overAvailable, unrecorded } from "../game-model";
+import { isolationLeavers, isolationMovers, overAvailable, sharedSavesPath, unrecorded } from "../game-model";
 import { InstanceStack } from "../InstanceStack";
+import { LauncherSettingsEntry } from "../LauncherSettingsModal";
 import { useLoadedSettings } from "../SettingsGate";
 import { useSettingWrite, type SettingWrite } from "../write";
 import s from "../settings.module.css";
+import { DiskUsageCard } from "./DiskUsage";
+import { HiddenVersionsCard } from "./HiddenVersions";
 
 type Isolation = Settings["isolationPolicy"];
 
@@ -94,8 +99,11 @@ function MemoryCard() {
   const actions = useLauncherActions();
   const run = useRunner();
   // 按当前实例的 id 取，不让后端自己去读主页选中了谁：缓存 key 带上实例 id，换当前实例、改名、删除与 Mod 变化
-  // 才会随实例作用域的失效一起重取，不会留着上一个实例的估算
-  const advice = useMemoryAdvice(selectedInstanceId);
+  // 才会随实例作用域的失效一起重取，不会留着上一个实例的估算。
+  // 当前实例还在安装（含补全、升级）时不按它估算：版本 JSON 还没写好或正在换，按 id 读只会报错。不带 id 时后端按原版估算，
+  // 装好后 key 换回带 id 的这一份重取
+  const current = instances.find((i) => i.id === selectedInstanceId);
+  const advice = useMemoryAdvice(current === undefined || current.status === "installing" ? null : current.id);
   // 估算没到时卡片照真实结构排：卡头副标题、开关行常驻，只有说明与滑杆先放等高的占位。读得快时占位不露面，
   // 读得慢时占位与内容叠放交叉；说明折行数与占位不同、提示条出没时，下面的部分滑过去
   const gate = useLoadingGate(advice.status === "loading");
@@ -137,7 +145,7 @@ function MemoryCard() {
           }
         >
           <span className={s.calloutTitle}>{MEMORY_COPY.readFailed}</span>
-          <span className={s.errorText}>{failed.message}</span>
+          <span className={s.errorText}>{errorText(failed)}</span>
         </Callout>
       );
     }
@@ -211,7 +219,21 @@ function isolationOption(value: Isolation) {
 function IsolationCard() {
   const settings = useLoadedSettings();
   const actions = useLauncherActions();
+  const instances = useLauncherSelector((s) => s.instances);
+  const { confirm } = useShell();
   const write = useSettingWrite(settings.isolationPolicy, ISOLATION_COPY.setting, (isolationPolicy: Isolation) => actions.updateSettings({ isolationPolicy }));
+  // 一次影响一批实例，不替它们搬存档：有实例会因此看不到共用的存档，或换回共用目录、自己文件夹里的设置不再生效时先说清，确认了才改
+  const change = (next: Isolation) => {
+    const isolated = isolationMovers(instances, next).length;
+    const shared = isolationLeavers(instances, write.value, next).length;
+    if (isolated === 0 && shared === 0) {
+      write.set(next);
+      return;
+    }
+    void confirm({ title: ISOLATION_COPY.confirmTitle, body: isolationConfirmBody(isolated, shared, sharedSavesPath(settings.gameDir)), confirmLabel: ISOLATION_COPY.confirmLabel }).then((ok) => {
+      if (ok) write.set(next);
+    });
+  };
   return (
     <Card>
       <CardHeader title={ISOLATION_COPY.title} subtitle={isolationOption(write.value).desc} icon="layers" />
@@ -221,7 +243,7 @@ function IsolationCard() {
           size="sm"
           ariaLabel={ISOLATION_COPY.setting}
           value={write.value}
-          onChange={write.set}
+          onChange={change}
           options={ISOLATION_OPTIONS.map((o) => ({
             value: o.value,
             label: o.label,
@@ -342,7 +364,7 @@ function DiscoveredBlock({ known, current }: { known: readonly GameDirectoryDto[
       {known !== null && discovered.status === "error" && (
         <Callout key="discover-error" tone="danger" announce fullText>
           <span className={s.calloutTitle}>{GAME_DIR_COPY.discoverFailed}</span>
-          <span className={s.errorText}>{discovered.error.message}</span>
+          <span className={s.errorText}>{errorText(discovered.error)}</span>
         </Callout>
       )}
       {fresh.length > 0 && (
@@ -378,7 +400,7 @@ function DiscoveredBlock({ known, current }: { known: readonly GameDirectoryDto[
 
 function GameDirectoryCard() {
   const settings = useLoadedSettings();
-  const busy = useLauncherSelector(gameDirectoryBusy);
+  const busy = useLauncherSelector(gameDirInUse);
   const actions = useLauncherActions();
   const run = useRunner();
   const commands = useSettingsCommands();
@@ -419,6 +441,7 @@ function GameDirectoryCard() {
             {GAME_DIR_COPY.change}
           </Button>
         </div>
+        <LauncherSettingsEntry />
 
         <div ref={subsection} className={s.subsection}>
           <div className={s.subsectionHead}>
@@ -443,7 +466,7 @@ function GameDirectoryCard() {
                 }
               >
                 <span className={s.calloutTitle}>{GAME_DIR_COPY.dirsFailed}</span>
-                <span className={s.errorText}>{dirs.error.message}</span>
+                <span className={s.errorText}>{errorText(dirs.error)}</span>
               </Callout>
             )}
             {others.length > 0 && (
@@ -565,6 +588,8 @@ export function GameSection() {
       <IsolationCard />
       <NewInstanceCard />
       <GameDirectoryCard />
+      <HiddenVersionsCard />
+      <DiskUsageCard />
       <WorldBackupCard />
     </>
   );

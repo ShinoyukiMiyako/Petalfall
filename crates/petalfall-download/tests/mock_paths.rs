@@ -23,7 +23,29 @@ fn without_range(request: &Request) -> bool {
     !request.headers.contains_key("range")
 }
 
-/// 为分片前的解跳转探测提供不带 Range 的整文件应答（真实服务器必然应答探测）。
+/// 解终点的 `bytes=0-0`：如实回一个字节的 206，返回命中计数。优先级高于同一路径上其余带 Range 的应答，
+/// 挂载先后不影响分流；它不是分片请求，不计进分片的命中数。
+async fn mount_probe(server: &MockServer, route: &str, payload: &[u8]) -> Arc<AtomicUsize> {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let counter = hits.clone();
+    let first = String::from_utf8(payload[..1].to_vec()).unwrap();
+    let content_range = format!("bytes 0-0/{}", payload.len());
+    Mock::given(method("GET"))
+        .and(path(route))
+        .and(header("range", "bytes=0-0"))
+        .respond_with(move |_req: &Request| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            ResponseTemplate::new(206)
+                .insert_header("content-range", content_range.as_str())
+                .set_body_string(first.clone())
+        })
+        .with_priority(1)
+        .mount(server)
+        .await;
+    hits
+}
+
+/// 不带 Range 的整文件应答。没装不跳转客户端时，解跳转要靠一次完整 GET 跟到终点，终点得答它。
 async fn mount_whole_file(server: &MockServer, route: &str, payload: &[u8]) {
     Mock::given(method("GET"))
         .and(path(route))
@@ -80,6 +102,7 @@ fn small_chunk_config() -> ChunkConfig {
         chunk_size: 300,
         max_chunks: 8,
         chunk_concurrency: 4,
+        split_below_requests: petalfall_download::chunk::SPLIT_BELOW_REQUESTS,
         excluded_hosts: Vec::new(),
     }
 }
@@ -91,7 +114,7 @@ async fn chunked_download_assembles_and_verifies() {
     let total = 1000u64;
     let payload = ascii_payload(total as usize);
     let sha1 = sha1_of(&payload).await;
-    mount_whole_file(&server, "/file", &payload).await;
+    mount_probe(&server, "/file", &payload).await;
 
     // 用与引擎一致的分块方案逐块注册 206 mock，模拟真实 Range 服务器。
     let plan = ChunkPlan::compute(total, 300, 8);
@@ -177,27 +200,20 @@ fn assert_no_leftovers(dest: &std::path::Path, plan: &ChunkPlan) {
     }
 }
 
-/// 跳转 CDN：探测解出终点后，所有分片必须打在终点地址上，一个都不许再打前端地址。
-///
-/// 复刻 CurseForge 实测行为：前端这一层对带 Range 的请求恒 404，只有跳转终点认 Range。
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn chunk_requests_target_probed_redirect_destination() {
-    let server = MockServer::start().await;
-    let total = 1000u64;
-    let payload = ascii_payload(total as usize);
-    let sha1 = sha1_of(&payload).await;
-
-    let edge_probe_hits = Arc::new(AtomicUsize::new(0));
-    let probe_counter = edge_probe_hits.clone();
+/// 复刻 CurseForge 实测行为的跳转前端：带 Range 的请求恒 404，不带 Range 的回 302 指向 `/media/file`。
+/// 返回（带 Range 的命中数，不带 Range 的命中数）。
+async fn mount_range_hostile_edge(server: &MockServer) -> (Arc<AtomicUsize>, Arc<AtomicUsize>) {
+    let edge_plain_hits = Arc::new(AtomicUsize::new(0));
+    let plain_counter = edge_plain_hits.clone();
     let location = format!("{}/media/file", server.uri());
     Mock::given(method("GET"))
         .and(path("/edge/file"))
         .and(without_range)
         .respond_with(move |_req: &Request| {
-            probe_counter.fetch_add(1, Ordering::SeqCst);
+            plain_counter.fetch_add(1, Ordering::SeqCst);
             ResponseTemplate::new(302).insert_header("location", location.as_str())
         })
-        .mount(&server)
+        .mount(server)
         .await;
     let edge_range_hits = Arc::new(AtomicUsize::new(0));
     let edge_range_counter = edge_range_hits.clone();
@@ -208,8 +224,24 @@ async fn chunk_requests_target_probed_redirect_destination() {
             edge_range_counter.fetch_add(1, Ordering::SeqCst);
             ResponseTemplate::new(404)
         })
-        .mount(&server)
+        .mount(server)
         .await;
+    (edge_range_hits, edge_plain_hits)
+}
+
+/// 跳转 CDN：解出终点后，所有分片必须打在终点地址上，一个都不许再打前端地址。
+///
+/// 前端只拒带 Range 的请求：解地址的 `bytes=0-0` 在前端拿 404 后，没装不跳转客户端的下载器退回一次完整 GET
+/// 跟到终点，再在终点上确认认分段。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chunk_requests_target_probed_redirect_destination() {
+    let server = MockServer::start().await;
+    let total = 1000u64;
+    let payload = ascii_payload(total as usize);
+    let sha1 = sha1_of(&payload).await;
+
+    let (edge_range_hits, edge_plain_hits) = mount_range_hostile_edge(&server).await;
+    let media_probe_hits = mount_probe(&server, "/media/file", &payload).await;
     mount_whole_file(&server, "/media/file", &payload).await;
     let plan = ChunkPlan::compute(total, 300, 8);
     assert_eq!(plan.chunks.len(), 4, "预期切成 4 块");
@@ -230,18 +262,88 @@ async fn chunk_requests_target_probed_redirect_destination() {
     assert_eq!(tokio::fs::read(&dest).await.unwrap(), payload);
     assert_eq!(
         edge_range_hits.load(Ordering::SeqCst),
-        0,
-        "分片请求不得再打会跳转的原地址"
+        1,
+        "前端上带 Range 的只有解地址那一次，分片请求不得再打会跳转的原地址"
     );
     assert_eq!(
         media_range_hits.load(Ordering::SeqCst),
         4,
-        "四个分片应全部打在探测解出的终点地址上"
+        "四个分片应全部打在解出的终点地址上"
     );
     assert_eq!(
-        edge_probe_hits.load(Ordering::SeqCst),
+        edge_plain_hits.load(Ordering::SeqCst),
         1,
-        "探测只发一次，不该每个分片各探一遍"
+        "解地址只走一遍，不该每个分片各解一遍"
+    );
+    assert_eq!(
+        media_probe_hits.load(Ordering::SeqCst),
+        1,
+        "终点上只确认一次认分段"
+    );
+    assert_no_leftovers(&dest, &plan);
+}
+
+/// 装了不跳转客户端时，前端拒掉 `bytes=0-0` 后只对它发一次不带 Range、不跟随跳转的 GET，拿 302 的 Location
+/// 再到终点上解：终点一次不带 Range 的请求都收不到，慢线路上不白收整文件的开头。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rejected_probe_reads_one_unfollowed_hop_instead_of_fetching_the_whole_file() {
+    let server = MockServer::start().await;
+    let total = 1000u64;
+    let payload = ascii_payload(total as usize);
+    let sha1 = sha1_of(&payload).await;
+
+    let (edge_range_hits, edge_plain_hits) = mount_range_hostile_edge(&server).await;
+    let media_probe_hits = mount_probe(&server, "/media/file", &payload).await;
+    let media_plain_hits = Arc::new(AtomicUsize::new(0));
+    let media_plain_counter = media_plain_hits.clone();
+    let whole_body = String::from_utf8(payload.clone()).unwrap();
+    Mock::given(method("GET"))
+        .and(path("/media/file"))
+        .and(without_range)
+        .respond_with(move |_req: &Request| {
+            media_plain_counter.fetch_add(1, Ordering::SeqCst);
+            ResponseTemplate::new(200).set_body_string(whole_body.clone())
+        })
+        .mount(&server)
+        .await;
+    let plan = ChunkPlan::compute(total, 300, 8);
+    let media_range_hits = mount_ranges(&server, "/media/file", &payload, &plan).await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("redirected.bin");
+    let manual = petalfall_base::http::build_manual_redirect_client().expect("构建不跳转客户端");
+    let downloader = Downloader::new(client(), single_source_config(small_chunk_config()))
+        .with_lanes(vec![client()], vec![manual]);
+    let task = DownloadTask::new(format!("{}/edge/file", server.uri()), &dest)
+        .with_size(total)
+        .with_sha1(&sha1);
+
+    downloader
+        .download(&task)
+        .await
+        .expect("解跳转后分片下载应成功");
+
+    assert_eq!(tokio::fs::read(&dest).await.unwrap(), payload);
+    assert_eq!(
+        media_plain_hits.load(Ordering::SeqCst),
+        0,
+        "终点不该收到不带 Range 的请求"
+    );
+    assert_eq!(
+        edge_plain_hits.load(Ordering::SeqCst),
+        1,
+        "前端只看一跳 302"
+    );
+    assert_eq!(
+        edge_range_hits.load(Ordering::SeqCst),
+        1,
+        "前端上带 Range 的只有解地址那一次"
+    );
+    assert_eq!(media_probe_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        media_range_hits.load(Ordering::SeqCst),
+        4,
+        "四个分片应全部打在终点上"
     );
     assert_no_leftovers(&dest, &plan);
 }
@@ -267,6 +369,7 @@ async fn chunk_failure_falls_back_to_whole_file() {
         .mount(&server)
         .await;
 
+    let probe_hits = mount_probe(&server, "/file", &payload).await;
     // 首块正常 206（让 part0 真的落盘），其余分片 404 打断分片路径。
     let plan = ChunkPlan::compute(total, 300, 8);
     let first = plan.chunks[0];
@@ -310,10 +413,11 @@ async fn chunk_failure_falls_back_to_whole_file() {
     downloader.download(&task).await.expect("回退后应判定成功");
 
     assert_eq!(tokio::fs::read(&dest).await.unwrap(), payload);
+    assert_eq!(probe_hits.load(Ordering::SeqCst), 1, "解地址只发一次");
     assert_eq!(
         whole_hits.load(Ordering::SeqCst),
-        2,
-        "应为一次探测加一次整文件回退"
+        1,
+        "不带 Range 的只有一次整文件回退"
     );
     assert_eq!(
         range_hits.load(Ordering::SeqCst),
@@ -327,18 +431,17 @@ async fn chunk_failure_falls_back_to_whole_file() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fallback_failure_reports_both_stages() {
     let server = MockServer::start().await;
+    // 解地址认分段，分片却一律 404。
+    let probe_hits = mount_probe(&server, "/file", &ascii_payload(1000)).await;
     let whole_hits = Arc::new(AtomicUsize::new(0));
     let whole_counter = whole_hits.clone();
-    // 不带 Range：首次（探测）放行 200，之后（回退）一律 503。
+    // 不带 Range 的只剩整文件回退，一律 503。
     Mock::given(method("GET"))
         .and(path("/file"))
         .and(without_range)
         .respond_with(move |_req: &Request| {
-            if whole_counter.fetch_add(1, Ordering::SeqCst) == 0 {
-                ResponseTemplate::new(200).set_body_string("probe-only")
-            } else {
-                ResponseTemplate::new(503)
-            }
+            whole_counter.fetch_add(1, Ordering::SeqCst);
+            ResponseTemplate::new(503)
         })
         .mount(&server)
         .await;
@@ -381,15 +484,17 @@ async fn fallback_failure_reports_both_stages() {
     assert_eq!(stage_url, url);
     assert_eq!(chunked.http_status(), Some(404), "分片阶段应记下 404");
     assert_eq!(fallback.http_status(), Some(503), "回退阶段应记下 503");
+    // 分片并发发出，没有哪一片先替其余的探路：每片各一次，404 不可重试，分片路径只走一轮。
+    assert_eq!(probe_hits.load(Ordering::SeqCst), 1, "分片路径只走一轮");
     assert_eq!(
         range_hits.load(Ordering::SeqCst),
-        1,
-        "首块 404 即终止分片路径"
+        4,
+        "四片各 404 一次即终止分片路径"
     );
     assert_eq!(
         whole_hits.load(Ordering::SeqCst),
-        4,
-        "一次探测加三次回退重试（503 可重试，max_attempts=3）"
+        3,
+        "三次回退重试（503 可重试，max_attempts=3）"
     );
     assert!(!dest.exists(), "全程失败不得留下目标文件");
 }
@@ -419,18 +524,16 @@ async fn switching_source_drops_parts_when_task_has_no_sha1() {
     let payload = ascii_payload(total as usize);
     let plan = ChunkPlan::compute(total, 300, 8);
 
-    // 源 A：探测放行一次 200，之后的整文件回退一律 503，逼它耗尽后换源。
+    // 源 A：解地址认分段，整文件回退一律 503，逼它耗尽后换源。
+    let a_probe_hits = mount_probe(&server, "/a/file", &payload).await;
     let a_whole_hits = Arc::new(AtomicUsize::new(0));
     let a_whole_counter = a_whole_hits.clone();
     Mock::given(method("GET"))
         .and(path("/a/file"))
         .and(without_range)
         .respond_with(move |_req: &Request| {
-            if a_whole_counter.fetch_add(1, Ordering::SeqCst) == 0 {
-                ResponseTemplate::new(200).set_body_string("probe-only")
-            } else {
-                ResponseTemplate::new(503)
-            }
+            a_whole_counter.fetch_add(1, Ordering::SeqCst);
+            ResponseTemplate::new(503)
         })
         .mount(&server)
         .await;
@@ -463,8 +566,8 @@ async fn switching_source_drops_parts_when_task_has_no_sha1() {
         .mount(&server)
         .await;
 
-    // 源 B：探测与四个分片全部正常。
-    mount_whole_file(&server, "/b/file", &payload).await;
+    // 源 B：解地址与四个分片全部正常。
+    mount_probe(&server, "/b/file", &payload).await;
     let b_range_hits = mount_ranges(&server, "/b/file", &payload, &plan).await;
 
     let dir = tempfile::tempdir().unwrap();
@@ -495,9 +598,14 @@ async fn switching_source_drops_parts_when_task_has_no_sha1() {
         "源 A 的残留分片必须在换源前清掉，源 B 四块都要重下"
     );
     assert_eq!(
+        a_probe_hits.load(Ordering::SeqCst),
+        1,
+        "源 A 的分片路径只走一轮"
+    );
+    assert_eq!(
         a_whole_hits.load(Ordering::SeqCst),
-        4,
-        "源 A 为一次探测加三次整文件回退重试"
+        3,
+        "源 A 为三次整文件回退重试"
     );
     assert_no_leftovers(&dest, &plan);
 }
@@ -629,6 +737,45 @@ impl SourceResolver for TwoWayResolver {
     }
 }
 
+/// 标了每个源只试一次的任务：主源失败一次就换备源，不在主源上重试。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_try_per_source_moves_on_after_the_first_failure() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/primary"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/mirror"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("served-by-mirror"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let config = DownloadConfig {
+        chunk: ChunkConfig::default(),
+        retry: fast_policy(),
+        sources: SourcePlan::with_resolver(
+            vec![MirrorSource::Official, MirrorSource::BmclApi],
+            Arc::new(TwoWayResolver { base: server.uri() }),
+        ),
+        watchdog: WatchdogConfig::default(),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("once.bin");
+    let mut task = DownloadTask::new("https://official.example/whatever", &dest);
+    task.one_try_per_source = true;
+
+    Downloader::new(client(), config)
+        .download(&task)
+        .await
+        .expect("换源后应成功");
+
+    assert_eq!(std::fs::read(&dest).unwrap(), b"served-by-mirror");
+    server.verify().await;
+}
+
 /// 主源在同一源上重试耗尽后，切换到备源并成功。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn exhausted_primary_switches_to_mirror() {
@@ -695,7 +842,7 @@ async fn range_unsupported_falls_back_to_whole_file() {
     let payload = ascii_payload(total as usize);
     let sha1 = sha1_of(&payload).await;
 
-    // 无 range 匹配器：任何 GET /file（含带 Range 头的首块探测）都拿到整体 200。
+    // 无 range 匹配器：任何 GET /file（含解地址的 `bytes=0-0`）都拿到整体 200。
     Mock::given(method("GET"))
         .and(path("/file"))
         .respond_with(
@@ -716,6 +863,70 @@ async fn range_unsupported_falls_back_to_whole_file() {
     assert_eq!(tokio::fs::read(&dest).await.unwrap(), payload);
 }
 
+/// 换到的源不认 Range、整份送来时，上一个源留着供续传的分片已经用不上，要随成功一起清掉。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn parts_of_the_previous_source_are_removed_when_the_next_one_sends_the_whole_file() {
+    let server = MockServer::start().await;
+    let total = 1000u64;
+    let payload = ascii_payload(total as usize);
+    let sha1 = sha1_of(&payload).await;
+    let plan = ChunkPlan::compute(total, 300, 8);
+
+    // 源 A：解地址认分段，头两个分片正常，其余分片与整文件回退都是 503。
+    mount_probe(&server, "/a/file", &payload).await;
+    Mock::given(method("GET"))
+        .and(path("/a/file"))
+        .and(without_range)
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+    let first_two = ChunkPlan {
+        chunks: plan.chunks[..2].to_vec(),
+    };
+    let a_range_hits = mount_ranges(&server, "/a/file", &payload, &first_two).await;
+    Mock::given(method("GET"))
+        .and(path("/a/file"))
+        .and(header_exists("range"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+    // 源 B：带不带 Range 都回整份。
+    Mock::given(method("GET"))
+        .and(path("/b/file"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(String::from_utf8(payload.clone()).unwrap()),
+        )
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("library.jar");
+    let config = DownloadConfig {
+        chunk: small_chunk_config(),
+        retry: fast_policy(),
+        sources: SourcePlan::with_resolver(
+            vec![MirrorSource::Official, MirrorSource::BmclApi],
+            Arc::new(TwoPathResolver { base: server.uri() }),
+        ),
+        watchdog: WatchdogConfig::default(),
+    };
+    let task = DownloadTask::new("https://official.example/library.jar", &dest)
+        .with_size(total)
+        .with_sha1(&sha1);
+
+    Downloader::new(client(), config)
+        .download(&task)
+        .await
+        .expect("换源后应下载成功");
+
+    assert!(
+        a_range_hits.load(Ordering::SeqCst) >= 2,
+        "源 A 应已落下两个分片"
+    );
+    assert_eq!(tokio::fs::read(&dest).await.unwrap(), payload);
+    assert_no_leftovers(&dest, &plan);
+}
+
 /// 断点续传：预置一个中间分片，运行时该分片不再被请求，仍能正确合并。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn resume_skips_already_completed_chunk() {
@@ -723,7 +934,7 @@ async fn resume_skips_already_completed_chunk() {
     let total = 1000u64;
     let payload = ascii_payload(total as usize);
     let sha1 = sha1_of(&payload).await;
-    mount_whole_file(&server, "/file", &payload).await;
+    mount_probe(&server, "/file", &payload).await;
 
     let plan = ChunkPlan::compute(total, 300, 8);
     assert_eq!(plan.chunks.len(), 4);
@@ -1087,6 +1298,68 @@ async fn body_cut_off_midway_is_retried_on_the_same_source() {
     );
 }
 
+/// 读响应体时断开的失败记下这条连接的对端地址，底层原因挂在错误链上；连不上时 reqwest 不给地址。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn transport_failures_record_the_peer_only_once_connected() {
+    use std::io::{Read, Write};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let peer = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut byte).unwrap();
+            head.push(byte[0]);
+        }
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4096\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        stream.write_all(&ascii_payload(64)).unwrap();
+        stream.flush().unwrap();
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let config = DownloadConfig {
+        retry: RetryPolicy {
+            max_attempts: 1,
+            ..fast_policy()
+        },
+        ..single_source_config(ChunkConfig::default())
+    };
+    let downloader = Downloader::new(client(), config);
+
+    // size 未知 -> 单流路径，只连一次。
+    let cut = DownloadTask::new(format!("http://{peer}/cut.bin"), dir.path().join("cut.bin"));
+    let err = downloader.download(&cut).await.unwrap_err();
+    let Error::AllSourcesExhausted { last, .. } = err else {
+        panic!("应为多源耗尽：{err:?}");
+    };
+    let Error::Request { remote, .. } = last.as_ref() else {
+        panic!("应为传输层错误：{last:?}");
+    };
+    assert_eq!(*remote, Some(peer));
+    assert!(
+        std::error::Error::source(last.as_ref()).is_some(),
+        "底层原因挂在 source 上，日志才取得到"
+    );
+
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let refused = DownloadTask::new(format!("http://{closed}/a.bin"), dir.path().join("a.bin"));
+    let err = downloader.download(&refused).await.unwrap_err();
+    let Error::AllSourcesExhausted { last, .. } = err else {
+        panic!("应为多源耗尽：{err:?}");
+    };
+    assert!(
+        matches!(last.as_ref(), Error::Request { remote: None, .. }),
+        "连不上时没有对端地址：{last:?}"
+    );
+}
+
 /// 各带一个 UA 的几个客户端：请求落在哪个客户端上，看 UA 就知道。
 fn lane_clients(count: usize) -> Vec<reqwest::Client> {
     (0..count)
@@ -1114,16 +1387,20 @@ fn user_agents(requests: &[Request]) -> Vec<String> {
         .collect()
 }
 
-/// 一批小文件的请求轮流落到各个客户端上，平均分开：开头核对能不能发请求的那一步不占轮次。
+/// 同时在途的两个请求各用各的客户端：HTTP/2 下就是两条连接，后来的响应头不排在前一个的数据后面。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn lanes_take_turns_across_a_batch_of_small_files() {
+async fn concurrent_requests_each_take_their_own_client() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("tiny"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string("tiny")
+                .set_delay(Duration::from_millis(300)),
+        )
         .mount(&server)
         .await;
     let dir = tempfile::tempdir().unwrap();
-    let tasks: Vec<_> = (0..6)
+    let tasks: Vec<_> = (0..2)
         .map(|i| {
             DownloadTask::new(
                 format!("{}/f{i}", server.uri()),
@@ -1135,58 +1412,38 @@ async fn lanes_take_turns_across_a_batch_of_small_files() {
     let downloader = Downloader::new(client(), single_source_config(small_chunk_config()))
         .with_lanes(lane_clients(2), Vec::new());
 
-    let report = DownloadPool::new(downloader, 3)
+    let report = DownloadPool::new(downloader, 2)
         .download_all(tasks, None)
         .await
         .unwrap();
     assert!(report.is_success(), "{:?}", report.failures);
 
-    let agents = user_agents(&server.received_requests().await.unwrap());
-    assert_eq!(agents.len(), 6);
-    for lane in ["lane-0", "lane-1"] {
-        assert_eq!(
-            agents.iter().filter(|ua| *ua == lane).count(),
-            3,
-            "{agents:?}"
-        );
-    }
+    let mut agents = user_agents(&server.received_requests().await.unwrap());
+    agents.sort();
+    assert_eq!(agents, vec!["lane-0", "lane-1"]);
 }
 
-/// 一个大文件的分片也轮流落到各个客户端上，HTTP/2 下就是几条连接并行，而不是挤在一条连接上。
+/// 前一个请求完了再来的请求复用 0 号客户端：请求少时只用得到前几条连接，不多建。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn lanes_spread_the_chunks_of_one_file() {
+async fn a_request_after_the_previous_one_reuses_client_zero() {
     let server = MockServer::start().await;
-    let payload = ascii_payload(1200);
-    let total = payload.len() as u64;
-    let sha1 = sha1_of(&payload).await;
-    let chunk = small_chunk_config();
-    let plan = ChunkPlan::compute(total, chunk.chunk_size, chunk.max_chunks);
-    assert_eq!(plan.chunks.len(), 4);
-    mount_whole_file(&server, "/big", &payload).await;
-    mount_ranges(&server, "/big", &payload, &plan).await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("tiny"))
+        .mount(&server)
+        .await;
     let dir = tempfile::tempdir().unwrap();
-    let dest = dir.path().join("big.bin");
-    let task = DownloadTask::new(format!("{}/big", server.uri()), &dest)
-        .with_size(total)
-        .with_sha1(&sha1);
-    let downloader = Downloader::new(client(), single_source_config(chunk))
-        .with_lanes(lane_clients(3), Vec::new());
+    let downloader = Downloader::new(client(), single_source_config(small_chunk_config()))
+        .with_lanes(lane_clients(2), Vec::new());
 
-    downloader.download(&task).await.unwrap();
-    assert_eq!(tokio::fs::read(&dest).await.unwrap(), payload);
+    for i in 0..3 {
+        let task = DownloadTask::new(
+            format!("{}/f{i}", server.uri()),
+            dir.path().join(format!("f{i}")),
+        )
+        .with_size(4);
+        downloader.download(&task).await.unwrap();
+    }
 
-    let requests = server.received_requests().await.unwrap();
-    let ranged: Vec<Request> = requests
-        .into_iter()
-        .filter(|r| r.headers.contains_key("range"))
-        .collect();
-    assert_eq!(ranged.len(), 4);
-    let mut lanes = user_agents(&ranged);
-    lanes.sort();
-    lanes.dedup();
-    assert_eq!(
-        lanes,
-        vec!["lane-0", "lane-1", "lane-2"],
-        "四个分片应摊到三个客户端上"
-    );
+    let agents = user_agents(&server.received_requests().await.unwrap());
+    assert_eq!(agents, vec!["lane-0"; 3]);
 }

@@ -26,6 +26,8 @@ export interface SliderProps {
   onChange: (value: number) => void;
   /** 松手或键盘停顿后的最终值：写盘。 */
   onCommit: (value: number) => void;
+  /** 指针拖动结束（松手或被取消），即使最终值回到起点也会触发，便于调用方清理本地拖动状态。 */
+  onDragEnd?: () => void;
   min: number;
   max: number;
   step?: number;
@@ -87,6 +89,7 @@ export function Slider({
   value,
   onChange,
   onCommit,
+  onDragEnd,
   min,
   max,
   step = 1,
@@ -212,6 +215,7 @@ export function Slider({
     setDragging(false);
     setFollowing(false);
     if (d.last !== d.start) onCommit(d.last);
+    onDragEnd?.();
   };
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {

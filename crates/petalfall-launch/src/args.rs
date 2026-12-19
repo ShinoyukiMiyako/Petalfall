@@ -13,6 +13,32 @@ pub fn security_args() -> Vec<String> {
     vec!["-Dlog4j2.formatMsgNoLookups=true".to_owned()]
 }
 
+/// 受 CVE-2026-114938 影响的 Java 主版本从这里开始。更早的不能加：Java 8 不认识这个开关，带上就拒绝启动。
+const BASE64_FLAW_SINCE: u32 = 17;
+
+/// 关掉 Java 的 Base64 加速代码，缓解 CVE-2026-114938（带 AVX-512 VBMI 的处理器）。`java_major` 是这次实际
+/// 使用的 Java 的主版本，`given` 是版本 JSON 与玩家自定义的 JVM 参数。
+///
+/// Mojang 也把这两条写进了 1.18.2 起的版本 JSON，但挂在 `os.arch` 为 x86 的条件下，64 位系统上不命中，装得早的
+/// 版本 JSON 里更没有，所以由启动器加。`given` 里已经写了这个开关时（不论开还是关）以那一条为准。解锁参数照样
+/// 给在最前面，它要排在开关之前才有用；`given` 里相同的那条由 [`dedup_jvm_args`] 去掉。
+pub fn base64_flaw_args<'a>(
+    java_major: u32,
+    given: impl IntoIterator<Item = &'a String>,
+) -> Vec<String> {
+    if java_major < BASE64_FLAW_SINCE {
+        return Vec::new();
+    }
+    let mut out = vec!["-XX:+UnlockDiagnosticVMOptions".to_owned()];
+    let decided = given
+        .into_iter()
+        .any(|arg| arg == "-XX:-UseBASE64Intrinsics" || arg == "-XX:+UseBASE64Intrinsics");
+    if !decided {
+        out.push("-XX:-UseBASE64Intrinsics".to_owned());
+    }
+    out
+}
+
 /// 编码防御参数：统一 UTF-8，解决中文环境下命令行/日志/文件名乱码。
 ///
 /// `stdout.encoding` / `stderr.encoding` 是 Java 18+ 才识别的键，老版本忽略无害；`file.encoding` 全版本有效。
@@ -295,6 +321,20 @@ mod tests {
     fn security_and_encoding_are_fixed() {
         assert_eq!(security_args(), vec!["-Dlog4j2.formatMsgNoLookups=true"]);
         assert!(encoding_args().contains(&"-Dfile.encoding=UTF-8".to_string()));
+    }
+
+    #[test]
+    fn base64_flaw_args_depend_on_the_java_major() {
+        for major in [8, 11, 16] {
+            assert!(base64_flaw_args(major, []).is_empty(), "Java {major}");
+        }
+        for major in [17, 21, 25] {
+            assert_eq!(
+                base64_flaw_args(major, []),
+                vec!["-XX:+UnlockDiagnosticVMOptions", "-XX:-UseBASE64Intrinsics"],
+                "Java {major}"
+            );
+        }
     }
 
     /// Intel 显卡驱动按命令行里有没有这串识别 Minecraft；新式版本 JSON 在 Windows 上带着它，旧版本

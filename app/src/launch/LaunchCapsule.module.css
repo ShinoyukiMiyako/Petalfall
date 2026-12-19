@@ -2,6 +2,21 @@
  * 启动胶囊。容器不裁切：运行面的光晕画在胶囊外缘；进度填充单独放进裁切层。
  * 底色与描边不在容器上，而在几张叠层上交叉淡入（不过渡 background-color）。
  */
+.root {
+  display: inline-flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sk-space-6);
+  max-width: 100%;
+}
+
+.root[data-block] {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+}
+
 .capsule {
   --capsule-h: 48px;
   --capsule-inner: calc(var(--capsule-h) - 14px);
@@ -138,6 +153,10 @@
   background: var(--sk-info-soft);
 }
 
+.fill[data-tone="warn"] {
+  background: var(--sk-warn-soft);
+}
+
 /* ---- 面 ---- */
 .face {
   display: flex;
@@ -151,6 +170,11 @@
 /* 就绪与修复面是整枚按钮，铺满胶囊（就绪面的按钮外面有一层 display: contents 的提示包裹） */
 .face:has(.go) {
   padding: 0;
+}
+
+/* 右端没有按钮的面（安装中、已结束）：7px 是给圆按钮留的，文字要离圆头再远一些 */
+.face:not(:has(.go, .actions, .iconAction)) {
+  padding-right: var(--sk-space-20);
 }
 
 .go {
@@ -465,4 +489,29 @@
 .iconAction[aria-disabled="true"] {
   cursor: default;
   opacity: var(--sk-disabled);
+}
+
+/*
+ * 入口下方留出的提醒行（下架确认期内等）：用警示淡底与实色文字，在卡片与暗色封面底上都清晰可读。
+ * 宽度封顶、超出折行：这一行比胶囊宽时会撑开整列，把头图上的实例名挤成省略号
+ */
+.hint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-6);
+  max-width: 340px;
+  margin: 0;
+  padding: var(--sk-space-4) var(--sk-space-10);
+  border-radius: var(--sk-r-sm);
+  background: var(--sk-warn-tint);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sk-warn) 35%, transparent);
+  color: var(--sk-text);
+  font-family: var(--sk-font);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+}
+
+.hint :global(svg) {
+  flex: none;
+  color: var(--sk-warn);
 }

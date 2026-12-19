@@ -16,6 +16,7 @@ import { ShellProvider } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import type { SettingsSection } from "../../state/route";
+import { sessionById } from "../../state/selectors";
 import { useUpdater, type UpdaterApi } from "../../state/updater/useUpdater";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
@@ -44,8 +45,8 @@ function UpdaterProbe() {
   return null;
 }
 
-const UPDATE: UpdateDto = { version: "0.2.0", current_version: "0.1.0", notes: null, date: null, channel: "stable" };
-const UPDATER_INFO: UpdaterInfoDto = { current_version: "0.1.0", supported: true, unsupported_reason: null, package_channel: "stable", preference: "stable", relation: "same", available: null, channel_heads: [], refused: [], downloaded_version: null, downloaded_channel: null, downloaded_intent: null, install_on_exit: false };
+const UPDATE: UpdateDto = { version: "0.2.0", current_version: "0.1.0", notes: null, date: null, channel: "stable", switch: false };
+const UPDATER_INFO: UpdaterInfoDto = { current_version: "0.1.0", supported: true, unsupported_reason: null, package_channel: "stable", preference: "stable", relation: "same", available: null, channel_heads: [], refused: [], downloaded_version: null, downloaded_channel: null, downloaded_intent: null, install_on_exit: false, switch: null };
 
 const flush = () =>
   act(async () => {
@@ -109,7 +110,8 @@ describe("设置页按片订阅", () => {
     await flush();
     const [task] = launcher.state.tasks;
     expect(task.status).toBe("running");
-    expect(launcher.state.session).toMatchObject({ instanceId: "创造", phase: "running" });
+    expect(launcher.state.sessions).toEqual([expect.objectContaining({ instanceId: "创造", phase: "running" })]);
+    const [{ taskId: sessionId }] = launcher.state.sessions;
     // 分区内容确实画出来了，而不是停在载入门的骨架上
     expect([...document.querySelectorAll("h2, h3")].map((h) => h.textContent)).toContain(heading);
 
@@ -119,11 +121,11 @@ describe("设置页按片订阅", () => {
         emit(CORE_EVENT, { kind: "download", task_id: `${task.id}#1`, total: 20, finished: i, bytes: i * 1000, total_bytes: 20_000, speed: 1_000_000 });
       });
       act(() => {
-        emit(GAME_LOG_EVENT, { version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
+        emit(GAME_LOG_EVENT, { session_id: sessionId, version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
       });
     }
     expect(launcher.state.tasks[0].progress).toBe(1);
-    expect(launcher.state.session?.logs).toHaveLength(20);
+    expect(sessionById(launcher.state, sessionId)?.logs).toHaveLength(20);
     expect(commits).toBe(0);
   });
 
@@ -152,7 +154,7 @@ describe("设置页按片订阅", () => {
     const [{ taskId }] = callsOf(ipc, "download_update");
     if (typeof taskId !== "string") throw new Error("下载命令没带 taskId");
     const about = [...document.querySelectorAll<HTMLButtonElement>('nav[aria-label="设置分区"] button')].find((b) => b.textContent?.startsWith("关于"));
-    expect([about?.getAttribute("aria-label"), about?.textContent]).toEqual(["关于，有可用更新", "关于有新版本 0.2.0"]);
+    expect([about?.getAttribute("aria-label"), about?.textContent]).toEqual(["关于，有可用更新", "关于新版 0.2.0"]);
 
     commits = 0;
     for (let i = 1; i <= 20; i++) {

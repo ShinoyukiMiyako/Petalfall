@@ -16,13 +16,14 @@ import { fade, insertItemFade, nudge, springs } from "../lib/motion";
 import { cssVars, cx } from "../lib/util";
 import { useScrimOpen } from "../shell/overlay";
 import { Button } from "./Button";
+import { CONTROL_COPY } from "./copy";
 import { IconButton } from "./IconButton";
 import styles from "./Toast.module.css";
 
 export type ToastTone = "info" | "success" | "warning" | "error";
 
-export const TOAST_CLOSE_LABEL = "关闭通知";
-export const TOAST_ACTION_BLOCKED_REASON = "请先完成或关闭当前弹窗";
+export const TOAST_CLOSE_LABEL = CONTROL_COPY.closeToast;
+export const TOAST_ACTION_BLOCKED_REASON = CONTROL_COPY.toastActionBlocked;
 
 const TONE_ICON: Readonly<Record<ToastTone, IconName>> = { info: "info", success: "check-circle", warning: "alert", error: "x-circle" };
 

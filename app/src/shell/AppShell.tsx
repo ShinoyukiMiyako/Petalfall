@@ -11,7 +11,7 @@ import { PanoramaBackdrop } from "../art/panorama/PanoramaBackdrop";
 import { PetalCanvas, type PetalCanvasProps } from "../art/petals/PetalCanvas";
 import type { PetalDowngrade } from "../art/petals/engine";
 import { Logo } from "../art/Logo";
-import { thumbRegister } from "../ipc/art";
+import { bodyImageRegister, thumbRegister } from "../ipc/art";
 import { logDiagnostic } from "../ipc/diagnostics";
 import { createThumbResolver } from "../mc/art";
 import { useAppearance } from "../state/appearance";
@@ -22,7 +22,7 @@ import { routeKey, type Route } from "../state/route";
 import { onboardingActive } from "../state/selectors";
 import { ExternalLinkProvider } from "../ui/external-link";
 import { PageArrivalProvider, type PageArrival } from "../ui/Page";
-import { RemoteImageProvider } from "../ui/remote-image";
+import { RemoteImageProvider, type RemoteImageResolver } from "../ui/remote-image";
 import styles from "./AppShell.module.css";
 import { ChromeProvider, type ChromeApi } from "./chrome";
 import { CommandPalette } from "./CommandPalette";
@@ -37,10 +37,11 @@ import { Sidebar } from "./Sidebar";
 import { TitleBar, useReportedWindowFrame, WindowControls } from "./TitleBar";
 import { Toasts } from "./Toasts";
 import { UpdatePanelMount } from "./UpdatePanel";
+import { PackGateDialogMount } from "../launch/PackGateDialog";
 import { useRunner } from "./useRunner";
 import { DropHint } from "./DropHint";
+import { useExternalLaunches } from "./external-launch";
 import { useStartupNotices, type StartupNotice } from "./startup-notices";
-import { useDocumentLang } from "./useDocumentLang";
 import { useRevealWindow } from "./window";
 import { useAfterLaunch, useBackgroundAttention, useCloseGuard } from "./window-behavior";
 
@@ -65,8 +66,11 @@ export interface AppShellProps {
 /** 预载其余页面的空闲回调最多等这么久：主线程一直忙、空闲时段迟迟不来时也照常开始，不拖到冷启动后点进别的页面的时候。 */
 export const PAGE_PRELOAD_IDLE_TIMEOUT_MS = 500;
 
-// 资源图标、资讯配图、服务器图标的地址解析：同一地址整个进程只向后端登记一次，所以解析函数只建一份
-const resolveRemoteImage = createThumbResolver(thumbRegister);
+// 资源图标、资讯配图、服务器图标，以及介绍与更新日志里的配图，地址都在这里解析：同一地址整个进程只向后端登记一次，所以解析函数只建一份。
+// 介绍与更新日志里的配图走另一个命令：后端对它不限主机，只认 https 并守住落点
+const resolveThumb = createThumbResolver(thumbRegister);
+const resolveBodyImage = createThumbResolver(bodyImageRegister);
+const resolveRemoteImage: RemoteImageResolver = (url, scope) => (scope === "body" ? resolveBodyImage(url) : resolveThumb(url));
 
 export function AppShell({ pages, flows, startupNotices }: AppShellProps) {
   // 按片订阅：外壳根只随「是否首次启动」变，下载进度与游戏日志不让整棵树跟着重渲染
@@ -84,7 +88,7 @@ export function AppShell({ pages, flows, startupNotices }: AppShellProps) {
   useAfterLaunch();
   useBackgroundAttention();
   useStartupNotices(startupNotices);
-  useDocumentLang();
+  useExternalLaunches();
 
   // 其余页面在首屏画完之后的第一个空闲时段预载。首屏是知道要不要进首次启动向导之后的那一屏，画完它才显示窗口，
   // 这时与「是否首次启动」同一批的首查（配置、账户、实例列表）也已发出。要等显示窗口的命令应答再登记空闲回调：
@@ -161,6 +165,7 @@ export function AppShell({ pages, flows, startupNotices }: AppShellProps) {
             <Toasts />
             <LoginMount Flow={flows.login} />
             <CreateInstanceMount Flow={flows.createInstance} />
+            <PackGateDialogMount />
             <UpdatePanelMount />
             <OverlayRoot />
           </div>
@@ -182,6 +187,8 @@ const MAIN_STILL = { initial: false, animate: { opacity: 1, transition: fade.in 
 const PAGE_ARRIVAL: Readonly<Record<NavArrival, PageArrival>> = {
   boot: "still",
   go: "enter",
+  // 方块在内容区上层移动，头图只淡入，避免落点跟着一级区块一起上移。
+  card: "return",
   replace: "enter",
   back: "return",
   forward: "return",

@@ -1,8 +1,8 @@
-// 概览：状态横幅（至多一条）→ 四格数据 → 存档与实例信息 → Mod 速览与资源包光影。
+// 概览：状态横幅（至多一条）→ 四格数据 →（整合包实例）整合包卡 → 存档与实例信息 → Mod 速览与资源包光影。
 // 每个模块各自加载、各自出错，不互相等待。
 
 import { AnimatePresence, motion, useIsPresent } from "framer-motion";
-import { useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { Icon } from "../../art/Icon";
 import { KindTile, WorldModeTile, type WorldMode } from "../../art/illustrations/FeatureTile";
 import { hueOf } from "../../art/illustrations/seed";
@@ -10,20 +10,24 @@ import {
   ACTION_ERROR,
   CRASH_COPY,
   crashCategoryLabel,
+  EXTRA_LOADER_NAME,
   INSTANCE_IN_USE_COPY,
+  LAUNCH_COPY,
   lockReason,
   MODPACK_REIMPORT_COPY,
   modpackLabel,
   REINSTALL_LOADER_LABEL,
   REPAIR_EXIT_COPY,
   sentence,
+  TASK_STATUS_LABEL,
   taskPhaseText,
   unreadableHint,
 } from "../../copy/flows";
+import { PACK_CHECK_COPY } from "../../copy/pack-follow";
 import type { InstanceSummary } from "../../domain/adapt";
-import { formatBytes, formatDate, formatMemory, formatRelative, formatSpeed } from "../../domain/format";
+import { formatBytes, formatDate, formatMemory, formatRelativeLabel, formatSpeed } from "../../domain/format";
 import type { TaskPhase } from "../../domain/types";
-import { canReinstallLoader, lostLoaderLibrary, repairExit, repairRefusal, type RepairExit } from "../../domain/rules";
+import { canReinstallLoader, externalLoader, lostLoaderLibrary, repairExit, repairRefusal, type RepairExit } from "../../domain/rules";
 import type { LaunchView } from "../../launch/launchView";
 import { useLaunch } from "../../launch/useLaunch";
 import { useMounted } from "../../lib/useMounted";
@@ -35,6 +39,7 @@ import { useReflow } from "../../lib/reflow";
 import { cx } from "../../lib/util";
 import { useNav, useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
+import { errorText } from "../../state/errors";
 import { useLauncherActions, useLauncherSelector, useNow, useNowSince } from "../../state/launcher";
 import {
   useInstanceContent,
@@ -43,13 +48,15 @@ import {
   type CrashReportDto,
   type InstalledMod,
   type InstanceContentDto,
-  type UpdateCandidate,
+  type ModUpdatesDto,
   type WorldDto,
 } from "../../state/queries/instance";
-import type { ResourceResult } from "../../state/resource";
+import { useModpackSyncStatus } from "../../state/queries/modpack";
+import { invalidate, type ResourceResult } from "../../state/resource";
 import { reimportRoute, type InstanceTab } from "../../state/route";
-import { instanceTask } from "../../state/selectors";
-import { isActiveTask, progressTrack } from "../../state/tasks";
+import { activeInstallTask, launchAdmission, sameAdmission, sessionOf } from "../../state/selectors";
+import { isLoadingPhase } from "../../state/session";
+import { isActiveTask, isStartedTask, progressTrack } from "../../state/tasks";
 import { Appear } from "../../ui/Appear";
 import { Badge } from "../../ui/Badge";
 import { Banner, BannerSlot } from "../../ui/Banner";
@@ -62,6 +69,8 @@ import { IconButton } from "../../ui/IconButton";
 import { KV } from "../../ui/KV";
 import { Loadable } from "../../ui/Loadable";
 import { LoaderTag } from "../../ui/LoaderTag";
+import type { MenuEntry } from "../../ui/Menu";
+import { MenuButton } from "../../ui/MenuButton";
 import { MoreMenu } from "../../ui/MoreMenu";
 import { ProgressBar } from "../../ui/ProgressBar";
 import { Skeleton } from "../../ui/Skeleton";
@@ -70,13 +79,17 @@ import { StatGrid, StatTile } from "../../ui/StatTile";
 import { Tag } from "../../ui/Tag";
 import { Thumb } from "../../ui/Thumb";
 import { Tooltip } from "../../ui/Tooltip";
-import { HERO_COPY, OVERVIEW_COPY, WORLD_BACKUP_COPY } from "./copy";
+import { AddLoaderModal, addLoaderReason } from "./AddLoaderModal";
+import { ADD_LOADER_COPY } from "./add-loader-copy";
+import { HERO_COPY, OVERVIEW_COPY, WORLD_BACKUP_COPY, WORLD_OPS_COPY } from "./copy";
+import { DataPacksModal } from "./DataPacksModal";
 import { useJavaInfo, useMemoryInfo } from "./hooks";
 import styles from "./instance.module.css";
 import {
   chosenRuntime,
   enterWorldBlock,
   isPendingModUpdate,
+  markPackRows,
   modRows,
   modTotals,
   overviewBanner,
@@ -90,11 +103,18 @@ import {
   worldName,
   worldsPlaceholder,
   WORLDS_PREVIEW,
+  type EnterWorldBlock,
   type ModRow,
 } from "./model";
+import { ModpackSection } from "./modpack/ModpackSection";
 import { brokenBlockReason, type InstanceOps } from "./ops";
 import { FolderButton, loadableView, ModuleError, SlowHint, useModuleView } from "./parts";
+import { RECOVER_WORLD_COPY } from "./recover-copy";
+import { RecoverWorldsModal } from "./RecoverWorldsModal";
+import { ShotsCard } from "./ShotsCard";
+import { SIGNED_PACK_COPY } from "./signed-pack-copy";
 import { useWorldOps, WorldBackupsModal, worldRef, type WorldRef } from "./WorldBackupsModal";
+import { CopyWorldsModal, ImportWorldsModal, IMPORTABLE_WORLDS_RESOURCE, RenameWorldModal } from "./WorldOpsModals";
 import { UpdatePreviewModal } from "./UpdatePreviewModal";
 
 export interface OverviewTabProps {
@@ -106,16 +126,20 @@ export interface OverviewTabProps {
   /** 上次崩溃的时刻：实例列表与崩溃报告里较晚的那个，报告没到时取列表里的。 */
   crashAt: number | null;
   crashActive: boolean;
-  updates: ResourceResult<UpdateCandidate[]>;
+  updates: ResourceResult<ModUpdatesDto>;
   onTab(tab: InstanceTab): void;
+  /** 路由要求打开整合包卡的更新记录（整合包更新、回滚完成通知的「查看」）。 */
+  openModpackHistory: boolean;
+  /** 已接手 openModpackHistory：页面把它从路由里去掉。 */
+  onModpackHistoryOpened(): void;
 }
 
-export function OverviewTab({ inst, queryId, ops, view, crash, crashAt, crashActive, updates, onTab }: OverviewTabProps) {
+export function OverviewTab({ inst, queryId, ops, view, crash, crashAt, crashActive, updates, onTab, openModpackHistory, onModpackHistoryOpened }: OverviewTabProps) {
   const modded = inst.loader !== "vanilla";
   const content = useInstanceContent(queryId);
   const mods = useInstanceMods(modded ? queryId : null);
   const banner = overviewBanner(view.kind, crashActive);
-  const outdated = updates.status === "ready" ? updates.data.length : null;
+  const outdated = updates.status === "ready" ? updates.data.candidates.length : null;
   // 横幅出现、消失与各模块数据晚到撑高时，下面的卡片从原位置滑过去（标签面板里的栈不在页面一级，要自己挂）
   const stack = useReflow<HTMLDivElement>();
   const grid = useReflow<HTMLDivElement>();
@@ -130,6 +154,12 @@ export function OverviewTab({ inst, queryId, ops, view, crash, crashAt, crashAct
   const installing = (banner === "installing" && view.kind === "installing") || holdInstall;
   // 修不好时剩下的出路：整合包没导入完的换一种横幅，其余由损坏横幅按出路给按钮
   const exit = repairExit(inst);
+  // 打开更新记录只有可更新的平台整合包卡与签名档整合包卡接得住（见 ModpackSection）；其余实例直接去掉，不留在路由里
+  const historyHost = (inst.modpack !== null && inst.modpack.platform !== null) || inst.signedPack === true;
+  useEffect(() => {
+    if (openModpackHistory && !historyHost) onModpackHistoryOpened();
+    // 交回的回调每次渲染都是新的，只在要求出现或实例的整合包来源变了时判一次
+  }, [openModpackHistory, historyHost]);
 
   return (
     <div ref={stack} className={styles.stack}>
@@ -146,14 +176,19 @@ export function OverviewTab({ inst, queryId, ops, view, crash, crashAt, crashAct
             <BrokenBanner key="broken" inst={inst} reason={view.reason} exit={exit} ops={ops} />
           ))}
         {installing && <InstallingBanner key="installing" instanceId={inst.id} held={install.held} />}
+        {banner === "checking" && !holdInstall && <CheckingBanner key="checking" inst={inst} />}
       </BannerSlot>
       <StatsCard inst={inst} content={content} mods={mods} outdated={outdated} />
+      {(inst.modpack !== null || inst.signedPack === true) && (
+        <ModpackSection inst={inst} queryId={queryId} ops={ops} openHistory={openModpackHistory} onHistoryOpened={onModpackHistoryOpened} />
+      )}
       <div ref={grid} className={styles.overviewGrid}>
         <WorldsCard inst={inst} view={view} content={content} ops={ops} />
         <InfoCard inst={inst} queryId={queryId} onTab={onTab} />
         <ModsPeekCard inst={inst} queryId={queryId} mods={mods} updates={updates} ops={ops} onTab={onTab} />
-        <PacksCard inst={inst} content={content} />
+        <PacksCard inst={inst} content={content} onTab={onTab} />
       </div>
+      <ShotsCard instanceId={inst.id} queryId={queryId} ops={ops} />
     </div>
   );
 }
@@ -210,7 +245,7 @@ function CrashBanner({ at, report, onTab }: { at: number | null; report: CrashRe
     <Banner
       tone="danger"
       icon="bug"
-      title={OVERVIEW_COPY.crashTitle(formatRelative(at, now))}
+      title={OVERVIEW_COPY.crashTitle(formatRelativeLabel(at, now))}
       actions={<Button onClick={() => onTab("crash")}>{OVERVIEW_COPY.viewCrash}</Button>}
     >
       <motion.span key={report === null ? "pending" : "report"} initial={report !== null && waited ? { opacity: 0 } : false} animate={{ opacity: 1, transition: fade.in }}>
@@ -248,7 +283,7 @@ function BrokenBanner({ inst, reason, exit, ops }: { inst: InstanceSummary; reas
             </Button>
           }
         >
-          {`${sentence(refusal)}${unreadableHint(inst.incomplete !== null)}`}
+          {OVERVIEW_COPY.unreadableBody(sentence(refusal), unreadableHint(inst.incomplete !== null))}
         </Banner>
       );
     }
@@ -282,7 +317,7 @@ function BrokenBanner({ inst, reason, exit, ops }: { inst: InstanceSummary; reas
           </>
         }
       >
-        {refusal}
+        {OVERVIEW_COPY.unrepairableBody(refusal)}
       </Banner>
     );
   }
@@ -337,16 +372,40 @@ function ReimportBanner({ inst, ops }: { inst: InstanceSummary; ops: InstanceOps
   );
 }
 
+function CheckingBanner({ inst }: { inst: InstanceSummary }) {
+  const entry = useLaunch(inst.id);
+  return (
+    <Banner
+      tone="info"
+      icon="refresh"
+      title={PACK_CHECK_COPY.title}
+      actions={
+        <>
+          <Button variant="ghost" onClick={entry.skipCheck}>
+            {PACK_CHECK_COPY.skip}
+          </Button>
+          <Button variant="ghost" onClick={entry.cancelCheck}>
+            {PACK_CHECK_COPY.cancel}
+          </Button>
+        </>
+      }
+    >
+      {PACK_CHECK_COPY.checking}
+    </Banner>
+  );
+}
+
 /**
  * 安装横幅的收尾。横幅画着的任务完成时，进度条与百分数先推满、停一拍（lib/progress-display 的 useFinishing）再交给调用方退场，
  * 不在完成的那一刻连同进度一起撤走。完成之后调用方仍挂着横幅时（概览要等实例列表重读才知道装好了），接着画这个已完成的任务，
- * 不翻回「排队中」。
+ * 不翻回「排队中」。横幅只认本实例写整个目录的任务（新建、导入、补全）：装 Mod、导出整合包排在补全前面时，取第一个活动任务
+ * 会把它们的进度画成安装。
  * shown：调用方按自己的条件此刻要不要横幅。返回 holding（不论 shown，横幅画着的任务正在收尾）与 held（横幅没有进行中的任务时
  * 接着画的那个已完成任务）。只订阅任务的 id 与完成时刻，不随进度重渲染。
  */
 export function useInstallingBanner(instanceId: string, shown: boolean): { holding: boolean; held: string | null } {
   const activeId = useLauncherSelector((s) => {
-    const task = instanceTask(s, instanceId);
+    const task = activeInstallTask(s, instanceId);
     return task === null ? null : task.id;
   });
   const [lastId, setLastId] = useState<string | null>(null);
@@ -365,7 +424,10 @@ export function useInstallingBanner(instanceId: string, shown: boolean): { holdi
   return { holding, held: finishedAt === null ? null : lastId };
 }
 
-/** held：本实例没有进行中的任务时接着画的那个已完成任务（见 useInstallingBanner），按进行中、满格画。 */
+/**
+ * held：本实例没有进行中的写整个目录的任务时接着画的那个已完成任务（见 useInstallingBanner），按进行中、满格画。
+ * 装 Mod、导出整合包不算：它们排在补全前面时，取第一个活动任务会把它们的标题与进度画成安装。
+ */
 export function InstallingBanner({ instanceId, held }: { instanceId: string; held: string | null }) {
   const { go } = useNav();
   // 退场中的这一条，props 停在撤下之前的那次渲染。减少动画时没有收尾那一拍，那次的 held 还是空的，任务一完成本实例又没有
@@ -373,9 +435,9 @@ export function InstallingBanner({ instanceId, held }: { instanceId: string; hel
   // 在场时不用它：退场途中被叫回来（同一个 key 复用的是这一份）而没有任务时照常写排队中，不拿撤下之前的任务充数
   const present = useIsPresent();
   const [seen, setSeen] = useState<string | null>(null);
-  // 进度每个任务约 100 ms 一次：横幅自己订阅本实例的任务，页面拿到的启动视图里的任务进度可能是旧的
+  // 进度每个任务约 100 ms 一次：横幅自己订阅本实例写整个目录的任务，页面拿到的启动视图里的任务进度可能是旧的
   const task = useLauncherSelector((s) => {
-    const active = instanceTask(s, instanceId);
+    const active = activeInstallTask(s, instanceId);
     if (active !== null) return active;
     const id = held !== null ? held : present ? null : seen;
     if (id === null) return null;
@@ -384,7 +446,8 @@ export function InstallingBanner({ instanceId, held }: { instanceId: string; hel
   });
   if (task !== null && isActiveTask(task) && task.id !== seen) setSeen(task.id);
   const finished = task !== null && task.status === "done";
-  const running = task !== null && (task.status === "running" || finished);
+  const running = task !== null && (isStartedTask(task) || finished);
+  const paused = task !== null && task.status === "paused";
   // 完成时后端把速度归零：收尾那一拍接着显示完成前的速度，进度推满的同时文字不跳成 0
   const lastSpeed = useRef(0);
   if (task !== null && task.status === "running") lastSpeed.current = task.speedBps;
@@ -395,13 +458,13 @@ export function InstallingBanner({ instanceId, held }: { instanceId: string; hel
     <Banner tone="info" icon="download" title={title} actions={<Button variant="ghost" onClick={() => go({ page: "tasks" })}>{OVERVIEW_COPY.viewTasks}</Button>}>
       <div className={styles.bannerProgress}>
         {/* 排队可能很久：静态空轨道，不放常驻的不定进度动画 */}
-        <ProgressBar value={progress} tone="info" size="sm" track={track} label={title} />
+        <ProgressBar value={progress} tone={paused ? "warn" : "info"} size="sm" track={track} label={title} />
         <span className={styles.num}>
           {running && track !== undefined ? (
             <>
               {/* 百分数与进度条同一份平滑（同一个 track） */}
               <SmoothPercent value={progress} track={track} />
-              <InstallTail speedBps={finished ? lastSpeed.current : task.speedBps} totalBytes={task.totalBytes} phase={task.phase} />
+              <InstallTail speedBps={finished ? lastSpeed.current : task.speedBps} paused={paused} totalBytes={task.totalBytes} phase={task.phase} />
             </>
           ) : (
             OVERVIEW_COPY.queuedBody
@@ -416,8 +479,10 @@ export function InstallingBanner({ instanceId, held }: { instanceId: string; hel
  * 安装横幅百分数后面的那段：速度与总量，分步的任务写当前步骤与速度。速度按固定间隔换字、带平滑，不随每 100 ms 的上报跳
  * （lib/progress-display 的 useDisplaySpeed）。节拍放在这一小段里：定时器到点补字时只重画这段文字，整条横幅不跟着重渲染。
  */
-function InstallTail({ speedBps, totalBytes, phase }: { speedBps: number; totalBytes: number | null; phase: TaskPhase | null }) {
-  const speed = formatSpeed(useDisplaySpeed(speedBps));
+/** 暂停着时速度那一格写「已暂停」：没有速度可言。 */
+function InstallTail({ speedBps, paused, totalBytes, phase }: { speedBps: number; paused: boolean; totalBytes: number | null; phase: TaskPhase | null }) {
+  const shown = formatSpeed(useDisplaySpeed(speedBps));
+  const speed = paused ? TASK_STATUS_LABEL.paused : shown;
   return phase === null
     ? OVERVIEW_COPY.installProgressTail(speed, totalBytes === null ? null : formatBytes(totalBytes))
     : OVERVIEW_COPY.installStepProgressTail(taskPhaseText(phase, "long"), speed);
@@ -486,7 +551,7 @@ function StatsCard({
             icon="calendar"
             label={OVERVIEW_COPY.statLastPlayed}
             kind="text"
-            value={inst.lastPlayedAt === null ? OVERVIEW_COPY.never : formatRelative(inst.lastPlayedAt, now)}
+            value={inst.lastPlayedAt === null ? OVERVIEW_COPY.never : formatRelativeLabel(inst.lastPlayedAt, now)}
             delta={{ direction: "flat", text: inst.lastPlayedAt === null ? OVERVIEW_COPY.rememberOnLaunch : formatDate(inst.lastPlayedAt) }}
           />
         )}
@@ -532,8 +597,21 @@ function StatsCard({
 
 // ---------------------------------------------------------------- 存档
 
-const MODE_LABEL = { survival: "生存", creative: "创造", adventure: "冒险", spectator: "旁观", hardcore: "极限" } as const;
-const MODE_TILE: Readonly<Record<keyof typeof MODE_LABEL, WorldMode | null>> = {
+/**
+ * 「进入」的禁用原因。仍在安装、要先修复，以及带对象的结论（被当作基底、依赖的实例正忙、准入规则）与启动入口说同一句。
+ * 要先修复只给修得好的实例：整合包没导入完、补全修不好的经 brokenBlockReason 换成各自的说法。
+ */
+function enterWorldReason(inst: InstanceSummary, block: EnterWorldBlock): string {
+  if (block === "checking") return PACK_CHECK_COPY.busyReason;
+  if (block === "installing") return LAUNCH_COPY.stillInstalling;
+  if (block === "broken") return brokenBlockReason(inst, LAUNCH_COPY.needsRepair);
+  if (typeof block === "string") return OVERVIEW_COPY.enterWorldBlocked[block];
+  if (block.kind === "inherited") return INSTANCE_IN_USE_COPY.launch(block.usedBy);
+  if (block.kind === "base_busy") return LAUNCH_COPY.baseBusy(block.base, block.activity);
+  return LAUNCH_COPY.admission(block);
+}
+
+const MODE_TILE: Readonly<Record<keyof typeof OVERVIEW_COPY.mode, WorldMode | null>> = {
   survival: "survival",
   creative: "creative",
   adventure: "adventure",
@@ -550,18 +628,32 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
   const enter = (dirName: string) => void run(() => actions.quickPlay(inst.id, { kind: "singleplayer", world_dir_name: dirName }), ACTION_ERROR.launch(inst.name));
   const [expanded, setExpanded] = useState(false);
   const worldOps = useWorldOps(inst, ops);
-  const block = enterWorldBlock(inst, view.kind, worldOps.busyWorlds.length > 0);
-  const enterReason =
-    block === null
-      ? undefined
-      : typeof block === "object"
-        ? INSTANCE_IN_USE_COPY.launch(block.usedBy)
-        : block === "broken"
-          ? brokenBlockReason(inst, OVERVIEW_COPY.enterWorldBlocked.broken)
-          : OVERVIEW_COPY.enterWorldBlocked[block];
+  const { pickFile, pickFolder } = useShell();
+  // 页面的启动视图只在就绪时带着准入，失败、已结束的会话视图没有：单独订阅一份，别的局阶段推进时结果不变就不重渲染
+  const admission = useLauncherSelector((s) => launchAdmission(s, inst), sameAdmission);
+  // 已结束的会话仍可能占着页面视图，整合包预检、自动对齐和直达目标按当前状态订阅。
+  const preflight = useLauncherSelector((s) => {
+    if (s.packChecks[inst.id] !== undefined) return "checking";
+    return s.packSyncLaunches.has(inst.id) ? "installing" : null;
+  });
+  const launchingWorld = useLauncherSelector((s) => {
+    const session = sessionOf(s, inst.id);
+    const check = s.packChecks[inst.id];
+    const quickPlay = session !== null && isLoadingPhase(session.phase)
+      ? session.quickPlay
+      : (check === undefined ? s.packSyncLaunches.get(inst.id) : check.quickPlay);
+    return quickPlay?.kind === "singleplayer" ? quickPlay.world_dir_name : null;
+  });
+  const block = enterWorldBlock(inst, preflight ?? view.kind, worldOps.worldTask, admission);
+  const enterReason = block === null ? undefined : enterWorldReason(inst, block);
   // 弹窗关上后仍记着最近看的那个存档：退场动画期间标题与列表不变成空的
   const [backupsOf, setBackupsOf] = useState<WorldRef | null>(null);
   const [backupsOpen, setBackupsOpen] = useState(false);
+  const [recovering, setRecovering] = useState(false);
+  // 导入、复制、重命名的弹窗只在打开时挂载，同时只开一个
+  const [dialog, setDialog] = useState<{ kind: "import"; source: string } | { kind: "copy"; world: string } | { kind: "rename"; world: WorldRef } | null>(null);
+  const [packsOf, setPacksOf] = useState<WorldRef | null>(null);
+  const [packsOpen, setPacksOpen] = useState(false);
   const load = useModuleView(content);
   const worlds = content.status === "ready" ? sortWorlds(content.data.worlds) : [];
   const total = worlds.reduce((sum, w) => sum + w.size_bytes, 0);
@@ -576,13 +668,33 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
           ? OVERVIEW_COPY.worldsSubtitle(worlds.length, total)
           : OVERVIEW_COPY.worldsEmptySubtitle;
 
+  const pickSource = (pick: () => Promise<string | null>) => {
+    void run(async () => {
+      const source = await pick();
+      if (source === null) return;
+      // 同一个文件改过之后再选要重新读，不用上次的结果
+      invalidate(IMPORTABLE_WORLDS_RESOURCE);
+      setDialog({ kind: "import", source });
+    }, ACTION_ERROR.findWorlds);
+  };
+  const importItems: MenuEntry[] = [
+    { label: WORLD_OPS_COPY.importArchive, icon: "archive", disabled: worldOps.manageReason !== undefined, disabledReason: worldOps.manageReason, onSelect: () => pickSource(() => pickFile("world")) },
+    { label: WORLD_OPS_COPY.importFolder, icon: "folder-open", disabled: worldOps.manageReason !== undefined, disabledReason: worldOps.manageReason, onSelect: () => pickSource(() => pickFolder("world")) },
+  ];
+
   return (
     <Card>
       <CardHeader
         icon="world"
         title={OVERVIEW_COPY.worldsTitle}
         subtitle={subtitle}
-        actions={<FolderButton ops={ops} target="saves" label={OVERVIEW_COPY.openSaves} size="sm" />}
+        actions={
+          <>
+            <MenuButton items={importItems} placement="bottom-end" trigger={(props) => <IconButton {...props} icon="upload" size="sm" label={WORLD_OPS_COPY.importMenu} />} />
+            <IconButton icon="history" label={RECOVER_WORLD_COPY.open} size="sm" disabledReason={worldOps.recoverReason} onClick={() => setRecovering(true)} />
+            <FolderButton ops={ops} target="saves" label={OVERVIEW_COPY.openSaves} size="sm" />
+          </>
+        }
       />
       {/* 读到之前按实例列表里的存档数画同样多的占位行，读到后卡片高度不变，第二行的卡片不被推下去 */}
       <Loadable view={loadableView(load.view)} skeleton={<WorldsSkeleton count={inst.worldCount} />}>
@@ -614,22 +726,37 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
                           ) : (
                             <>
                               <span data-mode={w.mode === null ? undefined : w.mode} className={styles.modeText}>
-                                {w.mode === null ? OVERVIEW_COPY.modeUnknown : MODE_LABEL[w.mode]}
+                                {w.mode === null ? OVERVIEW_COPY.modeUnknown : OVERVIEW_COPY.mode[w.mode]}
                               </span>
-                              {` · ${w.last_played === null ? OVERVIEW_COPY.worldNeverPlayed : formatRelative(w.last_played, now)}`}
+                              {` · ${w.last_played === null ? OVERVIEW_COPY.worldNeverPlayed : formatRelativeLabel(w.last_played, now)}`}
                             </>
                           )}
                         </span>
                       </div>
                       <span className={cx(styles.rowMeta, styles.worldSize)}>{formatBytes(w.size_bytes)}</span>
-                      <IconButton icon="play" label={OVERVIEW_COPY.enterWorld(name)} size="sm" disabledReason={enterReason} onClick={() => enter(w.dir_name)} />
+                      <IconButton
+                        icon="play"
+                        label={OVERVIEW_COPY.enterWorld(name)}
+                        size="sm"
+                        loading={launchingWorld === w.dir_name}
+                        disabledReason={enterReason}
+                        onClick={() => enter(w.dir_name)}
+                      />
                       <IconButton icon="folder" label={OVERVIEW_COPY.openWorld(name)} size="sm" onClick={() => ops.openFolder("world", w.dir_name)} />
                       <MoreMenu
                         size="sm"
                         label={WORLD_BACKUP_COPY.rowMenu(name)}
-                        items={worldOps.menu(worldRef(w), () => {
-                          setBackupsOf(worldRef(w));
-                          setBackupsOpen(true);
+                        items={worldOps.menu(worldRef(w), {
+                          viewBackups: () => {
+                            setBackupsOf(worldRef(w));
+                            setBackupsOpen(true);
+                          },
+                          copy: () => setDialog({ kind: "copy", world: w.dir_name }),
+                          rename: () => setDialog({ kind: "rename", world: worldRef(w) }),
+                          dataPacks: () => {
+                            setPacksOf(worldRef(w));
+                            setPacksOpen(true);
+                          },
                         })}
                       />
                     </>
@@ -649,6 +776,25 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
       </Loadable>
       <SlowHint slow={load.slow} />
       {backupsOf !== null && <WorldBackupsModal inst={inst} world={backupsOf} open={backupsOpen} onClose={() => setBackupsOpen(false)} worldOps={worldOps} />}
+      <AnimatePresence>{recovering && <RecoverWorldsModal key="recover" inst={inst} worldOps={worldOps} onClose={() => setRecovering(false)} />}</AnimatePresence>
+      <AnimatePresence>
+        {dialog !== null && dialog.kind === "import" && (
+          <ImportWorldsModal
+            key="import"
+            inst={inst}
+            source={dialog.source}
+            existing={worlds.map((w) => w.dir_name)}
+            lockReason={worldOps.manageReason}
+            onClose={() => setDialog(null)}
+          />
+        )}
+        {dialog !== null && dialog.kind === "copy" && (
+          <CopyWorldsModal key="copy" inst={inst} worlds={worlds} initial={dialog.world} lockReason={worldOps.manageReason} onClose={() => setDialog(null)} />
+        )}
+        {dialog !== null && dialog.kind === "rename" && <RenameWorldModal key="rename" inst={inst} world={dialog.world} lockReason={worldOps.replaceReason} onClose={() => setDialog(null)} />}
+      </AnimatePresence>
+      {/* 按存档重挂：上一个存档的检查结果不带到这一个 */}
+      {packsOf !== null && <DataPacksModal key={packsOf.dir} inst={inst} world={packsOf} open={packsOpen} onClose={() => setPacksOpen(false)} ops={ops} worldOps={worldOps} />}
     </Card>
   );
 }
@@ -725,6 +871,7 @@ function InfoCard({ inst, queryId, onTab }: { inst: InstanceSummary; queryId: st
   const settings = useInstanceSettings(queryId);
   const java = useJavaInfo(inst, settings);
   const memory = useMemoryInfo(inst, settings, queryId);
+  const autoDownload = useLauncherSelector((s) => (s.settings === null ? null : s.settings.autoDownloadJava));
   const description = settings.status === "ready" ? settings.data.description : inst.description;
   // 这两格要等实例设置、本机 Java 与内存建议：300 ms 内读到不出骨架（只占位），骨架按常见文案的宽度给，
   // 读到后骨架淡出、值淡入叠在同一格里交接，右对齐的值不从骨架的左缘跳到自己的左缘
@@ -733,7 +880,9 @@ function InfoCard({ inst, queryId, onTab }: { inst: InstanceSummary; queryId: st
 
   const javaValue = () => {
     if (java.status === "loading") throw new Error("加载门已放行，Java 信息却还在加载");
-    if (java.status === "error") return <span className={styles.dangerText}>{java.error.message}</span>;
+    if (java.status === "error") return <span className={styles.dangerText}>{errorText(java.error)}</span>;
+    // useJavaInfo 等全局设置读到才放行，这里读到 null 是装配错了
+    if (autoDownload === null) throw new Error("Java 信息已读到，全局设置却还没读到");
     const info = java.value;
     if (info === null) return HERO_COPY.versionUnknown;
     const runtime = chosenRuntime(info.choice);
@@ -745,7 +894,9 @@ function InfoCard({ inst, queryId, onTab }: { inst: InstanceSummary; queryId: st
         : OVERVIEW_COPY.javaGlobalPinned(runtime.version.major)
       : info.choice.auto
         ? runtime === null
-          ? OVERVIEW_COPY.javaAutoDownload
+          ? autoDownload
+            ? OVERVIEW_COPY.javaAutoDownload
+            : OVERVIEW_COPY.javaAutoNoDownload
           : OVERVIEW_COPY.javaAutoFound(runtime.version.major)
         : runtime === null
           ? OVERVIEW_COPY.javaPinnedMissing
@@ -762,6 +913,8 @@ function InfoCard({ inst, queryId, onTab }: { inst: InstanceSummary; queryId: st
   const modpackValue =
     inst.modpack !== null ? (
       modpackLabel(inst.modpack)
+    ) : inst.signedPack === true ? (
+      SIGNED_PACK_COPY.infoLabel
     ) : inst.modpackError !== null ? (
       <span className={styles.dangerText}>{inst.modpackError}</span>
     ) : (
@@ -770,7 +923,7 @@ function InfoCard({ inst, queryId, onTab }: { inst: InstanceSummary; queryId: st
 
   const memoryValue = () => {
     if (memory.status === "loading") throw new Error("加载门已放行，内存信息却还在加载");
-    if (memory.status === "error") return <span className={styles.dangerText}>{memory.error.message}</span>;
+    if (memory.status === "error") return <span className={styles.dangerText}>{errorText(memory.error)}</span>;
     return (
       <span className={styles.num}>
         {formatMemory(memory.value.effectiveMb)}
@@ -832,7 +985,7 @@ function ModsPeekCard({
   inst: InstanceSummary;
   queryId: string | null;
   mods: ResourceResult<InstalledMod[]>;
-  updates: ResourceResult<UpdateCandidate[]>;
+  updates: ResourceResult<ModUpdatesDto>;
   ops: InstanceOps;
   onTab(tab: InstanceTab): void;
 }) {
@@ -843,11 +996,20 @@ function ModsPeekCard({
   const vanilla = inst.loader === "vanilla";
   const updating = useLauncherSelector((s) => s.tasks.some((t) => isPendingModUpdate(t, inst.id)));
   const load = useModuleView(mods);
-  const rows: ModRow[] = mods.status === "ready" ? modRows(mods.data, updates.status === "ready" ? updates.data : null) : [];
+  // 与 Mod 页同一份整合包记录（与整合包卡同一个 key）：「全部更新」的预览据此说明其中几个来自整合包；读不出时不标
+  const packStatus = useModpackSyncStatus(
+    (inst.modpack !== null && inst.modpack.platform !== null) || inst.signedPack === true ? queryId : null,
+  );
+  const listed: ModRow[] = mods.status === "ready" ? modRows(mods.data, updates.status === "ready" ? updates.data.candidates : null) : [];
+  const rows = packStatus.data === undefined ? listed : markPackRows(listed, packStatus.data.managed_mods);
   const { total, partial } = modTotals(inst, rows.length);
   const outdated = rows.filter((r) => r.update !== null);
   // 「全部更新」先打开更新预览，与 Mod 标签同一个弹窗；key 每次打开递增，勾选从默认全选重新开始
   const [preview, setPreview] = useState<{ key: number; open: boolean } | null>(null);
+  const [addingLoader, setAddingLoader] = useState(false);
+  const addLoaderLock = addLoaderReason(inst, ops.addLoaderLockReason);
+  // 只装着 OptiFine 或 LiteLoader 的实例同样算原版（主加载器为原版），但装不了别的加载器，说明换一句
+  const external = externalLoader(inst);
 
   const loading = load.view === "pending" || load.view === "skeleton";
   // 读到之前先占住副标题那一行（null），卡头不因数量晚到变高；实例列表已说没有 Mod 时读到后也没有这一行，不占
@@ -878,12 +1040,17 @@ function ModsPeekCard({
         <Callout
           tone="info"
           action={
-            <Button size="sm" icon="plus" onClick={() => openCreateInstance()}>
-              {OVERVIEW_COPY.newInstance}
-            </Button>
+            <>
+              <Button size="sm" icon="layers" disabledReason={addLoaderLock} onClick={() => setAddingLoader(true)}>
+                {ADD_LOADER_COPY.action}
+              </Button>
+              <Button variant="ghost" size="sm" icon="plus" onClick={() => openCreateInstance({ mcVersion: inst.mcVersion ?? undefined, loaders: "any" })}>
+                {OVERVIEW_COPY.newInstance}
+              </Button>
+            </>
           }
         >
-          {OVERVIEW_COPY.vanillaPeek}
+          {external === null ? OVERVIEW_COPY.vanillaPeek : OVERVIEW_COPY.externalPeek(EXTRA_LOADER_NAME[external])}
         </Callout>
       ) : (
         <>
@@ -955,6 +1122,10 @@ function ModsPeekCard({
           }}
         />
       )}
+      {/* 装上加载器之后去 Mod 页：入队即转过去，装好时那里就是 Mod 列表，直接去发现页挑 Mod */}
+      <AnimatePresence>
+        {addingLoader && <AddLoaderModal key="add-loader" inst={inst} lockReason={addLoaderLock} onQueued={() => onTab("mods")} onClose={() => setAddingLoader(false)} />}
+      </AnimatePresence>
     </Card>
   );
 }
@@ -1016,7 +1187,18 @@ function PeekTiles({ rows, total, onOpen }: { rows: readonly ModRow[]; total: nu
 
 // ---------------------------------------------------------------- 资源包与光影
 
-function PacksCard({ inst, content }: { inst: InstanceSummary; content: ResourceResult<InstanceContentDto> }) {
+type ContentPack = InstanceContentDto["resource_packs"][number];
+
+/**
+ * 与「资源」标签同一个次序：启用的在前，越靠上越优先，即加载顺序大的（后加载、优先生效）在前，与游戏的资源包界面一致；
+ * 未启用的在后，照列表原序。
+ */
+function packsByPriority(packs: readonly ContentPack[]): ContentPack[] {
+  const enabled = packs.filter((p): p is ContentPack & { load_order: number } => p.load_order !== null).sort((a, b) => b.load_order - a.load_order);
+  return [...enabled, ...packs.filter((p) => p.load_order === null)];
+}
+
+function PacksCard({ inst, content, onTab }: { inst: InstanceSummary; content: ResourceResult<InstanceContentDto>; onTab(tab: InstanceTab): void }) {
   const { go } = useNav();
   const vanilla = inst.loader === "vanilla";
   const discover = () => go({ page: "discover", kind: "resourcepack", forInstance: inst.id });
@@ -1027,7 +1209,18 @@ function PacksCard({ inst, content }: { inst: InstanceSummary; content: Resource
 
   return (
     <Card>
-      <CardHeader icon="image" title={OVERVIEW_COPY.packsTitle} actions={<IconButton icon="compass" label={OVERVIEW_COPY.findPacks} size="sm" onClick={discover} />} />
+      <CardHeader
+        icon="image"
+        title={OVERVIEW_COPY.packsTitle}
+        actions={
+          <>
+            <IconButton icon="compass" label={OVERVIEW_COPY.findPacks} size="sm" onClick={discover} />
+            <Button variant="ghost" size="sm" iconRight="chevron-right" onClick={() => onTab("resources")}>
+              {OVERVIEW_COPY.manage}
+            </Button>
+          </>
+        }
+      />
       <div ref={body} className={styles.packsBody}>
         <Loadable view={loadableView(load.view)} skeleton={<RowSkeletons rows={packsPlaceholderRows(inst.resourcePackCount)} />}>
           {() => {
@@ -1042,7 +1235,15 @@ function PacksCard({ inst, content }: { inst: InstanceSummary; content: Resource
                     <span className={styles.rowTitle} data-muted={active === undefined || undefined}>
                       <span className={styles.ellipsis}>{active === undefined ? OVERVIEW_COPY.noShader : active.file_name}</span>
                     </span>
-                    <span className={styles.rowSub}>{active !== undefined ? OVERVIEW_COPY.shaderSub : vanilla ? OVERVIEW_COPY.shaderVanilla : OVERVIEW_COPY.shaderHint}</span>
+                    <span className={styles.rowSub}>
+                      {active !== undefined
+                        ? OVERVIEW_COPY.shaderSub
+                        : vanilla
+                          ? OVERVIEW_COPY.shaderVanilla
+                          : content.data.shader_packs.length > 0
+                            ? OVERVIEW_COPY.shaderInstalled(content.data.shader_packs.length)
+                            : OVERVIEW_COPY.shaderHint}
+                    </span>
                   </div>
                   {active !== undefined && (
                     <Tag tone="accent" size="sm">
@@ -1061,19 +1262,17 @@ function PacksCard({ inst, content }: { inst: InstanceSummary; content: Resource
                     </div>
                   </li>
                 ) : (
-                  [...content.data.resource_packs]
-                    .sort((a, b) => (a.load_order === null ? Infinity : a.load_order) - (b.load_order === null ? Infinity : b.load_order))
-                    .map((p) => (
-                      <li key={p.file_name} className={styles.row}>
-                        <KindTile kind="resource-pack" />
-                        <div className={styles.rowMain}>
-                          <span className={styles.rowTitle}>
-                            <span className={styles.ellipsis}>{p.file_name}</span>
-                          </span>
-                          <span className={styles.rowSub}>{p.load_order === null ? OVERVIEW_COPY.packInactive : OVERVIEW_COPY.packOrder(p.load_order)}</span>
-                        </div>
-                      </li>
-                    ))
+                  packsByPriority(content.data.resource_packs).map((p) => (
+                    <li key={p.file_name} className={styles.row}>
+                      <KindTile kind="resource-pack" />
+                      <div className={styles.rowMain}>
+                        <span className={styles.rowTitle}>
+                          <span className={styles.ellipsis}>{p.file_name}</span>
+                        </span>
+                        <span className={styles.rowSub}>{p.load_order === null ? OVERVIEW_COPY.packInactive : OVERVIEW_COPY.packEnabled}</span>
+                      </div>
+                    </li>
+                  ))
                 )}
               </ul>
             );

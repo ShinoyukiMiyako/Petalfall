@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfigFromFile, type ConfigEnv, type Plugin, type PluginOption } from "vite";
 import { describe, expect, it } from "vitest";
+import { createVitest } from "vitest/node";
 import * as appInfo from "../src/lib/app-info";
 import { ADDITIONAL_TERMS_FILE, ASSET_LICENSE_FILE, LICENSE_TEXT_FILE as scriptLicenseFile, PRIVACY_NOTICE_FILE, THIRD_PARTY_LICENSES_FILE as scriptFile, USAGE_NOTICE_FILE } from "./licenses-file.mjs";
 
@@ -43,6 +44,17 @@ describe("构建配置", () => {
     expect(existsSync(join(APP_DIR, "tsconfig.node.tsbuildinfo"))).toBe(false);
     expect(existsSync(join(APP_DIR, "node_modules", ".tmp", "tsconfig.node.tsbuildinfo"))).toBe(true);
   }, 60_000);
+
+  // 项目自带的进程数优先于命令行，带上时 vitest 不报错、照自己的跑，CI 按内存上限给的值就白给了
+  it("命令行给的 --maxWorkers 对各语言的测试项目都生效", async () => {
+    const vitest = await createVitest("test", { root: APP_DIR, watch: false, maxWorkers: 3 });
+    try {
+      const workers = vitest.projects.map((project) => [project.name, project.config.maxWorkers || vitest.config.maxWorkers]);
+      expect(workers).toEqual([["zh-CN", 3], ["en-US", 3], ["zh-TW", 3]]);
+    } finally {
+      await vitest.close();
+    }
+  }, 30_000);
 
   it("前端读取许可清单用的文件名与构建时写出的是同一个", () => {
     expect(scriptFile).toBe("third-party-licenses.json");

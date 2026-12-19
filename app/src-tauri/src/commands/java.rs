@@ -2,7 +2,10 @@
 
 use std::path::Path;
 
-use petalfall_core::{CoreError, DetectSource, JavaInstallation, JavaVersion, RemovedJavaPath};
+use petalfall_core::{
+    CoreError, DetectSource, JavaInstallation, JavaUpdate, JavaUpdateOutcome, JavaVersion,
+    RemovedJavaPath,
+};
 use serde::Serialize;
 use serde_json::json;
 use tauri::{AppHandle, State};
@@ -19,6 +22,8 @@ pub struct JavaVersionDto {
     pub major: u32,
     pub minor: u32,
     pub security: u32,
+    /// 紧急修复号，`21.0.13.1` 的第四段；没有为 0。
+    pub patch: u32,
     pub build: u32,
     pub raw: String,
 }
@@ -51,6 +56,28 @@ pub struct InstalledRuntimeDto {
     pub component: String,
     pub version: JavaVersionDto,
     pub java_executable: String,
+}
+
+/// 托管运行时有新版本的 DTO。两个版本都是给人看的写法：`21.0.13.1`、`8u51`，不带清单的打包修订号。
+#[derive(Debug, Serialize)]
+pub struct JavaUpdateDto {
+    pub major: u32,
+    /// 托管目录里此刻那一份。
+    pub installed: String,
+    /// Mojang 清单上的版本，更新时下载的那一份。
+    pub latest: String,
+}
+
+/// 一次更新托管运行时的结果 DTO，按 `status` 区分；版本写法同 [`JavaUpdateDto`]。
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum JavaUpdateOutcomeDto {
+    /// 已换上新版本；原先没有托管运行时或识别不出时 `from` 为 null。
+    Updated { from: Option<String>, to: String },
+    /// 新版本已下载，旧版本正被使用，这次没有替换。
+    Deferred { to: String },
+    /// 已是清单上的版本。
+    Current { version: String },
 }
 
 /// 一块硬件显卡的 DTO。
@@ -109,6 +136,7 @@ fn java_version_dto(version: &JavaVersion) -> JavaVersionDto {
         major: version.major,
         minor: version.minor,
         security: version.security,
+        patch: version.patch,
         build: version.build,
         raw: version.raw.clone(),
     }
@@ -149,7 +177,11 @@ pub async fn install_java(
     let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
     let outcome = async {
         let task = tasks.register(&task_id)?;
-        let petalfall = facade.snapshot().await.with_cancel(task.token().clone());
+        let petalfall = facade
+            .snapshot()
+            .await
+            .with_cancel(task.token().clone())
+            .with_pause(task.pause().clone());
         task.run(async {
             Ok(petalfall
                 .install_java(required_major, Some(events.sink()))
@@ -165,6 +197,67 @@ pub async fn install_java(
         version: java_version_dto(&runtime.version),
         java_executable: runtime.java_executable.display().to_string(),
     })
+}
+
+/// 比较托管目录里的各个运行时与 Mojang 清单，列出有新版本的。没有托管运行时时不联网；在快照上进行。
+#[tauri::command]
+pub async fn check_java_updates(
+    facade: State<'_, Facade>,
+) -> Result<Vec<JavaUpdateDto>, CommandError> {
+    let petalfall = facade.snapshot().await;
+    let updates = petalfall.check_java_updates().await?;
+    Ok(updates.iter().map(java_update_dto).collect())
+}
+
+fn java_update_dto(update: &JavaUpdate) -> JavaUpdateDto {
+    JavaUpdateDto {
+        major: update.major,
+        installed: update.installed.short(),
+        latest: update.latest.short(),
+    }
+}
+
+/// 把托管运行时换成 Mojang 清单上的版本：新版本下载齐、能运行后才替换，失败时保留旧版本；旧版本正被进程使用时
+/// 不替换，返回 deferred。长任务：进度经 core-event 推送并带 `task_id`，可经 `cancel_task(taskId)` 取消。
+#[tauri::command]
+pub async fn update_java(
+    app: AppHandle,
+    task_id: String,
+    required_major: u32,
+    facade: State<'_, Facade>,
+    tasks: State<'_, TaskRegistry>,
+) -> Result<JavaUpdateOutcomeDto, CommandError> {
+    let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
+    let outcome = async {
+        let task = tasks.register(&task_id)?;
+        let petalfall = facade
+            .snapshot()
+            .await
+            .with_cancel(task.token().clone())
+            .with_pause(task.pause().clone());
+        task.run(async {
+            Ok(petalfall
+                .update_java(required_major, Some(events.sink()))
+                .await?)
+        })
+        .await
+    }
+    .await;
+    events.finish().await;
+    Ok(java_update_outcome_dto(outcome?))
+}
+
+fn java_update_outcome_dto(outcome: JavaUpdateOutcome) -> JavaUpdateOutcomeDto {
+    match outcome {
+        JavaUpdateOutcome::Updated { from, to } => JavaUpdateOutcomeDto::Updated {
+            from: from.map(|version| version.short()),
+            to: to.short(),
+        },
+        JavaUpdateOutcome::Deferred { to } => JavaUpdateOutcomeDto::Deferred { to: to.short() },
+        JavaUpdateOutcome::Current { version } => JavaUpdateOutcomeDto::Current {
+            version: version.short(),
+        },
+    }
 }
 
 /// 手动添加一个 Java：识别用户选的 java.exe 或 javaw.exe（javaw 按同目录的 java.exe 记），通过后记进配置。
@@ -311,6 +404,46 @@ mod tests {
             petalfall_core::Petalfall::open(config, dir.to_path_buf(), dir.join("config.json"))
                 .unwrap(),
         )
+    }
+
+    /// 前端按 status 分支、按 short 写法显示：清单的打包修订号不出现在界面上。
+    #[test]
+    fn update_outcomes_serialize_with_a_status_tag() {
+        let version = |raw| JavaVersion::parse(raw).unwrap();
+        let cases = [
+            (
+                JavaUpdateOutcome::Updated {
+                    from: Some(version("21.0.13")),
+                    to: version("21.0.13.1-1"),
+                },
+                json!({ "status": "updated", "from": "21.0.13", "to": "21.0.13.1" }),
+            ),
+            (
+                JavaUpdateOutcome::Updated {
+                    from: None,
+                    to: version("8u51-cacert462b08"),
+                },
+                json!({ "status": "updated", "from": null, "to": "8u51" }),
+            ),
+            (
+                JavaUpdateOutcome::Deferred {
+                    to: version("17.0.21.1"),
+                },
+                json!({ "status": "deferred", "to": "17.0.21.1" }),
+            ),
+            (
+                JavaUpdateOutcome::Current {
+                    version: version("25.0.5.1"),
+                },
+                json!({ "status": "current", "version": "25.0.5.1" }),
+            ),
+        ];
+        for (outcome, expected) in cases {
+            assert_eq!(
+                serde_json::to_value(java_update_outcome_dto(outcome)).unwrap(),
+                expected
+            );
+        }
     }
 
     /// 选的不是 java.exe / javaw.exe：报 java_path_invalid，detail.reason 为 not_java_executable，配置不动。

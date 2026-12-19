@@ -1082,12 +1082,12 @@ describe("upload-to-mirrors.sh", () => {
     );
   });
 
-  it("对象键不在 dev/ 或 beta/ 下时退出非 0，一个桶都不传：R2 的凭据能写整个桶，写偏了没有任何桶规则兜底", () => {
-    for (const key of ["stable/0.1.0/sample.bin", "Beta/1.0.0-beta.1-1/sample.bin", "betas/1.0.0-beta.1-1/sample.bin", "sample.bin", "dev/../sample.bin", "beta/../sample.bin", `/${KEY}`]) {
+  it("对象键不在 dev/、beta/ 或 stable/ 下时退出非 0，一个桶都不传：R2 的凭据能写整个桶，写偏了没有任何桶规则兜底", () => {
+    for (const key of ["release/0.1.0/sample.bin", "Beta/1.0.0-beta.1-1/sample.bin", "betas/1.0.0-beta.1-1/sample.bin", "sample.bin", "dev/../sample.bin", "beta/../sample.bin", `/${KEY}`]) {
       const { log, file, env } = setup();
       const result = bash("upload-to-mirrors.sh", [key, file], env);
       assert.notEqual(result.status, 0, key);
-      assert.match(result.stderr, /对象键应为 <通道>\/<目录>\/<文件名>，通道只能是 dev、beta/);
+      assert.match(result.stderr, /对象键应为 <通道>\/<目录>\/<文件名>，通道只能是 dev、beta、stable/);
       assert.deepEqual(calls(log), []);
     }
   });
@@ -1271,16 +1271,11 @@ describe("upload-to-mirrors.sh", () => {
   });
 });
 
-describe("check-beta-version.sh", () => {
-  const MANIFEST_URL = "https://petalfall.org/updates/beta/latest.json";
-  const SERVER = "https://github.com";
-  const REPO = "ShinoyukiMiyako/Petalfall";
-  const BASE = `${randomInt(1, 20)}.${randomInt(0, 20)}.0`;
-  const N = randomInt(2, 50);
-  const VERSION = `${BASE}-beta.${N}`;
+const SERVER = "https://github.com";
+const REPO = "ShinoyukiMiyako/Petalfall";
 
-  // 只认脚本的那一种写法，地址记进 $FAKE_LOG.git，打印 $FAKE_GIT_REFS 里的 ls-remote 输出
-  const FAKE_GIT = `#!/usr/bin/env bash
+// 只认 check-<通道>-version.sh 的那一种写法，地址记进 $FAKE_LOG.git，打印 $FAKE_GIT_REFS 里的 ls-remote 输出
+const FAKE_GIT = `#!/usr/bin/env bash
 if [ "$#" -ne 4 ] || [ "$1" != ls-remote ] || [ "$2" != --tags ] || [ "$3" != --refs ]; then
   echo "假 git 只认 ls-remote --tags --refs <地址>，收到：$*" >&2
   exit 2
@@ -1289,27 +1284,34 @@ echo "$4" >> "$FAKE_LOG.git"
 cat "$FAKE_GIT_REFS"
 `;
 
-  // hk 是香港机上的 beta 清单，不给就是 404；tags 是仓库里已有的 tag 名
-  function setup({ hk, tags = [], plan = [] }) {
-    const { dir, log } = fakeBin();
-    writeFileSync(join(dir, "bin", "git"), FAKE_GIT, { mode: 0o755 });
-    const publicRoot = join(dir, "public");
-    if (hk !== undefined) {
-      mkdirSync(join(publicRoot, "petalfall.org", "updates", "beta"), { recursive: true });
-      writeFileSync(join(publicRoot, "petalfall.org", "updates", "beta", "latest.json"), JSON.stringify(hk));
-    }
-    const refs = join(dir, "refs.tsv");
-    writeFileSync(refs, tags.map((tag) => `${randomBytes(20).toString("hex")}\trefs/tags/${tag}\n`).join(""));
-    const env = envWithFakes(dir, log, {
-      FAKE_CURL_ROOT: publicRoot,
-      FAKE_CURL_PLAN: plan.join(" "),
-      FAKE_GIT_REFS: refs,
-      GITHUB_SERVER_URL: SERVER,
-      GITHUB_REPOSITORY: REPO,
-    });
-    return { log, env };
+// hk 是香港机上 channel 通道的清单，不给就是 404；tags 是仓库里已有的 tag 名
+function versionCheck(channel, { hk, tags = [], plan = [] }) {
+  const { dir, log } = fakeBin();
+  writeFileSync(join(dir, "bin", "git"), FAKE_GIT, { mode: 0o755 });
+  const publicRoot = join(dir, "public");
+  if (hk !== undefined) {
+    mkdirSync(join(publicRoot, "petalfall.org", "updates", channel), { recursive: true });
+    writeFileSync(join(publicRoot, "petalfall.org", "updates", channel, "latest.json"), JSON.stringify(hk));
   }
-  const gitCalls = (log) => (existsSync(`${log}.git`) ? readFileSync(`${log}.git`, "utf8").split("\n").slice(0, -1) : []);
+  const refs = join(dir, "refs.tsv");
+  writeFileSync(refs, tags.map((tag) => `${randomBytes(20).toString("hex")}\trefs/tags/${tag}\n`).join(""));
+  const env = envWithFakes(dir, log, {
+    FAKE_CURL_ROOT: publicRoot,
+    FAKE_CURL_PLAN: plan.join(" "),
+    FAKE_GIT_REFS: refs,
+    GITHUB_SERVER_URL: SERVER,
+    GITHUB_REPOSITORY: REPO,
+  });
+  return { log, env };
+}
+const gitCalls = (log) => (existsSync(`${log}.git`) ? readFileSync(`${log}.git`, "utf8").split("\n").slice(0, -1) : []);
+
+describe("check-beta-version.sh", () => {
+  const MANIFEST_URL = "https://petalfall.org/updates/beta/latest.json";
+  const BASE = `${randomInt(1, 20)}.${randomInt(0, 20)}.0`;
+  const N = randomInt(2, 50);
+  const VERSION = `${BASE}-beta.${N}`;
+  const setup = (options) => versionCheck("beta", options);
   const older = `${BASE}-beta.${N - 1}`;
 
   it("香港清单和已有的 v* tag 都比本版本旧时退出 0；不是 v 开头的 tag 不比", () => {
@@ -1382,6 +1384,60 @@ cat "$FAKE_GIT_REFS"
       assert.equal(result.status, 2, JSON.stringify(args));
       assert.match(result.stderr, /用法：check-beta-version\.sh <版本> <香港 beta 清单地址>/);
     }
+  });
+});
+
+describe("check-stable-version.sh", () => {
+  const MANIFEST_URL = "https://petalfall.org/updates/stable/latest.json";
+  const [X, Y, Z] = [randomInt(1, 20), randomInt(0, 20), randomInt(1, 20)];
+  const VERSION = `${X}.${Y}.${Z}`;
+  const OLDER = `${X}.${Y}.${Z - 1}`;
+  const NEWER = `${X}.${Y}.${Z + 1}`;
+  const check = (env) => bash("check-stable-version.sh", [VERSION, MANIFEST_URL], env);
+
+  it("比香港清单和已有的正式版 tag 都新时退出 0；下一个基础号的测试版已经发出也不挡补丁", () => {
+    const { log, env } = versionCheck("stable", {
+      hk: { version: OLDER },
+      tags: [`v${OLDER}`, `v${X}.${Y}.0-beta.9`, `v${X}.${Y + 1}.0-beta.1`, "dev-build", `release-${NEWER}`],
+    });
+    const result = check(env);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(result.stdout, `版本号 ${VERSION} 比香港正式版清单和已有的正式版 tag 都新\n`);
+    assert.equal(calls(`${log}.curl-args`)[0].at(-1), MANIFEST_URL);
+    assert.deepEqual(gitCalls(log), [`${SERVER}/${REPO}.git`]);
+  });
+
+  it("香港机上还没有正式版清单（404）时跳过，照样对照 tag", () => {
+    const first = check(versionCheck("stable", { tags: [`v${X}.${Y}.0-beta.9`] }).env);
+    assert.equal(first.status, 0, first.stdout + first.stderr);
+    assert.equal(first.stdout, `香港机上还没有正式版清单，跳过\n版本号 ${VERSION} 比香港正式版清单和已有的正式版 tag 都新\n`);
+    const blocked = check(versionCheck("stable", { tags: [`v${NEWER}`] }).env);
+    assert.equal(blocked.status, 1, blocked.stdout);
+    assert.equal(blocked.stdout, `香港机上还没有正式版清单，跳过\n::error::版本号 ${VERSION} 不比已有的正式版 tag v${NEWER} 新\n`);
+  });
+
+  it("香港清单上的版本不比本版本旧、或同名 tag 已经存在时退出 1", () => {
+    for (const previous of [VERSION, NEWER]) {
+      const { log, env } = versionCheck("stable", { hk: { version: previous } });
+      const result = check(env);
+      assert.equal(result.status, 1, previous);
+      assert.equal(result.stdout, `::error::版本号 ${VERSION} 不比香港正式版清单上已发布的 ${previous} 新，正式版的包不会更新过去\n`, previous);
+      assert.deepEqual(gitCalls(log), [], previous);
+    }
+    const same = check(versionCheck("stable", { hk: { version: OLDER }, tags: [`v${OLDER}`, `v${VERSION}`] }).env);
+    assert.equal(same.status, 1, same.stdout);
+    assert.equal(same.stdout, `::error::tag v${VERSION} 已经存在：这个版本发布过了\n`);
+  });
+
+  it("香港清单回了 200、404 以外的状态，或里面没有字符串形式的 version 时退出非 0，不再列 tag", () => {
+    const failing = versionCheck("stable", { hk: { version: OLDER }, plan: ["0/503/0"] });
+    const result = check(failing.env);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, `::error::读香港清单 ${MANIFEST_URL} 返回 HTTP 503\n`);
+    assert.deepEqual(gitCalls(failing.log), []);
+    const malformed = check(versionCheck("stable", { hk: { version: 1 } }).env);
+    assert.notEqual(malformed.status, 0);
+    assert.match(malformed.stderr, /香港正式版清单里没有字符串形式的 version/);
   });
 });
 

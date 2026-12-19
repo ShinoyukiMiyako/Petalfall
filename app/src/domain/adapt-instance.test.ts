@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { IncompleteDto, InstanceDto } from "../ipc/instances";
+import { unreadableJson } from "../test/launcher";
 import { instanceFromDto, knownReleaseType } from "./adapt";
 
 function instanceDto(id: string, overrides: Partial<InstanceDto> = {}): InstanceDto {
@@ -7,9 +8,7 @@ function instanceDto(id: string, overrides: Partial<InstanceDto> = {}): Instance
     id,
     status: "ready",
     broken_reason: null,
-    unrepairable_reason: null,
-    unrepairable_kind: null,
-    rename_to: null,
+    unrepairable: null,
     mc_version: "1.21.1",
     loaders: [],
     release_type: "release",
@@ -20,6 +19,7 @@ function instanceDto(id: string, overrides: Partial<InstanceDto> = {}): Instance
     world_count: 0,
     resource_pack_count: 0,
     isolated: false,
+    name_on_java_path: true,
     description: null,
     cover: null,
     cover_image: null,
@@ -27,6 +27,7 @@ function instanceDto(id: string, overrides: Partial<InstanceDto> = {}): Instance
     background: "follow",
     background_image: null,
     memory_mb: null,
+    isolation: "follow_global",
     settings_error: null,
     modpack: null,
     modpack_error: null,
@@ -47,11 +48,13 @@ function instanceDto(id: string, overrides: Partial<InstanceDto> = {}): Instance
 
 const idle = { pins: [] as string[], busyTaskInstanceIds: new Set<string>() };
 
+const BAD_JSON: InstanceDto["broken_reason"] = { kind: "parse", message: "expected value at line 1 column 1", cause: "expected value at line 1 column 1" };
+
 const incomplete = (overrides: Partial<IncompleteDto>): IncompleteDto => ({
   kind: "install",
   outcome: "failed",
   started_at: 1_700_000_000_000,
-  spec: { mc_version: "1.20.1", loader: "forge", loader_version: "47.3.0" },
+  spec: { mc_version: "1.20.1", loader: "forge", loader_version: "47.3.0", optifine: null },
   error: { code: "network_failed", message: "连接超时" },
   ...overrides,
 });
@@ -100,30 +103,26 @@ describe("实例 DTO 适配：状态", () => {
   });
 
   it("后端报损坏时用它给的原因；没给原因时用未完成标记推出的原因；都没有抛错", () => {
-    expect(instanceFromDto(instanceDto("B", { status: "broken", broken_reason: "版本 JSON 缺失" }), idle)).toMatchObject({ status: "broken", brokenReason: "版本 JSON 缺失" });
+    expect(instanceFromDto(instanceDto("B", { status: "broken", broken_reason: { kind: "missing_json" } }), idle)).toMatchObject({ status: "broken", brokenReason: "缺少版本 JSON" });
     const byMarker = instanceFromDto(instanceDto("C", { status: "broken", broken_reason: null, incomplete: incomplete({}) }), idle);
     expect(byMarker.brokenReason).toBe("安装未完成：连接超时");
     expect(() => instanceFromDto(instanceDto("D", { status: "broken", broken_reason: null }), idle)).toThrow("实例 D 标为损坏却没有原因");
   });
 
-  it("补全修不好的原因随损坏原样带过（含后面跟着的提示）；修得好的损坏、就绪但带标记的为 null，安装中不带", () => {
-    const reason = "缺少版本 JSON，也没有记下当初装的是什么。目录里有一份叫 1.20.1.json 的版本文件，可能是改名时没跟上";
-    const lost = instanceDto("Lost", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: reason, unrepairable_kind: "no_record" });
+  it("补全修不好的原因随损坏一起给出（含后面跟着的提示）；修得好的损坏、就绪但带标记的为 null，安装中不带", () => {
+    const reason = "缺少版本 JSON，且未记录原先安装的内容。目录中有名为 1.20.1.json 的版本文件，将实例重命名为 1.20.1 后即可识别";
+    const lost = instanceDto("Lost", { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: "1.20.1" } });
     expect(instanceFromDto(lost, idle)).toMatchObject({ status: "broken", brokenReason: "缺少版本 JSON", unrepairableReason: reason });
-    expect(instanceFromDto(instanceDto("M", { status: "broken", broken_reason: null, unrepairable_reason: reason, unrepairable_kind: "no_record", incomplete: incomplete({ kind: "repair" }) }), idle)).toMatchObject({
-      status: "broken",
-      brokenReason: "补全未完成：连接超时",
-      unrepairableReason: reason,
-    });
-    expect(instanceFromDto(instanceDto("C", { status: "broken", broken_reason: "缺少版本 JSON", incomplete: incomplete({}) }), idle).unrepairableReason).toBeNull();
+    expect(instanceFromDto(instanceDto("C", { status: "broken", broken_reason: { kind: "missing_json" }, incomplete: incomplete({}) }), idle).unrepairableReason).toBeNull();
     expect(instanceFromDto(instanceDto("E", { incomplete: incomplete({ kind: "repair", outcome: "cancelled", error: null }) }), idle)).toMatchObject({ status: "broken", unrepairableReason: null });
     expect(instanceFromDto(lost, { pins: [], busyTaskInstanceIds: new Set(["Lost"]) })).toMatchObject({ status: "installing", brokenReason: null, unrepairableReason: null });
     expect(instanceFromDto({ ...lost, activity: "repairing" }, idle)).toMatchObject({ status: "installing", unrepairableReason: null });
   });
 
-  it("补全修不好的种类与改名目标随原因原样带过：读不出来、没有记录带改名、整合包没导入完各自成立", () => {
+  it("补全修不好的种类与改名目标随原因一起给出：读不出来、没有记录带改名、整合包没导入完各自成立", () => {
     const unreadable = "无法读取版本 JSON：文件 IO 失败: D:\\Games\\.minecraft\\versions\\锁着的\\锁着的.json：拒绝访问。 (os error 5)";
-    expect(instanceFromDto(instanceDto("锁着的", { status: "broken", broken_reason: unreadable, unrepairable_reason: unreadable, unrepairable_kind: "unreadable" }), idle)).toMatchObject({
+    const locked = unreadableJson("D:\\Games\\.minecraft\\versions\\锁着的\\锁着的.json", "拒绝访问。 (os error 5)");
+    expect(instanceFromDto(instanceDto("锁着的", { status: "broken", broken_reason: locked, unrepairable: { kind: "unreadable" } }), idle)).toMatchObject({
       status: "broken",
       brokenReason: unreadable,
       unrepairableReason: unreadable,
@@ -132,17 +131,19 @@ describe("实例 DTO 适配：状态", () => {
     });
     // 读不出来时有安装标记也修不好：标记照常带过，种类不因它变
     const marked = instanceFromDto(
-      instanceDto("锁着的", { status: "broken", broken_reason: unreadable, unrepairable_reason: unreadable, unrepairable_kind: "unreadable", incomplete: incomplete({ outcome: "pending", error: null }) }),
+      instanceDto("锁着的", { status: "broken", broken_reason: locked, unrepairable: { kind: "unreadable" }, incomplete: incomplete({ outcome: "pending", error: null }) }),
       idle,
     );
     expect(marked).toMatchObject({ status: "broken", unrepairableKind: "unreadable", renameTo: null, incomplete: { kind: "install", outcome: "pending" } });
 
-    const hinted = "缺少版本 JSON，也没有记下当初装的是什么。目录中有名为 1.20.1-Fabric.json 的版本文件，将实例重命名为 1.20.1-Fabric 后即可识别";
+    const hinted = "缺少版本 JSON，且未记录原先安装的内容。目录中有名为 1.20.1-Fabric.json 的版本文件，将实例重命名为 1.20.1-Fabric 后即可识别";
     expect(
-      instanceFromDto(instanceDto("改过名的", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: hinted, unrepairable_kind: "no_record", rename_to: "1.20.1-Fabric" }), idle),
+      instanceFromDto(instanceDto("改过名的", { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: "1.20.1-Fabric" } }), idle),
     ).toMatchObject({ unrepairableReason: hinted, unrepairableKind: "no_record", renameTo: "1.20.1-Fabric" });
     const lost = "版本 JSON 损坏：expected value at line 1 column 1，且未记录原先安装的内容";
-    expect(instanceFromDto(instanceDto("坏了的", { status: "broken", broken_reason: "版本 JSON 损坏：expected value at line 1 column 1", unrepairable_reason: lost, unrepairable_kind: "no_record" }), idle)).toMatchObject({
+    expect(instanceFromDto(instanceDto("坏了的", { status: "broken", broken_reason: BAD_JSON, unrepairable: { kind: "no_record", rename_to: null } }), idle)).toMatchObject({
+      brokenReason: "版本 JSON 损坏：expected value at line 1 column 1",
+      unrepairableReason: lost,
       unrepairableKind: "no_record",
       renameTo: null,
     });
@@ -150,17 +151,22 @@ describe("实例 DTO 适配：状态", () => {
     const pack = "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入";
     const half = instanceDto("半个整合包", {
       status: "broken",
-      broken_reason: "缺少版本 JSON",
-      unrepairable_reason: pack,
-      unrepairable_kind: "modpack",
+      broken_reason: { kind: "missing_json" },
+      unrepairable: { kind: "modpack" },
       incomplete: incomplete({ kind: "modpack", outcome: "failed", spec: null }),
     });
     expect(instanceFromDto(half, idle)).toMatchObject({ unrepairableReason: pack, unrepairableKind: "modpack", renameTo: null });
   });
 
+  it("记着安装内容却认不出其中的加载器：出路与没有记录的一样，原因写明是哪份记录里的哪个加载器", () => {
+    const of = (source: "marker" | "record") =>
+      instanceFromDto(instanceDto("认不出的", { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "unknown_loader", source, loader: "rift" } }), idle);
+    expect(of("marker")).toMatchObject({ brokenReason: "缺少版本 JSON", unrepairableReason: "未完成标记中的加载器 rift 无法识别", unrepairableKind: "no_record", renameTo: null });
+    expect(of("record")).toMatchObject({ unrepairableReason: "安装记录中的加载器 rift 无法识别", unrepairableKind: "no_record", renameTo: null });
+  });
+
   it("排上任务或后端在装、在补时三者一起不带；就绪但带标记的也都为 null", () => {
-    const hinted = "缺少版本 JSON，也没有记下当初装的是什么。目录中有名为 1.20.1.json 的版本文件，将实例重命名为 1.20.1 后即可识别";
-    const lost = instanceDto("Lost", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: hinted, unrepairable_kind: "no_record", rename_to: "1.20.1" });
+    const lost = instanceDto("Lost", { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: "1.20.1" } });
     const cleared = { status: "installing", unrepairableReason: null, unrepairableKind: null, renameTo: null };
     expect(instanceFromDto(lost, { pins: [], busyTaskInstanceIds: new Set(["Lost"]) })).toMatchObject(cleared);
     expect(instanceFromDto({ ...lost, activity: "repairing" }, idle)).toMatchObject(cleared);
@@ -173,29 +179,23 @@ describe("实例 DTO 适配：状态", () => {
     });
   });
 
-  it("种类不认识、有种类没原因、改名目标出在 no_record 之外、说整合包却没有整合包标记，都是契约破了，抛错", () => {
-    const reason = "无法读取版本 JSON：文件 IO 失败: X.json：拒绝访问。 (os error 5)";
-    const broken = { status: "broken" as const, broken_reason: reason, unrepairable_reason: reason };
-    expect(() => instanceFromDto(instanceDto("X", { ...broken, unrepairable_kind: "locked" as never }), idle)).toThrow("未知的补全修不好的种类：locked");
-    expect(() => instanceFromDto(instanceDto("Y", { status: "broken", broken_reason: reason, unrepairable_kind: "unreadable" }), idle)).toThrow("实例 Y 没说补全为什么修不好，却给了修不好的种类：unreadable");
-    expect(() => instanceFromDto(instanceDto("Z", { ...broken, unrepairable_kind: "unreadable", rename_to: "1.20.1" }), idle)).toThrow("实例 Z 修不好的种类是 unreadable，却给了改名目标：1.20.1");
-    expect(() => instanceFromDto(instanceDto("W", { status: "broken", broken_reason: "缺少版本 JSON", rename_to: "1.20.1" }), idle)).toThrow("实例 W 修不好的种类是 null，却给了改名目标：1.20.1");
-    expect(() => instanceFromDto(instanceDto("V", { ...broken, unrepairable_kind: "modpack", incomplete: incomplete({ kind: "install" }) }), idle)).toThrow("实例 V 说整合包没有导入完，却没有整合包的未完成标记");
-    expect(() => instanceFromDto(instanceDto("U", { ...broken, unrepairable_kind: "modpack" }), idle)).toThrow("实例 U 说整合包没有导入完，却没有整合包的未完成标记");
-  });
-
-  // 页面按种类分出路、不解析原因文字：有原因没种类若放过去，读不出来的实例会被引去删除
-  it("有原因却没给种类是契约破了，抛错", () => {
-    const reason = "无法读取版本 JSON：文件 IO 失败: T.json：拒绝访问。 (os error 5)";
-    expect(() => instanceFromDto(instanceDto("T", { status: "broken", broken_reason: reason, unrepairable_reason: reason, unrepairable_kind: null }), idle)).toThrow(
-      `实例 T 说补全修不好，却没给修不好的种类：${reason}`,
+  it("种类不认识、没说版本 JSON 为什么用不了、读不出来却说没有记录、说整合包却没有整合包标记，都是契约破了，抛错", () => {
+    const locked = unreadableJson("X.json", "拒绝访问。 (os error 5)");
+    const broken = { status: "broken" as const, broken_reason: locked };
+    expect(() => instanceFromDto(instanceDto("X", { ...broken, unrepairable: { kind: "locked" } as never }), idle)).toThrow("未知的补全修不好的种类：locked");
+    expect(() => instanceFromDto(instanceDto("Y", { status: "broken", broken_reason: null, unrepairable: { kind: "unreadable" }, incomplete: incomplete({}) }), idle)).toThrow(
+      "实例 Y 说补全修不好（unreadable），却没说版本 JSON 为什么用不了",
     );
+    // 放过去的话，读不出来的实例会被引去删除
+    expect(() => instanceFromDto(instanceDto("Z", { ...broken, unrepairable: { kind: "no_record", rename_to: null } }), idle)).toThrow("版本 JSON 读不出来，却说没有安装记录可照着重装");
+    expect(() => instanceFromDto(instanceDto("V", { ...broken, unrepairable: { kind: "modpack" }, incomplete: incomplete({ kind: "install" }) }), idle)).toThrow("实例 V 说整合包没有导入完，却没有整合包的未完成标记");
+    expect(() => instanceFromDto(instanceDto("U", { ...broken, unrepairable: { kind: "modpack" } }), idle)).toThrow("实例 U 说整合包没有导入完，却没有整合包的未完成标记");
   });
 
   it("没有损坏却说补全修不好是契约破了，抛错；排着任务也一样", () => {
-    const reason = "缺少版本 JSON，且未记录原先安装的内容";
-    expect(() => instanceFromDto(instanceDto("R", { unrepairable_reason: reason, unrepairable_kind: "no_record" }), idle)).toThrow(`实例 R 没有损坏，却说补全修不好：${reason}`);
-    expect(() => instanceFromDto(instanceDto("R", { unrepairable_reason: reason, unrepairable_kind: "no_record" }), { pins: [], busyTaskInstanceIds: new Set(["R"]) })).toThrow("实例 R 没有损坏");
+    const ready = instanceDto("R", { unrepairable: { kind: "no_record", rename_to: null } });
+    expect(() => instanceFromDto(ready, idle)).toThrow("实例 R 没有损坏，却说补全修不好：no_record");
+    expect(() => instanceFromDto(ready, { pins: [], busyTaskInstanceIds: new Set(["R"]) })).toThrow("实例 R 没有损坏");
   });
 
   it("就绪但带未完成标记的按损坏处理（上次补全被取消）", () => {
@@ -213,6 +213,12 @@ describe("实例 DTO 适配：状态", () => {
     expect(() => instanceFromDto(instanceDto("X", { incomplete: incomplete({ kind: "rift" as never }) }), idle)).toThrow();
   });
 
+  it("未完成标记读不出来：原因写的是这份文件，不是标记里的错误", () => {
+    const error = { code: "marker_unreadable", message: "解析 D:/i/petalfall-incomplete.json 失败：EOF", detail: { path: "D:/i/petalfall-incomplete.json", cause: "EOF" } };
+    const inst = instanceFromDto(instanceDto("M", { incomplete: incomplete({ kind: "unknown", outcome: "unknown", started_at: null, spec: null, error }) }), idle);
+    expect(inst).toMatchObject({ status: "broken", brokenReason: "无法读取未完成标记：解析 D:/i/petalfall-incomplete.json 失败：EOF" });
+  });
+
   it("未知状态抛错", () => {
     expect(() => instanceFromDto(instanceDto("F", { status: "zombie" as InstanceDto["status"] }), idle)).toThrow("未知的实例状态：zombie");
   });
@@ -223,21 +229,40 @@ describe("实例 DTO 适配：状态", () => {
     expect(instanceFromDto(instanceDto("Other"), { pins: ["生存 1.21"], busyTaskInstanceIds: new Set() }).pinned).toBe(false);
   });
 
-  it("存档数、资源包数、隔离生效值、自定内存与最近崩溃原样带过，读不出的原因各自保留", () => {
+  it("存档数、资源包数、隔离生效值、自定内存与最近崩溃原样带过，读不出的原因各自写成一句", () => {
     const inst = instanceFromDto(
-      instanceDto("隔离", { world_count: 3, resource_pack_count: 4, isolated: true, memory_mb: 6144, last_crash_at: 1_720_000_000_000, modpack_error: "整合包记录解析失败" }),
+      instanceDto("隔离", { world_count: 3, resource_pack_count: 4, isolated: true, memory_mb: 6144, isolation: "disabled", last_crash_at: 1_720_000_000_000, modpack_error: { kind: "json", path: "modpack.json", error: "EOF" } }),
       idle,
     );
-    expect(inst).toMatchObject({ worldCount: 3, resourcePackCount: 4, isolated: true, memoryMb: 6144, lastCrashAt: 1_720_000_000_000, lastCrashError: null, modpack: null, modpackError: "整合包记录解析失败" });
-    const unread = instanceFromDto(instanceDto("坏", { world_count: null, resource_pack_count: null, isolated: null, last_crash_error: "格式版本是 9" }), idle);
-    expect(unread).toMatchObject({ worldCount: null, resourcePackCount: null, isolated: null, memoryMb: null, lastCrashAt: null, lastCrashError: "格式版本是 9" });
+    expect(inst).toMatchObject({ worldCount: 3, resourcePackCount: 4, isolated: true, memoryMb: 6144, isolationSetting: "disabled", lastCrashAt: 1_720_000_000_000, lastCrashError: null, modpack: null, modpackError: "无法解析 modpack.json：EOF" });
+    const unread = instanceFromDto(
+      instanceDto("坏", {
+        world_count: null,
+        resource_pack_count: null,
+        isolated: null,
+        isolation: null,
+        settings_error: { kind: "instance_settings", path: "settings.json", error: "EOF" },
+        last_crash_error: { kind: "record_format", path: "last-crash.json", record: "crash_report", found: 9, supported: [1, 2] },
+      }),
+      idle,
+    );
+    expect(unread).toMatchObject({
+      worldCount: null,
+      resourcePackCount: null,
+      isolated: null,
+      memoryMb: null,
+      isolationSetting: null,
+      settingsError: "解析 版本设置 失败: settings.json：EOF",
+      lastCrashAt: null,
+      lastCrashError: "解析 崩溃报告 失败: last-crash.json：格式版本为 9，当前只支持 [1, 2]",
+    });
   });
 
   it("游玩记录读不出：时长为 null、原因带过；实例目录读不出的原因同样带过", () => {
-    const unread = instanceFromDto(instanceDto("坏", { playtime_min: null, last_played_at: null, play_error: "解析 游玩记录 失败" }), idle);
-    expect(unread).toMatchObject({ playtimeMin: null, lastPlayedAt: null, playError: "解析 游玩记录 失败", dirError: null });
-    const dir = instanceFromDto(instanceDto("目录", { mod_count: null, world_count: null, resource_pack_count: null, isolated: null, dir_error: "文件 IO 失败: mods" }), idle);
-    expect(dir).toMatchObject({ modCount: null, worldCount: null, resourcePackCount: null, isolated: null, dirError: "文件 IO 失败: mods", playtimeMin: 0, playError: null });
+    const unread = instanceFromDto(instanceDto("坏", { playtime_min: null, last_played_at: null, play_error: { kind: "play_records", path: "playtime.json", error: "EOF" } }), idle);
+    expect(unread).toMatchObject({ playtimeMin: null, lastPlayedAt: null, playError: "解析 游玩记录 失败: playtime.json：EOF", dirError: null });
+    const dir = instanceFromDto(instanceDto("目录", { mod_count: null, world_count: null, resource_pack_count: null, isolated: null, dir_error: { kind: "io", path: "mods", error: "拒绝访问" } }), idle);
+    expect(dir).toMatchObject({ modCount: null, worldCount: null, resourcePackCount: null, isolated: null, dirError: "文件 IO 失败: mods：拒绝访问", playtimeMin: 0, playError: null });
   });
 
   it("继承链上的基底正忙：是哪个基底、在做什么原样带过；基底闲着为 null", () => {
@@ -251,7 +276,7 @@ describe("实例 DTO 适配：状态", () => {
 
   it("时长与读取错误对不上是契约破了：不让界面在 0 和读不到之间猜", () => {
     expect(() => instanceFromDto(instanceDto("X", { playtime_min: null }), idle)).toThrow("实例 X 的游玩时长与它的读取错误对不上");
-    expect(() => instanceFromDto(instanceDto("Y", { playtime_min: 3, play_error: "坏了" }), idle)).toThrow("实例 Y 的游玩时长与它的读取错误对不上");
+    expect(() => instanceFromDto(instanceDto("Y", { playtime_min: 3, play_error: { kind: "play_records", path: "playtime.json", error: "EOF" } }), idle)).toThrow("实例 Y 的游玩时长与它的读取错误对不上");
   });
 
   it("封面方块图片的色调随取图键带过，两端都收；没有取图键却有色调、不是 0-359 的整数是契约破了，抛错", () => {

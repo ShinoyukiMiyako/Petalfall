@@ -2,10 +2,12 @@
 
 import { useRef, useState } from "react";
 import { Spinner } from "../../art/Spinner";
+import { javaVersionText } from "../../domain/format";
 import { runtimeComplete } from "../../domain/rules";
 import { useLoadingGate } from "../../lib/loading-gate";
 import { useReflow } from "../../lib/reflow";
 import { useRunner } from "../../shell/useRunner";
+import { errorText } from "../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import { useJavaRuntimes, type JavaInstallationDto } from "../../state/queries/catalog";
 import { Button } from "../../ui/Button";
@@ -23,7 +25,7 @@ import s from "./onboarding.module.css";
 const VISIBLE_RUNTIMES = 4;
 
 function byVersionDesc(a: JavaInstallationDto, b: JavaInstallationDto): number {
-  return b.version.major - a.version.major || b.version.minor - a.version.minor || b.version.security - a.version.security || a.path.localeCompare(b.path);
+  return b.version.major - a.version.major || b.version.minor - a.version.minor || b.version.security - a.version.security || b.version.patch - a.version.patch || a.path.localeCompare(b.path);
 }
 
 function RuntimeRows({ runtimes }: { runtimes: readonly JavaInstallationDto[] }) {
@@ -35,7 +37,7 @@ function RuntimeRows({ runtimes }: { runtimes: readonly JavaInstallationDto[] })
       {shown.map((r) => (
         <li key={r.path} className={s.runtimeRow}>
           <span className={s.runtimeName}>{JAVA_STEP_COPY.runtime(r.version.major)}</span>
-          <span className={s.caption}>{JAVA_STEP_COPY.vendor(r.vendor, r.version.raw)}</span>
+          <span className={s.caption}>{JAVA_STEP_COPY.vendor(r.vendor, javaVersionText(r.version))}</span>
           <span className={s.runtimeTags}>
             <Tag size="sm" tone={r.is_64bit ? "neutral" : "warn"}>
               {r.is_64bit ? JAVA_STEP_COPY.bits64 : JAVA_STEP_COPY.bits32}
@@ -114,7 +116,7 @@ export function StepJava() {
                 }
               >
                 <span className={s.calloutTitle}>{JAVA_STEP_COPY.failed}</span>
-                <span className={s.errorText}>{java.error.message}</span>
+                <span className={s.errorText}>{errorText(java.error)}</span>
               </Callout>
             );
           }

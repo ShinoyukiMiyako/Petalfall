@@ -185,7 +185,11 @@ pub(crate) async fn get_decoded_from<T>(
             }
             Err(err) if err.is_cancelled() => return Err(err),
             Err(err) => {
-                tracing::warn!(url = %candidate, error = %err, "元数据抓取失败，换下一个下载源");
+                tracing::warn!(
+                    url = %candidate,
+                    error = %petalfall_base::error_with_causes(&err),
+                    "元数据抓取失败，换下一个下载源"
+                );
                 if let Some(plan) = sources {
                     plan.record_failure(candidate, is_source_fault(&err));
                 }

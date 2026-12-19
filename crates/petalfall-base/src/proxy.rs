@@ -11,6 +11,7 @@
 //!
 //! 本机回环地址（localhost、127.0.0.0/8、::1）哪一档都不走代理。
 
+use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -100,22 +101,67 @@ const PROXY_ENV_VARS: [&str; 6] = [
     "http_proxy",
 ];
 
+/// 当前生效代理服务器自身的主机名判定器：供受守卫 DNS 解析器在连接代理本身时豁免局域网拦截，
+/// 同时对目标 URL 仍由每跳策略与预检把关。
+#[derive(Clone)]
+pub(crate) enum ProxyHostFilter {
+    /// 一律直连：无代理主机可豁免。
+    None,
+    /// 固定代理主机集合（手动代理或环境变量代理，已转小写并去掉 IPv6 方括号）。
+    Static(Arc<BTreeSet<String>>),
+    /// 跟随系统代理：与连接器共享同一份 [`SystemProxyCache`]，实时判断当前系统代理主机。
+    System(Arc<SystemProxyCache>),
+}
+
+impl ProxyHostFilter {
+    pub(crate) fn is_proxy_host(&self, host: &str) -> bool {
+        let needle = normalize_host_key(host);
+        match self {
+            Self::None => false,
+            Self::Static(hosts) => hosts.contains(&needle),
+            Self::System(cache) => cache
+                .current()
+                .is_some_and(|proxy| proxy.matches_proxy_host(&needle)),
+        }
+    }
+}
+
 /// 把代理设置装到客户端构建器上。
 pub fn apply(builder: reqwest::ClientBuilder, setting: &ProxySetting) -> reqwest::ClientBuilder {
+    apply_with_guard(builder, setting).0
+}
+
+/// 把代理设置装到客户端构建器上，并返回与之对应的活跃代理主机判定器。
+pub(crate) fn apply_with_guard(
+    builder: reqwest::ClientBuilder,
+    setting: &ProxySetting,
+) -> (reqwest::ClientBuilder, ProxyHostFilter) {
     match setting {
-        ProxySetting::Direct => builder.no_proxy(),
+        ProxySetting::Direct => (builder.no_proxy(), ProxyHostFilter::None),
         ProxySetting::Manual(manual) => {
             let proxy = reqwest::Proxy::all(manual.url())
                 .expect("ManualProxy::new 已核对过这个地址")
                 .no_proxy(reqwest::NoProxy::from_string(LOOPBACK_NO_PROXY));
-            builder.proxy(proxy)
+            let mut hosts = BTreeSet::new();
+            hosts.insert(normalize_host_key(manual.host()));
+            (
+                builder.proxy(proxy),
+                ProxyHostFilter::Static(Arc::new(hosts)),
+            )
         }
         // 显式装上任何代理都会关掉 reqwest 自己的环境变量处理，所以设了环境变量时什么都不装。
-        ProxySetting::System if env_proxy_set() => builder,
-        ProxySetting::System => builder.proxy(follow_system(Arc::new(SystemProxyCache::new(
-            Box::new(read_system_proxy),
-            SYSTEM_PROXY_TTL,
-        )))),
+        ProxySetting::System if env_proxy_set() => (
+            builder,
+            ProxyHostFilter::Static(Arc::new(env_proxy_hosts())),
+        ),
+        ProxySetting::System => {
+            let cache = Arc::new(SystemProxyCache::new(
+                Box::new(read_system_proxy),
+                SYSTEM_PROXY_TTL,
+            ));
+            let filter = ProxyHostFilter::System(Arc::clone(&cache));
+            (builder.proxy(follow_system(cache)), filter)
+        }
     }
 }
 
@@ -123,6 +169,39 @@ fn env_proxy_set() -> bool {
     PROXY_ENV_VARS
         .iter()
         .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+}
+
+fn env_proxy_hosts() -> BTreeSet<String> {
+    let mut hosts = BTreeSet::new();
+    for name in PROXY_ENV_VARS {
+        if let Ok(value) = std::env::var(name)
+            && let Some(host) = extract_proxy_host(&value)
+        {
+            hosts.insert(host);
+        }
+    }
+    hosts
+}
+
+fn extract_proxy_host(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let with_scheme = if trimmed.contains("://") {
+        trimmed.to_owned()
+    } else {
+        format!("http://{trimmed}")
+    };
+    let parsed = reqwest::Url::parse(&with_scheme).ok()?;
+    parsed.host_str().map(normalize_host_key)
+}
+
+fn normalize_host_key(host: &str) -> String {
+    host.trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase()
 }
 
 /// 每新建一条连接按缓存的系统代理读数决定走哪个代理；读数说不走时直连。
@@ -193,6 +272,15 @@ impl SystemProxy {
             "http" | "ws" => self.http.as_deref(),
             _ => None,
         }
+    }
+
+    /// 检查给定归一化主机名是否为当前系统代理本身的主机。
+    fn matches_proxy_host(&self, normalized_host: &str) -> bool {
+        [self.http.as_deref(), self.https.as_deref()]
+            .into_iter()
+            .flatten()
+            .filter_map(extract_proxy_host)
+            .any(|proxy_host| proxy_host == normalized_host)
     }
 }
 
@@ -669,5 +757,31 @@ mod tests {
             Err(Error::InvalidProxy { url, .. }) => assert_eq!(url, "http://bad host:8080"),
             other => panic!("带空格的主机应报代理地址不合法：{other:?}"),
         }
+    }
+
+    #[test]
+    fn proxy_host_filter_exempts_active_proxy_hosts_only() {
+        let (_, direct_filter) =
+            apply_with_guard(reqwest::Client::builder(), &ProxySetting::Direct);
+        assert!(!direct_filter.is_proxy_host("localhost"));
+        assert!(!direct_filter.is_proxy_host("proxy.corp.lan"));
+
+        let manual = ManualProxy::new(ProxyProtocol::Http, "Proxy.Corp.LAN", 8080).unwrap();
+        let (_, manual_filter) =
+            apply_with_guard(reqwest::Client::builder(), &ProxySetting::Manual(manual));
+        assert!(manual_filter.is_proxy_host("proxy.corp.lan"));
+        assert!(manual_filter.is_proxy_host("PROXY.CORP.LAN"));
+        assert!(!manual_filter.is_proxy_host("localhost"));
+
+        let cache = Arc::new(SystemProxyCache::new(
+            Box::new(|| {
+                SystemProxy::parse("http=localhost:7890;https=proxy.corp.lan:8443", "<local>")
+            }),
+            Duration::ZERO,
+        ));
+        let system_filter = ProxyHostFilter::System(cache);
+        assert!(system_filter.is_proxy_host("localhost"));
+        assert!(system_filter.is_proxy_host("proxy.corp.lan"));
+        assert!(!system_filter.is_proxy_host("internal.corp.lan"));
     }
 }

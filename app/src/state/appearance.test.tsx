@@ -12,7 +12,9 @@ import {
   appearancePatchToDto,
   applyAppearance,
   DEFAULT_APPEARANCE,
+  effectiveReducedMotion,
   INSTANT_THEME_ATTR,
+  LITE_ATTR,
   loadAppearance,
   resolveMode,
   useAppearance,
@@ -23,7 +25,7 @@ import {
 vi.mock("../ipc/appearance", () => ({ getAppearance: vi.fn(), setAppearance: vi.fn() }));
 
 const html = document.documentElement;
-const DAY_DTO: AppearanceDto = { mode: "day", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture" };
+const DAY_DTO: AppearanceDto = { mode: "day", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture", performance_mode: false, ui_scale: "100" };
 /** 系统浅色、没开减少动态效果。 */
 const LIGHT_SYSTEM: SystemPreferences = { reducedMotion: false, dark: false };
 const REDUCED = "(prefers-reduced-motion: reduce)";
@@ -57,7 +59,7 @@ function Probe() {
 let view: Rendered | undefined;
 beforeEach(() => {
   vi.clearAllMocks();
-  for (const attr of ["data-sk-mode", "data-sk-accent", "data-sk-reduced"]) html.removeAttribute(attr);
+  for (const attr of ["data-sk-mode", "data-sk-accent", "data-sk-reduced", LITE_ATTR]) html.removeAttribute(attr);
 });
 afterEach(() => {
   view?.unmount();
@@ -67,13 +69,17 @@ afterEach(() => {
 
 describe("DTO 转换", () => {
   it("snake_case 转成领域字段", () => {
-    expect(appearanceFromDto({ mode: "night", accent: "moss", petals: false, panorama: true, reduce_motion: true, cover_background: "art" })).toEqual({
+    expect(
+      appearanceFromDto({ mode: "night", accent: "moss", petals: false, panorama: true, reduce_motion: true, cover_background: "art", performance_mode: true, ui_scale: "125" }),
+    ).toEqual({
       mode: "night",
       accent: "moss",
       petals: false,
       panorama: true,
       reduceMotion: true,
       coverBackground: "art",
+      performanceMode: true,
+      uiScale: "125",
     });
   });
 
@@ -82,6 +88,9 @@ describe("DTO 转换", () => {
     expect(() => appearanceFromDto({ ...DAY_DTO, accent: "rose" as never })).toThrow("未知的强调色：rose");
     expect(() => appearanceFromDto({ ...DAY_DTO, mode: "dusk" as never })).toThrow("未知的外观明暗：dusk");
     expect(() => appearanceFromDto({ ...DAY_DTO, petals: "yes" as never })).toThrow("外观字段 petals 应为布尔值");
+    expect(() => appearanceFromDto({ ...DAY_DTO, ui_scale: "175" as never })).toThrow("未知的界面缩放：175");
+    expect(() => appearanceFromDto({ ...DAY_DTO, ui_scale: 125 as never })).toThrow("未知的界面缩放：125");
+    expect(() => appearanceFromDto({ ...DAY_DTO, performance_mode: undefined as never })).toThrow("外观字段 performance_mode 应为布尔值");
   });
 
   it("补丁只写出出现的字段", () => {
@@ -89,7 +98,10 @@ describe("DTO 转换", () => {
     expect(appearancePatchToDto({ mode: "night", accent: "amethyst" })).toEqual({ mode: "night", accent: "amethyst" });
     expect(appearancePatchToDto({})).toEqual({});
     expect(appearancePatchToDto({ coverBackground: "art" })).toEqual({ cover_background: "art" });
+    expect(appearancePatchToDto({ performanceMode: true })).toEqual({ performance_mode: true });
+    expect(appearancePatchToDto({ uiScale: "150" })).toEqual({ ui_scale: "150" });
     expect(() => appearancePatchToDto({ accent: "teal" as never })).toThrow("未知的强调色：teal");
+    expect(() => appearancePatchToDto({ uiScale: "P125" as never })).toThrow("未知的界面缩放：P125");
   });
 
   it("跟随系统原样进出：读进来是 system，补丁写出去也是 system，不在这里换成日樱或夜樱", () => {
@@ -145,6 +157,21 @@ describe("applyAppearance", () => {
   ])("应用设置 %s、系统偏好 %s -> 减少动画 %s", (setting, system, reduced) => {
     applyAppearance({ ...DEFAULT_APPEARANCE, reduceMotion: setting }, { reducedMotion: system, dark: false });
     expect(html.hasAttribute("data-sk-reduced")).toBe(reduced);
+    // 减少动画（应用设置或系统偏好）不连带去掉阴影与半透明
+    expect(html.hasAttribute(LITE_ATTR)).toBe(false);
+  });
+
+  it("性能模式：开启时 data-sk-lite 与 data-sk-reduced 都挂上，关闭时都撤掉", () => {
+    applyAppearance({ ...DEFAULT_APPEARANCE, performanceMode: true }, LIGHT_SYSTEM);
+    expect([html.hasAttribute(LITE_ATTR), html.hasAttribute("data-sk-reduced")]).toEqual([true, true]);
+    applyAppearance(DEFAULT_APPEARANCE, LIGHT_SYSTEM);
+    expect([html.hasAttribute(LITE_ATTR), html.hasAttribute("data-sk-reduced")]).toEqual([false, false]);
+  });
+
+  it("关掉性能模式时应用设置的减少动画仍开着：data-sk-reduced 留着，data-sk-lite 撤掉", () => {
+    applyAppearance({ ...DEFAULT_APPEARANCE, performanceMode: true, reduceMotion: true }, LIGHT_SYSTEM);
+    applyAppearance({ ...DEFAULT_APPEARANCE, reduceMotion: true }, LIGHT_SYSTEM);
+    expect([html.hasAttribute(LITE_ATTR), html.hasAttribute("data-sk-reduced")]).toEqual([false, true]);
   });
 
   describe("换明暗与强调色时颜色一帧切完", () => {
@@ -182,6 +209,19 @@ describe("applyAppearance", () => {
       expect(writes(() => applyAppearance({ ...DEFAULT_APPEARANCE, reduceMotion: true }, LIGHT_SYSTEM))).toEqual(["data-sk-mode", "data-sk-accent", "data-sk-reduced"]);
     });
 
+    it("开关性能模式：卡片底换色的那一刻同样先挂上关过渡的标记，改完属性再撤掉", () => {
+      applyAppearance(DEFAULT_APPEARANCE, LIGHT_SYSTEM);
+      const toggled = [`+${INSTANT_THEME_ATTR}`, "data-sk-mode", "data-sk-accent", LITE_ATTR, "data-sk-reduced", `-${INSTANT_THEME_ATTR}`];
+      expect(writes(() => applyAppearance({ ...DEFAULT_APPEARANCE, performanceMode: true }, LIGHT_SYSTEM))).toEqual(toggled);
+      expect(html.hasAttribute(INSTANT_THEME_ATTR)).toBe(false);
+      expect(writes(() => applyAppearance(DEFAULT_APPEARANCE, LIGHT_SYSTEM))).toEqual(toggled);
+      expect(html.hasAttribute(INSTANT_THEME_ATTR)).toBe(false);
+    });
+
+    it("启动时第一次写入就开着性能模式：没有旧颜色，不关过渡", () => {
+      expect(writes(() => applyAppearance({ ...DEFAULT_APPEARANCE, performanceMode: true }, LIGHT_SYSTEM))).toEqual(["data-sk-mode", "data-sk-accent", LITE_ATTR, "data-sk-reduced"]);
+    });
+
     it("全局样式里有这个标记关掉全部过渡的规则", () => {
       const css = readFileSync(resolve(__dirname, "../styles/base.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
       const rule = new RegExp(`:root\\[${INSTANT_THEME_ATTR}\\] \\*,[^{]*\\{([^}]*)\\}`).exec(css);
@@ -191,8 +231,19 @@ describe("applyAppearance", () => {
   });
 });
 
+describe("effectiveReducedMotion", () => {
+  it.each([
+    ["都没开", {}, false, false],
+    ["应用设置", { reduceMotion: true }, false, true],
+    ["性能模式", { performanceMode: true }, false, true],
+    ["系统偏好", {}, true, true],
+  ] as const)("%s -> 减少动画 %s", (_name, patch, systemReduced, reduced) => {
+    expect(effectiveReducedMotion({ ...DEFAULT_APPEARANCE, ...patch }, systemReduced)).toBe(reduced);
+  });
+});
+
 describe("AppearanceProvider", () => {
-  const mount = (initial: Appearance = DEFAULT_APPEARANCE) => {
+  const mount =(initial: Appearance = DEFAULT_APPEARANCE) => {
     view = render(
       <AppearanceProvider initial={initial}>
         <Probe />
@@ -498,6 +549,37 @@ describe("AppearanceProvider", () => {
       media[DARK].set(true);
       expect(html.getAttribute("data-sk-mode")).toBe("day");
     });
+  });
+
+  it("开关性能模式：写后端 performance_mode，减少动画随之生效与撤销，应用设置的减少动画不被改写", async () => {
+    stubMatchMedia(false);
+    vi.mocked(persist).mockImplementation(backendMerging(DAY_DTO));
+    mount();
+    await act(() => api.setAppearance({ performanceMode: true }));
+    expect([html.hasAttribute(LITE_ATTR), html.hasAttribute("data-sk-reduced"), api.reduced]).toEqual([true, true, true]);
+    expect(api.appearance.reduceMotion).toBe(false);
+    await act(() => api.setAppearance({ performanceMode: false }));
+    expect([html.hasAttribute(LITE_ATTR), html.hasAttribute("data-sk-reduced"), api.reduced]).toEqual([false, false, false]);
+    expect(vi.mocked(persist).mock.calls).toEqual([[{ performance_mode: true }], [{ performance_mode: false }]]);
+  });
+
+  it("界面缩放走同一条乐观显示与回滚：写入失败回到确认的档位", async () => {
+    stubMatchMedia(false);
+    const failure = new Error("当前显示器的可用区域不足");
+    vi.mocked(persist).mockRejectedValueOnce(failure);
+    mount();
+    let caught: unknown;
+    let done!: Promise<void>;
+    act(() => {
+      done = api.setAppearance({ uiScale: "150" }).catch((e: unknown) => {
+        caught = e;
+      });
+    });
+    expect(api.appearance.uiScale).toBe("150");
+    await act(() => done);
+    expect(caught).toBe(failure);
+    expect(api.appearance.uiScale).toBe("100");
+    expect(vi.mocked(persist).mock.calls).toEqual([[{ ui_scale: "150" }]]);
   });
 
   it("应用设置开启减少动画时，系统偏好关闭也保持减少", async () => {

@@ -1,15 +1,20 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { CATEGORY_NAME } from "./copy";
+import { searchResources } from "../../ipc/discover";
+import { CATEGORY_NAME, curseForgeSkipText } from "./copy";
 import { entry, result, summary } from "./fixtures";
 import {
   allPlatformsFailed,
   appendHits,
+  CATEGORY_GROUPS,
   categoryDisplay,
+  clearCategories,
   clearFilters,
+  collapsedCategories,
   conditionParts,
   curseForgeSkipNote,
   DEFAULT_FILTERS,
+  DISCOVER_KINDS,
   dropStaleZh,
   fitCandidates,
   hasConditions,
@@ -57,7 +62,7 @@ function prng(seed: number): () => number {
 
 describe("分类显示名", () => {
   // Modrinth /v2/tag/category 的响应原样；服务器目录的分类不在发现页的搜索范围里，详情也打不开那类工程
-  const tags = JSON.parse(readFileSync(new URL("../../../../crates/petalfall-modplatform/tests/fixtures/modrinth-tag-category.json", import.meta.url), "utf8")) as { name: string; project_type: string }[];
+  const tags = JSON.parse(readFileSync(new URL("../../../../crates/petalfall-modplatform/tests/fixtures/modrinth-tag-category.json", import.meta.url), "utf8")) as { name: string; project_type: string; header: string }[];
   const reachable = tags.filter((t) => t.project_type !== "minecraft_java_server");
 
   it("Mod、整合包、资源包、光影的全部分类都有中文名，表里也没有接口之外的键", () => {
@@ -89,6 +94,36 @@ describe("分类显示名", () => {
     expect(HOT_CATEGORIES.resourcepack.map((c) => c.label)).toEqual(["原版风", "简约", "写实", "主题", "界面", "字体", "音效"]);
     expect(HOT_CATEGORIES.shader.map((c) => c.label)).toEqual(["原版风", "写实", "半写实", "卡通", "幻想", "低配友好", "截图向"]);
   });
+
+  it("展开后列出该类型在 Modrinth 上的全部分类，按标签表的分组，一个不多、一个不少；数据包与「全部」沿用 Mod 的", () => {
+    const tagsOf = (projectType: string, header?: string) =>
+      reachable.filter((t) => t.project_type === projectType && (header === undefined || t.header === header)).map((t) => t.name).sort();
+    const keysOf = (kind: keyof typeof CATEGORY_GROUPS, id?: string) =>
+      CATEGORY_GROUPS[kind].filter((g) => id === undefined || g.id === id).flatMap((g) => g.categories.map((c) => c.key)).sort();
+    for (const kind of ["all", "mod", "datapack"] as const) expect(keysOf(kind)).toEqual(tagsOf("mod"));
+    expect(keysOf("modpack")).toEqual(tagsOf("modpack"));
+    expect(keysOf("resourcepack", "style")).toEqual(tagsOf("resourcepack", "categories"));
+    expect(keysOf("resourcepack", "content")).toEqual(tagsOf("resourcepack", "features"));
+    expect(keysOf("resourcepack", "resolution")).toEqual(tagsOf("resourcepack", "resolutions"));
+    expect(keysOf("shader", "style")).toEqual(tagsOf("shader", "categories"));
+    expect(keysOf("shader", "features")).toEqual(tagsOf("shader", "features"));
+    expect(keysOf("shader", "performance")).toEqual(tagsOf("shader", "performance impact"));
+    expect(keysOf("resourcepack")).toEqual(tagsOf("resourcepack"));
+    expect(keysOf("shader")).toEqual(tagsOf("shader"));
+    // 分辨率与性能档按档位排
+    expect(CATEGORY_GROUPS.resourcepack[2].categories.map((c) => c.label)).toEqual(["8x 及以下", "16x", "32x", "48x", "64x", "128x", "256x", "512x 及以上"]);
+    expect(CATEGORY_GROUPS.shader[2].categories.map((c) => c.label)).toEqual(["低配友好", "低负载", "中负载", "高负载", "截图向"]);
+  });
+
+  it("热门分类在展开后排在第一组最前、顺序不变：展开时它们原地不动", () => {
+    for (const kind of ["all", "mod", "datapack", "modpack"] as const) {
+      expect(CATEGORY_GROUPS[kind][0].categories.slice(0, 7)).toEqual(HOT_CATEGORIES[kind]);
+    }
+    for (const kind of ["resourcepack", "shader"] as const) {
+      const flat = CATEGORY_GROUPS[kind].flatMap((g) => g.categories.map((c) => c.key));
+      for (const c of HOT_CATEGORIES[kind]) expect(flat).toContain(c.key);
+    }
+  });
 });
 
 describe("搜索参数", () => {
@@ -96,7 +131,7 @@ describe("搜索参数", () => {
     expect(searchArgsOf(DEFAULT_FILTERS, "  sodium  ", [])).toEqual({
       query: "sodium",
       resourceTypes: [],
-      category: null,
+      categories: [],
       platform: null,
       loaders: [],
       gameVersions: [],
@@ -110,7 +145,7 @@ describe("搜索参数", () => {
   });
 
   it("类型换成后端资源类型；加载器只对全部、Mod、整合包生效", () => {
-    const base: DiscoverFilters = { ...DEFAULT_FILTERS, loader: "forge", gameVersion: "1.20.1", platform: "curseforge", category: "vanilla-like" };
+    const base: DiscoverFilters = { ...DEFAULT_FILTERS, loader: "forge", gameVersion: "1.20.1", platform: "curseforge", categories: ["vanilla-like"] };
     expect(searchArgsOf({ ...base, kind: "mod" }, "", []).loaders).toEqual(["forge"]);
     expect(searchArgsOf({ ...base, kind: "modpack" }, "", []).resourceTypes).toEqual(["modpack"]);
     const shader = searchArgsOf({ ...base, kind: "shader" }, "", []);
@@ -120,6 +155,15 @@ describe("搜索参数", () => {
     expect(shader.platform).toBe("curseforge");
     expect(searchArgsOf({ ...base, kind: "resourcepack" }, "", []).resourceTypes).toEqual(["resource_pack"]);
     expect(searchArgsOf({ ...base, kind: "datapack" }, "", []).resourceTypes).toEqual(["data_pack"]);
+  });
+
+  it("展开后列出的每一枚分类单独选中时都能搜：分类键过得了搜索命令的校验，分辨率档 512x+ 也在内", async () => {
+    const keys = DISCOVER_KINDS.flatMap((kind) => CATEGORY_GROUPS[kind].flatMap((g) => g.categories.map((c) => ({ kind, key: c.key }))));
+    expect(keys).toContainEqual({ kind: "resourcepack", key: "512x+" });
+    for (const { kind, key } of keys) {
+      const args = searchArgsOf(toggleCategory({ ...DEFAULT_FILTERS, kind }, key), "", []);
+      await expect(searchResources(args), `${kind} / ${key}`).resolves.toMatchObject({ errors: [] });
+    }
   });
 
   describe("适配实例时下推实例能跑的全部加载器", () => {
@@ -133,7 +177,7 @@ describe("搜索参数", () => {
       expect(searchArgsOf(fitMods(neo), "jei", candidates)).toEqual({
         query: "jei",
         resourceTypes: ["mod"],
-        category: null,
+        categories: [],
         platform: null,
         loaders: ["neoforge", "forge"],
         gameVersions: ["1.20.1"],
@@ -226,19 +270,39 @@ describe("搜索参数", () => {
 });
 
 describe("筛选状态的变换", () => {
-  it("切类型：已选分类不在新类型的列表里就清掉，在的保留", () => {
-    const withAdventure = toggleCategory(DEFAULT_FILTERS, "adventure");
-    expect(withKind(withAdventure, "modpack").category).toBe("adventure");
-    expect(withKind(withAdventure, "shader").category).toBeNull();
-    expect(withKind(withAdventure, "shader").kind).toBe("shader");
+  it("切类型：已选分类不在新类型的分类里就清掉，在的保留并按新类型的先后排", () => {
+    const picked = toggleCategory(toggleCategory(toggleCategory(DEFAULT_FILTERS, "food"), "adventure"), "cursed");
+    expect(withKind(picked, "modpack").categories).toEqual(["adventure"]);
+    expect(withKind(picked, "datapack").categories).toEqual(["adventure", "food", "cursed"]);
+    const shader = withKind(picked, "shader");
+    expect([shader.kind, shader.categories]).toEqual(["shader", ["cursed"]]);
+    expect(withKind(toggleCategory({ ...DEFAULT_FILTERS, kind: "resourcepack" }, "16x"), "shader").categories).toEqual([]);
   });
 
-  it("分类再点一次取消；不在热门列表里的分类直接报错", () => {
+  it("分类可以选几个、再点一次取消；选的先后不影响结果；不在该类型分类里的直接报错", () => {
     const on = toggleCategory(DEFAULT_FILTERS, "magic");
-    expect(on.category).toBe("magic");
-    expect(toggleCategory(on, "magic").category).toBeNull();
-    expect(toggleCategory(on, "technology").category).toBe("technology");
+    expect(on.categories).toEqual(["magic"]);
+    expect(toggleCategory(on, "magic").categories).toEqual([]);
+    // 按展开后的先后排：先选「存储」再选「科技」与反过来一样
+    const two = toggleCategory(toggleCategory(DEFAULT_FILTERS, "storage"), "technology");
+    expect(two.categories).toEqual(["technology", "storage"]);
+    expect(toggleCategory(toggleCategory(DEFAULT_FILTERS, "technology"), "storage").categories).toEqual(two.categories);
+    expect(toggleCategory(two, "technology").categories).toEqual(["storage"]);
+    // 热门之外的分类也能选；别的类型才有的分类不行
+    expect(toggleCategory({ ...DEFAULT_FILTERS, kind: "resourcepack" }, "64x").categories).toEqual(["64x"]);
     expect(() => toggleCategory(DEFAULT_FILTERS, "fonts")).toThrow(/fonts/);
+  });
+
+  it("「清除分类」只清分类，别的条件都不动", () => {
+    const busy: DiscoverFilters = { ...DEFAULT_FILTERS, kind: "mod", categories: ["technology", "storage"], gameVersion: "1.20.1", platform: "modrinth" };
+    expect(clearCategories(busy)).toEqual({ ...busy, categories: [] });
+  });
+
+  it("收起时那一排：热门分类在前，选中却不在热门里的接在后面，按展开后的先后", () => {
+    const labels = (kind: Parameters<typeof collapsedCategories>[0], selected: string[]) => collapsedCategories(kind, selected).map((c) => c.label);
+    expect(labels("mod", [])).toEqual(["优化", "科技", "魔法", "冒险", "装饰", "实用", "世界生成"]);
+    expect(labels("mod", ["technology", "food", "cursed"])).toEqual(["优化", "科技", "魔法", "冒险", "装饰", "实用", "世界生成", "食物", "猎奇"]);
+    expect(labels("shader", ["realistic", "shadows", "low"])).toEqual(["原版风", "写实", "半写实", "卡通", "幻想", "低配友好", "截图向", "阴影", "低负载"]);
   });
 
   it("选适配实例带入版本与加载器；原版实例加载器回到不限；认不出版本的实例不能选", () => {
@@ -263,7 +327,7 @@ describe("筛选状态的变换", () => {
       ...DEFAULT_FILTERS,
       query: "地图",
       kind: "mod",
-      category: "utility",
+      categories: ["utility", "storage"],
       platform: "modrinth",
       gameVersion: "1.21.1",
       loader: "forge",
@@ -272,7 +336,8 @@ describe("筛选状态的变换", () => {
     };
     const reset = resetPopoverFilters(busy);
     expect(reset).toEqual({ ...busy, platform: null, gameVersion: null, loader: null, fitInstance: null });
-    expect(clearFilters(busy)).toEqual({ ...reset, category: null });
+    expect(clearFilters(busy)).toEqual({ ...reset, categories: [] });
+    expect(hasConditions({ ...DEFAULT_FILTERS, categories: ["food"] })).toBe(true);
     expect(hasConditions(clearFilters(busy))).toBe(false);
     expect(hasConditions(busy)).toBe(true);
   });
@@ -284,36 +349,37 @@ describe("筛选状态的变换", () => {
     expect(popoverFilterCount(DEFAULT_FILTERS)).toBe(0);
   });
 
-  it("结果说明行按「版本 · 加载器 · 分类 · 平台」排列", () => {
-    const f: DiscoverFilters = { ...DEFAULT_FILTERS, kind: "mod", platform: "curseforge", gameVersion: "1.20.1", loader: "forge", category: "technology" };
-    expect(conditionParts(f, LABELS)).toEqual(["1.20.1", "Forge", "科技", "CurseForge"]);
-    expect(conditionParts({ ...f, kind: "shader", category: null }, LABELS)).toEqual(["1.20.1", "CurseForge"]);
+  it("结果说明行按「版本 · 加载器 · 分类 · 平台」排列，几个分类各占一段", () => {
+    const f: DiscoverFilters = { ...DEFAULT_FILTERS, kind: "mod", platform: "curseforge", gameVersion: "1.20.1", loader: "forge", categories: ["technology", "storage"] };
+    expect(conditionParts(f, LABELS)).toEqual(["1.20.1", "Forge", "科技", "存储", "CurseForge"]);
+    expect(conditionParts({ ...f, kind: "shader", categories: [] }, LABELS)).toEqual(["1.20.1", "CurseForge"]);
     expect(conditionParts(DEFAULT_FILTERS, LABELS)).toEqual([]);
   });
 });
 
 describe("中文查询的改选", () => {
   const searching: DiscoverFilters = { ...DEFAULT_FILTERS, query: "优化 ", kind: "mod" };
-  const picked = withZhChoice(searching, " 优化 ", "pick:mod:2787");
+  const picked = withZhChoice(searching, " 优化 ", "pick:mod:2292");
 
   it("没改选过按 auto；改选记在生效的关键词（去空白）与类型上，随搜索参数发出", () => {
     expect(searchArgsOf(searching, "优化", []).zh).toBe("auto");
-    expect(picked.zh).toEqual({ query: "优化", kind: "mod", choice: "pick:mod:2787" });
-    expect(searchArgsOf(picked, "优化 ", []).zh).toBe("pick:mod:2787");
+    expect(picked.zh).toEqual({ query: "优化", kind: "mod", choice: "pick:mod:2292" });
+    expect(searchArgsOf(picked, "优化 ", []).zh).toBe("pick:mod:2292");
     expect(searchArgsOf(withZhChoice(searching, "优化", "raw"), "优化", []).zh).toBe("raw");
   });
 
   it("生效的关键词或类型变了回到 auto；分类、平台、版本、加载器、排序、清除筛选都不影响", () => {
     expect(zhChoiceOf(picked, "钠")).toBe("auto");
     expect(zhChoiceOf(withKind(picked, "modpack"), "优化")).toBe("auto");
-    expect(zhChoiceOf(withKind(picked, "mod"), "优化")).toBe("pick:mod:2787");
-    const busy = withLoader(withGameVersion(toggleCategory({ ...picked, platform: "modrinth", sort: "downloads" }, "magic"), "1.20.1"), "forge");
-    expect(zhChoiceOf(busy, "优化")).toBe("pick:mod:2787");
-    expect(zhChoiceOf(clearFilters(busy), "优化")).toBe("pick:mod:2787");
+    expect(zhChoiceOf(withKind(picked, "mod"), "优化")).toBe("pick:mod:2292");
+    const filtered = toggleCategory(toggleCategory(picked, "magic"), "storage");
+    const busy = withLoader(withGameVersion({ ...filtered, platform: "modrinth", sort: "downloads" }, "1.20.1"), "forge");
+    expect(searchArgsOf(busy, "优化", [])).toMatchObject({ categories: ["magic", "storage"], zh: "pick:mod:2292" });
+    expect(searchArgsOf(clearFilters(busy), "优化", [])).toMatchObject({ categories: [], zh: "pick:mod:2292" });
   });
 
   it("只在防抖之后的关键词变了才算：搜索框里还在输入时照旧按改选的搜", () => {
-    expect(zhChoiceOf({ ...picked, query: "优化包" }, "优化")).toBe("pick:mod:2787");
+    expect(zhChoiceOf({ ...picked, query: "优化包" }, "优化")).toBe("pick:mod:2292");
   });
 
   it("改选不再适用时清掉，改回原来的关键词或类型也从 auto 开始；仍适用或没改选过时原样返回同一个对象", () => {
@@ -361,7 +427,7 @@ describe("分页累积", () => {
       curseforge: { offset: 0, exhausted: false, total: null, absorbed: [] },
     };
     const request = { ...searchArgsOf(DEFAULT_FILTERS, "", []), cursor };
-    const failed = [{ platform: "curseforge" as const, message: "503" }];
+    const failed = [{ platform: "curseforge" as const, code: "mod_platform_failed", message: "503" }];
     expect(stalledPage(request, result([], { errors: failed, next_cursor: structuredClone(cursor) }))).toBe(true);
     expect(stalledPage(request, result([], { next_cursor: structuredClone(cursor) }))).toBe(false);
     expect(stalledPage(request, result([], { errors: failed, next_cursor: null }))).toBe(false);
@@ -374,29 +440,51 @@ describe("分页累积", () => {
 
 describe("平台结果的说明", () => {
   it("只有一个平台失败、另一个照常返回时给出部分失败说明", () => {
-    const r = result([entry("A")], { errors: [{ platform: "curseforge", message: "503" }] });
+    const r = result([entry("A")], { errors: [{ platform: "curseforge", code: "mod_platform_failed", message: "503" }] });
     expect(partialFailure(r)).toEqual({ failed: "curseforge", other: "modrinth", message: "503" });
     expect(allPlatformsFailed(r)).toBe(false);
   });
 
   it("一个失败、另一个没参与：算全部失败，不算部分失败", () => {
-    const r = result([], { errors: [{ platform: "modrinth", message: "超时" }], skipped: [{ platform: "curseforge", reason: "key_missing" }] });
+    const r = result([], { errors: [{ platform: "modrinth", code: "mod_platform_failed", message: "超时" }], skipped: [{ platform: "curseforge", reason: "key_missing", categories: [] }] });
     expect(partialFailure(r)).toBeNull();
     expect(allPlatformsFailed(r)).toBe(true);
   });
 
   it("两个都失败算全部失败；没有错误不算失败", () => {
-    const both = result([], { errors: [{ platform: "modrinth", message: "x" }, { platform: "curseforge", message: "y" }] });
+    const both = result([], { errors: [{ platform: "modrinth", code: "mod_platform_failed", message: "x" }, { platform: "curseforge", code: "mod_platform_failed", message: "y" }] });
     expect(allPlatformsFailed(both)).toBe(true);
     expect(partialFailure(both)).toBeNull();
     expect(allPlatformsFailed(result([]))).toBe(false);
   });
 
-  it("CurseForge 因分类换算不到或缺密钥没参与时说明；用户只选 Modrinth 时不说明", () => {
-    expect(curseForgeSkipNote(result([], { skipped: [{ platform: "curseforge", reason: "category_unmapped" }] }))).toBe("category_unmapped");
-    expect(curseForgeSkipNote(result([], { skipped: [{ platform: "curseforge", reason: "key_missing" }] }))).toBe("key_missing");
-    expect(curseForgeSkipNote(result([], { skipped: [{ platform: "curseforge", reason: "filtered" }] }))).toBeNull();
-    expect(curseForgeSkipNote(result([], { skipped: [{ platform: "modrinth", reason: "filtered" }] }))).toBeNull();
+  it("CurseForge 因分类换算不到或缺密钥没参与时说明，换算不到时写出是哪几个分类；用户只选 Modrinth 时不说明", () => {
+    const skipped = (platform: "modrinth" | "curseforge", reason: "filtered" | "key_missing" | "category_unmapped", categories: string[] = []) =>
+      result([], { skipped: [{ platform, reason, categories }] });
+    expect(curseForgeSkipNote(skipped("curseforge", "category_unmapped", ["decoration", "64x"]))).toEqual({ reason: "category_unmapped", names: ["装饰", "64x"], modrinthOnly: true });
+    expect(curseForgeSkipNote(skipped("curseforge", "key_missing"))).toEqual({ reason: "key_missing", modrinthOnly: true });
+    expect(curseForgeSkipNote(skipped("curseforge", "filtered"))).toBeNull();
+    expect(curseForgeSkipNote(skipped("modrinth", "filtered"))).toBeNull();
+    // 后端说因分类没参与却没列出分类：契约被破坏，不写一句空的说明
+    expect(() => curseForgeSkipNote(skipped("curseforge", "category_unmapped"))).toThrow(/哪几个分类/);
+  });
+
+  it("平台只选 CurseForge、它又没参与时 Modrinth 也被跳过：说明只写原因，不写「仅 Modrinth」", () => {
+    const onlyCurseForge = (reason: "key_missing" | "category_unmapped", categories: string[] = []) =>
+      result([], {
+        skipped: [
+          { platform: "modrinth", reason: "filtered", categories: [] },
+          { platform: "curseforge", reason, categories },
+        ],
+      });
+    const unmapped = curseForgeSkipNote(onlyCurseForge("category_unmapped", ["decoration"]));
+    const keyMissing = curseForgeSkipNote(onlyCurseForge("key_missing"));
+    expect([unmapped, keyMissing]).toEqual([
+      { reason: "category_unmapped", names: ["装饰"], modrinthOnly: false },
+      { reason: "key_missing", modrinthOnly: false },
+    ]);
+    if (unmapped === null || keyMissing === null) throw new Error("CurseForge 没有参与时应当有说明");
+    expect([curseForgeSkipText(unmapped), curseForgeSkipText(keyMissing)]).toEqual(["CurseForge 无「装饰」分类", "未配置 CurseForge 密钥"]);
   });
 });
 
@@ -476,8 +564,8 @@ describe("路由参数", () => {
   });
 
   it("进页参数叠到当前筛选上：关键词、类型、适配实例", () => {
-    const next = routeFilters({ ...DEFAULT_FILTERS, category: "magic", sort: "newest" }, { page: "discover", query: "jei", kind: "mod", forInstance: "生存" }, instances);
-    expect(next).toEqual({ ...DEFAULT_FILTERS, query: "jei", kind: "mod", category: "magic", sort: "newest", fitInstance: "生存", gameVersion: "1.20.1", loader: "forge" });
+    const next = routeFilters({ ...DEFAULT_FILTERS, categories: ["magic", "storage"], sort: "newest" }, { page: "discover", query: "jei", kind: "mod", forInstance: "生存" }, instances);
+    expect(next).toEqual({ ...DEFAULT_FILTERS, query: "jei", kind: "mod", categories: ["magic", "storage"], sort: "newest", fitInstance: "生存", gameVersion: "1.20.1", loader: "forge" });
   });
 
   it("forInstance 指向不能适配的实例时不设适配，其余参数照常生效", () => {

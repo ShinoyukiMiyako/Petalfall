@@ -69,8 +69,49 @@ pub async fn extract_all_natives(
     cancel: Option<&CancellationToken>,
 ) -> Result<u32> {
     // 先在异步上下文里把「哪些 jar、排除什么、解到哪」算清楚，再把纯同步解压交给阻塞线程池。
-    let dest = layout.natives_dir(target_id);
-    let mut jobs: Vec<NativeJob> = Vec::new();
+    let jobs = native_jobs(version, ctx, layout)?;
+    if jobs.is_empty() {
+        return Ok(0);
+    }
+    in_dir_turn(
+        layout.natives_dir(target_id),
+        cancel,
+        "解压",
+        move |dest| extract_with_stamp(&jobs, dest),
+    )
+    .await
+}
+
+/// 只判不写：natives 目录正被另一局游戏映射着时用。戳记与清单里的文件都对得上（[`extract_all_natives`] 会直接
+/// 沿用）时为 `true`；要重新解压时为 `false`，目录里一个文件都不动。版本里没有要解压的 jar 时为 `true`。与解压
+/// 一样按目录排队（[`crate::dir_lock`]），等待期间响应 `cancel`。
+pub async fn natives_reusable(
+    version: &VersionJson,
+    ctx: &RuntimeContext,
+    layout: &GameLayout,
+    target_id: &str,
+    cancel: Option<&CancellationToken>,
+) -> Result<bool> {
+    let jobs = native_jobs(version, ctx, layout)?;
+    if jobs.is_empty() {
+        return Ok(true);
+    }
+    in_dir_turn(
+        layout.natives_dir(target_id),
+        cancel,
+        "核对",
+        move |dest| Ok(current_stamp(&jobs, dest)?.1.is_some()),
+    )
+    .await
+}
+
+/// 版本里当前平台要解压的 native jar，连同各自的排除规则与声明的 sha1。
+fn native_jobs(
+    version: &VersionJson,
+    ctx: &RuntimeContext,
+    layout: &GameLayout,
+) -> Result<Vec<NativeJob>> {
+    let mut jobs = Vec::new();
     for lib in select_libraries(version, ctx) {
         if !version.extracts_native(lib) {
             continue;
@@ -84,35 +125,48 @@ pub async fn extract_all_natives(
             sha1: native_jar_sha1(lib, ctx),
         });
     }
-    if jobs.is_empty() {
-        return Ok(0);
-    }
+    Ok(jobs)
+}
 
+/// 排到 `dest` 上的轮次后，把读写这个目录的同步工作交给阻塞线程池。轮次随工作一起带进阻塞线程：做到一半不能
+/// 因为外层 future 被丢弃就放开。`what` 只用于任务异常终止时的说明。
+async fn in_dir_turn<T: Send + 'static>(
+    dest: PathBuf,
+    cancel: Option<&CancellationToken>,
+    what: &'static str,
+    work: impl FnOnce(&Path) -> Result<T> + Send + 'static,
+) -> Result<T> {
     let turn = lock_dir(&dest, cancel).await?;
     tokio::task::spawn_blocking(move || {
         let _turn = turn;
-        extract_with_stamp(&jobs, &dest)
+        work(&dest)
     })
     .await
     .map_err(|join| {
         io_err(
             PathBuf::from("<natives>"),
-            io::Error::other(format!("natives 解压任务异常终止: {join}")),
+            io::Error::other(format!("natives {what}任务异常终止: {join}")),
         )
     })?
 }
 
+/// 这批 jar 的指纹，以及目录里沿用得上的戳记（指纹一致、清单里的文件都还在）；沿用不上时为 `None`。
+fn current_stamp(jobs: &[NativeJob], dest: &Path) -> Result<(Vec<String>, Option<Stamp>)> {
+    let fingerprint = fingerprint(jobs)?;
+    let stamp = read_stamp(&dest.join(STAMP_FILE))?.filter(|stamp| {
+        stamp.fingerprint == fingerprint && stamp.files.iter().all(|f| dest.join(f).is_file())
+    });
+    Ok((fingerprint, stamp))
+}
+
 /// 戳记一致且解出的文件都在时直接沿用，否则重新解压并刷新戳记。
 fn extract_with_stamp(jobs: &[NativeJob], dest: &Path) -> Result<u32> {
-    let fingerprint = fingerprint(jobs)?;
-    let stamp_path = dest.join(STAMP_FILE);
-    if let Some(stamp) = read_stamp(&stamp_path)?
-        && stamp.fingerprint == fingerprint
-        && stamp.files.iter().all(|f| dest.join(f).is_file())
-    {
+    let (fingerprint, current) = current_stamp(jobs, dest)?;
+    if let Some(stamp) = current {
         return Ok(stamp.files.len() as u32);
     }
 
+    let stamp_path = dest.join(STAMP_FILE);
     let mut files = Vec::new();
     for job in jobs {
         for rel in extract_jar(&job.jar, dest, &job.excludes)? {
@@ -517,5 +571,77 @@ mod tests {
             b"fake-dll-bytes",
             "解出的文件缺了应重新解压"
         );
+    }
+
+    /// natives 目录里每个文件的内容与修改时间。
+    fn dir_state(dir: &Path) -> Vec<(PathBuf, Vec<u8>, std::time::SystemTime)> {
+        let mut state: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+                let bytes = std::fs::read(&path).unwrap();
+                (path, bytes, modified)
+            })
+            .collect();
+        state.sort();
+        state
+    }
+
+    /// 只判不写：戳记对得上为 true；jar 的 sha1 变了为 false，目录里的 dll 与戳记一个字节都没动；从没解压过为
+    /// false，也不建目录。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn natives_reusable_answers_without_touching_the_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = GameLayout::new(dir.path());
+        put_native_jar(&layout);
+        let ctx = RuntimeContext::new(OsName::Windows, "x86_64", 64);
+        let natives = layout.natives_dir("1.21");
+
+        assert!(
+            !natives_reusable(&new_style_version("aaa"), &ctx, &layout, "1.21", None)
+                .await
+                .unwrap()
+        );
+        assert!(!natives.exists(), "只判不写，不该建出目录");
+
+        extract_all_natives(&new_style_version("aaa"), &ctx, &layout, "1.21", None)
+            .await
+            .unwrap();
+        let before = dir_state(&natives);
+        assert_eq!(before.len(), 2, "应有 dll 与戳记：{before:?}");
+        assert!(
+            natives_reusable(&new_style_version("aaa"), &ctx, &layout, "1.21", None)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !natives_reusable(&new_style_version("bbb"), &ctx, &layout, "1.21", None)
+                .await
+                .unwrap()
+        );
+        assert_eq!(dir_state(&natives), before);
+
+        std::fs::remove_file(natives.join("lwjgl.dll")).unwrap();
+        assert!(
+            !natives_reusable(&new_style_version("aaa"), &ctx, &layout, "1.21", None)
+                .await
+                .unwrap(),
+            "清单里的文件缺了要重新解压"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn natives_reusable_is_true_when_nothing_is_extracted() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = GameLayout::new(dir.path());
+        let ctx = RuntimeContext::new(OsName::Windows, "x86_64", 64);
+        let version = VersionJson::from_json_str(r#"{"id":"26.3","libraries":[]}"#).unwrap();
+        assert!(
+            natives_reusable(&version, &ctx, &layout, "26.3", None)
+                .await
+                .unwrap()
+        );
+        assert!(!layout.natives_dir("26.3").exists());
     }
 }

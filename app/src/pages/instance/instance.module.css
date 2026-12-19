@@ -140,13 +140,20 @@
   margin-right: var(--sk-space-12);
 }
 
+/* 至少留出眉题与两枚标签的宽度：启动胶囊写着失败、崩溃的原因时可以很宽，由胶囊让 */
 .heroText {
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
   gap: var(--sk-space-6);
-  min-width: 0;
+  min-width: 220px;
   margin-right: var(--sk-space-12);
+}
+
+/* 胶囊自己不收缩：放不下时在这一行里收窄，里面的说明行省略，按钮照常 */
+.heroInner > .heroCapsule {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .heroEyebrow {
@@ -218,8 +225,13 @@
   display: inline-flex;
 }
 
-/* 改名输入校验出错时，错误叠在标签行的位置上，标签让出来 */
-.heroText:has(> .renameRow[data-invalid]) > .heroChips {
+/* 状态标签的柔色底是半透明的，压在图片上透出底图，深色处读不清：垫一层表面色，字照常用各自的色调色 */
+.heroCover:is([data-source="texture"], [data-source="remote"]) .heroChip > [data-tone] {
+  background-color: var(--sk-surface);
+}
+
+/* 改名输入校验出错或有提示时，那一句叠在标签行的位置上，标签让出来 */
+.heroText:has(> .renameRow[data-noted]) > .heroChips {
   opacity: 0;
 }
 
@@ -240,9 +252,9 @@
 
 /*
  * 落在输入行下面一个文字列间距处、与标签行同高（标签 22）：不进流，出现、消失时什么都不挪。
- * 接收指针：截断的长错误要悬停看全文；它盖着的标签行此时已淡出，标签本身也不可交互
+ * 接收指针：截断的长句要悬停看全文；它盖着的标签行此时已淡出，标签本身也不可交互
  */
-.renameError {
+.renameNote {
   position: absolute;
   top: calc(100% + var(--sk-space-6));
   right: 0;
@@ -254,6 +266,10 @@
   color: var(--sk-danger);
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
+}
+
+.renameNote[data-tone="warn"] {
+  color: var(--sk-warn);
 }
 
 .tabBar {
@@ -293,11 +309,11 @@
   margin-top: var(--sk-space-14);
 }
 
-/* 实例信息里等加载的两格（Java、内存）：值落在加载层里的块上，KV 那一层的省略号管不到块里的文字，长值在这一层自己出省略号 */
+/* 实例信息里等加载的两格（Java、内存）：平时一行；Java 找不到、读取失败这些说明一行放不下，折行写全，不省略 */
 .kvLoaded {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  text-align: end;
+  white-space: normal;
 }
 
 /* 存档一个都没有时的占位：EmptyState compact 的几何（内边距、64 插画、标题一行、正文一行），读到后高度不变 */
@@ -332,6 +348,28 @@
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* 资源标签的行尾：排序按钮、开关与更多菜单横排；开关与菜单在最右，有没有排序按钮的行这两列都对齐 */
+.packActions {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-4);
+}
+
+/* 资源标签读取中的占位行：与内嵌列表的行同高、同内边距、同行距，读到后列表不长高 */
+.packSkeletons {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+}
+
+.packSkeletonRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-12);
+  min-height: 56px;
+  padding: 0 var(--sk-space-10);
 }
 
 .row {
@@ -532,6 +570,11 @@
   flex: 1 1 220px;
   min-width: 180px;
   max-width: 320px;
+}
+
+/* 默认窗口宽度下工具条排成一行：英文的筛选与按钮比中文宽，搜索框让到最窄 */
+.toolSearch:lang(en) {
+  flex-basis: 180px;
 }
 
 .toolRight {
@@ -787,11 +830,34 @@
   min-width: 0;
 }
 
+/* 资源行的标题里文件名与「可更新到」并排：包裹层不让位的话，长版本号会把文件名挤没。两者一起收窄，版本号截在标签里，全文在悬停提示里 */
+.rowTitle > .appearInline {
+  flex: 0 1 auto;
+}
+
+.rowTitle .updateTag {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
 /*
- * 「可更新到」里可截断的文字层：标签里的文字是匿名的 flex 项，省略号挂不上去。行高取标签高度，裁切框与标签同高，降部不被切掉；
+ * 「前置」带着 Mod 名，长短不定：先由后面的文件名让位，文件名让完还放不下才压标签，省略号落在里面的文字层上。
+ * 只写收缩比例会让两者一起变窄，文件名的比例取得足够大，标签分到的那一份不到一个布局单位。
+ */
+.modSub > .dependencyTag {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.modSub > .modFile {
+  flex-shrink: 100000;
+}
+
+/*
+ * 「可更新到」与「前置」里可截断的文字层：标签里的文字是匿名的 flex 项，省略号挂不上去。行高取标签高度，裁切框与标签同高，降部不被切掉；
  * 两者都在标签里居中，字的位置与不包这一层时相同。紧凑档的标签不收缩，这一层在那里不截。
  */
-.updateTagText {
+.tagText {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1121,8 +1187,20 @@
  * 工作区时起作用，取 640 时的值：下限再高，最小窗口里控制台的下沿就压到窗口底边外
  */
 .console {
+  --log-picker-width: 176px;
   height: max(310px, 100vh - 330px);
   min-width: 0;
+}
+
+/* 选项写「多久以前 · 钟点」，英文的「3 hours ago」比中文长 */
+.console:lang(en) {
+  --log-picker-width: 208px;
+}
+
+/* 对局选择定宽：列表晚到、换了选中的一局，后面的搜索框都不被挤动 */
+.sessionPicker {
+  flex: none;
+  width: var(--log-picker-width);
 }
 
 /* 日志区贴着卡片下沿：下角圆角取卡片内沿的半径（扣掉 1px 描边） */
@@ -1172,6 +1250,20 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sk-space-8);
+}
+
+/* 查找一组的占位：伸缩与控制台工具行里的查找组相同（LogConsole.module.css 的 .find 与 .search），换行的位置一致 */
+.consoleSkeletonFind {
+  display: flex;
+  flex: 1 1 440px;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+.consoleSkeletonSearch {
+  flex: 1 1 160px;
+  min-width: 120px;
 }
 
 /* 日志区的骨架行：与日志行同高（22），左右内边距同日志行 */
@@ -1491,6 +1583,31 @@
   min-width: 0;
 }
 
+/*
+ * 说明常比一行长，截断会丢掉后半句：折行写全，行上下补回单行时 52 高里留出的空。
+ * 一行有两三个按钮时会把文字挤成一竖条：文字至少留 150，放不下的按钮整组换到下一行、靠右。
+ */
+.fixRow .row {
+  box-sizing: border-box;
+  flex-wrap: wrap;
+  row-gap: var(--sk-space-6);
+  padding: var(--sk-space-4) 0;
+}
+
+.fixRow .rowMain {
+  flex-basis: 150px;
+}
+
+.fixRow .rowSub {
+  white-space: normal;
+}
+
+.fixRow .rowActions {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
 .fixIcon {
   display: inline-flex;
   flex: none;
@@ -1586,6 +1703,11 @@
   line-height: var(--sk-lh-caption);
 }
 
+/* 繁体的来源名最长七个字，按它留宽，几行路径才对得齐 */
+.scanKind:lang(zh-TW) {
+  min-width: 7.5em;
+}
+
 /* 中间省略：目录部分先缩并出省略号，文件名尽量留全 */
 .scanPath {
   display: flex;
@@ -1675,4 +1797,27 @@
 
 .confirmBody p {
   margin: 0;
+}
+
+/* ---------------------------------------------------------------- 崩溃诊断：导出诊断包 */
+
+/* 摘要卡第三列的两个按钮上下排、同宽，右缘与原来单个按钮对齐 */
+.crashActions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sk-space-6);
+}
+
+/* 数据包行的第二行：包里的说明，单行省略、悬停看全文；游戏不会加载的包写原因，用警示色 */
+.packMeta {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.packMeta[data-tone="warn"] {
+  color: var(--sk-warn);
 }

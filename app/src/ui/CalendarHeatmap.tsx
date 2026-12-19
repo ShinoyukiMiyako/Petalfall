@@ -8,10 +8,10 @@
 import { useAnimate, useReducedMotionConfig } from "framer-motion";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { BloomStage, bloomSize, type BloomMode } from "../art/illustrations/BloomStage";
-import { formatPlaytime } from "../domain/format";
 import { fade, springs, tabPanel, type PanelFrom } from "../lib/motion";
 import { cx } from "../lib/util";
 import styles from "./CalendarHeatmap.module.css";
+import { CALENDAR_COPY } from "./copy";
 
 /** 换月时日格的起点横移（px）：取横排标签换面板的来向起点，翻到后一个月为 1，前一个月为 -1。 */
 function monthEnterX(dir: PanelFrom["dir"]): number {
@@ -118,13 +118,12 @@ export function shiftMonthKeepDay(date: string, n: number): string {
   return dateKey({ y: target.y, m: target.m, d: Math.min(d, daysInMonth(target.y, target.m)) });
 }
 
-const WEEK_HEAD = ["一", "二", "三", "四", "五", "六", "日"] as const;
-
 /** 单格的可访问名称：「10月30日 周五，游玩 2 小时 15 分钟」。没有记录写「无记录」，今天另加「今天」。 */
 export function calendarDayLabel(date: string, minutes: number | undefined, isToday: boolean): string {
   const { m, d } = parseDate(date);
-  const play = minutes === undefined ? "无记录" : minutes === 0 ? "未游玩" : `游玩 ${formatPlaytime(minutes)}`;
-  return `${m}月${d}日 周${WEEK_HEAD[weekdayIndex(date)]}，${play}${isToday ? "，今天" : ""}`;
+  const play = minutes === undefined ? CALENDAR_COPY.noRecord : minutes === 0 ? CALENDAR_COPY.notPlayed : CALENDAR_COPY.played(minutes);
+  const weekday = weekdayIndex(date);
+  return isToday ? CALENDAR_COPY.today(m, d, weekday, play) : CALENDAR_COPY.day(m, d, weekday, play);
 }
 
 // ---------------------------------------------------------------- 组件
@@ -262,11 +261,11 @@ export function CalendarHeatmap({ month, minutes, today, selected, onSelect, onM
 
   return (
     <div className={cx(styles.calendar, className)}>
-      <div ref={gridRef} className={styles.grid} role="grid" aria-label={`${y} 年 ${m} 月游玩日历`} onKeyDown={onKeyDown}>
+      <div ref={gridRef} className={styles.grid} role="grid" aria-label={CALENDAR_COPY.grid(y, m)} onKeyDown={onKeyDown}>
         <div className={styles.row} role="row">
-          {WEEK_HEAD.map((w) => (
-            <div key={w} className={styles.head} role="columnheader" aria-label={`星期${w}`}>
-              {w}
+          {CALENDAR_COPY.weekdays.map((name, i) => (
+            <div key={name} className={styles.head} role="columnheader" aria-label={CALENDAR_COPY.weekdayNames[i]}>
+              {name}
             </div>
           ))}
         </div>
@@ -297,11 +296,11 @@ export function CalendarHeatmap({ month, minutes, today, selected, onSelect, onM
         </div>
       </div>
       <div className={styles.legend}>
-        <span>少</span>
+        <span>{CALENDAR_COPY.less}</span>
         {([1, 2, 3, 4] as const).map((level) => (
           <BloomStage key={level} level={level} mode={mode} cell={BLOOM_CELL} />
         ))}
-        <span>多</span>
+        <span>{CALENDAR_COPY.more}</span>
       </div>
     </div>
   );

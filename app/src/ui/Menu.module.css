@@ -36,18 +36,35 @@
   color: var(--sk-text-2);
 }
 
+/*
+ * 裁切框取正文行高：沿用菜单项的单倍行高时，英文 g、p、y 的降部会被切掉。
+ * 标签按内容宽排、不伸展，菜单到了宽度上限时先截右侧提示（如完整的服务器地址），提示截到最小宽度后再截标签
+ */
 .label {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
+  line-height: var(--sk-lh-body);
   text-overflow: ellipsis;
 }
 
+/*
+ * 提示的基础宽度为 0、铺满标签之后的余量并靠右：余量不够时提示被截。截到最小宽度就不再让：
+ * 标签自身就超出宽度时截标签，版本号、「当前」这类短提示照样完整显示（切换实例菜单里很长的实例名）。
+ * 最小宽度取 8ch 与提示自身宽度中小的那个：「当前」只占它自己的宽，不按 8ch 占位、让标签早截几个字。
+ * 不认识 calc-size 的旧内核退回第一条，固定 8ch
+ */
 .hint {
-  flex: none;
+  flex: 1 1 0;
+  min-width: 8ch;
+  min-width: calc-size(max-content, min(size, 8ch));
+  overflow: hidden;
   color: var(--sk-text-2);
   font-size: var(--sk-fs-caption);
   font-variant-numeric: tabular-nums;
+  line-height: var(--sk-lh-caption);
+  text-align: right;
+  text-overflow: ellipsis;
 }
 
 /*
@@ -59,8 +76,10 @@
   color: var(--sk-text);
 }
 
+/* 标签不再伸展，没有提示的选中项靠这里把勾推到最右 */
 .check {
   flex: none;
+  margin-left: auto;
   color: var(--sk-accent-strong);
 }
 

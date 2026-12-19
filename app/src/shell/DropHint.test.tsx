@@ -26,15 +26,20 @@ describe("放置提示的读屏播报", () => {
     // 视觉隐藏走全局类，不在模块样式里另写一份
     expect(region.className).toBe("sk-sr-only");
 
-    view.rerender(ui("modpack"));
+    view.rerender(ui("import"));
     expect(liveRegions()).toEqual([region]);
-    expect(region.textContent).toBe(DROP_COPY.modpackHint);
-    expect(region.dataset.hint).toBe("modpack");
+    expect(region.textContent).toBe(DROP_COPY.importHint);
+    expect(region.dataset.hint).toBe("import");
 
     view.rerender(ui("auth_server"));
     expect(liveRegions()).toEqual([region]);
     expect(region.textContent).toBe(DROP_COPY.authServerHint);
     expect(region.dataset.hint).toBe("auth_server");
+
+    view.rerender(ui("pack_link"));
+    expect(liveRegions()).toEqual([region]);
+    expect(region.textContent).toBe(DROP_COPY.packLinkHint);
+    expect(region.dataset.hint).toBe("pack_link");
 
     view.rerender(ui("mods"));
     expect(liveRegions()).toEqual([region]);
@@ -49,11 +54,11 @@ describe("放置提示的读屏播报", () => {
   });
 
   it("整窗的视觉层对读屏隐藏，同一句话不被念两遍", () => {
-    view = render(ui("modpack"));
-    const overlay = view.container.querySelector<HTMLElement>('[aria-hidden="true"][data-hint="modpack"]');
+    view = render(ui("import"));
+    const overlay = view.container.querySelector<HTMLElement>('[aria-hidden="true"][data-hint="import"]');
     expect(overlay).not.toBeNull();
     expect(overlay?.hasAttribute("role")).toBe(false);
-    expect(overlay?.textContent).toBe(DROP_COPY.modpackHint);
+    expect(overlay?.textContent).toBe(DROP_COPY.importHint);
     expect(liveRegions()).toHaveLength(1);
     expect(liveRegions()[0].closest('[aria-hidden="true"]')).toBeNull();
   });

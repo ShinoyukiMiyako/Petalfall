@@ -22,8 +22,10 @@ use petalfall_release::data_format::{
 };
 
 pub use petalfall_release::data_format::{
-    DATA_FORMAT, STAMP_FILE, TrustedWrittenBy, trusted_written_by,
+    DATA_FORMAT, JsonKind, STAMP_FILE, StampProblem, TrustedWrittenBy, trusted_written_by,
 };
+/// 载荷头能力位第 0 位：认得 `/CHANNELSWITCH` 并按新判定表执行。外壳不直接依赖载荷格式的包，经这里拿到。
+pub use petalfall_setup_payload::CAP_CHANNEL_SWITCH;
 /// [`package_info`] 读不出载荷头时的错误。外壳不直接依赖载荷格式的包，经这里拿到这个类型。
 pub use petalfall_setup_payload::Error as PackageHeaderError;
 
@@ -52,7 +54,7 @@ pub enum DataRootRefusal {
         /// 记号文件。
         path: PathBuf,
         /// 出了什么错，不照抄文件里的内容。
-        reason: String,
+        reason: StampProblem,
     },
     /// 数据目录写得进去，记号却重试之后仍没写成。这次启动接下来会写出这一版格式的数据，记号没记上的话，
     /// 号更低的版本以后会读错它，所以不放行。
@@ -282,7 +284,7 @@ pub enum GameDirCheck {
         written_by: Option<String>,
     },
     /// 只在「只判断」方式下出现：记号读不懂。字段同 [`CoreError::DataFormatUnreadable`]。
-    Unreadable { path: PathBuf, reason: String },
+    Unreadable { path: PathBuf, reason: StampProblem },
 }
 
 impl Petalfall {
@@ -762,7 +764,7 @@ mod tests {
         }
     }
 
-    fn reason_of(contents: &[u8]) -> String {
+    fn reason_of(contents: &[u8]) -> StampProblem {
         match parse_stamp(StampFile::Contents(contents)) {
             StampRead::Unreadable { reason } => reason,
             other => panic!("夹具应当读不懂，实际是 {other:?}"),
@@ -904,7 +906,10 @@ mod tests {
         match refusal {
             DataRootRefusal::Unreadable { path, reason } => {
                 assert_eq!(path, root.join(STAMP_FILE));
-                assert!(reason.starts_with("读文件出错："), "{reason}");
+                assert!(
+                    matches!(reason, StampProblem::ReadFailed { .. }),
+                    "{reason}"
+                );
             }
             other => panic!("应判为读不懂，实际是 {other:?}"),
         }

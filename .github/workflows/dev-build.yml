@@ -37,7 +37,7 @@ jobs:
   # 只采信用各通道公钥验得过签名的清单与 Release 附件，tag 名只用来定位，伪造的 tag、乱写的清单都抬不高也压不低结果。
   # 跑在一次性托管机上，不放在内网自托管机：那台机器不该多一条外网依赖。读的都是公开的清单、Release 附件与 tag，
   # 所以只读、不挂环境、不引用任何机密与仓库令牌。dev 的版本号也在这里算，build 原样写进安装包：
-  # 发出去的必须就是过了检查的那一个版本号。
+  # 发出去的必须就是过了检查的那一个版本号。出厂底线同理，由这里读出的验过签的版本算出，build 原样编进包里。
   release-heads:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -45,6 +45,7 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
+      floors: ${{ steps.floors.outputs.floors }}
     steps:
       # 数据格式号的检查要读 HEAD 里的源码，并从 origin 取滚动预发布 tag 所指的提交，所以完整检出，不做稀疏检出。
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -75,6 +76,15 @@ jobs:
       - name: 检查数据格式号没有倒退
         run: node .github/scripts/release-heads.mjs data-format dev release "$RUNNER_TEMP/release-heads.json" "$GITHUB_REPOSITORY"
 
+      # 出厂底线：比 dev 慢的测试版、正式版此刻验过签的最高版本，一行 JSON。启动器立即切换到更慢的通道时，目标低于它就不切换：
+      # 清单本身没有签名，装上之后、第一次检查之前，回放签名合法的更旧的包靠它挡下。
+      # 分两行写：赋值时命令替换失败，这一步跟着失败；写成 echo "floors=$(…)" 的话，失败会被 echo 吞掉，交出空的底线。
+      - name: 算出出厂底线
+        id: floors
+        run: |
+          floors="$(node .github/scripts/release-heads.mjs floors dev "$RUNNER_TEMP/release-heads.json")"
+          echo "floors=$floors" >> "$GITHUB_OUTPUT"
+
   # 自托管机只构建、不碰更新签名私钥：它跨任务常驻，私钥落在这里，一旦机器被污染就能给后门包签上合法签名。
   build:
     needs: release-heads
@@ -88,12 +98,14 @@ jobs:
     # 微软登录 client_id 只在构建时内嵌，仓库里不放。它不是机密，每个安装包里都有，所以放仓库变量。
     # CurseForge API key 同样要编进每个安装包，谁都能从 exe 里取出，到这台机器上不比 client_id 多泄露什么；
     # 它放 secret 只为让公开的 Actions 日志遮住它。签名私钥这类真正的机密仍然不进这台机器。
+    # 出厂底线取 release-heads 算出的那一份，同样编进包里。
     # 放在 job 级：每一步编译看到的都是同一个值，缓存不会来回失效。
-    # PETALFALL_OFFICIAL_BUILD 让编译本身也检查 client_id 与 CurseForge key：以后的正式版流水线照抄这几行就有同样的兜底。
+    # PETALFALL_OFFICIAL_BUILD 让编译本身也检查 client_id、CurseForge key 与出厂底线：以后的正式版流水线照抄这几行就有同样的兜底。
     env:
       PETALFALL_MSA_CLIENT_ID: ${{ vars.PETALFALL_MSA_CLIENT_ID }}
       PETALFALL_CURSEFORGE_API_KEY: ${{ secrets.PETALFALL_CURSEFORGE_API_KEY }}
       PETALFALL_OFFICIAL_BUILD: "1"
+      PETALFALL_RELEASE_FLOORS: ${{ needs.release-heads.outputs.floors }}
     outputs:
       version: ${{ steps.version.outputs.version }}
       installer-name: ${{ steps.bundle.outputs.installer-name }}
@@ -117,10 +129,11 @@ jobs:
           fi
 
       # 同一块盘上还有别的项目的 Runner，余量不够就在这里失败，不能把盘写满。
-      # 依赖升级后旧产物不会自己清掉；冷构建只要几分钟，缓存超过 4G 就直接重来。
+      # 依赖升级后旧产物不会自己清掉，缓存超过 15G 就直接重来。一次完整的缓存约 3 到 4G，门槛贴着它时，
+      # 依赖一变旧产物叠上去就超线，隔几次就冷编一回；根分区还有一百多 G，留出几轮的余地。
       - name: 检查磁盘余量
         run: |
-          if [ -d "$CARGO_TARGET_DIR" ] && [ "$(du -s -BG "$CARGO_TARGET_DIR" | cut -f1 | tr -dc 0-9)" -gt 4 ]; then
+          if [ -d "$CARGO_TARGET_DIR" ] && [ "$(du -s -BG "$CARGO_TARGET_DIR" | cut -f1 | tr -dc 0-9)" -gt 15 ]; then
             rm -rf "$CARGO_TARGET_DIR"
           fi
           avail="$(df --output=avail -BG / | tail -1 | tr -dc 0-9)"
@@ -135,12 +148,13 @@ jobs:
         working-directory: app
         run: pnpm install --frozen-lockfile
 
+      # Runner 是 32 核，服务内存上限 12G（MemoryHigh）；8 个 worker 时 vitest 整棵进程树的峰值约 4.5G。
       - name: 前端质量门
         working-directory: app
         run: |
           pnpm typecheck
           pnpm lint:tokens
-          pnpm test --maxWorkers=4
+          pnpm test --maxWorkers=8
 
       # node --test 不认目录参数，这里由 shell 展开成文件列表。
       - name: 工作流脚本测试
@@ -173,6 +187,26 @@ jobs:
           " "$VERSION"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "cli-version=$(node -p "require('@tauri-apps/cli/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      # 预览版开启插件系统，发行构建从资源目录的 plugin-runtime/petalfall-js.wasm 读内置 JS 运行时。
+      # 仓库里的 tauri.conf.json 故意不列它：测试版与正式版不含插件系统，未先跑构建脚本时本机编译也不该被它拦住。
+      # 下载包（wasi-sdk 与 QuickJS-NG）跨运行缓存在自托管机上，build.sh 每次仍核对 SHA-256；开头清掉上次被取消可能留下的临时目录。
+      - name: 构建插件运行时模块
+        run: |
+          runtime_cache="${XDG_CACHE_HOME:-$HOME/.cache}/petalfall/plugin-runtime"
+          mkdir -p "$runtime_cache"
+          rm -rf "$runtime_cache"/build.* "$runtime_cache"/*.part
+          ln -sfn "$runtime_cache" plugin-runtime/.cache
+          trap 'rm -f plugin-runtime/.cache' EXIT
+          bash plugin-runtime/build.sh
+          test -s plugin-runtime/out/petalfall-js.wasm
+          node -e "
+            const fs = require('fs');
+            const path = 'app/src-tauri/tauri.conf.json';
+            const conf = JSON.parse(fs.readFileSync(path, 'utf8'));
+            conf.bundle.resources = { ...conf.bundle.resources, '../../plugin-runtime/out/petalfall-js.wasm': 'plugin-runtime/petalfall-js.wasm' };
+            fs.writeFileSync(path, JSON.stringify(conf, null, 2));
+          "
 
       # 写进公钥插件才会注册，dev 包才能自更新。只写公钥、不开 createUpdaterArtifacts，打包就不要私钥；
       # 仓库里的配置故意不带公钥，见启动器 commands/updater.rs 的模块说明。
@@ -212,6 +246,11 @@ jobs:
           # 名字里带 jent_ 的函数；配置没生效、被带目标后缀的同名变量盖掉、或依赖升级后开关换了名字，都只有在 exe 里找才知道
           if grep -qF -e "jent_entropy_collector_alloc" -- "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/Petalfall.exe"; then
             echo "::error::Petalfall.exe 里编进了 aws-lc 的 CPU 抖动熵源"
+            exit 1
+          fi
+          # tauri-build 把 bundle.resources 拷到发行产物目录下；核对运行时模块已按约定路径落位，避免打包时漏掉。
+          if ! cmp -s -- ../plugin-runtime/out/petalfall-js.wasm "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/plugin-runtime/petalfall-js.wasm"; then
+            echo "::error::发行产物目录里缺少或不一致的 plugin-runtime/petalfall-js.wasm"
             exit 1
           fi
           installer="$bundle_dir/nsis/Petalfall_${VERSION}_x64-setup.exe"
@@ -258,6 +297,7 @@ jobs:
 
       # 启动器按偏好的通道挑公钥验包，两把都编进 Petalfall.exe；构建缓存里旧的编译产物要是没随 .pub 文件重编，
       # 包里缺了哪一把，偏好那个通道的用户就收不到更新。按注入公钥时同样的读法去掉首尾空白，在 exe 里逐把找。
+      # 出厂底线同理：旧产物没随这个变量重编，包里就是上一次的底线，切换时按旧底线放行，在 exe 里按原样找一遍。
       - name: 核对内嵌的更新公钥
         run: |
           exe="$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/Petalfall.exe"
@@ -273,6 +313,15 @@ jobs:
               exit 1
             fi
           done
+          # 同上，空串处处都匹配
+          if [ -z "$PETALFALL_RELEASE_FLOORS" ]; then
+            echo "::error::release-heads 作业没有交出出厂底线"
+            exit 1
+          fi
+          if ! grep -qF -e "$PETALFALL_RELEASE_FLOORS" -- "$exe"; then
+            echo "::error::Petalfall.exe 里没有内嵌出厂底线 $PETALFALL_RELEASE_FLOORS"
+            exit 1
+          fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -647,7 +696,7 @@ jobs:
             --prerelease \
             --target "$GITHUB_SHA" \
             --title "Dev 构建 $VERSION" \
-            --notes "dev 分支 ${GITHUB_SHA::8} 的自动构建，用于内部试用。首次安装用 Petalfall-Installer，被安全软件拦下时换原生 NSIS 包。交叉编译，没有代码签名证书；装好后启动器会自动检查开发版更新，下载的更新包就是 Petalfall-Installer，可能来自国内外几个下载源，都有签名校验。"
+            --notes "dev 分支 ${GITHUB_SHA::8} 的自动构建：每合入一次就发一版，改动最先到，也最可能有问题。首次安装用 Petalfall-Installer，被安全软件拦下时换原生 NSIS 包。交叉编译，没有代码签名证书；装好后启动器会自动检查开发版更新，下载的更新包就是 Petalfall-Installer，可能来自国内外几个下载源，都有签名校验。"
 
   # 预发布重建之后的步骤单独成一个作业。这之后失败时 publish 不能重跑：GitHub 上已是这个版本，版本检查会挡下；
   # 放过它，重新生成的清单换了对象目录和 pub_date，put-manifest 也不收同版本、不同字节的清单。香港却还停在旧版，

@@ -76,7 +76,7 @@ describe("中文查询的说明条", () => {
 
   it("对照表里没有：只说明已按原文搜索、建议改用英文名，没有按钮", () => {
     const { container } = mount({ input: "末影龙", sent: "末影龙", outcome: "no_match", used: null, others: [] });
-    expect(container.textContent).toBe("MC 百科中未找到此中文名，已按原文搜索。请尝试使用英文名。");
+    expect(container.textContent).toBe("内置对照表中未找到此中文名，已按原文搜索。请尝试使用英文名。");
     expect(container.querySelectorAll("button")).toHaveLength(0);
   });
 

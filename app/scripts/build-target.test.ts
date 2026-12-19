@@ -32,7 +32,7 @@ describe("构建目标", () => {
   it("package.json 的引导程序脚本按 setup 模式调 vite", () => {
     const { scripts } = readJson("package.json");
     expect(scripts["dev:setup"]).toBe("vite --mode setup");
-    expect(scripts["build:setup"]).toBe("tsc && vite build --mode setup");
+    expect(scripts["build:setup"]).toBe("vite build --mode setup");
   });
 
   it("引导程序的 tauri 配置调的是这两个脚本，窗口由代码创建", () => {

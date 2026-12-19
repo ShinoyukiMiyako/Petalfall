@@ -164,10 +164,18 @@ export function topLoader(activity: PlayActivity, instances: readonly InstanceSu
   return { loader: best.loader, share: best.minutes / all };
 }
 
-/** 近 7 天花期日位上方的时长短写：满 1 小时写「1.5h」（一位小数，整点不写 .0），否则写「42m」。 */
+/**
+ * 近 7 天花期日位上方的时长短写：满 1 小时写「1.5h」（一位小数，只舍不入，整点不写 .0），否则写「42m」。
+ * 先按整分钟取整，与悬停提示（formatPlaytime）用同一个分钟数；119 分钟提示写 1 小时 59 分钟，这里写 1.9h，不进位成 2h。
+ */
 export function barValue(minutes: number): string {
-  if (minutes >= 60) return `${(minutes / 60).toFixed(1).replace(/\.0$/, "")}h`;
-  return `${Math.round(minutes)}m`;
+  const total = Math.round(minutes);
+  if (total < 60) return `${total}m`;
+  // 按 6 分钟一档的整数算，不经浮点的 toFixed
+  const tenths = Math.floor(total / 6);
+  const whole = Math.floor(tenths / 10);
+  const tenth = tenths % 10;
+  return tenth === 0 ? `${whole}h` : `${whole}.${tenth}h`;
 }
 
 /** 全部实例的累计时长（整小时）与实例数；新建、导入中的占位项不算。有实例的游玩记录读不出时加不出总数，hours 为 null。 */

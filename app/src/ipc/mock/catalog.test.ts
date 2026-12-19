@@ -2,10 +2,10 @@
 // 浏览器预览里点开任何一张卡都不会撞上 404。
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockGameDir } from "./handlers/config";
-import { installMod, installResource, projectDetail, searchResources, type SearchArgs, type ZhCandidate, type ZhChoice } from "../discover";
+import { installMod, installResource, projectDetail, searchResources, type PlatformId, type SearchArgs, type ZhCandidate, type ZhChoice } from "../discover";
 import { deleteInstance, listInstances, renameInstance } from "../instances";
 import { installModpack, summarizePlatformModpack } from "../modpack";
-import { listMods, matchInstances, modVersionList, planInstall } from "../mods";
+import { listMods, matchInstances, modVersionList, planInstall, type ModLoader } from "../mods";
 import { mockInvoke, resetMocks } from "./index";
 import { clearMockEventListeners } from "./events";
 import { addMockInstance } from "./handlers/instances";
@@ -13,7 +13,7 @@ import { addMockInstance } from "./handlers/instances";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 
-const ALL: SearchArgs = { query: null, resourceTypes: [], category: null, platform: null, loaders: [], gameVersions: [], sort: "relevance", limit: 50, cursor: null, zh: "auto" };
+const ALL: SearchArgs = { query: null, resourceTypes: [], categories: [], platform: null, loaders: [], gameVersions: [], sort: "relevance", limit: 50, cursor: null, zh: "auto" };
 
 beforeEach(() => {
   resetMocks();
@@ -25,7 +25,8 @@ async function readyInstanceIds(): Promise<string[]> {
 }
 
 /** 只看版本、不关心截断的断言用。 */
-const versionsOf = async (...args: Parameters<typeof modVersionList>) => (await modVersionList(...args)).versions;
+const versionsOf = async (platform: PlatformId, projectId: string, gameVersions: string[], loaders: ModLoader[]) =>
+  (await modVersionList(platform, projectId, gameVersions, loaders, null)).versions;
 
 describe("工程目录：搜得到就打得开、装得上", () => {
   it("每张卡的每个平台来源：详情、版本列表都取得到，最新版本与版本列表一致；能装进实例的还取得到落位矩阵", async () => {
@@ -104,6 +105,16 @@ describe("工程目录：搜得到就打得开、装得上", () => {
     expect(state("1.20.1-Forge")).toBe("incompatible");
   });
 
+  it("光影的矩阵按启用着的 Mod 给出能否加载光影，别的资源类型不给", async () => {
+    const shaderLoaders = Object.fromEntries((await matchInstances("modrinth", "HVnmMxH1", "shader", null)).map((m) => [m.version_id, m.shader_loader]));
+    // 樱花生存的 mods 里放着 Iris，其余实例都没有能加载光影的东西
+    expect(shaderLoaders["樱花生存"]).toBe(true);
+    expect(shaderLoaders["1.20.1-Forge"]).toBe(false);
+    expect(shaderLoaders["1.21.1-Fabric"]).toBe(false);
+    const packs = await matchInstances("modrinth", "faithful-32x", "resource_pack", null);
+    expect(packs.every((m) => m.shader_loader === null)).toBe(true);
+  });
+
   it("资源包、光影、数据包的矩阵只看游戏版本：原版、Fabric、Forge 实例对得上就兼容", async () => {
     const rows = async (projectId: string, type: "resource_pack" | "shader" | "data_pack") =>
       (await matchInstances("modrinth", projectId, type, null)).map((m) => [
@@ -113,7 +124,7 @@ describe("工程目录：搜得到就打得开、装得上", () => {
         m.best_version === null ? null : m.best_version.version_id,
       ]);
     const fits = { kind: "match" };
-    const off = (mc: string) => ({ kind: "mismatch", reason: `不支持 MC ${mc}` });
+    const off = (mc: string) => ({ kind: "mismatch", reason: { kind: "game_version_mismatch", mc_version: mc } });
     expect(await rows("faithful-32x", "resource_pack")).toEqual([
       ["1.20.1-Fabric", "compatible", fits, "f32-1201"],
       ["1.20.1-Forge", "compatible", fits, "f32-1201"],
@@ -152,14 +163,14 @@ describe("工程目录：搜得到就打得开、装得上", () => {
   });
 
   it("装 Mod：主项与缺的必需前置一起落进 mods/，卷宗记下来源，之后矩阵判为已安装", async () => {
-    const plan = await planInstall("1.21.1-Fabric", "modrinth", "YL57xq9U", "iris-181");
+    const plan = await planInstall("1.21.1-Fabric", "modrinth", "YL57xq9U", "iris-181", []);
     expect(plan.items.map((i) => [i.version.version_id, i.required_by, i.already_satisfied])).toEqual([
       ["iris-181", null, false],
       ["sodium-121", "YL57xq9U", false],
       ["fapi-0115", "AANobbMI", false],
     ]);
     const outcome = await installMod("t-iris", mockGameDir(), "1.21.1-Fabric", "modrinth", "YL57xq9U", "iris-181");
-    expect(outcome).toEqual({ file_name: "YL57xq9U-1.8.1.jar", path: "C:/Games/.minecraft/versions/1.21.1-Fabric/mods/YL57xq9U-1.8.1.jar", platform: "modrinth", skipped: [] });
+    expect(outcome).toEqual({ file_name: "YL57xq9U-1.8.1.jar", path: "C:/Games/.minecraft/versions/1.21.1-Fabric/mods/YL57xq9U-1.8.1.jar", platform: "modrinth", skipped: [], kept: [] });
     const mods = await listMods("1.21.1-Fabric");
     expect(mods.map((m) => [m.file_name, m.source?.project_id, m.source?.dependency_of])).toEqual([
       ["AANobbMI-0.6.5.jar", "AANobbMI", "YL57xq9U"],
@@ -264,7 +275,7 @@ describe("工程目录：搜得到就打得开、装得上", () => {
 
 describe("中文查询：按假中文名表改写，与后端同一套规则", () => {
   const SODIUM: ZhCandidate = { kind: "mod", mcmod_id: 2785, zh: "钠", en: "Sodium" };
-  const LITHIUM: ZhCandidate = { kind: "mod", mcmod_id: 2787, zh: "锂", en: "Lithium" };
+  const LITHIUM: ZhCandidate = { kind: "mod", mcmod_id: 2292, zh: "锂", en: "Lithium" };
   const CREATE: ZhCandidate = { kind: "mod", mcmod_id: 2021, zh: "机械动力", en: "Create" };
   const FO: ZhCandidate = { kind: "modpack", mcmod_id: 365, zh: "极致优化", en: "Fabulously Optimized" };
   const search = (query: string, zh: ZhChoice, resourceTypes: SearchArgs["resourceTypes"] = []) => searchResources({ ...ALL, query, zh, resourceTypes });
@@ -284,12 +295,22 @@ describe("中文查询：按假中文名表改写，与后端同一套规则", (
   });
 
   it("pick：按指定的候选搜，其余候选按名次列在 others；指定的不在这次的匹配里也照样按它", async () => {
-    const lithium = await search("优化", "pick:mod:2787");
+    const lithium = await search("优化", "pick:mod:2292");
     expect(lithium.zh_query).toEqual({ input: "优化", sent: "Lithium", outcome: "picked", used: LITHIUM, others: [FO, SODIUM] });
     expect(titles(lithium)).toEqual(["Lithium"]);
     const create = await search("优化", "pick:mod:2021");
     expect(create.zh_query).toMatchObject({ sent: "Create", outcome: "picked", used: CREATE, others: [FO, SODIUM, LITHIUM] });
     expect(titles(create)).toEqual(["Create"]);
+  });
+
+  it("中文改写后保留多分类筛选，CurseForge 有分类换算不到时只返回 Modrinth 来源", async () => {
+    const args: SearchArgs = { ...ALL, query: "优化", resourceTypes: ["modpack"], categories: ["lightweight", "optimization"] };
+    const result = await searchResources(args);
+    expect(result.zh_query).toEqual({ input: "优化", sent: "Fabulously Optimized", outcome: "auto", used: FO, others: [] });
+    expect(result.skipped).toEqual([{ platform: "curseforge", reason: "category_unmapped", categories: ["optimization"] }]);
+    expect(titles(result)).toEqual(["Fabulously Optimized"]);
+    expect(result.hits[0].sources.map((s) => s.platform)).toEqual(["modrinth"]);
+    expect((await searchResources({ ...args, categories: ["lightweight", "combat"] })).hits).toEqual([]);
   });
 
   it("raw：按原文搜，候选照样列出", async () => {
@@ -330,6 +351,7 @@ describe("中文查询：按假中文名表改写，与后端同一套规则", (
       return hit.zh_name;
     };
     expect(zhOf("Sodium")).toEqual({ kind: "mod", mcmod_id: 2785, zh: "钠", en: "Sodium", mcmod_url: "https://www.mcmod.cn/class/2785.html" });
+    expect(zhOf("Mod Menu")).toMatchObject({ mcmod_id: 1675, zh: "模组菜单" });
     expect(zhOf("Just Enough Items")).toMatchObject({ mcmod_id: 459, zh: "JEI物品管理器" });
     expect(zhOf("Fabulously Optimized")).toEqual({ kind: "modpack", mcmod_id: 365, zh: "极致优化", en: "Fabulously Optimized", mcmod_url: "https://www.mcmod.cn/modpack/365.html" });
     expect(["Iris Shaders", "Terralith", "Faithful 32x", "Complementary Shaders - Reimagined"].map(zhOf)).toEqual([null, null, null, null]);

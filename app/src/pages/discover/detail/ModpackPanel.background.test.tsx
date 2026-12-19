@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // @module-tag heavy-page
-// 整合包开始下载后进度块下面那句说明：新实例有没有出现在侧栏，按入队那一刻侧栏还有没有空位定。
+// 整合包开始下载后进度块下面那句说明：新实例有没有出现在侧栏，按入队那一刻侧栏还有没有空位定；以及暂停着时进度块的说法与色调。
 // 导入一直不返回，面板停在进度态。
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -163,6 +163,20 @@ describe("整合包面板：开始下载后那句说明", () => {
     await mountAndInstall(EXISTING);
     expect(api().state.sidebarPins).toEqual(EXISTING);
     expect(backgroundNotes()).toEqual([LIBRARY_ONLY]);
+  });
+
+  it("在下载任务页暂停：进度块写已暂停、进度条换成 warn 色调；继续后换回正在下载与 info 色调", async () => {
+    await mountAndInstall([]);
+    const bar = () => document.querySelector(`[role="progressbar"][aria-label="${MODPACK_COPY.title}"]`);
+    const line = () => [...document.querySelectorAll("span")].map((el) => el.textContent).find((text) => text === "正在下载 · 0%" || text === "已暂停 · 0%");
+    const [task] = api().state.tasks;
+    expect([line(), bar()?.getAttribute("data-tone")]).toEqual(["正在下载 · 0%", "info"]);
+    await act(() => api().actions.pauseTask(task.id));
+    await flush();
+    expect([line(), bar()?.getAttribute("data-tone")]).toEqual(["已暂停 · 0%", "warn"]);
+    await act(() => api().actions.resumeTask(task.id));
+    await flush();
+    expect([line(), bar()?.getAttribute("data-tone")]).toEqual(["正在下载 · 0%", "info"]);
   });
 
   it("入队时已满、下载途中腾出一格：新实例不补进侧栏，说法仍只提实例库", async () => {

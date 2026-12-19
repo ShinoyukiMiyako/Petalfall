@@ -2,7 +2,7 @@
 
 import type { Platform } from "../domain/types";
 import { invoke } from "./bridge";
-import type { ModLoader, ModVersionInfo } from "./mods";
+import type { ModLoader, ModVersionInfo, SkipNoteDto } from "./mods";
 
 // 版本视图在 Mod 管理与发现两侧是同一个后端类型，只在 mods 定义一份，免得两边字段漂移。
 export type { DependencyKind, ModDependency, ModVersionInfo, ReleaseChannel } from "./mods";
@@ -110,14 +110,16 @@ export interface SearchCursor {
 export interface SkippedPlatform {
   platform: PlatformId;
   reason: SkipReason;
+  /** category_unmapped 时是这个平台没有对应的那几个分类键，按查询里的顺序；其余原因为空。 */
+  categories: string[];
 }
 
 export interface SearchResultDto {
   hits: SearchEntry[];
   /** 参与平台报告的总数之和（合并前计数，界面写「约」）。 */
   total: number;
-  /** 部分平台失败时，其余平台的结果照常返回，失败原因在这里。 */
-  errors: { platform: PlatformId; message: string }[];
+  /** 部分平台失败时，其余平台的结果照常返回，失败原因在这里：码、正文与细节同命令错误。 */
+  errors: { platform: PlatformId; code: string; message: string; detail?: unknown }[];
   skipped: SkippedPlatform[];
   /** 下一页游标；null 表示到底。 */
   next_cursor: SearchCursor | null;
@@ -130,8 +132,8 @@ export interface SearchArgs {
   query: string | null;
   /** 空数组表示全部可搜类型。 */
   resourceTypes: DiscoverableType[];
-  /** 分类键（Modrinth 的分类名，小写字母、数字与连字符）；null 表示不限。 */
-  category: string | null;
+  /** 分类键（Modrinth 的分类名，小写字母、数字与连字符），几个之间为「与」；空数组表示不限。 */
+  categories: string[];
   /** 只搜一个平台；null 表示两个都搜。 */
   platform: PlatformId | null;
   loaders: ModLoader[];
@@ -192,8 +194,10 @@ export interface ModInstallOutcomeDto {
   file_name: string;
   path: string;
   platform: PlatformId;
-  /** 这个版本要的必需前置里没有照办的，每条一句中文。 */
-  skipped: string[];
+  /** 这个版本要的必需前置里没有照办的。 */
+  skipped: SkipNoteDto[];
+  /** 计划要装、落盘前认出实例里已有同一个 Mod 而没装的前置（工程标识）；asDependency 的主项自己没装时也在内。 */
+  kept: string[];
 }
 
 export interface ResourceInstallOutcomeDto {
@@ -203,6 +207,19 @@ export interface ResourceInstallOutcomeDto {
   resource_type: InstallableResourceType;
   /** 数据包装进的存档；其余类型为 null。 */
   world: string | null;
+  /** 换下来、已移至回收站的旧文件名；首次安装、没认出旧版本时为空。 */
+  replaced: string[];
+  /** 新文件此刻在不在用：资源包看启用列表，光影看是不是当前光影；数据包为 null。 */
+  active: boolean | null;
+}
+
+/**
+ * save_resource_file（长任务，由任务队列按命令名调用）的出参：一个版本的主文件另存到玩家选的文件夹。
+ * file_name 是落盘的名字，文件夹里已有同名的别的文件时带着序号；已有的就是这个文件时不再下载，名字照旧。
+ */
+export interface SavedFileDto {
+  file_name: string;
+  path: string;
 }
 
 export interface InstallResourceArgs {
@@ -229,6 +246,7 @@ export const projectDetail = (platform: PlatformId, projectId: string): Promise<
  * 长任务：进度经 core-event 推送并带 task_id，可用 cancelTask(taskId) 取消。gameDir 是入队那一刻的游戏目录，当前目录已经不是它时
  * 以 game_dir_changed 拒绝、什么都不动。作为组合任务的一项调用时 step 给第几项（从 0 计），后端把它标在这次调用的每条事件上；
  * 单独调用不给。主项或要补的前置不是 .jar 时以 mod_file_unsupported 拒绝（见 ipc/mods 的 MOD_FILE_UNSUPPORTED_ERROR_CODE）。
+ * asDependency 为 true 时它是安装计划带进来的前置：实例里已有同一个 Mod 就保留原来那份，写进出参的 kept；否则照旧换掉旧文件。
  */
 export const installMod = (
   taskId: string,
@@ -238,8 +256,13 @@ export const installMod = (
   projectId: string,
   modVersionId: string,
   step?: number,
-): Promise<ModInstallOutcomeDto> => invoke<ModInstallOutcomeDto>("install_mod", { taskId, gameDir, versionId, platform, projectId, modVersionId, step });
+  asDependency?: boolean,
+): Promise<ModInstallOutcomeDto> =>
+  invoke<ModInstallOutcomeDto>("install_mod", { taskId, gameDir, versionId, platform, projectId, modVersionId, step, asDependency });
 
-/** 长任务：资源包进 resourcepacks/，光影进 shaderpacks/，数据包进 saves/<存档>/datapacks/。Mod 不走这里（报 invalid_argument），用 installMod。 */
+/**
+ * 长任务：资源包进 resourcepacks/，光影进 shaderpacks/，数据包进 saves/<存档>/datapacks/。Mod 不走这里（报 invalid_argument），用 installMod。
+ * 目录里认得出同一工程的旧版本时换掉它，这时本实例或共用工作目录的实例开着游戏报 instance_busy；只新增时不限制。
+ */
 export const installResource = (args: InstallResourceArgs): Promise<ResourceInstallOutcomeDto> =>
   invoke<ResourceInstallOutcomeDto>("install_resource", { ...args });

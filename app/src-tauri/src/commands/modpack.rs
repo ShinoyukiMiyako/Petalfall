@@ -2,17 +2,19 @@
 //! 认领用户手动下载的受限文件；把实例导出为 Modrinth `.mrpack`。
 
 use std::collections::HashSet;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use petalfall_core::data_format::GuardMode;
+use petalfall_core::modpack::BundledJar;
 use petalfall_core::{
     is_safe_file_name, BlockedFile, BundleReason, ClaimReport, DiscardedImport, EventSink,
-    ExportBundledMod, ExportExtra, ExportMatch, GameSlot, ImportSelection, InstanceDirCreated,
-    InstanceModpack, MarkerError, MarkerSettlement, ModpackExportOptions, ModpackExportOutcome,
-    ModpackExportPreview, ModpackExportTarget, ModpackInstallOutcome, ModpackPreview,
-    ModpackSource, ModpackSummary, PackFileAvailability, PackFileOrigin, PackFormat, PackLoader,
-    PackModEntry, Petalfall,
+    ExportBundledMod, ExportExtra, ExportMatch, GameSessions, ImportSelection, InstanceDirCreated,
+    InstanceModpack, LeftOut, MarkerError, MarkerSettlement, ModpackExportOptions,
+    ModpackExportOutcome, ModpackExportPreview, ModpackExportTarget, ModpackInstallOutcome,
+    ModpackPreview, ModpackSource, ModpackSummary, ModpackUpdateCheck, PackFileAvailability,
+    PackFileOrigin, PackFormat, PackLoader, PackModEntry, Petalfall,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -25,10 +27,14 @@ use crate::commands::instances::{
     InstanceActivity, InstanceLocks,
 };
 use crate::commands::launch::RunningGame;
+use crate::commands::pack_gate::{
+    active_revocations_and_switches, ensure_source_allowed, instance_platform_binding,
+};
 use crate::commands::tasks::ensure_game_dir;
 use crate::commands::CommandError;
 use crate::events::CoreEventForwarder;
 use crate::facade::Facade;
+use crate::revocation::RevocationState;
 use crate::tasks::TaskRegistry;
 
 /// 前端传来的整合包来源：`{ kind: "platform", platform, project_id, version_id }` 或
@@ -56,10 +62,11 @@ pub struct ModpackPreviewDto {
     pub author: Option<String>,
     pub minecraft: String,
     pub loader: Option<PackLoader>,
+    /// 导入要下载的远程文件数，与 `remote_bytes` 同一批文件：落点被覆盖层盖住的不算。
     pub remote_files: usize,
     /// 导入后落进 mods/ 的 Mod 数，与平台摘要同一口径。
     pub mod_files: usize,
-    /// 平台没给齐每个文件的大小时为 `null`。
+    /// 导入要下载的远程文件总字节数，落点被覆盖层盖住的不算；平台没给齐每个文件的大小时为 `null`。
     pub remote_bytes: Option<u64>,
     pub override_files: usize,
     pub override_bytes: u64,
@@ -67,8 +74,34 @@ pub struct ModpackPreviewDto {
     pub mods: Vec<PackModDto>,
     /// 不直接落进 mods/ 的可选文件（资源包、光影、配置）。
     pub optional_extras: Vec<PackModDto>,
+    /// 覆盖层里随包自带的全部 jar（任意深度），按落点不分大小写排序；`mods` 里覆盖层的那几项也在其中。
+    pub bundled_jars: Vec<BundledJarDto>,
     /// 要到 CurseForge 网页手动下载、还没认领到的文件；不为空时导入会以 distribution_blocked 失败。
     pub blocked_files: Vec<BlockedFileDto>,
+    /// 包里写着、导入时不采用的内容，每项 `{ kind }`，组件另带 `name`：jvm_args、game_args、commands、update_server、
+    /// component（装不了的组件）、customized（对组件的自定义修改）。
+    pub left_out: Vec<LeftOut>,
+}
+
+/// 覆盖层里随包自带的一个 jar，未经平台验证。
+#[derive(Debug, Serialize)]
+pub struct BundledJarDto {
+    /// 相对实例目录的落点，正斜杠分隔。
+    pub path: String,
+    /// 解压后的字节数。
+    pub size: u64,
+    /// 落点直接在 mods/ 下，会被加载器加载。
+    pub loaded: bool,
+}
+
+impl From<BundledJar> for BundledJarDto {
+    fn from(jar: BundledJar) -> Self {
+        Self {
+            path: jar.path,
+            size: jar.size,
+            loaded: jar.loaded,
+        }
+    }
 }
 
 /// 预览里列出的一个整合包文件。
@@ -170,14 +203,16 @@ pub struct ModpackSummaryDto {
     pub loader: Option<PackLoader>,
     /// 整合包文件本身的字节数。
     pub pack_bytes: u64,
-    /// 导入时要另外下载的远程文件数。
+    /// 导入时要另外下载的远程文件数，与 `remote_bytes` 同一批文件：落点被覆盖层盖住的不算。
     pub remote_files: usize,
     /// 导入后落进 mods/ 的 Mod 数，与本地预览同一口径；CurseForge 的远程文件按工程大类认。
     pub mod_files: usize,
-    /// 远程文件总字节数；平台没给齐每个文件的大小时为 `null`。
+    /// 导入要下载的远程文件总字节数，落点被覆盖层盖住的不算；平台没给齐每个文件的大小时为 `null`。
     pub remote_bytes: Option<u64>,
     pub override_files: usize,
     pub override_bytes: u64,
+    /// 覆盖层里随包自带的全部 jar，与本地预览同一口径。
+    pub bundled_jars: Vec<BundledJarDto>,
 }
 
 /// 平台整合包某个版本的清单摘要（Mod 数、要下载的字节）。只按范围读包末尾的目录与清单条目，
@@ -217,7 +252,77 @@ fn summary_dto(summary: ModpackSummary) -> ModpackSummaryDto {
         remote_bytes: summary.remote_bytes,
         override_files: summary.override_files,
         override_bytes: summary.override_bytes,
+        bundled_jars: summary
+            .bundled_jars
+            .into_iter()
+            .map(BundledJarDto::from)
+            .collect(),
     }
+}
+
+/// 整合包实例在平台上有没有新版本。不占实例、不登记任务；当前版本被撤下或发布后被改过时
+/// 记进实例的 `subscription.json`，此外不写文件。远程开关 `stop_source` 停用对应平台时报
+/// `pack_updates_suspended`；命中吊销列表的候选版本不作为更新推荐。
+/// 实例不存在报 `version_not_installed`；平台请求失败照常报错，网络层失败带 `detail.network`。
+#[tauri::command]
+pub async fn check_modpack_update(
+    app: AppHandle,
+    version_id: String,
+    facade: State<'_, Facade>,
+    revocations: State<'_, RevocationState>,
+) -> Result<ModpackUpdateCheck, CommandError> {
+    check_modpack_update_with(
+        &facade,
+        &revocations,
+        &app.package_info().version,
+        &version_id,
+    )
+    .await
+}
+
+pub(crate) async fn check_modpack_update_with(
+    facade: &Facade,
+    revocations: &RevocationState,
+    launcher_version: &semver::Version,
+    version_id: &str,
+) -> Result<ModpackUpdateCheck, CommandError> {
+    let version_id = non_blank("version_id", version_id)?;
+    let petalfall = facade.snapshot().await;
+    let binding = instance_platform_binding(&petalfall, version_id).await;
+    let (revocation_list, switches) =
+        active_revocations_and_switches(facade, revocations, launcher_version).await;
+    ensure_source_allowed(&switches, binding.as_ref().map(|(platform, _)| *platform))?;
+
+    let mut check = petalfall.check_modpack_update(version_id).await?;
+    if let (Some(list), Some((platform, project_id))) = (revocation_list.as_deref(), binding) {
+        if let ModpackUpdateCheck::Checked {
+            newer, other_line, ..
+        } = &mut check
+        {
+            let project_revoked = list
+                .projects
+                .iter()
+                .any(|entry| entry.platform == platform && entry.project_id == project_id);
+            if project_revoked {
+                *newer = None;
+                *other_line = None;
+            } else {
+                if newer
+                    .as_ref()
+                    .is_some_and(|v| list.is_version_revoked(platform, &project_id, &v.version_id))
+                {
+                    *newer = None;
+                }
+                if other_line
+                    .as_ref()
+                    .is_some_and(|v| list.is_version_revoked(platform, &project_id, &v.version_id))
+                {
+                    *other_line = None;
+                }
+            }
+        }
+    }
+    Ok(check)
 }
 
 /// 整合包导入结果 DTO。
@@ -227,6 +332,9 @@ pub struct ModpackInstallOutcomeDto {
     pub version_id: String,
     pub version_dir: String,
     pub modpack: InstanceModpack,
+    /// 没下完、先放过的资源文件数，启动前会再补；一个都没缺时不带这个键。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing_assets: Option<NonZeroUsize>,
 }
 
 /// 读本地整合包的清单与条目表，供导入前确认（不解压）。CurseForge 清单有远程文件时另问批量文件与
@@ -279,12 +387,13 @@ pub async fn install_modpack(
     source: ModpackSourceArg,
     name: Option<String>,
     excluded_optional: Option<Vec<String>>,
+    expected_pack_hash: Option<String>,
     facade: State<'_, Facade>,
     tasks: State<'_, TaskRegistry>,
     locks: State<'_, InstanceLocks>,
 ) -> Result<ModpackInstallOutcomeDto, CommandError> {
     let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
-    let outcome = install_modpack_with(
+    let outcome = install_modpack_with_hash(
         &facade,
         &tasks,
         &locks,
@@ -293,6 +402,7 @@ pub async fn install_modpack(
         source,
         name.as_deref(),
         excluded_optional,
+        expected_pack_hash,
         events.sink(),
     )
     .await;
@@ -302,6 +412,7 @@ pub async fn install_modpack(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn install_modpack_with(
     facade: &Facade,
     tasks: &TaskRegistry,
@@ -313,14 +424,44 @@ pub(crate) async fn install_modpack_with(
     excluded_optional: Option<Vec<String>>,
     events: &EventSink,
 ) -> Result<ModpackInstallOutcomeDto, CommandError> {
+    install_modpack_with_hash(
+        facade,
+        tasks,
+        locks,
+        task_id,
+        game_dir,
+        source,
+        name,
+        excluded_optional,
+        None,
+        events,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn install_modpack_with_hash(
+    facade: &Facade,
+    tasks: &TaskRegistry,
+    locks: &InstanceLocks,
+    task_id: &str,
+    game_dir: &str,
+    source: ModpackSourceArg,
+    name: Option<&str>,
+    excluded_optional: Option<Vec<String>>,
+    expected_pack_hash: Option<String>,
+    events: &EventSink,
+) -> Result<ModpackInstallOutcomeDto, CommandError> {
     // 先解析全部入参再登记任务：参数非法不该占用任务 id。是不是包里的可选文件要读了包才知道，由准备
     // 一步判（不是的报 invalid_argument）。
     let source = parse_source(source)?;
-    let selection = parse_selection(excluded_optional)?;
+    let selection = parse_selection(excluded_optional, expected_pack_hash)?;
     let snapshot = facade.snapshot().await;
     ensure_game_dir(&snapshot, game_dir)?;
     let task = tasks.register(task_id)?;
-    let petalfall = snapshot.with_cancel(task.token().clone());
+    let petalfall = snapshot
+        .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone());
     // 占用守卫与实例名放在导入的 future 之外：取消宽限期满时 run 会丢弃 future，实例名得一直占到下面
     // 按名字清理完半成品，否则清理前的空档里别的命令就能动这个目录。一起留着的还有「实例目录是不是这次导入
     // 建的」的记号：future 被丢弃之后只有它说得清名下的目录归谁。
@@ -398,7 +539,7 @@ pub(crate) async fn install_modpack_with(
 ///
 /// 返回要不要接着清配置里对这个名字的引用：这次导入建出过实例目录、现在已不在（这里删掉了，或导入自己删过了）
 /// 为真；没建出目录的为假，引用是别人的；删不掉、改记结局的也为假，它还列在实例库里。
-async fn discard_failed_import(
+pub(crate) async fn discard_failed_import(
     petalfall: &Petalfall,
     name: &str,
     created: &InstanceDirCreated,
@@ -441,7 +582,12 @@ async fn discard_failed_import(
 /// 正是按这个规则分开处理的。
 ///
 /// 落盘失败只记日志，规则同 [`discard_failed_import`]：门面没换进改动，返回给前端的仍是导入本身的错误。
-async fn forget_discarded_import(facade: &Facade, game_dir: &Path, name: &str, task_id: &str) {
+pub(crate) async fn forget_discarded_import(
+    facade: &Facade,
+    game_dir: &Path,
+    name: &str,
+    task_id: &str,
+) {
     match facade
         .update_if_changed(|petalfall| petalfall.forget_moved_instance(name, game_dir))
         .await
@@ -457,7 +603,20 @@ async fn forget_discarded_import(facade: &Facade, game_dir: &Path, name: &str, t
     }
 }
 
-fn parse_selection(excluded: Option<Vec<String>>) -> Result<ImportSelection, CommandError> {
+/// 启动时后台清一次平台整合包下载缓存的残留，不拦启动：导入时也会清，但用户之后不再导入的话，导入没成时留进
+/// 重试位的包会一直占着缓存。清不掉 core 那边记日志。
+pub fn sweep_pack_caches_in_background(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let petalfall = app.state::<Facade>().snapshot().await;
+        petalfall.sweep_pack_caches().await;
+    });
+}
+
+fn parse_selection(
+    excluded: Option<Vec<String>>,
+    expected_pack_hash: Option<String>,
+) -> Result<ImportSelection, CommandError> {
     let excluded_optional = excluded
         .unwrap_or_default()
         .into_iter()
@@ -472,7 +631,20 @@ fn parse_selection(excluded: Option<Vec<String>>) -> Result<ImportSelection, Com
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(ImportSelection { excluded_optional })
+    let expected_pack_hash = match expected_pack_hash {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(CommandError::invalid_argument("expectedPackHash 不能为空"));
+            }
+            Some(trimmed.to_owned())
+        }
+        None => None,
+    };
+    Ok(ImportSelection {
+        excluded_optional,
+        expected_pack_hash,
+    })
 }
 
 /// 从用户选的文件夹里认领手动下载好的受限文件（`files` 取自预览或 distribution_blocked 错误的清单），
@@ -493,6 +665,17 @@ pub(crate) async fn claim_blocked_files_with(
     files: Vec<BlockedFileDto>,
 ) -> Result<ClaimReportDto, CommandError> {
     let folder = non_blank("folder", folder)?;
+    let files = validate_claim_files(files)?;
+    let petalfall = facade.snapshot().await;
+    Ok(claim_dto(
+        petalfall
+            .claim_blocked_files(Path::new(folder), &files)
+            .await?,
+    ))
+}
+
+/// 两条认领命令共用的清单校验：不能为空，文件名必须是单个文件名，file_id 不能重复（结果按 file_id 报告）。
+fn validate_claim_files(files: Vec<BlockedFileDto>) -> Result<Vec<BlockedFile>, CommandError> {
     if files.is_empty() {
         return Err(CommandError::invalid_argument("files 不能为空"));
     }
@@ -511,13 +694,7 @@ pub(crate) async fn claim_blocked_files_with(
             )));
         }
     }
-    let files: Vec<BlockedFile> = files.into_iter().map(BlockedFile::from).collect();
-    let petalfall = facade.snapshot().await;
-    Ok(claim_dto(
-        petalfall
-            .claim_blocked_files(Path::new(folder), &files)
-            .await?,
-    ))
+    Ok(files.into_iter().map(BlockedFile::from).collect())
 }
 
 fn claim_dto(report: ClaimReport) -> ClaimReportDto {
@@ -540,13 +717,49 @@ pub async fn downloads_folder(app: AppHandle) -> Result<String, CommandError> {
     downloads_folder_from(app.path().download_dir())
 }
 
+/// 「自动识别下载文件夹中的 CurseForge 文件」开着时，前端在手动下载清单打开期间定期调它。
+/// 只看系统的下载文件夹、只认清单上的文件名与哈希，命中的复制进暂存位，出参同 claim_blocked_files。
+/// 入参校验同 claim_blocked_files；设置关着报 invalid_argument，不读下载文件夹；找不到系统下载文件夹报 io。
+#[tauri::command]
+pub async fn claim_blocked_files_from_downloads(
+    files: Vec<BlockedFileDto>,
+    app: AppHandle,
+    facade: State<'_, Facade>,
+) -> Result<ClaimReportDto, CommandError> {
+    claim_from_downloads_with(&facade, app.path().download_dir(), files).await
+}
+
+/// 顺序：校验入参，看设置，取下载文件夹，认领。`downloads` 是 `app.path().download_dir()` 的原始结果，测试直接传。
+pub(crate) async fn claim_from_downloads_with(
+    facade: &Facade,
+    downloads: tauri::Result<PathBuf>,
+    files: Vec<BlockedFileDto>,
+) -> Result<ClaimReportDto, CommandError> {
+    let files = validate_claim_files(files)?;
+    let petalfall = facade.snapshot().await;
+    if !petalfall.config().watch_downloads_for_curseforge_files {
+        return Err(CommandError::invalid_argument(
+            "未开启 watch_downloads_for_curseforge_files",
+        ));
+    }
+    let downloads = downloads_dir_from(downloads)?;
+    Ok(claim_dto(
+        petalfall
+            .claim_listed_from_downloads(&downloads, &files)
+            .await?,
+    ))
+}
+
 fn downloads_folder_from(resolved: tauri::Result<PathBuf>) -> Result<String, CommandError> {
-    resolved
-        .map(|dir| dir.display().to_string())
-        .map_err(|err| {
-            CommandError::new(code::IO, "未找到系统的下载文件夹")
-                .with_detail(serde_json::json!({ "causes": [err.to_string()] }))
-        })
+    downloads_dir_from(resolved).map(|dir| dir.display().to_string())
+}
+
+/// 取不到时报 io；认领直接用路径本身，不经显示用的字符串转一道。
+fn downloads_dir_from(resolved: tauri::Result<PathBuf>) -> Result<PathBuf, CommandError> {
+    resolved.map_err(|err| {
+        CommandError::new(code::IO, "未找到系统的下载文件夹")
+            .with_detail(serde_json::json!({ "causes": [err.to_string()] }))
+    })
 }
 
 fn parse_source(source: ModpackSourceArg) -> Result<ModpackSource, CommandError> {
@@ -594,11 +807,17 @@ fn preview_dto(preview: ModpackPreview) -> ModpackPreviewDto {
             .into_iter()
             .map(PackModDto::from)
             .collect(),
+        bundled_jars: preview
+            .bundled_jars
+            .into_iter()
+            .map(BundledJarDto::from)
+            .collect(),
         blocked_files: preview
             .blocked_files
             .iter()
             .map(BlockedFileDto::from)
             .collect(),
+        left_out: preview.left_out,
     }
 }
 
@@ -607,6 +826,7 @@ fn outcome_dto(outcome: ModpackInstallOutcome) -> ModpackInstallOutcomeDto {
         version_id: outcome.version_id,
         version_dir: outcome.version_dir.display().to_string(),
         modpack: outcome.modpack,
+        missing_assets: NonZeroUsize::new(outcome.missing_assets),
     }
 }
 
@@ -743,7 +963,7 @@ pub async fn export_modpack(
         &facade,
         &tasks,
         &locks,
-        running.slot(),
+        running.sessions(),
         &task_id,
         &game_dir,
         &id,
@@ -764,7 +984,7 @@ pub(crate) async fn export_modpack_with(
     facade: &Facade,
     tasks: &TaskRegistry,
     locks: &InstanceLocks,
-    game: &GameSlot,
+    sessions: &GameSessions,
     task_id: &str,
     game_dir: &str,
     id: &str,
@@ -783,7 +1003,7 @@ pub(crate) async fn export_modpack_with(
     let _reading = includes_saves.then(|| locks.read_saves(id));
     // 没勾存档的导出不碰 saves，与运行和备份都兼容。勾了就要等存档安定下来，否则包里是半截的。
     if includes_saves {
-        ensure_saves_settled_for_reading(&snapshot, locks, game, id).await?;
+        ensure_saves_settled_for_reading(&snapshot, locks, sessions, id).await?;
     }
     let task = tasks.register(task_id)?;
     let petalfall = snapshot.with_cancel(task.token().clone());
@@ -809,6 +1029,11 @@ fn invalid_export_field(field: &str, rule: &str, message: impl Into<String>) -> 
     CommandError::invalid_argument(message).with_detail(json!({ "field": field, "rule": rule }))
 }
 
+fn export_text_too_long(field: &str, label: &str, max: usize) -> CommandError {
+    CommandError::invalid_argument(format!("{label}最多 {max} 个字符"))
+        .with_detail(json!({ "field": field, "rule": "too_long", "max": max }))
+}
+
 fn export_id(id: &str) -> Result<&str, CommandError> {
     if id.trim().is_empty() {
         return Err(invalid_export_field("id", "empty", "实例 id 不能为空"));
@@ -827,11 +1052,7 @@ fn export_text(field: &str, label: &str, raw: &str, max: usize) -> Result<String
         ));
     }
     if value.chars().count() > max {
-        return Err(invalid_export_field(
-            field,
-            "too_long",
-            format!("{label}最多 {max} 个字符"),
-        ));
+        return Err(export_text_too_long(field, label, max));
     }
     if value.chars().any(char::is_control) {
         return Err(invalid_export_field(
@@ -846,7 +1067,8 @@ fn export_text(field: &str, label: &str, raw: &str, max: usize) -> Result<String
 async fn parse_export_options(
     options: ModpackExportOptionsArg,
 ) -> Result<(PathBuf, ModpackExportOptions), CommandError> {
-    let name = export_text("name", "名称", &options.name, EXPORT_NAME_MAX_CHARS)?;
+    // 不叫 name：那是实例名，同名的 rule 在别的界面语言里要写成另一句。
+    let name = export_text("pack_name", "名称", &options.name, EXPORT_NAME_MAX_CHARS)?;
     let version = export_text(
         "version",
         "版本号",
@@ -855,10 +1077,10 @@ async fn parse_export_options(
     )?;
     let summary = match options.summary.as_deref().map(str::trim) {
         Some(summary) if summary.chars().count() > EXPORT_SUMMARY_MAX_CHARS => {
-            return Err(invalid_export_field(
+            return Err(export_text_too_long(
                 "summary",
-                "too_long",
-                format!("简介最多 {EXPORT_SUMMARY_MAX_CHARS} 个字符"),
+                "简介",
+                EXPORT_SUMMARY_MAX_CHARS,
             ));
         }
         Some("") | None => None,
@@ -1072,6 +1294,44 @@ mod tests {
         ] {
             assert_eq!(parse_source(bad).unwrap_err().code, code::INVALID_ARGUMENT);
         }
+    }
+
+    /// 平台摘要 DTO 把随包自带的 jar 原样按 snake_case 出线，顺序不变。
+    #[test]
+    fn summary_dto_carries_bundled_jars_on_the_wire() {
+        let summary = ModpackSummary {
+            format: PackFormat::Modrinth,
+            name: "带 jar".into(),
+            version: None,
+            minecraft: "1.21.1".into(),
+            loader: None,
+            pack_bytes: 100,
+            remote_files: 0,
+            mod_files: 1,
+            remote_bytes: Some(0),
+            override_files: 2,
+            override_bytes: 5,
+            bundled_jars: vec![
+                BundledJar {
+                    path: "config/b.JAR".into(),
+                    size: 2,
+                    loaded: false,
+                },
+                BundledJar {
+                    path: "mods/a.jar".into(),
+                    size: 3,
+                    loaded: true,
+                },
+            ],
+        };
+        let wire = serde_json::to_value(summary_dto(summary)).unwrap();
+        assert_eq!(
+            wire["bundled_jars"],
+            serde_json::json!([
+                {"path": "config/b.JAR", "size": 2, "loaded": false},
+                {"path": "mods/a.jar", "size": 3, "loaded": true},
+            ])
+        );
     }
 
     #[tokio::test]
@@ -1564,7 +1824,8 @@ mod tests {
             dir.path().join("config.json"),
         )
         .unwrap()
-        .with_manifest_url(format!("{base}/manifest.json"));
+        .with_manifest_url(format!("{base}/manifest.json"))
+        .with_platform_bases(&base, &base);
         let facade = std::sync::Arc::new(Facade::new(petalfall));
         let registry = std::sync::Arc::new(TaskRegistry::default());
         let locks = InstanceLocks::default();
@@ -1678,7 +1939,8 @@ mod tests {
         };
         let petalfall = Petalfall::open(config, dir.to_path_buf(), dir.join("config.json"))
             .unwrap()
-            .with_manifest_url(format!("{}/manifest.json", server.uri()));
+            .with_manifest_url(format!("{}/manifest.json", server.uri()))
+            .with_platform_bases(server.uri(), server.uri());
         std::sync::Arc::new(Facade::new(petalfall))
     }
 
@@ -2026,7 +2288,8 @@ mod tests {
             dir.path().join("config.json"),
         )
         .unwrap()
-        .with_manifest_url(format!("{base}/manifest.json"));
+        .with_manifest_url(format!("{base}/manifest.json"))
+        .with_platform_bases(&base, &base);
         let facade = std::sync::Arc::new(Facade::new(petalfall));
         // 用户手里已有的原版与加载器版本：导入把它们装进这两个自然版本目录，导入出的实例继承前者、照抄后者的
         // 版本 JSON。
@@ -2178,7 +2441,8 @@ mod tests {
             dir.path().join("config.json"),
         )
         .unwrap()
-        .with_manifest_url(format!("{base}/manifest.json"));
+        .with_manifest_url(format!("{base}/manifest.json"))
+        .with_platform_bases(&base, &base);
         let facade = std::sync::Arc::new(Facade::new(petalfall));
         let registry = std::sync::Arc::new(TaskRegistry::default());
         let locks = InstanceLocks::default();
@@ -2670,6 +2934,10 @@ mod tests {
                  "availability": "download"},
             ])
         );
+        assert_eq!(
+            wire["bundled_jars"],
+            serde_json::json!([{"path": "mods/extra.jar", "size": 1, "loaded": true}])
+        );
         assert_eq!(wire["blocked_files"], serde_json::json!([]));
     }
 
@@ -2730,9 +2998,12 @@ mod tests {
             .join("必需")
             .exists());
 
-        assert_eq!(parse_selection(None).unwrap(), ImportSelection::default());
         assert_eq!(
-            parse_selection(Some(Vec::new())).unwrap(),
+            parse_selection(None, None).unwrap(),
+            ImportSelection::default()
+        );
+        assert_eq!(
+            parse_selection(Some(Vec::new()), None).unwrap(),
             ImportSelection::default()
         );
     }
@@ -2829,6 +3100,103 @@ mod tests {
             )
             .unwrap(),
             b"jar-a"
+        );
+    }
+
+    /// 自动识别先校验参数再看设置：关着报 invalid_argument、暂存位不出现；开着时按 file_id 报告，来源是下载
+    /// 文件夹里那份（浏览器加了编号的也认）；系统下载文件夹取不到报 io。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn claim_from_downloads_checks_the_setting_and_reports_by_file_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_in(dir.path(), "http://127.0.0.1:9");
+        let downloads = dir.path().join("Downloads");
+        std::fs::create_dir_all(&downloads).unwrap();
+        std::fs::write(downloads.join("Blocked-A (1).jar"), b"jar-a").unwrap();
+        let a = blocked_dto(
+            5_000_001,
+            "blocked-a.jar",
+            "ca16bb89ffa31a9c71fb59414f585c31f79383c2",
+            5,
+        );
+        let b = blocked_dto(
+            5_000_002,
+            "blocked-b.jar",
+            "7562836de93744b9abe78a5f343b67a70c15a3ba",
+            5,
+        );
+        let slot = dir
+            .path()
+            .join("cache")
+            .join("modpacks")
+            .join("claims")
+            .join("curseforge-5000001")
+            .join("blocked-a.jar");
+
+        // 关着时入参不对也先报入参。
+        let err = claim_from_downloads_with(&facade, Ok(downloads.clone()), Vec::new())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, code::INVALID_ARGUMENT);
+        assert_eq!(err.message, "files 不能为空");
+
+        let err = claim_from_downloads_with(&facade, Ok(downloads.clone()), vec![a.clone()])
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, code::INVALID_ARGUMENT);
+        assert_eq!(err.message, "未开启 watch_downloads_for_curseforge_files");
+        assert!(!slot.exists());
+
+        facade
+            .update(|petalfall| {
+                petalfall.set_watch_downloads_for_curseforge_files(true);
+                Ok::<_, CommandError>(())
+            })
+            .await
+            .unwrap();
+
+        for (label, files) in [
+            ("空清单", Vec::new()),
+            (
+                "文件名带路径",
+                vec![BlockedFileDto {
+                    file_name: "../evil.jar".into(),
+                    ..a.clone()
+                }],
+            ),
+            ("文件 id 重复", vec![a.clone(), a.clone()]),
+        ] {
+            let err = claim_from_downloads_with(&facade, Ok(downloads.clone()), files)
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, code::INVALID_ARGUMENT, "{label}");
+        }
+
+        let err =
+            claim_from_downloads_with(&facade, Err(tauri::Error::UnknownPath), vec![a.clone()])
+                .await
+                .unwrap_err();
+        assert_eq!(err.code, code::IO);
+        assert_eq!(err.message, "未找到系统的下载文件夹");
+        assert!(!slot.exists());
+
+        let report = claim_from_downloads_with(&facade, Ok(downloads.clone()), vec![b, a])
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&report).unwrap(),
+            serde_json::json!({
+                "claimed": [{
+                    "file_id": 5_000_001,
+                    "source_path": downloads.join("Blocked-A (1).jar").display().to_string()
+                }],
+                "missing": [5_000_002]
+            })
+        );
+        assert_eq!(std::fs::read(&slot).unwrap(), b"jar-a");
+        assert_eq!(
+            std::fs::read(downloads.join("Blocked-A (1).jar")).unwrap(),
+            b"jar-a",
+            "原文件不动"
         );
     }
 
@@ -2948,19 +3316,19 @@ mod tests {
             (
                 EXPORT_ID,
                 with(&|a| a.name = " \t ".into()),
-                "name",
+                "pack_name",
                 "empty",
             ),
             (
                 EXPORT_ID,
                 with(&|a| a.name = "樱".repeat(65)),
-                "name",
+                "pack_name",
                 "too_long",
             ),
             (
                 EXPORT_ID,
                 with(&|a| a.name = "a\u{7}b".into()),
-                "name",
+                "pack_name",
                 "control_char",
             ),
             (
@@ -3033,7 +3401,7 @@ mod tests {
                 &facade,
                 &registry,
                 &locks,
-                &GameSlot::default(),
+                &GameSessions::new(Some(1)),
                 "ex-bad",
                 &current_game_dir(&facade).await,
                 id,
@@ -3046,6 +3414,7 @@ mod tests {
             let detail = err.detail.unwrap();
             assert_eq!(detail["field"], field, "{field}/{rule}");
             assert_eq!(detail["rule"], rule, "{field}/{rule}");
+            assert_eq!(detail["max"].is_u64(), rule == "too_long", "{field}/{rule}");
             assert!(!registry.is_running("ex-bad"));
             assert_eq!(locks.activity(EXPORT_ID), None);
             // 没占任务 id：同一个 id 随后照常登记得上。
@@ -3055,7 +3424,7 @@ mod tests {
             &facade,
             &registry,
             &locks,
-            &GameSlot::default(),
+            &GameSessions::new(Some(1)),
             "ex-bad",
             &current_game_dir(&facade).await,
             EXPORT_ID,
@@ -3108,8 +3477,8 @@ mod tests {
             wire["extras"][0]["skipped"],
             serde_json::json!(["config/nul.json"])
         );
-        assert_eq!(wire["extras"][6]["extra"], "saves");
-        assert_eq!(wire["extras"][6]["skipped"], serde_json::json!([]));
+        assert_eq!(wire["extras"][9]["extra"], "saves");
+        assert_eq!(wire["extras"][9]["skipped"], serde_json::json!([]));
         assert_eq!(wire["mod_skipped"], serde_json::json!(["mods/con.jar"]));
         assert_eq!(
             wire["disabled_skipped"],
@@ -3121,7 +3490,7 @@ mod tests {
             &facade,
             &registry,
             &locks,
-            &GameSlot::default(),
+            &GameSessions::new(Some(1)),
             "ex-ok",
             &current_game_dir(&facade).await,
             EXPORT_ID,
@@ -3174,7 +3543,7 @@ mod tests {
                     &f,
                     &r,
                     &l,
-                    &GameSlot::default(),
+                    &GameSessions::new(Some(1)),
                     "ex-slow",
                     &current_game_dir(&f).await,
                     EXPORT_ID,
@@ -3231,7 +3600,7 @@ mod tests {
                     &f,
                     &r,
                     &l,
-                    &GameSlot::default(),
+                    &GameSessions::new(Some(1)),
                     "ex-hold",
                     &current_game_dir(&f).await,
                     EXPORT_ID,
@@ -3297,7 +3666,7 @@ mod tests {
             &facade,
             &registry,
             &locks,
-            &GameSlot::default(),
+            &GameSessions::new(Some(1)),
             "ex-backup",
             &current_game_dir(&facade).await,
             EXPORT_ID,
@@ -3318,7 +3687,7 @@ mod tests {
             &facade,
             &registry,
             &locks,
-            &GameSlot::default(),
+            &GameSessions::new(Some(1)),
             "ex-no-saves",
             &current_game_dir(&facade).await,
             EXPORT_ID,
@@ -3337,7 +3706,7 @@ mod tests {
             &facade,
             &registry,
             &locks,
-            &GameSlot::default(),
+            &GameSessions::new(Some(1)),
             "ex-after",
             &current_game_dir(&facade).await,
             EXPORT_ID,
@@ -3392,7 +3761,7 @@ mod tests {
                 &facade,
                 &registry,
                 &locks,
-                &GameSlot::default(),
+                &GameSessions::new(Some(1)),
                 "ex-running",
                 &current_game_dir(&facade).await,
                 EXPORT_ID,
@@ -3418,7 +3787,7 @@ mod tests {
             &facade,
             &registry,
             &locks,
-            &GameSlot::default(),
+            &GameSessions::new(Some(1)),
             "ex-no-saves",
             &current_game_dir(&facade).await,
             EXPORT_ID,
@@ -3431,13 +3800,15 @@ mod tests {
         std::fs::remove_file(&destination).unwrap();
         drop(running);
 
-        let slot = GameSlot::default();
-        let reservation = slot.reserve("共用甲").unwrap();
+        let sessions = GameSessions::new(Some(1));
+        let reservation = sessions
+            .reserve_loading("t-共用甲", "共用甲", &game)
+            .unwrap();
         let err = export_modpack_with(
             &facade,
             &registry,
             &locks,
-            &slot,
+            &sessions,
             "ex-shared-game",
             &current_game_dir(&facade).await,
             "共用乙",
@@ -3459,7 +3830,7 @@ mod tests {
             &facade,
             &registry,
             &locks,
-            &GameSlot::default(),
+            &GameSessions::new(Some(1)),
             "ex-writing",
             &current_game_dir(&facade).await,
             EXPORT_ID,
@@ -3516,7 +3887,7 @@ mod tests {
             &facade,
             &registry,
             &locks,
-            &GameSlot::default(),
+            &GameSessions::new(Some(1)),
             "ex-shared",
             &current_game_dir(&facade).await,
             "共用乙",
@@ -3542,7 +3913,7 @@ mod tests {
             &facade,
             &registry,
             &locks,
-            &GameSlot::default(),
+            &GameSessions::new(Some(1)),
             "ex-shared",
             &current_game_dir(&facade).await,
             "共用乙",
@@ -3686,7 +4057,7 @@ mod tests {
             &facade,
             &registry,
             &locks,
-            &GameSlot::default(),
+            &GameSessions::new(Some(1)),
             "ex",
             &expected,
             EXPORT_ID,
@@ -3708,7 +4079,7 @@ mod tests {
             &facade,
             &registry,
             &locks,
-            &GameSlot::default(),
+            &GameSessions::new(Some(1)),
             "ex",
             &expected,
             EXPORT_ID,
@@ -3725,5 +4096,197 @@ mod tests {
                 .acquire(EXPORT_ID, InstanceActivity::Modifying)
                 .unwrap(),
         );
+    }
+
+    #[test]
+    fn parse_selection_forwards_expected_pack_hash_and_rejects_blank() {
+        let none = parse_selection(None, None).unwrap();
+        assert!(none.excluded_optional.is_empty());
+        assert_eq!(none.expected_pack_hash, None);
+
+        let with_hash = parse_selection(
+            Some(vec![" mods/opt.jar ".into()]),
+            Some("  0123456789abcdef0123456789abcdef  ".into()),
+        )
+        .unwrap();
+        assert_eq!(with_hash.excluded_optional, vec!["mods/opt.jar"]);
+        assert_eq!(
+            with_hash.expected_pack_hash.as_deref(),
+            Some("0123456789abcdef0123456789abcdef")
+        );
+
+        let err = parse_selection(None, Some("   ".into())).unwrap_err();
+        assert_eq!(err.code, code::INVALID_ARGUMENT);
+    }
+
+    #[test]
+    fn update_check_serializes_unreachable_and_platform_malware_shapes() {
+        let unreachable = ModpackUpdateCheck::Unreachable {
+            checked_at_ms: 1_700_000_000_000,
+            reason: petalfall_core::modpack_follow::UnreachableReason::KeyRejected,
+        };
+        assert_eq!(
+            serde_json::to_value(&unreachable).unwrap(),
+            json!({
+                "kind": "unreachable",
+                "checked_at_ms": 1_700_000_000_000_u64,
+                "reason": "key_rejected",
+            })
+        );
+
+        let malware = ModpackUpdateCheck::PlatformMalware {
+            checked_at_ms: 1_700_000_000_123,
+            version_id: "5512345".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&malware).unwrap(),
+            json!({
+                "kind": "platform_malware",
+                "checked_at_ms": 1_700_000_000_123_u64,
+                "version_id": "5512345",
+            })
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn check_modpack_update_honors_stop_source_and_filters_revoked_candidates() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/project/Sakura01/version"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                {
+                    "id": "VerRevoked",
+                    "project_id": "Sakura01",
+                    "name": "樱花 1.1.0",
+                    "version_number": "1.1.0",
+                    "version_type": "release",
+                    "game_versions": ["1.21.1"],
+                    "loaders": ["fabric"],
+                    "date_published": "2026-02-01T00:00:00Z",
+                    "status": "listed",
+                    "files": [{
+                        "hashes": { "sha1": "cc".repeat(20), "sha512": "dd".repeat(64) },
+                        "url": "https://cdn.modrinth.com/v2.mrpack",
+                        "filename": "v2.mrpack",
+                        "primary": true,
+                        "size": 100
+                    }]
+                },
+                {
+                    "id": "Ver12345",
+                    "project_id": "Sakura01",
+                    "name": "樱花 1.0.0",
+                    "version_number": "1.0.0",
+                    "version_type": "release",
+                    "game_versions": ["1.21.1"],
+                    "loaders": ["fabric"],
+                    "date_published": "2026-01-01T00:00:00Z",
+                    "status": "listed",
+                    "files": [{
+                        "hashes": { "sha1": "aa".repeat(20), "sha512": "bb".repeat(64) },
+                        "url": "https://cdn.modrinth.com/v1.mrpack",
+                        "filename": "v1.mrpack",
+                        "primary": true,
+                        "size": 100
+                    }]
+                }
+            ])))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_in(dir.path(), &server.uri());
+        let game_dir = facade.snapshot().await.game_dir().to_path_buf();
+        let inst_dir = game_dir.join("versions").join("樱花");
+        std::fs::create_dir_all(inst_dir.join(".petalfall")).unwrap();
+        std::fs::write(
+            inst_dir.join("樱花.json"),
+            serde_json::to_vec(&json!({ "id": "樱花", "type": "release" })).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            inst_dir.join(".petalfall").join("modpack.json"),
+            serde_json::to_vec(&InstanceModpack {
+                schema: 1,
+                format: PackFormat::Modrinth,
+                platform: Some(petalfall_core::Platform::Modrinth),
+                project_id: Some("Sakura01".into()),
+                version_id: Some("Ver12345".into()),
+                name: "樱花整合包".into(),
+                version: Some("1.0.0".into()),
+                minecraft: "1.21.1".into(),
+                loader: Some(PackLoader {
+                    kind: petalfall_core::PackLoaderKind::Fabric,
+                    version: "0.16.10".into(),
+                }),
+                remote_files: 0,
+                override_files: 0,
+                installed_at: 1_700_000_000_000,
+                recommended_ram_mb: None,
+                source_format: None,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+
+        let ver = semver::Version::new(1, 0, 0);
+        // stop_source(Modrinth) 生效时直接拒绝，不请求平台。
+        let stop_modrinth = RevocationState::with_list(
+            petalfall_core::RevocationList {
+                serial: 1,
+                issued_at: "2026-12-20T00:00:00Z".into(),
+                projects: Vec::new(),
+                versions: Vec::new(),
+                hashes: Vec::new(),
+                signer_keys: Vec::new(),
+                switches: vec![petalfall_core::RevocationKillSwitch {
+                    level: petalfall_core::SwitchLevel::StopSource(
+                        petalfall_core::Platform::Modrinth,
+                    ),
+                    from: None,
+                    to: None,
+                }],
+            },
+            Some(1_700_000_000_000),
+        );
+        let err = check_modpack_update_with(&facade, &stop_modrinth, &ver, "樱花")
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, code::PACK_UPDATES_SUSPENDED);
+        assert_eq!(
+            err.detail.unwrap(),
+            json!({ "scope": "source", "platform": "modrinth" })
+        );
+        assert!(server.received_requests().await.unwrap().is_empty());
+
+        // 仅目标新版本被吊销时，不把它作为更新推荐给界面。
+        let revoked_newer = RevocationState::with_list(
+            petalfall_core::RevocationList {
+                serial: 2,
+                issued_at: "2026-12-20T00:00:00Z".into(),
+                projects: Vec::new(),
+                versions: vec![petalfall_core::RevokedVersion {
+                    platform: petalfall_core::Platform::Modrinth,
+                    project_id: "Sakura01".into(),
+                    version_id: "VerRevoked".into(),
+                }],
+                hashes: Vec::new(),
+                signer_keys: Vec::new(),
+                switches: Vec::new(),
+            },
+            Some(1_700_000_000_000),
+        );
+        let checked = check_modpack_update_with(&facade, &revoked_newer, &ver, "樱花")
+            .await
+            .unwrap();
+        assert!(matches!(
+            checked,
+            ModpackUpdateCheck::Checked {
+                newer: None,
+                current_listed: true,
+                ..
+            }
+        ));
     }
 }

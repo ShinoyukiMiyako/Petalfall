@@ -238,7 +238,7 @@ export const successMark = {
   animate: { opacity: 1, scale: 1, transition: { ...springs.base, opacity: fade.in } },
 } as const;
 
-/** 否定抖动：只用于会话崩溃时的状态岛与被拒绝的表单字段，每次只播一次，减少动画时不播。每段都走淡入同一条令牌曲线。 */
+/** 否定抖动：只用于被拒绝的表单字段，每次只播一次，减少动画时不播。每段都走淡入同一条令牌曲线。 */
 export const shake = {
   x: [0, -4, 4, -3, 3, -1, 0],
   transition: { duration: 0.36, ease: fade.in.ease },

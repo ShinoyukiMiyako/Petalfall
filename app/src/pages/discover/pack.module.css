@@ -1,8 +1,9 @@
-/* 弹窗页脚的挂载点：撑满页脚，挂进来的说明与按钮照页脚的排法排开。页脚随确认步出现时，
+/* 弹窗页脚的挂载点：撑满页脚，挂进来的说明与按钮照页脚的排法排开，一行放不下时按钮换到下一行靠右。页脚随确认步出现时，
    里面的说明与按钮跟着确认步的内容淡入一次，不在一帧里冒出来 */
 .footerHost {
   display: flex;
   flex: 1;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: var(--sk-space-10);
@@ -158,7 +159,12 @@
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
   text-overflow: ellipsis;
-  white-space: nowrap;
+  text-wrap: balance;
+}
+
+/* 英文里最长的单词（Cobblestone）比一格的内宽还宽一点，格子的左右内边距让给它 */
+.coverCell:lang(en) {
+  padding-inline: 0;
 }
 
 .coverCheck {
@@ -281,6 +287,13 @@
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-8);
+}
+
+.leftOut {
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text-2);
 }
 
 /* 最多露出 8 行（紧凑行高 44、行距 2），多出来的在列表里滚动，弹窗本身不滚 */

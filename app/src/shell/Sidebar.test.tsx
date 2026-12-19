@@ -8,9 +8,11 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../art/illustrations/test-canvas";
 import { AVATAR_LINE, LAUNCH_COPY, PAGE_LABEL, STOPPED_LABEL } from "../copy/flows";
+import { PACK_CHECK_COPY } from "../copy/pack-follow";
 import type { InstanceSummary } from "../domain/adapt";
 import type { InstanceDto } from "../ipc/instances";
 import type { LaunchView } from "../launch/launchView";
+import type { LaunchEntry } from "../launch/useLaunch";
 import { fade, springs, TOOLTIP_TIMING } from "../lib/motion";
 import { startSession } from "../state/session";
 import type { Task } from "../domain/types";
@@ -19,16 +21,28 @@ import type { LauncherState } from "../state/store";
 import { keydown, render, stubMatchMedia, stubResizeObserver, type Rendered } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { IpcError } from "../ipc/errors";
-import { bootOverrides, callsOf, cancelledError, configDto, instanceDto, resetRecorder, settle } from "../test/launcher";
+import { bootOverrides, callsOf, cancelledError, configDto, instanceDto, resetRecorder, settle, unreadableJson } from "../test/launcher";
 import { ChromeProvider, type ChromeApi } from "./chrome";
 import { SIDEBAR_COPY } from "../copy/shell";
 import { OverlayRoot } from "./overlay";
 import { ShellProvider, useNav, useShell, type NavApi, type ShellApi } from "./shell";
-import { dragShift, dropIndex, moveItem, PIN_STEP, pinLaunchItem, pinLine, pinTarget, Sidebar, sidebarSelection, topWithin } from "./Sidebar";
+import { dragShift, dropIndex, moveItem, PIN_STEP, pinCheckItems, pinLaunchItem, pinLine, pinTarget, Sidebar, sidebarSelection, topWithin } from "./Sidebar";
 import styles from "./Sidebar.module.css";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
+
+const launchOverride = vi.hoisted(() => ({ current: null as ((orig: LaunchEntry) => LaunchEntry) | null }));
+vi.mock("../launch/useLaunch", async (orig) => {
+  const mod = await orig<typeof import("../launch/useLaunch")>();
+  return {
+    ...mod,
+    useLaunch: (instanceId: string) => {
+      const entry = mod.useLaunch(instanceId);
+      return launchOverride.current === null ? entry : launchOverride.current(entry);
+    },
+  };
+});
 
 /** 侧栏经 animate 驱动的固定项位移：起点与所用弹簧。jsdom 里动画不走帧，只看它是怎么被发起的。 */
 const motionCalls = vi.hoisted(() => [] as { from: unknown; transition: unknown }[]);
@@ -60,20 +74,41 @@ describe("侧栏选中项", () => {
 
   it("点固定实例：崩溃了进崩溃诊断，其余进概览", () => {
     expect(pinTarget({ kind: "crashed", session }, "生存")).toEqual({ page: "instance", id: "生存", tab: "crash" });
-    expect(pinTarget({ kind: "ready", busyElsewhere: false }, "生存")).toEqual({ page: "instance", id: "生存", tab: "overview" });
+    expect(pinTarget({ kind: "ready", admission: null }, "生存")).toEqual({ page: "instance", id: "生存", tab: "overview" });
   });
 });
 
 describe("固定实例名称提示的第二行", () => {
-  const queuedTask = { id: "t", status: "queued", progress: 0 } as Task;
+  const queuedTask = { id: "t", status: "queued", progress: 0, spec: { command: "install_modpack", args: {} } } as Task;
+  /** 正在跑的任务：命令与参数决定说法。 */
+  const running = (command: string, args: Record<string, unknown> = {}): LaunchView => ({
+    kind: "installing",
+    task: { ...queuedTask, status: "running", progress: 0.5, spec: { command, args } },
+    queuePosition: null,
+  });
   const cases: [string, LaunchView, string][] = [
-    ["就绪且从没玩过", { kind: "ready", busyElsewhere: false }, AVATAR_LINE.ready(null, T0)],
+    ["就绪且从没玩过", { kind: "ready", admission: null }, AVATAR_LINE.ready(null, T0)],
+    ["启动前检查整合包更新", { kind: "checking", since: T0 }, PACK_CHECK_COPY.shortStatus],
     ["加载中封顶 99%", { kind: "loading", session: { ...session, progress: 0.999 }, phase: "launching" }, AVATAR_LINE.loading("launching", "99%")],
     ["运行中写计时", { kind: "running", session: { ...session, phase: "running", runningSince: T0 - 125_000 } }, AVATAR_LINE.running(125_000)],
     ["已结束写原因", { kind: "stopped", session, reason: "killed" }, STOPPED_LABEL.killed],
     ["排队安装写名次", { kind: "installing", task: queuedTask, queuePosition: 2 }, AVATAR_LINE.queued(2)],
     ["安装中写百分比", { kind: "installing", task: { ...queuedTask, status: "running", progress: 0.5 }, queuePosition: null }, AVATAR_LINE.installing("50%")],
     ["后端在装、前端没有任务", { kind: "installing", task: null, queuePosition: null }, SIDEBAR_COPY.waitingInstall],
+    ["补全照旧写安装中", running("repair_instance", { id: "生存" }), AVATAR_LINE.installing("50%")],
+    ["整合包更新写更新整合包", running("update_modpack", { id: "生存" }), AVATAR_LINE.updating("50%")],
+    ["整合包回滚写回滚整合包", running("rollback_modpack", { id: "生存" }), AVATAR_LINE.rollingBack("50%")],
+    ["继续完成中断的更新算更新", running("finish_modpack_update", { id: "生存", mode: "complete" }), AVATAR_LINE.updating("50%")],
+    ["回到中断前的版本算回滚", running("finish_modpack_update", { id: "生存", mode: "revert" }), AVATAR_LINE.rollingBack("50%")],
+    ["中断的改用配置回到中断前写恢复配置", running("finish_modpack_update", { id: "生存", mode: "revert", pendingKind: "adopt" }), AVATAR_LINE.restoringConfig("50%")],
+    ["中断的改用配置继续完成算更新", running("finish_modpack_update", { id: "生存", mode: "complete", pendingKind: "adopt" }), AVATAR_LINE.updating("50%")],
+    ["中断的更新回到中断前算回滚", running("finish_modpack_update", { id: "生存", mode: "revert", pendingKind: "update" }), AVATAR_LINE.rollingBack("50%")],
+    ["继续完成中断的回滚算回滚", running("finish_modpack_update", { id: "生存", mode: "complete", pendingKind: "rollback" }), AVATAR_LINE.rollingBack("50%")],
+    ["中断的回滚回到中断前算更新", running("finish_modpack_update", { id: "生存", mode: "revert", pendingKind: "rollback" }), AVATAR_LINE.updating("50%")],
+    ["不知道中断的是哪种操作：继续完成不分方向", running("finish_modpack_update", { id: "生存", mode: "complete", pendingKind: "unknown" }), AVATAR_LINE.processing("50%")],
+    ["不知道中断的是哪种操作：回到中断前不分方向", running("finish_modpack_update", { id: "生存", mode: "revert", pendingKind: "unknown" }), AVATAR_LINE.processing("50%")],
+    ["安装暂停着写已暂停", { kind: "installing", task: { ...queuedTask, status: "paused", progress: 0.5 }, queuePosition: null }, "已暂停 · 50%"],
+    ["整合包更新暂停着同样写已暂停", { kind: "installing", task: { ...queuedTask, status: "paused", progress: 0.5, spec: { command: "update_modpack", args: { id: "生存" } } }, queuePosition: null }, "已暂停 · 50%"],
     ["损坏、补全修得好", { kind: "broken", reason: "x", reimport: false }, "需要修复"],
   ];
   it.each(cases)("%s", (_name, view, expected) => {
@@ -90,7 +125,7 @@ describe("固定实例名称提示的第二行", () => {
 
   it("游玩记录读不出：就绪时写读不到，不说从未游玩；别的状态照常", () => {
     const unread = { ...inst, playError: "解析 游玩记录 失败" };
-    expect(pinLine({ kind: "ready", busyElsewhere: false }, unread, T0)).toBe("无法读取上次游玩时间");
+    expect(pinLine({ kind: "ready", admission: null }, unread, T0)).toBe("无法读取上次游玩时间");
     expect(pinLine({ kind: "broken", reason: "x", reimport: false }, unread, T0)).toBe(AVATAR_LINE.broken);
   });
 
@@ -148,7 +183,7 @@ describe("固定实例菜单的第一项", () => {
   const entry = (view: LaunchView, blocked: string | null = null, repairBlocked: string | null = null) => ({ view, blocked, repairBlocked, launch: vi.fn(), cancel: vi.fn(), stop: vi.fn(), openCrash: vi.fn() });
 
   it("按启动视图给出启动、取消、结束、诊断或修复", () => {
-    expect(pinLaunchItem(entry({ kind: "ready", busyElsewhere: false })).label).toBe(LAUNCH_COPY.launch);
+    expect(pinLaunchItem(entry({ kind: "ready", admission: null })).label).toBe(LAUNCH_COPY.launch);
     expect(pinLaunchItem(entry({ kind: "loading", session, phase: "preparing" })).label).toBe(LAUNCH_COPY.cancel);
     expect(pinLaunchItem(entry({ kind: "running", session })).label).toBe(LAUNCH_COPY.stopGame);
     expect(pinLaunchItem(entry({ kind: "crashed", session })).label).toBe(LAUNCH_COPY.viewCrash);
@@ -170,9 +205,9 @@ describe("固定实例菜单的第一项", () => {
   });
 
   it("存档备份或恢复进行中：启动与重新启动是带原因的禁用项，点了不启动；取消、结束、诊断照常", () => {
-    const reason = "正在备份或恢复存档，完成后才能启动";
+    const reason = "正在处理存档，完成后才能启动";
     const launchable: LaunchView[] = [
-      { kind: "ready", busyElsewhere: false },
+      { kind: "ready", admission: null },
       { kind: "stopped", session, reason: "exited" },
       { kind: "failed", session, code: "spawn_failed", params: {} },
     ];
@@ -190,6 +225,23 @@ describe("固定实例菜单的第一项", () => {
     const item = pinLaunchItem(entry({ kind: "installing", task: null, queuePosition: null }));
     expect(item.disabled).toBe(true);
     expect(item.label).toBe(SIDEBAR_COPY.installing);
+  });
+
+  it("检查整合包更新中：启动项禁用并说明原因，附带跳过检查与取消两项", () => {
+    const checking: LaunchView = { kind: "checking", since: T0 };
+    const launchItem = pinLaunchItem(entry(checking));
+    expect(launchItem).toMatchObject({ label: LAUNCH_COPY.launch, icon: "play", disabled: true, disabledReason: PACK_CHECK_COPY.busyReason });
+    expect(() => launchItem.onSelect()).toThrow("不能重复启动");
+
+    const skipCheck = vi.fn();
+    const cancelCheck = vi.fn();
+    const extras = pinCheckItems({ view: checking, skipCheck, cancelCheck });
+    expect(extras.map((i) => i.label)).toEqual([PACK_CHECK_COPY.skipAndLaunch, PACK_CHECK_COPY.cancel]);
+    extras[0].onSelect();
+    extras[1].onSelect();
+    expect(skipCheck).toHaveBeenCalledTimes(1);
+    expect(cancelCheck).toHaveBeenCalledTimes(1);
+    expect(pinCheckItems({ view: { kind: "ready", admission: null }, skipCheck, cancelCheck })).toEqual([]);
   });
 });
 
@@ -310,13 +362,14 @@ beforeEach(() => {
 afterEach(() => {
   view?.unmount();
   view = undefined;
+  launchOverride.current = null;
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 describe("无法读取版本 JSON的固定实例：名称提示第二行不说文件不完整", () => {
   const UNREADABLE = "无法读取版本 JSON：文件 IO 失败: D:\\Games\\.minecraft\\versions\\生存\\生存.json：拒绝访问。 (os error 5)";
-  const RENAMABLE = "缺少版本 JSON，也没有记下当初装的是什么。目录中有名为 1.20.1.json 的版本文件，将实例重命名为 1.20.1 后即可识别";
+  const RENAMABLE = "缺少版本 JSON，且未记录原先安装的内容。目录中有名为 1.20.1.json 的版本文件，将实例重命名为 1.20.1 后即可识别";
 
   it("照后端给的种类说读不出来；同样修不好、种类是没有记录（带不带改名目标）的照旧说文件不完整", () => {
     expect(pinLine({ kind: "broken", reason: UNREADABLE, reimport: false }, { ...inst, unrepairableReason: UNREADABLE, unrepairableKind: "unreadable", renameTo: null }, T0)).toBe(
@@ -329,7 +382,7 @@ describe("无法读取版本 JSON的固定实例：名称提示第二行不说�
 
   it("悬停固定着的读不出来的实例：名称提示第二行写无法读取版本 JSON", async () => {
     ipc.overrides.set("list_instances", () => [
-      instanceDto("生存", { status: "broken", broken_reason: UNREADABLE, unrepairable_reason: UNREADABLE, unrepairable_kind: "unreadable", mc_version: null }),
+      instanceDto("生存", { status: "broken", broken_reason: unreadableJson("D:\\Games\\.minecraft\\versions\\生存\\生存.json", "拒绝访问。 (os error 5)"), unrepairable: { kind: "unreadable" }, mc_version: null }),
       instanceDto("创造"),
       instanceDto("空岛"),
     ]);
@@ -381,6 +434,24 @@ describe("设置上的更新点", () => {
     ipc.overrides.set("updater_info", () => info(patch));
     await mount();
     expect(dotted()).toBe(expected);
+  });
+
+  it("已下好的是切换包：点照样亮，读屏名写等待切换到哪个通道，不写有可用更新", async () => {
+    ipc.overrides.set("updater_info", () =>
+      info({
+        current_version: "1.0.0-dev.70",
+        package_channel: "dev",
+        preference: "beta",
+        relation: "waiting",
+        downloaded_version: "1.0.0-beta.4",
+        downloaded_channel: "beta",
+        downloaded_intent: "switch",
+        switch: { target_channel: "beta", state: "ready", version: "1.0.0-beta.4", date: null },
+      }),
+    );
+    await mount();
+    expect(item("settings").getAttribute("aria-label")).toBe("设置，等待切换到测试版");
+    expect(item("settings").querySelector(`.${styles.dot}`)).not.toBeNull();
   });
 
   // jsdom 里动画不走帧：之后才亮的点停在入场起点上，看得出它从哪里起步
@@ -1291,8 +1362,8 @@ describe("侧栏", () => {
   });
 
   it.each<[string, Partial<InstanceDto>, string]>([
-    ["补全修得好", { status: "broken", broken_reason: "缺少客户端 jar" }, "需要修复"],
-    ["补全修不好", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: "缺少版本 JSON，且未记录原先安装的内容", unrepairable_kind: "no_record", mc_version: null }, "文件不完整，补全无法修复"],
+    ["补全修得好", { status: "broken", broken_reason: { kind: "missing_json" } }, "需要修复"],
+    ["补全修不好", { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null }, "文件不完整，补全无法修复"],
     ["整合包没导入完", { incomplete: { kind: "modpack", outcome: "pending", started_at: 1_699_000_000_000, spec: null, error: null } }, "整合包未完成导入，需要重新导入"],
   ])("损坏的固定实例（%s）：名称提示第二行按修不修得好换说法", async (_name, over, expected) => {
     ipc.overrides.set("list_instances", () => [instanceDto("生存", over), instanceDto("创造"), instanceDto("空岛")]);
@@ -1403,7 +1474,7 @@ describe("侧栏", () => {
       await openMenu("生存");
       const first = () => menuOf("生存")?.querySelector("[role='menuitem']")?.textContent;
       expect(first()).toBe(LAUNCH_COPY.launch);
-      ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: "版本 JSON 缺失" }), instanceDto("创造"), instanceDto("空岛")]);
+      ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" } }), instanceDto("创造"), instanceDto("空岛")]);
       await act(async () => {
         await launcher.refreshInstances();
       });
@@ -1414,7 +1485,7 @@ describe("侧栏", () => {
 
     it("补全修不好的固定实例：第一项「修复并启动」带原因禁用，原因是后端给的原文，按下不排补全", async () => {
       const reason = "缺少版本 JSON，且未记录原先安装的内容";
-      ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: reason, unrepairable_kind: "no_record", mc_version: null }), instanceDto("创造"), instanceDto("空岛")]);
+      ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null }), instanceDto("创造"), instanceDto("空岛")]);
       await mount();
       await openMenu("生存");
       const first = menuOf("生存")?.querySelector<HTMLElement>("[role='menuitem']");
@@ -1447,7 +1518,7 @@ describe("侧栏", () => {
         await launcher.launch("生存");
       });
       await flush();
-      ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: reason, unrepairable_kind: "no_record", mc_version: null }), instanceDto("创造"), instanceDto("空岛")]);
+      ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null }), instanceDto("创造"), instanceDto("空岛")]);
       await act(async () => {
         await launcher.refreshInstances();
       });
@@ -1497,7 +1568,7 @@ describe("侧栏", () => {
         "启动失败后点了失败卡上的修复实例",
         () => new IpcError("version_broken", "无法读取版本 JSON"),
         async () => {
-          const target = launcher.failureFix("repair");
+          const target = launcher.failureFix(String(callsOf(ipc, "launch_game")[0].taskId), "repair");
           if (!("run" in target)) throw new Error("修复实例应是命令类修复动作");
           await target.run();
         },
@@ -1550,7 +1621,7 @@ describe("侧栏", () => {
         await launcher.launch("生存");
       });
       await flush();
-      ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: "缺少客户端 jar", ...busy }), instanceDto("创造"), instanceDto("空岛")]);
+      ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" }, ...busy }), instanceDto("创造"), instanceDto("空岛")]);
       await act(async () => {
         await launcher.refreshInstances();
       });
@@ -1684,5 +1755,44 @@ describe("侧栏", () => {
     await flush();
     expect(callsOf(ipc, "set_sidebar_pins")).toEqual([{ pins: ["创造", "生存"] }]);
     expect(pinOrder()).toEqual(["pin:创造", "pin:生存", "pin:新世界"]);
+  });
+
+  it("固定项处于启动前检查中：右键菜单里启动项禁用并说明，可点「跳过检查直接启动」或「取消」", async () => {
+    const skipCheck = vi.fn();
+    const cancelCheck = vi.fn();
+    launchOverride.current = (entry) =>
+      entry.instance.id === "生存" ? { ...entry, view: { kind: "checking", since: T0 }, skipCheck, cancelCheck } : entry;
+    await mount();
+    act(() => {
+      item("pin:生存").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+    const menu = [...document.querySelectorAll("[role='menu']")].find(
+      (el) => el.getAttribute("aria-label") === SIDEBAR_COPY.menuLabel("生存") && el.closest("[data-exiting]") === null,
+    );
+    if (menu === undefined) throw new Error("没有打开生存的菜单");
+    const items = [...menu.querySelectorAll<HTMLElement>("[role='menuitem']")];
+    expect(items[0].textContent).toBe(LAUNCH_COPY.launch);
+    expect(items[0].getAttribute("aria-disabled")).toBe("true");
+
+    const skip = items.find((el) => el.textContent === PACK_CHECK_COPY.skipAndLaunch);
+    const cancel = items.find((el) => el.textContent === PACK_CHECK_COPY.cancel);
+    if (skip === undefined || cancel === undefined) throw new Error("检查中菜单缺少跳过或取消项");
+    act(() => skip.click());
+    await flush();
+    expect(skipCheck).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      item("pin:生存").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+    const reopened = [...document.querySelectorAll("[role='menu']")].find(
+      (el) => el.getAttribute("aria-label") === SIDEBAR_COPY.menuLabel("生存") && el.closest("[data-exiting]") === null,
+    );
+    const cancelAgain = [...(reopened?.querySelectorAll<HTMLElement>("[role='menuitem']") ?? [])].find((el) => el.textContent === PACK_CHECK_COPY.cancel);
+    if (cancelAgain === undefined) throw new Error("再次打开菜单缺少取消项");
+    act(() => cancelAgain.click());
+    await flush();
+    expect(cancelCheck).toHaveBeenCalledTimes(1);
   });
 });

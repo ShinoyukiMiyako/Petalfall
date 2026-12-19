@@ -1,9 +1,13 @@
 //! Java 版本号解析与 `java -version` 输出解析。
 //!
 //! Java 有两套版本命名：旧式 `1.8.0_301`（feature 号在第二段，`_` 后是 update 号），
-//! 新式 `17.0.1+12`（feature 号在第一段，`+` 后是 build 号）。这里统一归一成四段
-//! `(major, minor, security, build)` 用于比较排序，`major` 即 `javaVersion.majorVersion`
-//! 匹配所依据的主版本号。
+//! 新式 `17.0.1+12`（feature 号在第一段，`+` 后是 build 号；紧急修复再加第四段，如 `21.0.13.1`）。
+//! 这里统一归一成五段 `(major, minor, security, patch, build)` 用于比较排序，`major` 即
+//! `javaVersion.majorVersion` 匹配所依据的主版本号。
+//!
+//! Mojang 运行时清单用的是另外几种写法：`21.0.13.1-1`（末尾是打包修订号）、`16.0.1.9.1`（微软安装包的
+//! 编号，第四段是 build 号）与 `8u51-cacert462b08`。它们要和本机 `java -version` 答的版本比新旧，所以归到
+//! 同样的五段。
 
 use serde::{Deserialize, Serialize};
 
@@ -11,11 +15,12 @@ use crate::error::{Error, Result};
 
 /// 归一后的 Java 版本号。
 ///
-/// `major` 是对外匹配用的主版本（8 / 11 / 17 / 21…）；其余三段用于同一主版本内的排序，
+/// `major` 是对外匹配用的主版本（8 / 11 / 17 / 21…）；其余四段用于同一主版本内的排序，
 /// 使得更新的补丁/构建号排在前面。`raw` 保留原始字符串以便展示与排序兜底。
 ///
 /// 可序列化是为了把探测结果落进探测缓存，下次启动免去再跑一次 `java -version`。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "StoredVersion")]
 pub struct JavaVersion {
     /// 主版本号：旧式取 `1.X` 的 X，新式取首段。
     pub major: u32,
@@ -23,6 +28,8 @@ pub struct JavaVersion {
     pub minor: u32,
     /// 安全/补丁号（security）。旧式该位固定为 0，update 记入 `build`。
     pub security: u32,
+    /// 紧急修复号：两次安全更新之间单独发的修复，`21.0.13.1` 的最后一段；没有这一段为 0。
+    pub patch: u32,
     /// 构建号：新式取 `+` 后数字，旧式取 `_` 后的 update 号。
     pub build: u32,
     /// 原始版本字符串（去首尾空白后）。
@@ -30,7 +37,8 @@ pub struct JavaVersion {
 }
 
 impl JavaVersion {
-    /// 解析形如 `1.8.0_301` / `17.0.1+12` / `21.0.3` / `11` 的版本记号。
+    /// 解析形如 `1.8.0_301` / `17.0.1+12` / `21.0.13.1` / `11` 的版本记号，以及 Mojang 清单的
+    /// `21.0.13.1-1` / `16.0.1.9.1` / `8u51`。
     ///
     /// 无法解析出首段数字时返回 `None`（交给调用方决定是报错还是跳过）。
     pub fn parse(token: &str) -> Option<Self> {
@@ -43,21 +51,28 @@ impl JavaVersion {
         let (head, plus_build) = split_once_opt(raw, '+');
         let (core, update_build) = split_once_opt(head, '_');
 
-        let mut parts = core.split('.');
-        let first = leading_u32(parts.next()?)?;
-        let second = parts.next().and_then(leading_u32);
-        let third = parts.next().and_then(leading_u32);
+        let parts: Vec<&str> = core.split('.').collect();
+        let part = |index: usize| parts.get(index).copied().and_then(leading_u32);
+        let first = part(0)?;
 
         let (major, minor, security) = if first == 1 {
             // 旧式 1.X.Y：主版本取第二段，缺省次段按 0 处理。
-            (second?, third.unwrap_or(0), 0)
+            (part(1)?, part(2).unwrap_or(0), 0)
         } else {
-            (first, second.unwrap_or(0), third.unwrap_or(0))
+            (first, part(1).unwrap_or(0), part(2).unwrap_or(0))
+        };
+        // 满五段的是微软安装包的编号（16.0.1.9.1 的 JAVA_VERSION 是 16.0.1、build 是 9）：第四段是 build 号，
+        // 当成紧急修复号的话，清单上的版本会一直比装好的那份新。
+        let (patch, packaged_build) = match parts.len() {
+            4 => (part(3).unwrap_or(0), None),
+            0..=3 => (0, None),
+            _ => (0, part(3)),
         };
 
-        // 旧式 update（_301）优先，否则用新式 build（+12）。
-        let build = update_build
-            .and_then(leading_u32)
+        // 旧式 update（_301，Mojang 清单写作 8u301）优先，否则用新式 build（+12）。
+        let build = packaged_build
+            .or_else(|| update_build.and_then(leading_u32))
+            .or_else(|| short_update(parts[0]))
             .or_else(|| plus_build.and_then(leading_u32))
             .unwrap_or(0);
 
@@ -65,9 +80,75 @@ impl JavaVersion {
             major,
             minor,
             security,
+            patch,
             build,
             raw: raw.to_owned(),
         })
+    }
+
+    /// 用来比新旧的五段数字，不含原始串。
+    pub fn numbers(&self) -> [u32; 5] {
+        [
+            self.major,
+            self.minor,
+            self.security,
+            self.patch,
+            self.build,
+        ]
+    }
+
+    /// 是否比 `other` 新。只比数字：同一个版本在清单与 `java -version` 里写法不同，原始串不能拿来分新旧。
+    pub fn is_newer_than(&self, other: &Self) -> bool {
+        self.numbers() > other.numbers()
+    }
+
+    /// 给人看的版本号，去掉清单写法里的打包修订号：`21.0.13.1-1` 写作 `21.0.13.1`，`8u51-cacert462b08` 写作 `8u51`。
+    pub fn short(&self) -> String {
+        let Self {
+            major,
+            minor,
+            security,
+            patch,
+            build,
+            ..
+        } = self;
+        if *major <= 8 {
+            format!("{major}u{build}")
+        } else if *patch > 0 {
+            format!("{major}.{minor}.{security}.{patch}")
+        } else {
+            format!("{major}.{minor}.{security}")
+        }
+    }
+}
+
+/// 探测缓存里的版本号。早先的落樱写下的没有 `patch`，从原始串补出来：当成 0 的话，装着的 21.0.13.1
+/// 会被当成 21.0.13。
+#[derive(Deserialize)]
+struct StoredVersion {
+    major: u32,
+    minor: u32,
+    security: u32,
+    #[serde(default)]
+    patch: Option<u32>,
+    build: u32,
+    raw: String,
+}
+
+impl From<StoredVersion> for JavaVersion {
+    fn from(stored: StoredVersion) -> Self {
+        let patch = match stored.patch {
+            Some(patch) => patch,
+            None => JavaVersion::parse(&stored.raw).map_or(0, |version| version.patch),
+        };
+        JavaVersion {
+            major: stored.major,
+            minor: stored.minor,
+            security: stored.security,
+            patch,
+            build: stored.build,
+            raw: stored.raw,
+        }
     }
 }
 
@@ -79,9 +160,9 @@ impl PartialOrd for JavaVersion {
 
 impl Ord for JavaVersion {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        // 先按四段数字比，完全相同再用原始串兜底，保证与 Eq 一致（避免 Ord 契约破坏）。
-        (self.major, self.minor, self.security, self.build)
-            .cmp(&(other.major, other.minor, other.security, other.build))
+        // 先按五段数字比，完全相同再用原始串兜底，保证与 Eq 一致（避免 Ord 契约破坏）。
+        self.numbers()
+            .cmp(&other.numbers())
             .then_with(|| self.raw.cmp(&other.raw))
     }
 }
@@ -174,6 +255,15 @@ fn split_once_opt(s: &str, ch: char) -> (&str, Option<&str>) {
     }
 }
 
+/// `8u51` 这种写法里 `u` 后面的 update 号；不是这种写法为 `None`。
+fn short_update(first: &str) -> Option<u32> {
+    let (_, update) = first
+        .trim_start_matches(|c: char| c.is_ascii_digit())
+        .split_once('u')
+        .filter(|(before, _)| before.is_empty())?;
+    leading_u32(update)
+}
+
 /// 取字符串前导的连续 ASCII 数字并解析为 u32（容忍形如 `12-LTS`、`0-ea` 的后缀）。
 fn leading_u32(s: &str) -> Option<u32> {
     let digits: String = s.trim().chars().take_while(char::is_ascii_digit).collect();
@@ -184,7 +274,7 @@ fn leading_u32(s: &str) -> Option<u32> {
 mod tests {
     use super::*;
 
-    // ---- 版本记号解析：四段归一 ----
+    // ---- 版本记号解析：五段归一 ----
 
     #[test]
     fn parses_legacy_java8_update() {
@@ -230,6 +320,80 @@ mod tests {
         assert_eq!((ea.major, ea.minor, ea.security), (21, 0, 1));
         let lts = JavaVersion::parse("17.0.9+11-LTS").unwrap();
         assert_eq!((lts.major, lts.security, lts.build), (17, 9, 11));
+    }
+
+    /// 紧急修复只多一段：分不出的话，修好漏洞的 21.0.13.1 与 21.0.13 是同一个版本。
+    #[test]
+    fn the_fourth_segment_tells_an_emergency_patch_apart() {
+        let patched = JavaVersion::parse("21.0.13.1").unwrap();
+        assert_eq!(patched.numbers(), [21, 0, 13, 1, 0]);
+        let plain = JavaVersion::parse("21.0.13+9").unwrap();
+        assert!(patched > plain);
+        assert!(patched.is_newer_than(&plain));
+        assert!(!plain.is_newer_than(&patched));
+        assert!(
+            JavaVersion::parse("21.0.14")
+                .unwrap()
+                .is_newer_than(&patched)
+        );
+    }
+
+    /// 同一个运行时在 Mojang 清单与 `java -version` 里写法不同：谁也不比谁新。
+    #[test]
+    fn manifest_names_equal_the_installed_runtime() {
+        for (manifest, output) in [
+            (
+                "21.0.13.1-1",
+                "openjdk version \"21.0.13.1\" 2026-11-24 LTS\n\
+                 OpenJDK 64-Bit Server VM Microsoft-1 (build 21.0.13.1+1-LTS, mixed mode)\n",
+            ),
+            (
+                "16.0.1.9.1",
+                "openjdk version \"16.0.1\" 2021-04-20\n\
+                 OpenJDK 64-Bit Server VM Microsoft-22268 (build 16.0.1+9, mixed mode)\n",
+            ),
+            (
+                "8u51-cacert462b08",
+                "java version \"1.8.0_51\"\n\
+                 Java HotSpot(TM) 64-Bit Server VM (build 25.51-b03, mixed mode)\n",
+            ),
+        ] {
+            let listed = JavaVersion::parse(manifest).unwrap();
+            let installed = parse_java_version_output(output).unwrap().version;
+            assert!(
+                !listed.is_newer_than(&installed),
+                "{manifest} 与 {installed:?} 是同一个版本"
+            );
+        }
+        assert!(
+            JavaVersion::parse("8u202")
+                .unwrap()
+                .is_newer_than(&JavaVersion::parse("1.8.0_51").unwrap())
+        );
+    }
+
+    #[test]
+    fn short_drops_the_packaging_revision() {
+        for (raw, short) in [
+            ("21.0.13.1-1", "21.0.13.1"),
+            ("17.0.8", "17.0.8"),
+            ("16.0.1.9.1", "16.0.1"),
+            ("8u51-cacert462b08", "8u51"),
+            ("1.8.0_51", "8u51"),
+        ] {
+            assert_eq!(JavaVersion::parse(raw).unwrap().short(), short);
+        }
+    }
+
+    /// 早先写下的识别缓存没有 patch：读回时从原始串补出来。
+    #[test]
+    fn versions_cached_without_a_patch_regain_it_from_the_raw_string() {
+        let stored = r#"{"major":21,"minor":0,"security":13,"build":1,"raw":"21.0.13.1"}"#;
+        let version: JavaVersion = serde_json::from_str(stored).unwrap();
+        assert_eq!(version.numbers(), [21, 0, 13, 1, 1]);
+        let again: JavaVersion =
+            serde_json::from_str(&serde_json::to_string(&version).unwrap()).unwrap();
+        assert_eq!(again, version);
     }
 
     #[test]

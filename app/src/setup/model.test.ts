@@ -68,7 +68,7 @@ const switchProbe = (extra: Partial<Probe> = {}): Probe => probeOf(existingOf("s
 const fasterProbe = (extra: Partial<Probe> = {}): Probe => probeOf(existingOf("upgrade", "beta"), { payloadChannel: "dev", handoff: true, ...extra });
 
 const TOO_NEW: DataBlock = { problem: "too_new", path: String.raw`E:\app\data-format.json`, recorded: 2, supported: 1, reason: null, writtenBy: "1.1.0-dev.61", writtenByChannel: "dev" };
-const UNREADABLE: DataBlock = { problem: "unreadable", path: String.raw`E:\app\data-format.json`, recorded: null, supported: 1, reason: "缺 data_format", writtenBy: null, writtenByChannel: null };
+const UNREADABLE: DataBlock = { problem: "unreadable", path: String.raw`E:\app\data-format.json`, recorded: null, supported: 1, reason: { kind: "no_number" }, writtenBy: null, writtenByChannel: null };
 /** 数据关拦下时后端给的：允许的模式为空、不无人值守、不写交接记录。 */
 const blockedBy = (block: DataBlock): Partial<Probe> => ({ dataBlock: block, allowedModes: [], unattended: null, handoff: false });
 
@@ -608,6 +608,8 @@ describe("失败之后", () => {
     ["dir_unwritable", "fresh", "change_location"],
     ["disk_full", "fresh", "change_location"],
     ["extract_failed", "fresh", "retry"],
+    ["exe_in_use", "fresh", "retry"],
+    ["exe_in_use", "upgrade", "retry"],
     ["payload_exit", "fresh", "retry"],
     ["verify_failed", "fresh", "retry"],
     ["dir_unwritable", "upgrade", "retry"],
@@ -618,7 +620,7 @@ describe("失败之后", () => {
     expect(failureRecovery(code, { mode, dir: null, desktopShortcut: true })).toBe(recovery);
   });
 
-  const FAILURE_CODES: readonly FailureCode[] = ["dir_unwritable", "disk_full", "extract_failed", "payload_exit", "verify_failed"];
+  const FAILURE_CODES: readonly FailureCode[] = ["dir_unwritable", "disk_full", "exe_in_use", "extract_failed", "payload_exit", "verify_failed"];
   const OFFERED: ReadonlySet<FailureCode> = new Set(["payload_exit", "verify_failed"]);
   const MODES: readonly InstallMode[] = ["fresh", "upgrade", "repair", "switch"];
 

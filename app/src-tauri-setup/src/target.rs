@@ -13,9 +13,10 @@ use std::path::{Path, PathBuf};
 
 use petalfall_release::data_format::DATA_FORMAT;
 
-use crate::contract::{DirCheck, DirIssue, Failure, FailureCode};
+use crate::contract::{DirCheck, DirIssue, FailureCode};
 use crate::datamark;
 use crate::existing::{APP_EXE, CONFIG_FILE, unquote};
+use crate::failure::{Detail, Failure};
 
 /// 非空目录追加的子目录名，也是默认安装目录的末段。
 pub const APP_FOLDER: &str = "Petalfall";
@@ -239,10 +240,11 @@ pub fn write_fault(
     if let Some(volume) = short {
         return Some(Failure {
             code: FailureCode::DiskFull,
-            detail: format!(
-                "{} 剩余 {} 字节，需要 {need} 字节",
-                volume.id, volume.free_bytes
-            ),
+            detail: Detail::LowSpace {
+                volume: volume.id,
+                free: volume.free_bytes,
+                need,
+            },
         });
     }
     // 目标目录已在时 NSIS 把文件直接写在这一层：建得了子目录、建不了文件的目录（C:\ 根的默认权限）也要查出来
@@ -266,7 +268,10 @@ fn refused(dir: &Path, err: &io::Error) -> Failure {
     };
     Failure {
         code,
-        detail: format!("无法写入 {}：{err}", dir.display()),
+        detail: Detail::Unwritable {
+            dir: dir.to_owned(),
+            error: err.to_string(),
+        },
     }
 }
 
@@ -704,7 +709,7 @@ mod tests {
     use std::path::PathBuf;
     use std::process::{Command, Stdio};
 
-    use petalfall_release::data_format::{STAMP_FILE, stamp_contents};
+    use petalfall_release::data_format::{JsonKind, STAMP_FILE, StampProblem, stamp_contents};
 
     use super::*;
     use crate::contract::{Channel, DataBlock, DataProblem};
@@ -878,7 +883,11 @@ mod tests {
             write_fault(temp.path(), 1001, 0, roomy),
             Some(Failure {
                 code: FailureCode::DiskFull,
-                detail: r"D:\ 剩余 1000 字节，需要 1001 字节".to_owned(),
+                detail: Detail::LowSpace {
+                    volume: r"D:\".to_owned(),
+                    free: 1000,
+                    need: 1001,
+                },
             })
         );
     }
@@ -919,8 +928,16 @@ mod tests {
         let fault = fault.unwrap();
         assert_eq!(fault.code, FailureCode::DirUnwritable);
         let prefix = format!("无法写入 {}：", dir.display());
-        assert!(fault.detail.starts_with(&prefix), "{}", fault.detail);
-        assert!(fault.detail.contains("os error 5"), "{}", fault.detail);
+        assert!(
+            fault.detail.to_string().starts_with(&prefix),
+            "{}",
+            fault.detail
+        );
+        assert!(
+            fault.detail.to_string().contains("os error 5"),
+            "{}",
+            fault.detail
+        );
     }
 
     #[test]
@@ -933,7 +950,11 @@ mod tests {
 
         let fault = fault.unwrap();
         assert_eq!(fault.code, FailureCode::DirUnwritable);
-        assert!(fault.detail.contains("os error 5"), "{}", fault.detail);
+        assert!(
+            fault.detail.to_string().contains("os error 5"),
+            "{}",
+            fault.detail
+        );
         assert_eq!(entries(&dir), Vec::<String>::new());
         temp.close().unwrap();
     }
@@ -1658,7 +1679,9 @@ mod tests {
                     path: stamp_path(&named),
                     recorded: None,
                     supported: 1,
-                    reason: Some("data_format 是字符串，不是整数".to_owned()),
+                    reason: Some(StampProblem::NotInteger {
+                        found: JsonKind::String,
+                    }),
                     written_by: None,
                     written_by_channel: None,
                 }),

@@ -3,7 +3,7 @@ import { instanceFromDto } from "../../domain/adapt";
 import { runtimeComplete } from "../../domain/rules";
 import type { GpuAdapterDto, JavaInstallationDto } from "../../state/queries/catalog";
 import { instanceDto } from "../../test/launcher";
-import { overAvailable, unrecorded } from "./game-model";
+import { isolationLeavers, isolationMovers, overAvailable, sharedSavesPath, unrecorded } from "./game-model";
 import {
   defaultDownloadMajor,
   gpuSummary,
@@ -22,7 +22,7 @@ import {
 function runtime(path: string, major: number, overrides: Partial<JavaInstallationDto> = {}): JavaInstallationDto {
   return {
     path,
-    version: { major, minor: 0, security: 0, build: 0, raw: `${major}.0.0` },
+    version: { major, minor: 0, security: 0, patch: 0, build: 0, raw: `${major}.0.0` },
     is_64bit: true,
     vendor: "Eclipse Adoptium",
     source: "registry",
@@ -109,9 +109,9 @@ describe("Java 分区推导", () => {
   it("运行时排序：主版本、小版本、补丁号降序，最后按路径", () => {
     const list = [
       runtime("z", 17),
-      runtime("b", 21, { version: { major: 21, minor: 0, security: 3, build: 0, raw: "21.0.3" } }),
-      runtime("a", 21, { version: { major: 21, minor: 0, security: 3, build: 0, raw: "21.0.3" } }),
-      runtime("c", 21, { version: { major: 21, minor: 0, security: 7, build: 0, raw: "21.0.7" } }),
+      runtime("b", 21, { version: { major: 21, minor: 0, security: 3, patch: 0, build: 0, raw: "21.0.3" } }),
+      runtime("a", 21, { version: { major: 21, minor: 0, security: 3, patch: 0, build: 0, raw: "21.0.3" } }),
+      runtime("c", 21, { version: { major: 21, minor: 0, security: 7, patch: 0, build: 0, raw: "21.0.7" } }),
     ];
     expect(sortRuntimes(list).map((r) => r.path)).toEqual(["c", "a", "b", "z"]);
   });
@@ -236,5 +236,42 @@ describe("游戏目录推导", () => {
     expect(overAvailable(6656, 6144, 16384)).toBe(true);
     expect(overAvailable(8192, 6144, 16384)).toBe(true);
     expect(overAvailable(8704, 6144, 16384)).toBe(false);
+  });
+
+  it("改隔离档位：只数跟随全局、此刻共用存档、共用处有存档、新档位会让它隔离的实例", () => {
+    const of = (id: string, overrides: Parameters<typeof instanceDto>[1]) => instanceFromDto(instanceDto(id, overrides), { pins: [], busyTaskInstanceIds: new Set() });
+    const instances = [
+      of("原版", { world_count: 3 }),
+      of("Fabric", { world_count: 1, loaders: [{ kind: "fabric", version: "0.16.10" }] }),
+      of("没存档", { world_count: 0 }),
+      of("单独关掉", { world_count: 2, isolation: "disabled" }),
+      of("已隔离", { world_count: 2, isolated: true }),
+    ];
+    expect(isolationMovers(instances, "all").map((i) => i.id)).toEqual(["原版", "Fabric"]);
+    expect(isolationMovers(instances, "mod_loaders_only").map((i) => i.id)).toEqual(["Fabric"]);
+    expect(isolationMovers(instances, "disabled")).toEqual([]);
+  });
+
+  it("改隔离档位：换回共用的只数跟随全局、此刻按档位隔离、文件夹里没有 Mod 与存档、新档位不再隔离它的实例", () => {
+    const of = (id: string, overrides: Parameters<typeof instanceDto>[1]) => instanceFromDto(instanceDto(id, overrides), { pins: [], busyTaskInstanceIds: new Set() });
+    const fabric = [{ kind: "fabric" as const, version: "0.16.10" }];
+    const instances = [
+      of("Fabric", { loaders: fabric, isolated: true }),
+      of("快照", { release_type: "snapshot", isolated: true }),
+      of("有 Mod", { loaders: fabric, isolated: true, mod_count: 3 }),
+      of("有存档", { loaders: fabric, isolated: true, world_count: 1 }),
+      of("单独开启", { loaders: fabric, isolated: true, isolation: "enabled" }),
+      of("原版", { isolated: false }),
+    ];
+    expect(isolationLeavers(instances, "mod_loaders_and_non_release", "disabled").map((i) => i.id)).toEqual(["Fabric", "快照"]);
+    expect(isolationLeavers(instances, "mod_loaders_and_non_release", "mod_loaders_only").map((i) => i.id)).toEqual(["快照"]);
+    expect(isolationLeavers(instances, "mod_loaders_and_non_release", "all")).toEqual([]);
+    // 原版正式版在这一档本不隔离：此刻隔离着只能是强制隔离，换档也换不回去
+    expect(isolationLeavers([of("原版", { isolated: true })], "mod_loaders_and_non_release", "disabled")).toEqual([]);
+  });
+
+  it("共用存档的位置跟着游戏目录的分隔符", () => {
+    expect(sharedSavesPath("D:\\Games\\.minecraft")).toBe("D:\\Games\\.minecraft\\saves");
+    expect(sharedSavesPath("D:/Games/.minecraft/")).toBe("D:/Games/.minecraft/saves");
   });
 });

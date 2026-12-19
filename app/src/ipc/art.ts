@@ -24,14 +24,20 @@ export interface ArtStatusDto {
 
 export type SkinModel = "wide" | "slim";
 
+/** 远程披风就绪：sha1 是协议 /cape/ 路径的键。没有披风、还没取到或下载失败时整个字段不出现。 */
+export interface CapeInfoDto {
+  sha1: string;
+}
+
 /**
  * 远程皮肤就绪：sha1 是协议里皮肤路径的键，hat 表示头像要不要叠帽子层。
  * 拿不到远程皮肤（离线账户永远如此；正版与外置账户档案里没有、档案没取到、下载失败）：它进游戏后显示的原版默认皮肤，
  * path 在下面的默认皮肤名单里，从本机游戏文件读。
+ * cape 是档案里当前启用的披风，与皮肤来源无关：皮肤取不到、披风取得到时默认皮肤也带它；离线账户永远没有。
  */
 export type SkinInfoDto =
-  | { kind: "remote"; sha1: string; model: SkinModel; hat: boolean }
-  | { kind: "default"; path: SkinTexture; model: SkinModel };
+  | { kind: "remote"; sha1: string; model: SkinModel; hat: boolean; cape?: CapeInfoDto }
+  | { kind: "default"; path: SkinTexture; model: SkinModel; cape?: CapeInfoDto };
 
 // 下面两份名单与后端逐项一致（后端测试读本文件比对），名单外的路径后端一律以 400 拒绝。
 
@@ -156,6 +162,13 @@ export const onArtDownload = (handler: (progress: ArtDownloadProgressDto) => voi
 
 /** 下载并缓存一张远程缩略图，返回取图键（40 位小写十六进制）。主机不在名单内报 invalid_argument。 */
 export const thumbRegister = (url: string): Promise<string> => invoke<string>("thumb_register", { url });
+
+/**
+ * 下载并缓存介绍与更新日志里的一张配图，返回取图键，同样经 /thumb/ 路径取图。主机不限：名单内的同 thumbRegister，
+ * 名单外的只认 https，指向局域网或本机地址、带账户信息的报 invalid_argument；取不到（连不上、超时、非 2xx、
+ * 不是 PNG / JPEG / GIF / WebP、超过 20 MB）报 download_failed。
+ */
+export const bodyImageRegister = (url: string): Promise<string> => invoke<string>("body_image_register", { url });
 
 export const onArtChanged = (handler: (status: ArtStatusDto) => void): Promise<UnlistenFn> =>
   listen<ArtStatusDto>(ART_CHANGED_EVENT, handler);

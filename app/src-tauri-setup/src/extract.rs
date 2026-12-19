@@ -16,7 +16,8 @@ use tempfile::TempDir;
 use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
 use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
 
-use crate::contract::{Failure, FailureCode};
+use crate::contract::FailureCode;
+use crate::failure::{Detail, Failure, Stage};
 
 pub const TEMP_PREFIX: &str = "Petalfall-Setup-";
 /// 窗口的 WebView2 数据目录也建在系统临时目录下（`main.rs`）：默认的数据目录会永远留在 `%LOCALAPPDATA%`，
@@ -82,7 +83,7 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 }
 
 /// 磁盘满要单独分出来：界面给的恢复办法是换一块盘，不是重试。
-pub(crate) fn io_failure(stage: &str, err: &io::Error) -> Failure {
+pub(crate) fn io_failure(stage: Stage, err: &io::Error) -> Failure {
     let code = if err.kind() == ErrorKind::StorageFull {
         FailureCode::DiskFull
     } else {
@@ -90,7 +91,10 @@ pub(crate) fn io_failure(stage: &str, err: &io::Error) -> Failure {
     };
     Failure {
         code,
-        detail: format!("{stage}：{err}"),
+        detail: Detail::Io {
+            stage,
+            error: err.to_string(),
+        },
     }
 }
 
@@ -148,21 +152,20 @@ pub fn extract(
     let dir = tempfile::Builder::new()
         .prefix(TEMP_PREFIX)
         .tempdir_in(temp_root)
-        .map_err(|err| io_failure("创建临时目录", &err))?;
+        .map_err(|err| io_failure(Stage::CreateTempDir, &err))?;
     let path = dir.path().join(PAYLOAD_NAME);
-    write_payload(&mut payload, &path).map_err(|err| io_failure("写入载荷", &err))?;
+    write_payload(&mut payload, &path).map_err(|err| io_failure(Stage::WritePayload, &err))?;
 
     let mut guard = retry_transient(&BACKOFF, || open_guard(&path))
-        .map_err(|err| io_failure("重新打开载荷", &err))?;
-    let actual = hash_reader(&mut guard).map_err(|err| io_failure("校验载荷", &err))?;
+        .map_err(|err| io_failure(Stage::ReopenPayload, &err))?;
+    let actual = hash_reader(&mut guard).map_err(|err| io_failure(Stage::HashPayload, &err))?;
     if actual != header.payload_sha256 {
         return Err(Failure {
             code: FailureCode::ExtractFailed,
-            detail: format!(
-                "解压后的载荷 SHA-256 为 {}，应为 {}",
-                hex(&actual),
-                hex(&header.payload_sha256)
-            ),
+            detail: Detail::PayloadHash {
+                expected: hex(&header.payload_sha256),
+                actual: hex(&actual),
+            },
         });
     }
     Ok(Extracted { dir, path, guard })
@@ -306,7 +309,10 @@ mod tests {
 
         assert_eq!(failure.code, FailureCode::ExtractFailed);
         assert!(
-            failure.detail.contains(&hex(&header.payload_sha256)),
+            failure
+                .detail
+                .to_string()
+                .contains(&hex(&header.payload_sha256)),
             "{}",
             failure.detail
         );
@@ -345,7 +351,7 @@ mod tests {
 
             assert_eq!(failure.code, FailureCode::DiskFull, "os error {code}");
             assert!(
-                failure.detail.starts_with("写入载荷："),
+                failure.detail.to_string().starts_with("写入载荷："),
                 "{}",
                 failure.detail
             );
@@ -360,7 +366,7 @@ mod tests {
 
         assert_eq!(failure.code, FailureCode::ExtractFailed);
         assert!(
-            failure.detail.contains("os error 225"),
+            failure.detail.to_string().contains("os error 225"),
             "{}",
             failure.detail
         );
@@ -379,7 +385,7 @@ mod tests {
 
         assert_eq!(failure.code, FailureCode::ExtractFailed);
         assert!(
-            failure.detail.starts_with("创建临时目录："),
+            failure.detail.to_string().starts_with("创建临时目录："),
             "{}",
             failure.detail
         );

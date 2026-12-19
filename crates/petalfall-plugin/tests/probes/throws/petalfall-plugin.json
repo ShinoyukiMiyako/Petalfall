@@ -1,0 +1,13 @@
+{
+  "manifest_version": 1,
+  "id": "org.example.probe.throws",
+  "name": "抛异常探针",
+  "description": "渲染面板时抛出异常。",
+  "version": "1.0.0",
+  "api": 1,
+  "main": "main.js",
+  "license": "MIT",
+  "contributes": {
+    "instance_panels": [{ "id": "boom", "title": "抛异常", "estimated_rows": 1 }]
+  }
+}

@@ -9,6 +9,7 @@ import { SpinningFigure } from "./SpinningFigure";
 
 // 演示皮肤全部由代码画出，不用原版材质。左右、前后都故意不对称（只有玩家左胸有徽章、只有帽子左侧有发带、
 // 只有左袖有袖标），UV 方向或镜像错了一眼能看出来；外层带透明洞，用来检查洞里露出的内层与外层内壁。
+// 演示披风同样不对称：外侧只在玩家左肩有徽记、内侧只在玩家右侧有一道竖条，从背后看徽记在画面左侧。
 
 type Rgba = readonly [r: number, g: number, b: number, a: number];
 
@@ -121,6 +122,25 @@ function demoSkin(format: SkinFormat, model: SkinModel): ImageData {
   return image;
 }
 
+const CAPE_OUTER: Rgba = [40, 60, 110, 255];
+const CAPE_INNER: Rgba = [150, 40, 50, 255];
+const CAPE_EDGE: Rgba = [230, 200, 90, 255];
+
+/** 64 × 32 的演示披风，矩形按披风图的展开位置手写：外侧 (1, 1)、内侧 (12, 1)，四周一圈是侧面与顶底。 */
+function demoCape(): ImageData {
+  const { data, fill } = makeCanvas(64, 32);
+  fill({ x: 0, y: 0, w: 22, h: 17 }, CAPE_EDGE);
+  fill({ x: 1, y: 1, w: 10, h: 16 }, CAPE_OUTER);
+  fill({ x: 12, y: 1, w: 10, h: 16 }, CAPE_INNER);
+  // 外侧贴图的左缘在玩家左侧：徽记落在玩家左肩
+  fill({ x: 2, y: 2, w: 3, h: 3 }, BADGE);
+  // 内侧贴图的左缘在玩家右侧：竖条贴着玩家右侧
+  fill({ x: 13, y: 1, w: 1, h: 16 }, WHITE);
+  const image = new ImageData(64, 32);
+  image.data.set(data);
+  return image;
+}
+
 function useDemoSkin(format: SkinFormat, model: SkinModel, hat: boolean): LoadedSkin | null {
   const [bitmap, setBitmap] = useState<ImageBitmap | null>(null);
   useEffect(() => {
@@ -132,8 +152,24 @@ function useDemoSkin(format: SkinFormat, model: SkinModel, hat: boolean): Loaded
       live = false;
     };
   }, [format, model]);
-  return bitmap === null ? null : { bitmap, format, hat, model };
+  return bitmap === null ? null : { bitmap, format, hat, model, cape: null };
 }
+
+function useDemoCape(): ImageBitmap | null {
+  const [bitmap, setBitmap] = useState<ImageBitmap | null>(null);
+  useEffect(() => {
+    let live = true;
+    void createImageBitmap(demoCape()).then((next) => {
+      if (live) setBitmap(next);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  return bitmap;
+}
+
+const withCape = (skin: LoadedSkin | null, cape: ImageBitmap | null): LoadedSkin | null => (skin === null || cape === null ? null : { ...skin, cape: { bitmap: cape, key: "demo" } });
 
 function DraggableFigure({ skin, scale }: { skin: LoadedSkin | null; scale: FigureScale }) {
   const dpr = useDevicePixelRatio();
@@ -158,6 +194,9 @@ function Figures() {
   const legacy = useDemoSkin("legacy", "wide", true);
   const slim = useDemoSkin("modern", "slim", true);
   const noHat = useDemoSkin("modern", "wide", false);
+  const cape = useDemoCape();
+  const caped = withCape(modern, cape);
+  const slimCaped = withCape(slim, cape);
   const scales: FigureScale[] = [4, 5, 6];
   const yaws = [-180, -135, -90, -45, 0, 45, 90, 135];
   return (
@@ -181,6 +220,15 @@ function Figures() {
       <GalleryRow label="旧格式一圈朝向：左臂左腿是右侧的镜像">
         {yaws.map((deg) => (
           <PosedFigure key={deg} skin={legacy} yaw={(deg * Math.PI) / 180} scale={4} />
+        ))}
+      </GalleryRow>
+      <GalleryRow label="带披风，可拖动转身：宽体型 / 细体型">
+        <DraggableFigure skin={caped} scale={6} />
+        <DraggableFigure skin={slimCaped} scale={6} />
+      </GalleryRow>
+      <GalleryRow label="带披风一圈朝向：从背后看，外侧的徽记在玩家左肩（画面左侧）">
+        {yaws.map((deg) => (
+          <PosedFigure key={deg} skin={caped} yaw={(deg * Math.PI) / 180} scale={4} />
         ))}
       </GalleryRow>
     </>

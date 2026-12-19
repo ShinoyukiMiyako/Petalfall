@@ -1,0 +1,838 @@
+name: 正式版发布
+
+# 照 beta-release.yml 写：作业划分、各作业拿哪份凭据、为什么这样隔开，原因都写在那边的同名作业与步骤上方，这里只写不同的地方。
+# 两份工作流受同一份契约测试约束（.github/scripts/beta-release-contract.test.mjs）。
+# 与测试版不同的几处：
+# - 由推送 main 触发。版本号就是 tauri.conf.json 的 version，X.Y.Z，不带序号；已经有同名 tag 就失败。
+# - 更新签名用同一把发布钥（release-signing）；桶凭据与香港推送钥沿用测试版的环境 updates-beta、updates-beta-cn，
+#   对象传进 stable/ 前缀，清单推到香港的 stable 通道。
+# - Release 不是预发布，标为 latest，正文另写怎么核对与放行安装包。
+
+# 触发条件不加 pull_request、不加 tag，理由同 beta-release.yml。workflow_dispatch 只用来在别的分支上演练构建，
+# 挂环境的作业在 main 之外一律跳过。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# 同一分支的运行串行、不取消正在跑的：签名之后掐在半路，桶和 Release 会停在半成品上。
+concurrency:
+  group: stable-release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # 只在一次性托管机上构建，不用自托管机与 actions/cache。
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      PETALFALL_MSA_CLIENT_ID: ${{ vars.PETALFALL_MSA_CLIENT_ID }}
+      PETALFALL_CURSEFORGE_API_KEY: ${{ secrets.PETALFALL_CURSEFORGE_API_KEY }}
+      PETALFALL_OFFICIAL_BUILD: "1"
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      installer-name: ${{ steps.bundle.outputs.installer-name }}
+      bootstrap-name: ${{ steps.bootstrap.outputs.bootstrap-name }}
+      installer-sha256: ${{ steps.info.outputs.installer-sha256 }}
+      bootstrap-sha256: ${{ steps.info.outputs.bootstrap-sha256 }}
+      cli-version: ${{ steps.tauri-cli.outputs.version }}
+    steps:
+      - name: 检查微软登录 client_id
+        run: |
+          if ! [[ "$PETALFALL_MSA_CLIENT_ID" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]]; then
+            echo "::error::仓库变量 PETALFALL_MSA_CLIENT_ID 没有配置或不是 GUID，打出来的包登不了微软账户"
+            exit 1
+          fi
+
+      - name: 检查 CurseForge API key
+        run: |
+          if ! [[ "$PETALFALL_CURSEFORGE_API_KEY" =~ ^[[:graph:]]+$ ]]; then
+            echo "::error::仓库 secret PETALFALL_CURSEFORGE_API_KEY 没有配置或含空白，打出来的包用不了 CurseForge"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # 在后台装，用到 Rust、LLVM、NSIS、NASM 的步骤排在下面的 xwin-toolchain-wait 之后
+      - uses: ./.github/actions/xwin-toolchain
+
+      - name: 设置构建目录
+        run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/cargo-target" >> "$GITHUB_ENV"
+
+      # 版本号原样取 tauri.conf.json 的 version，流水线不改它：X.Y.0 随晋级从 beta 带进来，补丁 X.Y.Z 在补丁分支上先改好。
+      # 形状与先后由下一步的 gate stable 查。同名 tag 在这里就挡下，不用白编；整体重跑（Re-run all jobs）已经发布过的运行
+      # 也在这里停下。
+      - name: 确定版本号
+        id: version
+        run: |
+          version="$(node -p "require('./app/src-tauri/tauri.conf.json').version")"
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            existing="$(git ls-remote --tags --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "refs/tags/v$version")"
+            if [ -n "$existing" ]; then
+              echo "::error::tag v$version 已经存在：这个版本发布过了。要发新的正式版，先改 app/src-tauri/tauri.conf.json 的 version；之前那次只是后面的作业失败的话，在那次运行上用 Re-run failed jobs 补"
+              exit 1
+            fi
+            echo "本次发布 $version"
+          else
+            echo "::notice::不在 main 分支上（$GITHUB_REF），按 $version 演练构建，不签名、不发布"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # 正式版必须低于已发布的预览版（dev 要先抬到下一个基础号）、高于已发布的正式版；数据格式号不能比上一个正式版小，
+      # 并且是经晋级合并从 dev 带进来的。演练照常读取、照常验签，读取出错照样失败，检查不过只打 notice。
+      # 正式版没有更慢的通道，出厂底线恒为 {}，仍要写进构建：官方构建缺这个变量编译不过。
+      # 分两行写：赋值时命令替换失败，这一步跟着失败；写成 echo "…=$(…)" 的话，失败会被 echo 吞掉。
+      - name: 读出各通道已发布的版本
+        id: heads
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          HEADS: ${{ runner.temp }}/release-heads.json
+        run: |
+          mode=release
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            mode=rehearsal
+          fi
+          node .github/scripts/release-heads.mjs read "$GITHUB_REPOSITORY" "$HEADS"
+          node .github/scripts/release-heads.mjs gate stable "$mode" "$VERSION" "$HEADS"
+          node .github/scripts/release-heads.mjs data-format stable "$mode" "$HEADS" "$GITHUB_REPOSITORY"
+          floors="$(node .github/scripts/release-heads.mjs floors stable "$HEADS")"
+          echo "PETALFALL_RELEASE_FLOORS=$floors" >> "$GITHUB_ENV"
+
+      # 取的是合并出这次推送的那个 PR：晋级是 beta 到 main 的 PR，补丁是 release/X.Y 到 main 的 PR
+      - name: 取更新说明
+        id: notes
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          numbers="$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+            --jq ".[] | select(.merged_at != null and .merge_commit_sha == \"$GITHUB_SHA\" and .base.ref == \"$GITHUB_REF_NAME\") | .number")"
+          if [ -z "$numbers" ]; then
+            echo "::error::找不到合并出提交 $GITHUB_SHA 的 PR：main 只能经 PR 用 merge commit 合入，更新说明取自那个 PR 的正文"
+            exit 1
+          fi
+          if [ "$(wc -l <<< "$numbers")" -ne 1 ]; then
+            echo "::error::合并出提交 $GITHUB_SHA 的 PR 不止一个：$(tr '\n' ' ' <<< "$numbers")"
+            exit 1
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$numbers" --jq .body > "$RUNNER_TEMP/pr-body.md"
+          node .github/scripts/release-notes.mjs "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/release-notes.md"
+          echo "pr=$numbers" >> "$GITHUB_OUTPUT"
+          echo "notes=$RUNNER_TEMP/release-notes.md" >> "$GITHUB_OUTPUT"
+
+      - name: 安装依赖
+        working-directory: app
+        run: pnpm install --frozen-lockfile
+
+      - id: toolchain
+        uses: ./.github/actions/xwin-toolchain-wait
+
+      - name: 记录工具链版本
+        env:
+          CRT_SDK_SHA256: ${{ steps.toolchain.outputs.xwin-cache-sha256 }}
+        run: node .github/scripts/record-toolchain.mjs "$RUNNER_TEMP/toolchain.json" "$CRT_SDK_SHA256"
+
+      # 许可清单用 cargo metadata --frozen 现取，crate 必须先下好。
+      - name: 下载 Rust 依赖
+        run: cargo fetch --locked
+
+      # 签名作业按锁文件取同一版 CLI，把这里装上的版本传过去对账
+      - name: 读出 Tauri CLI 的版本
+        id: tauri-cli
+        working-directory: app
+        run: |
+          version="$(node -p "require('@tauri-apps/cli/package.json').version")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # 这一步的键与脚本逐行、它紧挨着打包那一步、打包在 pnpm tauri build 之前不做别的，都由契约测试钉住。
+      - name: 写入发布更新公钥
+        working-directory: app
+        run: |
+          node -e "
+            const fs = require('fs');
+            const path = 'src-tauri/tauri.conf.json';
+            const conf = JSON.parse(fs.readFileSync(path, 'utf8'));
+            conf.plugins = { ...conf.plugins, updater: { pubkey: fs.readFileSync('../.github/release-updater.pub', 'utf8').trim(), requireSignedVersion: true } };
+            fs.writeFileSync(path, JSON.stringify(conf, null, 2));
+          "
+
+      # 打包后在 exe 里核对的几样，原因见 beta-release.yml 的同名步骤
+      - name: 构建 Windows 安装包
+        id: bundle
+        working-directory: app
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          STABLE_MANIFEST_URL: https://petalfall.org/updates/stable/latest.json
+        run: |
+          bundle_dir="$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/bundle"
+          pnpm tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis
+          if ! grep -qF -e "$PETALFALL_MSA_CLIENT_ID" -- "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/Petalfall.exe"; then
+            echo "::error::Petalfall.exe 里没有内嵌微软登录 client_id"
+            exit 1
+          fi
+          if ! grep -qF -e "$PETALFALL_CURSEFORGE_API_KEY" -- "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/Petalfall.exe"; then
+            echo "::error::Petalfall.exe 里没有内嵌 CurseForge API key"
+            exit 1
+          fi
+          if ! grep -qF -e "$STABLE_MANIFEST_URL" -- "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/Petalfall.exe"; then
+            echo "::error::Petalfall.exe 里没有正式版的更新清单地址 $STABLE_MANIFEST_URL"
+            exit 1
+          fi
+          if grep -qF -e "jent_entropy_collector_alloc" -- "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/Petalfall.exe"; then
+            echo "::error::Petalfall.exe 里编进了 aws-lc 的 CPU 抖动熵源"
+            exit 1
+          fi
+          installer="$bundle_dir/nsis/Petalfall_${VERSION}_x64-setup.exe"
+          test -f "$installer"
+          echo "installer=$installer" >> "$GITHUB_OUTPUT"
+          echo "installer-name=$(basename "$installer")" >> "$GITHUB_OUTPUT"
+
+      - name: 构建首装引导程序
+        id: bootstrap
+        working-directory: app
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          INSTALLER: ${{ steps.bundle.outputs.installer }}
+        run: |
+          TAURI_APP_PATH=src-tauri-setup pnpm tauri build --no-bundle --runner cargo-xwin --target x86_64-pc-windows-msvc
+          cargo test --release --locked -p petalfall-setup-payload -p petalfall-release
+          release_dir="$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release"
+          bootstrap_dir="$release_dir/bundle/installer"
+          bootstrap="$bootstrap_dir/Petalfall-Installer-${VERSION}-x64.exe"
+          mkdir -p "$bootstrap_dir"
+          cargo run --release --locked -p petalfall-setup-payload --bin pack-setup -- \
+            "$release_dir/petalfall-setup.exe" "$INSTALLER" "$release_dir/Petalfall.exe" "$VERSION" "$bootstrap"
+          test -f "$bootstrap"
+          echo "bootstrap=$bootstrap" >> "$GITHUB_OUTPUT"
+          echo "bootstrap-name=$(basename "$bootstrap")" >> "$GITHUB_OUTPUT"
+          du -sh "$CARGO_TARGET_DIR"
+
+      - name: 核对载荷头
+        id: payload
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          BOOTSTRAP: ${{ steps.bootstrap.outputs.bootstrap }}
+        run: |
+          fields="$(cargo run --release --locked -p petalfall-setup-payload --bin inspect-setup -- "$BOOTSTRAP")"
+          IFS=$'\t' read -r magic header_version data_format caps <<< "$fields"
+          node .github/scripts/release-heads.mjs payload "$VERSION" "$magic" "$header_version" "$data_format" "$caps"
+          echo "magic=$magic" >> "$GITHUB_OUTPUT"
+          echo "data-format=$data_format" >> "$GITHUB_OUTPUT"
+          echo "caps=$caps" >> "$GITHUB_OUTPUT"
+
+      # 测试版在这一步还核对内嵌的出厂底线；正式版的恒为 {}，在 exe 里处处找得到，查了也说明不了什么
+      - name: 核对内嵌的更新公钥
+        run: |
+          for pub in .github/dev-updater.pub .github/release-updater.pub; do
+            key="$(node -p "require('fs').readFileSync(process.argv[1], 'utf8').trim()" "$pub")"
+            # 空串对 grep -F 处处命中，多行会被当成几个只要一个命中即可的模式，查找都会形同虚设
+            if ! [[ "$key" =~ ^[A-Za-z0-9+/]+=*$ ]]; then
+              echo "::error::$pub 去掉首尾空白后不是一行 base64"
+              exit 1
+            fi
+            if ! grep -qF -e "$key" -- "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/Petalfall.exe"; then
+              echo "::error::Petalfall.exe 里没有内嵌 $pub 里的更新公钥"
+              exit 1
+            fi
+          done
+
+      # 签名前审批看的就是这份 summary，build-info.json 是同一份内容，随 Release 发出去留档。
+      - name: 写构建信息
+        id: info
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          CLI_VERSION: ${{ steps.tauri-cli.outputs.version }}
+          INSTALLER: ${{ steps.bundle.outputs.installer }}
+          BOOTSTRAP: ${{ steps.bootstrap.outputs.bootstrap }}
+          TOOLCHAIN: ${{ runner.temp }}/toolchain.json
+          HEADS: ${{ runner.temp }}/release-heads.json
+          PREVIOUS_DATA_FORMAT: ${{ steps.heads.outputs.previous-data-format }}
+          PAYLOAD_MAGIC: ${{ steps.payload.outputs.magic }}
+          PAYLOAD_DATA_FORMAT: ${{ steps.payload.outputs.data-format }}
+          PAYLOAD_CAPS: ${{ steps.payload.outputs.caps }}
+          BUILD_INFO: ${{ runner.temp }}/build-info.json
+          RELEASE: ${{ github.ref == 'refs/heads/main' }}
+          PR_NUMBER: ${{ steps.notes.outputs.pr }}
+          NOTES: ${{ steps.notes.outputs.notes }}
+        run: |
+          if ! git diff --quiet -- Cargo.lock app/pnpm-lock.yaml; then
+            echo "::error::构建改动了锁文件，记下的哈希不再是提交里的那一份"
+            git diff --stat -- Cargo.lock app/pnpm-lock.yaml
+            exit 1
+          fi
+          node .github/scripts/stable-build-info.mjs
+          echo "build-info=$BUILD_INFO" >> "$GITHUB_OUTPUT"
+
+      # 审批前要下载引导程序装一次，那就是最终发出去的字节
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.bundle.outputs.installer }}
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.bootstrap.outputs.bootstrap }}
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.info.outputs.build-info }}
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: ${{ steps.notes.outputs.notes }}
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
+
+  # 不限分支：演练时照样跑。不挂环境、只读、不引用机密。
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/node-toolchain
+
+      - name: 安装依赖
+        working-directory: app
+        run: pnpm install --frozen-lockfile
+
+      - name: 前端质量门
+        working-directory: app
+        run: |
+          pnpm typecheck
+          pnpm lint:tokens
+          pnpm test --maxWorkers=4
+
+      - name: 工作流脚本测试
+        run: node --test .github/scripts/*.test.mjs
+
+  # 两个安装包到这里已经定稿，签的是分离的 .sig，不改它们的字节；要给包本身加代码签名，得排在这个作业之前。
+  # 发布钥与测试版共用，每一版在这里审批一次。
+  sign:
+    needs: [build, gate]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: release-signing
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      BOOTSTRAP: ${{ github.workspace }}/dist/${{ needs.build.outputs.bootstrap-name }}
+    steps:
+      # 持钥的机器上只放用得到的四个文件，非 cone 模式才能按文件取。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /.github/release-updater.pub
+            /.github/scripts/locked-cli.mjs
+            /.github/scripts/verify-update-signature.mjs
+            /app/pnpm-lock.yaml
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.bootstrap-name }}
+          path: dist
+
+      # 签的必须是审批时 summary 上列的那一份字节
+      - name: 核对引导程序
+        env:
+          WANT: ${{ needs.build.outputs.bootstrap-sha256 }}
+        run: |
+          got="$(sha256sum "$BOOTSTRAP" | cut -d' ' -f1)"
+          if [ "$got" != "$WANT" ]; then
+            echo "::error::下载到的引导程序 sha256 是 $got，build 作业记下的是 $WANT"
+            exit 1
+          fi
+          echo "引导程序 sha256 $got"
+
+      # 持钥的作业里不跑包管理器，只取两个 tarball、按锁文件的 integrity 核对后解开，不执行任何脚本
+      - name: 按锁文件取签名 CLI
+        id: cli
+        env:
+          CLI_VERSION: ${{ needs.build.outputs.cli-version }}
+        run: |
+          node .github/scripts/locked-cli.mjs app/pnpm-lock.yaml "$CLI_VERSION" > "$RUNNER_TEMP/tauri-cli.tsv"
+          cli_root="$RUNNER_TEMP/tauri-cli/node_modules/@tauri-apps"
+          while IFS=$'\t' read -r name integrity; do
+            tarball="$RUNNER_TEMP/$name-$CLI_VERSION.tgz"
+            curl --fail --silent --show-error --location --retry 3 --max-time 300 --output "$tarball" \
+              "https://registry.npmjs.org/@tauri-apps/$name/-/$name-$CLI_VERSION.tgz" < /dev/null
+            actual="sha512-$(openssl dgst -sha512 -binary "$tarball" | base64 -w0)"
+            if [ "$actual" != "$integrity" ]; then
+              echo "::error::@tauri-apps/$name@$CLI_VERSION 的 integrity 是 $actual，锁文件里记的是 $integrity"
+              exit 1
+            fi
+            mkdir -p "$cli_root/$name"
+            tar -xzf "$tarball" -C "$cli_root/$name" --strip-components=1
+            echo "@tauri-apps/$name@$CLI_VERSION 与锁文件一致：$integrity"
+          done < "$RUNNER_TEMP/tauri-cli.tsv"
+          test -f "$cli_root/cli/tauri.js"
+          test -f "$cli_root/cli-linux-x64-gnu/cli.linux-x64-gnu.node"
+          echo "tauri=$cli_root/cli/tauri.js" >> "$GITHUB_OUTPUT"
+
+      # --app-version 把版本写进可信注释，客户端据此拒收降级。发布钥不设口令，--password '' 不能省：
+      # 缺了这一项 CLI 会等终端输入口令，作业一直挂到超时。
+      - name: 给更新包签名
+        env:
+          TAURI_CLI: ${{ steps.cli.outputs.tauri }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_UPDATER_PRIVATE_KEY }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::环境 release-signing 里没有配置 RELEASE_UPDATER_PRIVATE_KEY" >&2
+            exit 1
+          fi
+          node "$TAURI_CLI" signer sign --app-version "$VERSION" --password '' "$BOOTSTRAP"
+          test -s "$BOOTSTRAP.sig"
+
+      # 私钥和仓库里的公钥不是一对时 CLI 只打警告照样签，发出去的包用户都会拒收。
+      - name: 按公钥验签
+        run: node .github/scripts/verify-update-signature.mjs .github/release-updater.pub "$BOOTSTRAP" "$BOOTSTRAP.sig" "$VERSION"
+
+      # 只交出签名：引导程序的字节以 build 的产物为准，下游各自按 sha256 核对
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ env.BOOTSTRAP }}.sig
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
+
+  # 跑在跨任务常驻的自托管机上，只拿得到往 cn 写的那一对 OSS 凭据。排在签名审批之后：被拒批的版本不该先往 stable/ 写
+  # 删不掉的对象。这里失败时 stage 跟着跳过，这一版不发；没配凭据时只打警告，stage 自己往 cn 传。
+  upload-cn:
+    needs: [build, sign]
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Linux, X64, petalfall]
+    environment: updates-beta-cn
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      cn-run: ${{ steps.upload.outputs.run }}
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      INSTALLER: ${{ github.workspace }}/dist/${{ needs.build.outputs.installer-name }}
+      BOOTSTRAP: ${{ github.workspace }}/dist/${{ needs.build.outputs.bootstrap-name }}
+      HK_MANIFEST_URL: https://petalfall.org/updates/stable/latest.json
+    steps:
+      # 与 dev-build.yml 的同名步骤相同
+      - name: 检查国内上传凭据
+        id: credentials
+        env:
+          OSS_CN_ACCESS_KEY_ID: ${{ secrets.OSS_CN_ACCESS_KEY_ID }}
+          OSS_CN_ACCESS_KEY_SECRET: ${{ secrets.OSS_CN_ACCESS_KEY_SECRET }}
+        run: |
+          if [ -n "$OSS_CN_ACCESS_KEY_ID" ] && [ -n "$OSS_CN_ACCESS_KEY_SECRET" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          elif [ -z "$OSS_CN_ACCESS_KEY_ID" ] && [ -z "$OSS_CN_ACCESS_KEY_SECRET" ]; then
+            echo "::warning::作业所在的环境里没有配置 OSS_CN_ACCESS_KEY_ID 与 OSS_CN_ACCESS_KEY_SECRET，cn 照旧由托管机上的发布作业上传"
+            echo "**cn 由托管机上传**：作业所在的环境里没有配置国内上传凭据 OSS_CN_ACCESS_KEY_ID、OSS_CN_ACCESS_KEY_SECRET，这次 cn 照旧由托管机上的发布作业上传。" >> "$GITHUB_STEP_SUMMARY"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::作业所在的环境里 OSS_CN_ACCESS_KEY_ID 与 OSS_CN_ACCESS_KEY_SECRET 只配了一个"
+            exit 1
+          fi
+
+      # 这台机器的工作区跨作业保留，完整检出，不留下稀疏检出的设置
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.credentials.outputs.configured == 'true'
+        with:
+          persist-credentials: false
+
+      - name: 检查版本号没有倒退
+        if: steps.credentials.outputs.configured == 'true'
+        run: bash .github/scripts/check-stable-version.sh "$VERSION" "$HK_MANIFEST_URL"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.credentials.outputs.configured == 'true'
+        with:
+          name: ${{ needs.build.outputs.installer-name }}
+          path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.credentials.outputs.configured == 'true'
+        with:
+          name: ${{ needs.build.outputs.bootstrap-name }}
+          path: dist
+
+      # 传进 stable/ 的对象删不掉，传之前先核对就是审批时 summary 上列的那两份字节
+      - name: 核对两个安装包
+        if: steps.credentials.outputs.configured == 'true'
+        env:
+          WANT_BOOTSTRAP: ${{ needs.build.outputs.bootstrap-sha256 }}
+          WANT_INSTALLER: ${{ needs.build.outputs.installer-sha256 }}
+        run: |
+          check() {
+            local got
+            got="$(sha256sum "$1" | cut -d' ' -f1)"
+            if [ "$got" != "$2" ]; then
+              echo "::error::$(basename "$1") 的 sha256 是 $got，build 作业记下的是 $2"
+              exit 1
+            fi
+          }
+          check "$BOOTSTRAP" "$WANT_BOOTSTRAP"
+          check "$INSTALLER" "$WANT_INSTALLER"
+
+      # 与 dev-build.yml 的同名步骤相同；cn 不许缺，传不上就让这个作业失败，stage 跟着跳过
+      - name: 上传到 cn
+        id: upload
+        if: steps.credentials.outputs.configured == 'true'
+        env:
+          OSS_CI_ACCESS_KEY_ID: ${{ secrets.OSS_CN_ACCESS_KEY_ID }}
+          OSS_CI_ACCESS_KEY_SECRET: ${{ secrets.OSS_CN_ACCESS_KEY_SECRET }}
+        run: |
+          for file in "$BOOTSTRAP" "$INSTALLER"; do
+            key="$(node .github/scripts/dev-distribution.mjs key "$VERSION" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$(basename "$file")")"
+            bash .github/scripts/upload-to-mirrors.sh --only cn "$key" "$file" "$RUNNER_TEMP/cn-record.tsv"
+          done
+          echo "run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+  # 传包、生成清单、建 Release。最后一步是把草稿转正，之后不再有会失败的步骤：转正之后 tag 已在，重跑这个作业会被
+  # 版本检查挡下，所以读回 GitHub 与推送香港都放在 publish-hk。转正之前失败、cn 已由 upload-cn 传过时，单独重跑 upload-cn，
+  # 这里与 publish-hk 跟着重跑；只重跑这里，cn 会退回托管机跨境上传。
+  stage:
+    needs: [build, sign, upload-cn]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: updates-beta
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      TAG: v${{ needs.build.outputs.version }}
+      INSTALLER: ${{ github.workspace }}/dist/${{ needs.build.outputs.installer-name }}
+      BOOTSTRAP: ${{ github.workspace }}/dist/${{ needs.build.outputs.bootstrap-name }}
+      BUILD_INFO: ${{ github.workspace }}/dist/build-info.json
+      NOTES: ${{ github.workspace }}/dist/release-notes.md
+      SUMS: ${{ github.workspace }}/dist/SHA256SUMS
+      HK_MANIFEST_URL: https://petalfall.org/updates/stable/latest.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.installer-name }}
+          path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.bootstrap-name }}
+          path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.bootstrap-name }}.sig
+          path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-info.json
+          path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes.md
+          path: dist
+
+      # 发出去的必须是审批时 summary 上列的那两份字节
+      - name: 核对两个安装包
+        env:
+          WANT_BOOTSTRAP: ${{ needs.build.outputs.bootstrap-sha256 }}
+          WANT_INSTALLER: ${{ needs.build.outputs.installer-sha256 }}
+        run: |
+          check() {
+            local got
+            got="$(sha256sum "$1" | cut -d' ' -f1)"
+            if [ "$got" != "$2" ]; then
+              echo "::error::$(basename "$1") 的 sha256 是 $got，build 作业记下的是 $2"
+              exit 1
+            fi
+          }
+          check "$BOOTSTRAP" "$WANT_BOOTSTRAP"
+          check "$INSTALLER" "$WANT_INSTALLER"
+
+      - name: 再次验签
+        run: node .github/scripts/verify-update-signature.mjs .github/release-updater.pub "$BOOTSTRAP" "$BOOTSTRAP.sig" "$VERSION"
+
+      # upload-cn 没配凭据时什么都没查，只重跑这个作业时它也不跟着重跑，所以这里照样查。排在上传之前。
+      - name: 检查版本号没有倒退
+        run: bash .github/scripts/check-stable-version.sh "$VERSION" "$HK_MANIFEST_URL"
+
+      # 对象键是 stable/<版本>-<运行号>-<运行次数>/<文件名>，桶上同一个键只能写一次。没有允许缺的桶，哪个桶传不上都失败。
+      # 脚本与 dev-build.yml 的 publish 相同。
+      - name: 上传到三个存储桶
+        env:
+          OSS_CI_ACCESS_KEY_ID: ${{ secrets.OSS_CI_ACCESS_KEY_ID }}
+          OSS_CI_ACCESS_KEY_SECRET: ${{ secrets.OSS_CI_ACCESS_KEY_SECRET }}
+          R2_CI_ACCESS_KEY_ID: ${{ secrets.R2_CI_ACCESS_KEY_ID }}
+          R2_CI_SECRET_ACCESS_KEY: ${{ secrets.R2_CI_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          CN_RUN: ${{ needs.upload-cn.outputs.cn-run }}
+          CN_RESULT: ${{ needs.upload-cn.result }}
+        run: |
+          cn=()
+          if [ "$CN_RUN" = "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]; then
+            cn=(--readback-only cn)
+            echo "cn 已由 upload-cn 从国内传过，这里只按公网地址读回核对"
+          elif [ -n "$CN_RUN" ]; then
+            echo "::warning::upload-cn 交来的是运行标识 $CN_RUN 的结果，这一次是 $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT：它没跟着重跑，传的是另一个目录，cn 改从托管机上传。要让国内机重传，单独重跑 upload-cn，依赖它的作业会跟着重跑"
+          elif [ "$CN_RESULT" != success ]; then
+            echo "::warning::upload-cn 的结果是 $CN_RESULT，cn 改从托管机上传"
+          else
+            echo "upload-cn 所在的环境里没有配置国内上传凭据，cn 照旧从托管机上传"
+          fi
+          for file in "$BOOTSTRAP" "$INSTALLER"; do
+            key="$(node .github/scripts/dev-distribution.mjs key "$VERSION" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$(basename "$file")")"
+            bash .github/scripts/upload-to-mirrors.sh "${cn[@]}" "$key" "$file" "$RUNNER_TEMP/mirror-record.tsv"
+          done
+
+      - name: 生成并校验正式版更新清单
+        id: manifest
+        run: |
+          manifest="$RUNNER_TEMP/latest.json"
+          node .github/scripts/dev-distribution.mjs build "$VERSION" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$BOOTSTRAP" "$GITHUB_REPOSITORY" "$TAG" "$GITHUB_SHA" "$RUNNER_TEMP/mirror-record.tsv" "$manifest" "$NOTES"
+          node .github/scripts/dev-distribution.mjs validate "$manifest" "$VERSION" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$BOOTSTRAP" "$GITHUB_REPOSITORY" "$TAG" "$RUNNER_TEMP/mirror-record.tsv"
+          cat "$manifest"
+          echo "manifest=$manifest" >> "$GITHUB_OUTPUT"
+
+      # 客户端比对的是清单里的 version 和 signature，从写好的清单里取出这一对再验一遍
+      - name: 按清单验签
+        env:
+          MANIFEST: ${{ steps.manifest.outputs.manifest }}
+        run: |
+          signature="$RUNNER_TEMP/manifest.sig"
+          manifest_version="$(node -e "
+            const fs = require('fs');
+            const [manifestPath, signaturePath] = process.argv.slice(1);
+            const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+            const { signature } = manifest.platforms['windows-x86_64'];
+            if (typeof manifest.version !== 'string' || typeof signature !== 'string') {
+              throw new Error('清单缺 version 或 windows-x86_64 的 signature');
+            }
+            fs.writeFileSync(signaturePath, signature);
+            process.stdout.write(manifest.version);
+          " "$MANIFEST" "$signature")"
+          node .github/scripts/verify-update-signature.mjs .github/release-updater.pub "$BOOTSTRAP" "$signature" "$manifest_version"
+
+      # 正文与测试版共用一份写法：更新说明在前，之后是安装、核对与 SmartScreen 的说明。
+      - name: 生成 SHA256SUMS 与 Release 正文
+        id: body
+        run: |
+          bootstrap_name="$(basename "$BOOTSTRAP")"
+          installer_name="$(basename "$INSTALLER")"
+          (cd "$(dirname "$BOOTSTRAP")" && sha256sum -- "$bootstrap_name" "$installer_name") > "$SUMS"
+          body="$RUNNER_TEMP/release-body.md"
+          node .github/scripts/release-body.mjs stable "$NOTES" "$SUMS" "$bootstrap_name" "$installer_name" "$body"
+          cat "$body"
+          echo "body=$body" >> "$GITHUB_OUTPUT"
+
+      # publish-hk 推到香港、读回 GitHub 比对的必须是这里发到 Release 的同一份字节，经产物交过去。排在建 Release 之前。
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.manifest.outputs.manifest }}
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ env.SUMS }}
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
+
+      # 先建草稿传完附件，核对无误再转正：转正之前没有 tag，用户看不到半成品，失败了也不占版本号。
+      # latest 在转正时才标：草稿不能当 latest。make_latest 要的是字符串，所以用 -f。
+      - name: 建 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MANIFEST: ${{ steps.manifest.outputs.manifest }}
+          BODY: ${{ steps.body.outputs.body }}
+        run: |
+          existing="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$TAG\") | [.id, .draft] | @tsv")"
+          while IFS=$'\t' read -r id draft; do
+            if [ -z "$id" ]; then
+              continue
+            fi
+            if [ "$draft" != true ]; then
+              echo "::error::$TAG 已经有发布过的 Release（id $id），这个版本发过了"
+              exit 1
+            fi
+            echo "删掉之前的尝试留下的草稿 $id"
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id" < /dev/null
+          done <<< "$existing"
+
+          gh release create "$TAG" \
+            "$BOOTSTRAP#首次安装用这个，也是自动更新包" \
+            "$INSTALLER#原生 NSIS 包，引导程序内嵌的就是它，首装包被拦截时可用" \
+            "$MANIFEST#正式版自动更新清单" \
+            "$SUMS#两个安装包的 SHA-256" \
+            "$BUILD_INFO#构建信息：提交、版本、工具链与锁文件哈希" \
+            --draft \
+            --target "$GITHUB_SHA" \
+            --title "正式版 $VERSION" \
+            --notes-file "$BODY"
+
+          draft_id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$TAG\" and .draft) | .id")"
+          if ! [[ "$draft_id" =~ ^[0-9]+$ ]]; then
+            echo "::error::$TAG 的草稿应有恰好一个，实际是：$draft_id"
+            exit 1
+          fi
+          # 附件名、大小、状态逐个对上才转正：转正之后版本号就占掉了，缺附件只能再发一版
+          got="$(gh api "repos/$GITHUB_REPOSITORY/releases/$draft_id" --jq '.assets[] | [.name, .size, .state] | @tsv' | LC_ALL=C sort)"
+          want="$(for file in "$BOOTSTRAP" "$INSTALLER" "$MANIFEST" "$SUMS" "$BUILD_INFO"; do
+            printf '%s\t%s\tuploaded\n' "$(basename "$file")" "$(stat -c %s "$file")"
+          done | LC_ALL=C sort)"
+          if [ "$got" != "$want" ]; then
+            echo "::error::草稿 $draft_id 的附件和本地文件对不上"
+            echo "草稿上：$got"
+            echo "本地：$want"
+            exit 1
+          fi
+          published="$(gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$draft_id" -F draft=false -F prerelease=false -f make_latest=true --jq '[.draft, .prerelease, .tag_name] | @tsv')"
+          if [ "$published" != "$(printf 'false\tfalse\t%s' "$TAG")" ]; then
+            echo "::error::Release $draft_id 转正后的状态是 $published"
+            exit 1
+          fi
+          echo "已发布 $TAG（Release $draft_id）"
+
+  # 失败时用 Re-run failed jobs 只重跑这里：推的还是 stage 交来的同一份清单，香港机已经写进去时视为无变化。
+  # 不能点 Re-run all jobs：tag 已在，build 在确定版本号那一步就会停下。
+  publish-hk:
+    needs: [build, stage]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: updates-beta
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      TAG: v${{ needs.build.outputs.version }}
+      INSTALLER: ${{ github.workspace }}/dist/${{ needs.build.outputs.installer-name }}
+      BOOTSTRAP: ${{ github.workspace }}/dist/${{ needs.build.outputs.bootstrap-name }}
+      BUILD_INFO: ${{ github.workspace }}/dist/build-info.json
+      SUMS: ${{ github.workspace }}/dist/SHA256SUMS
+      MANIFEST: ${{ github.workspace }}/dist/latest.json
+      HK_MANIFEST_URL: https://petalfall.org/updates/stable/latest.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.bootstrap-name }}
+          path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.installer-name }}
+          path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-info.json
+          path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: SHA256SUMS
+          path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: latest.json
+          path: dist
+
+      # 转正时 tag 才创建，版本检查之后要是有人抢先推了同名 tag，Release 会挂在别的提交上
+      - name: 核对 tag 指向本次提交
+        run: |
+          git ls-remote --tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" > "$RUNNER_TEMP/remote-tags.tsv"
+          commit="$(awk -F '\t' -v ref="refs/tags/$TAG" '$2 == ref { sha = $1 } $2 == (ref "^{}") { peeled = $1 } END { print (peeled != "" ? peeled : sha) }' "$RUNNER_TEMP/remote-tags.tsv")"
+          if [ "$commit" != "$GITHUB_SHA" ]; then
+            echo "::error::tag $TAG 指向 ${commit:-（不存在）}，本次提交是 $GITHUB_SHA"
+            exit 1
+          fi
+
+      - name: 读回 GitHub 源
+        run: |
+          url="$(node -e "
+            const fs = require('fs');
+            const entry = JSON.parse(fs.readFileSync(process.argv[1], 'utf8')).platforms['windows-x86_64'];
+            process.stdout.write(entry['x-sources'].find((source) => source.name === 'github').url);
+          " "$MANIFEST")"
+          bash .github/scripts/check-download.sh github "$url" "$BOOTSTRAP"
+          for file in "$INSTALLER" "$MANIFEST" "$SUMS" "$BUILD_INFO"; do
+            name="$(basename "$file")"
+            bash .github/scripts/check-download.sh "github $name" "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$name" "$file"
+          done
+
+      # 用的是测试版那把推送钥，写哪个通道由香港机上的 put-manifest 按清单的版本号定
+      - name: 推送香港清单
+        env:
+          HK_MANIFEST_SSH_KEY: ${{ secrets.HK_MANIFEST_SSH_KEY }}
+        run: bash .github/scripts/push-hk-manifest.sh "$MANIFEST"
+
+      # 最多试 5 次，都不符就让作业失败：这时客户端读到的还是旧清单（首发时是 404），收不到这次更新，重跑这个作业补上。
+      - name: 经公网回读香港清单
+        run: |
+          want="$(sha256sum "$MANIFEST" | cut -d' ' -f1)"
+          fetched="$RUNNER_TEMP/hk-readback.json"
+          json_type='^application/json(;.*)?$'
+          for attempt in 1 2 3 4 5; do
+            if content_type="$(curl --fail --silent --show-error --max-time 60 --output "$fetched" --write-out '%{content_type}' "$HK_MANIFEST_URL")"; then
+              got="$(sha256sum "$fetched" | cut -d' ' -f1)"
+              if [ "$got" = "$want" ] && [[ "$content_type" =~ $json_type ]]; then
+                echo "香港清单已生效：sha256 $got，Content-Type $content_type"
+                exit 0
+              fi
+              echo "第 $attempt 次回读：sha256 $got，Content-Type $content_type，本地清单是 $want"
+            else
+              echo "第 $attempt 次回读失败"
+            fi
+            if [ "$attempt" -lt 5 ]; then
+              sleep 5
+            fi
+          done
+          echo "::error::$HK_MANIFEST_URL 回读 5 次都和本地清单不符"
+          exit 1

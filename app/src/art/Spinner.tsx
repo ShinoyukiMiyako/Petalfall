@@ -1,4 +1,5 @@
 import { cx } from "../lib/util";
+import { SPINNER_COPY } from "./copy";
 import { SakuraMark } from "./Logo";
 import styles from "./Spinner.module.css";
 
@@ -29,7 +30,7 @@ export function Spinner({ size = 20, tone = "accent", decorative = false, classN
       className={cx(styles.spinner, className)}
       data-tone={tone}
       role={decorative ? undefined : "status"}
-      aria-label={decorative ? undefined : "加载中"}
+      aria-label={decorative ? undefined : SPINNER_COPY.loading}
       aria-hidden={decorative || undefined}
     >
       <SakuraMark size={size} mono />

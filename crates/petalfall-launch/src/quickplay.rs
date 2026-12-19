@@ -28,7 +28,8 @@ pub(crate) const PLACEHOLDER_MULTIPLAYER: &str = "quickPlayMultiplayer";
 pub enum QuickPlayTarget {
     /// saves/ 下的世界文件夹名。
     Singleplayer { world_dir_name: String },
-    /// address：trim 后的原文，给 --quickPlayMultiplayer；host/port：旧版 --server/--port。
+    /// address：trim 后的原文，给 --quickPlayMultiplayer；host/port：旧版 --server/--port，1.16.5 及更早的版本拿到
+    /// 就直接连、不查 SRV 记录，调用方要先查好。
     Multiplayer {
         address: String,
         host: String,
@@ -120,7 +121,7 @@ pub fn legacy_server_args(version: &VersionJson) -> bool {
 }
 
 /// `arguments.game` 里有没有置上 `feature` 就会放行的条件块。
-pub(crate) fn has_feature_block(version: &VersionJson, feature: &str) -> bool {
+pub fn has_feature_block(version: &VersionJson, feature: &str) -> bool {
     let Some(arguments) = &version.arguments else {
         return false;
     };

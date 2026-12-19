@@ -36,11 +36,11 @@ describe("浏览器与测试环境走 mock", () => {
   });
 
   // 浏览器里跑界面时每条真命令都要有 mock，mock 也不能登记后端没有的命令：
-  // 两边以 generate_handler! 的注册表为准逐条对齐。
+  // 两边以 generate_handler! 的注册表为准逐条对齐。命令可能登记在子模块里（commands::plugins::install::…），取路径最后一段。
   it("mock 与后端注册的命令一一对应", () => {
     const lib = readFileSync(new URL("../../src-tauri/src/lib.rs", import.meta.url), "utf8");
     const block = lib.slice(lib.indexOf("generate_handler!["), lib.indexOf("])", lib.indexOf("generate_handler![")));
-    const registered = [...block.matchAll(/commands::\w+::(\w+)/g)].map((m) => m[1]).sort();
+    const registered = [...block.matchAll(/commands::(?:\w+::)+(\w+)/g)].map((m) => m[1]).sort();
     expect(registered.length).toBeGreaterThan(80);
     expect(new Set(registered).size).toBe(registered.length);
     expect(mockCommands().filter((cmd) => !cmd.startsWith("plugin:"))).toEqual(registered);
@@ -77,9 +77,9 @@ describe("浏览器与测试环境走 mock", () => {
   });
 
   it("外观读写：补丁合并进完整状态，返回值与后续读取一致", async () => {
-    expect(await getAppearance()).toEqual({ mode: "day", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture" });
+    expect(await getAppearance()).toEqual({ mode: "day", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture", performance_mode: false, ui_scale: "100" });
     const saved = await setAppearance({ mode: "night", accent: "moss" });
-    expect(saved).toEqual({ mode: "night", accent: "moss", petals: true, panorama: false, reduce_motion: false, cover_background: "texture" });
+    expect(saved).toEqual({ mode: "night", accent: "moss", petals: true, panorama: false, reduce_motion: false, cover_background: "texture", performance_mode: false, ui_scale: "100" });
     expect(await getAppearance()).toEqual(saved);
     resetMocks();
     expect((await getAppearance()).mode).toBe("day");
@@ -99,7 +99,7 @@ describe("浏览器与测试环境走 mock", () => {
     // 缺参数是 Tauri 自己的参数错误，到前端是纯字符串，归一后为 unknown。
     const missing = await invoke("set_appearance", {}).catch((e: unknown) => e);
     expect(missing).toMatchObject({ code: "unknown" });
-    expect(await getAppearance()).toEqual({ mode: "day", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture" });
+    expect(await getAppearance()).toEqual({ mode: "day", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture", performance_mode: false, ui_scale: "100" });
   });
 
   it("返回值经过序列化往返，改返回值改不到 mock 内部状态", async () => {
@@ -112,7 +112,7 @@ describe("浏览器与测试环境走 mock", () => {
     const seed = await loadTaskJournal();
     expect(seed.seq).toBe(0);
     expect(seed.tasks).toHaveLength(1);
-    expect(seed.tasks[0]).toMatchObject({ kind: "java", title: "下载 Java 25", status: "done", spec: { command: "install_java", args: { requiredMajor: 25 } } });
+    expect(seed.tasks[0]).toMatchObject({ kind: "java", title: "下载 Java 25", detail: "Mojang 25.0.1 · 手动", status: "done", spec: { command: "install_java", args: { requiredMajor: 25 } } });
     const record: TaskRecordDto = { ...seed.tasks[0], id: "task-2", status: "failed", error: { code: "network", message: "连接超时" }, finished_at: 1 };
     await saveTaskJournal(1, [record]);
     expect(await loadTaskJournal()).toEqual({ seq: 1, tasks: [record] });
@@ -198,14 +198,14 @@ describe("Tauri 窗口里走真命令", () => {
     await installJava("t-java", 21);
     await installVersion("t-ver", dir, "1.21.1", "fabric", "0.16.9", "周末生存");
     await installMod("t-mod", dir, "1.21.1-fabric", "modrinth", "AANobbMI", "mv1");
-    await launchGame({ taskId: "t-run", versionId: "1.21.1", accountUuid: "u-1", offlineName: null, offlineFallback: true, quickPlay: null });
+    await launchGame({ taskId: "t-run", versionId: "1.21.1", accountUuid: "u-1", offlineName: null, offlineFallback: true, skipPreLaunch: false, quickPlay: null });
     await repairInstance("t-fix", dir, "周末生存");
     await repairInstance("t-loader", dir, "周末生存", { reinstallLoader: true });
     expect(vi.mocked(tauriInvoke).mock.calls).toEqual([
       ["install_java", { taskId: "t-java", requiredMajor: 21 }],
       ["install_version", { taskId: "t-ver", gameDir: dir, id: "1.21.1", loader: "fabric", loaderVersion: "0.16.9", targetName: "周末生存" }],
       ["install_mod", { taskId: "t-mod", gameDir: dir, versionId: "1.21.1-fabric", platform: "modrinth", projectId: "AANobbMI", modVersionId: "mv1" }],
-      ["launch_game", { taskId: "t-run", versionId: "1.21.1", accountUuid: "u-1", offlineFallback: true, offlineName: null, quickPlay: null }],
+      ["launch_game", { taskId: "t-run", versionId: "1.21.1", accountUuid: "u-1", offlineFallback: true, skipPreLaunch: false, offlineName: null, quickPlay: null }],
       ["repair_instance", { taskId: "t-fix", gameDir: dir, id: "周末生存" }],
       ["repair_instance", { taskId: "t-loader", gameDir: dir, id: "周末生存", reinstallLoader: true }],
     ]);

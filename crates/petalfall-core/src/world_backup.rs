@@ -1,9 +1,11 @@
-//! 存档备份的门面：备份、列出、恢复、删除、导出，退出游戏后的自动备份，以及实例改名时把备份带过去。
+//! 存档备份的门面：备份、列出、恢复、删除、导出，找回已不在的存档或别处留下的备份，退出游戏后的自动备份，
+//! 以及实例改名时把备份带过去。
 //!
 //! 文件操作在 [`petalfall_instance::world_backup`]，这里负责按实例解析存档的作用域与路径、进程内互斥、
 //! 进度事件与取消。快照之间共享两类锁，写法与下载引擎按目标路径加锁相同：按存档的备份目录加的锁在
 //! 整个备份、恢复、导出、删除期间持有；备份根锁在清单读改写、清理与改名搬运期间持有，同时要两把时
-//! 先存档锁后根锁。不隔离的实例共用同一份存档，两个实例同时操作它时就靠这两把锁排队。等锁期间响应取消。
+//! 先存档锁后根锁；从别处找回要两把存档锁，按固定次序拿（[`acquire_worlds`]）。不隔离的实例共用同一份存档，
+//! 两个实例同时操作它时就靠这两把锁排队。等锁期间响应取消。
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Component, Path, PathBuf};
@@ -13,11 +15,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use petalfall_base::PathLocks;
 use petalfall_download::CancellationToken;
 use petalfall_instance::{
-    BackupEntry, BackupKind, BackupLayout, Disposer, PackProgress, PackedWorld, RESTORE_SUFFIX,
-    ResolvedIsolation, RetentionPolicy, WorldScope, commit_restore, is_backup_file_name,
-    is_safe_instance_id, merge_scope_dir, pack_world, plan_prune, read_backup_index,
-    remove_partial_backups, scan_backup_indices, scope_backup_indices, stage_restore, world_in_use,
-    write_backup_index,
+    BackupArgumentProblem, BackupEntry, BackupKind, BackupLayout, Disposer, PackProgress,
+    PackedWorld, RESTORE_SUFFIX, ResolvedIsolation, RetentionPolicy, WorldScope, commit_restore,
+    is_backup_file_name, is_safe_instance_id, merge_scope_dir, pack_world, place_restored,
+    plan_prune, read_backup_index, remove_partial_backups, scan_backup_indices,
+    scope_backup_indices, stage_restore, stored_worlds, world_in_use, write_backup_index,
 };
 use tokio::sync::OwnedMutexGuard;
 
@@ -69,6 +71,30 @@ pub struct WorldBackupList {
     pub total_bytes: u64,
 }
 
+/// 一个能从备份找回的存档：本实例里已经不在的，或者别处留下的。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoverableWorld {
+    pub world: String,
+    /// 备份归在哪份存档名下，找回时原样传给 [`Petalfall::recover_world`]。
+    pub source: WorldScope,
+    /// 来自这个实例此刻用的那份存档，存档文件夹已经不在；为 `false` 时来自别的实例或共用存档。
+    pub missing: bool,
+    /// 来源是隔离实例、而这个实例已经不在当前游戏目录里。
+    pub instance_deleted: bool,
+    /// 按 `created_at` 倒序，至少一份。
+    pub backups: Vec<WorldBackup>,
+    pub total_bytes: u64,
+}
+
+/// 一个实例能找回的全部存档。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RecoverableWorlds {
+    /// 本实例里已经不在的在前，两组各按最近一份备份的时刻从新到旧。
+    pub worlds: Vec<RecoverableWorld>,
+    /// 清单读不懂、没能列出的存档备份目录。
+    pub unreadable: Vec<PathBuf>,
+}
+
 /// 一次备份的结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupOutcome {
@@ -80,8 +106,9 @@ pub struct BackupOutcome {
 /// 一次恢复的结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestoreOutcome {
+    /// 恢复出的存档文件夹名；从别处找回又撞上同名存档时与备份的存档名不同。
     pub world: String,
-    /// 原来的存档是否被移进了回收站（恢复前这个存档文件夹不在时为 `false`）。
+    /// 原来的存档是否被移进了回收站（恢复前这个存档文件夹不在，或是从别处找回时为 `false`）。
     pub previous_in_recycle_bin: bool,
 }
 
@@ -100,11 +127,11 @@ pub struct AutoBackupOutcome {
 }
 
 /// 存档在磁盘上的几处位置。
-struct WorldPaths {
-    scope: WorldScope,
-    saves_dir: PathBuf,
-    world_dir: PathBuf,
-    backup_dir: PathBuf,
+pub(crate) struct WorldPaths {
+    pub(crate) scope: WorldScope,
+    pub(crate) saves_dir: PathBuf,
+    pub(crate) world_dir: PathBuf,
+    pub(crate) backup_dir: PathBuf,
 }
 
 impl Petalfall {
@@ -200,13 +227,7 @@ impl Petalfall {
     pub async fn list_world_backups(&self, id: &str, world: &str) -> Result<WorldBackupList> {
         let paths = self.world_paths(id, world).await?;
         let index = read_backup_index(&paths.backup_dir).await?;
-        let mut backups: Vec<WorldBackup> = index.entries.into_iter().map(Into::into).collect();
-        backups.sort_by(|a, b| {
-            b.created_at
-                .cmp(&a.created_at)
-                .then_with(|| b.file.cmp(&a.file))
-        });
-        let total_bytes = backups.iter().map(|backup| backup.size_bytes).sum();
+        let (backups, total_bytes) = newest_first(index.entries);
         Ok(WorldBackupList {
             world: world.to_owned(),
             scope: paths.scope,
@@ -214,6 +235,53 @@ impl Petalfall {
             backups,
             total_bytes,
         })
+    }
+
+    /// 实例 `id` 能从备份找回的全部存档：它自己的存档里文件夹已经不在的，加上别的实例（含已经删除的）与共用存档
+    /// 名下的。还在的存档不列，它们的备份经 [`Petalfall::list_world_backups`] 看。清单读不懂的存档记进
+    /// `unreadable` 并记日志，不拦住其余的。
+    pub async fn recoverable_worlds(&self, id: &str) -> Result<RecoverableWorlds> {
+        let resolved = self.resolve_working_dir(id).await?;
+        let own = scope_of(id, &resolved);
+        let saves_dir = resolved.working_dir.join("saves");
+        let mut found = RecoverableWorlds::default();
+        for stored in stored_worlds(self.backup_layout().root()).await? {
+            let index = match stored.index {
+                Ok(index) => index,
+                Err(err) => {
+                    tracing::error!(dir = %stored.dir.display(), error = %err, "存档备份清单读不懂，没有列出这个存档");
+                    found.unreadable.push(stored.dir);
+                    continue;
+                }
+            };
+            let missing = same_scope(&stored.scope, &own);
+            if index.entries.is_empty()
+                || (missing && path_exists(&saves_dir.join(&stored.world)).await?)
+            {
+                continue;
+            }
+            let instance_deleted = match &stored.scope {
+                WorldScope::Instance(source) => {
+                    !path_exists(&self.layout().version_dir(source)).await?
+                }
+                WorldScope::Shared => false,
+            };
+            let (backups, total_bytes) = newest_first(index.entries);
+            found.worlds.push(RecoverableWorld {
+                world: stored.world,
+                source: stored.scope,
+                missing,
+                instance_deleted,
+                backups,
+                total_bytes,
+            });
+        }
+        found.worlds.sort_by(|a, b| {
+            b.missing
+                .cmp(&a.missing)
+                .then_with(|| b.backups[0].created_at.cmp(&a.backups[0].created_at))
+        });
+        Ok(found)
     }
 
     /// 用一份备份替换现在的存档：先解到同级临时目录并确认 level.dat 可读，再把现在的存档交给 `disposer`
@@ -246,6 +314,74 @@ impl Petalfall {
         }
         ensure_not_in_use(&paths.world_dir).await?;
 
+        let staged = self
+            .stage_backup(zip, &paths.saves_dir, world, events)
+            .await?;
+        if path_exists(&paths.world_dir).await? {
+            emit(events, CoreEvent::stage("正在将当前存档移至回收站"));
+        }
+        let world_dir = paths.world_dir.clone();
+        tracing::info!(id, world, file, "恢复存档备份");
+        let previous = blocking(move || commit_restore(&staged, &world_dir, &disposer)).await?;
+        Ok(RestoreOutcome {
+            world: world.to_owned(),
+            previous_in_recycle_bin: previous,
+        })
+    }
+
+    /// 把 `source` 名下存档 `world` 的一份备份恢复成实例 `id` 的新存档，从不替换已有的存档：实例里已有同名存档
+    /// 文件夹时另起名字（[`place_restored`]），实际的名字在结果里。同名不代表是同一个存档，各实例的第一个世界
+    /// 常常都叫 New World。
+    ///
+    /// 步骤表、取消与失败的处理同 [`Petalfall::restore_world_backup`]；`file` 不在 `source` 名下的清单里或盘上
+    /// 已经没有时报 [`CoreError::WorldBackupNotFound`]。动手之前同样先核对当前游戏目录的数据格式记号。
+    pub async fn recover_world(
+        &self,
+        id: &str,
+        source: &WorldScope,
+        world: &str,
+        file: &str,
+        events: Option<&EventSink>,
+    ) -> Result<RestoreOutcome> {
+        self.guard_game_dir(GuardMode::Use).await?;
+        let paths = self.world_paths(id, world).await?;
+        check_backup_file(file)?;
+        if let WorldScope::Instance(source) = source {
+            check_instance_id(source)?;
+        }
+        let source_dir = self.backup_layout().world_dir(source, world);
+        // 解压用的临时目录按存档名放在这个实例的 saves 下，与恢复同一存档的共用一把锁。
+        let _worlds = acquire_worlds([&source_dir, &paths.backup_dir], self.cancel_token()).await?;
+        let index = read_backup_index(&source_dir).await?;
+        let zip = source_dir.join(file);
+        if index.find(file).is_none() || !path_exists(&zip).await? {
+            let owner = match source {
+                WorldScope::Instance(source) => source,
+                WorldScope::Shared => id,
+            };
+            return Err(backup_not_found(owner, world, file));
+        }
+        let staged = self
+            .stage_backup(zip, &paths.saves_dir, world, events)
+            .await?;
+        tracing::info!(id, ?source, world, file, "从备份找回存档");
+        let (saves, name) = (paths.saves_dir, world.to_owned());
+        let placed = blocking(move || place_restored(&staged, &saves, &name)).await?;
+        Ok(RestoreOutcome {
+            world: placed,
+            previous_in_recycle_bin: false,
+        })
+    }
+
+    /// 恢复的前两步：校验 `zip`，解到 `saves_dir` 下的临时目录，返回它。返回时已报到就位这一步，调用方接着换上；
+    /// 取消、报乱了步骤与解压失败时丢掉解好的副本。
+    async fn stage_backup(
+        &self,
+        zip: PathBuf,
+        saves_dir: &Path,
+        world: &str,
+        events: Option<&EventSink>,
+    ) -> Result<PathBuf> {
         let announcer = Arc::new(PhaseAnnouncer::new(
             events,
             vec![
@@ -260,7 +396,7 @@ impl Petalfall {
         let mut reporter = Reporter::new(events)
             .with_first_phase(Arc::clone(&announcer), InstallPhase::RestoreExtract)
             .with_first_stage("正在解压备份");
-        let (saves, name) = (paths.saves_dir.clone(), world.to_owned());
+        let (saves, name) = (saves_dir.to_path_buf(), world.to_owned());
         let staged = blocking(move || {
             let is_cancelled = || cancel.as_ref().is_some_and(CancellationToken::is_cancelled);
             let staged = stage_restore(&zip, &saves, &name, &is_cancelled, &mut |p| {
@@ -286,16 +422,7 @@ impl Petalfall {
             }
             return Err(err);
         }
-        if path_exists(&paths.world_dir).await? {
-            emit(events, CoreEvent::stage("正在将当前存档移至回收站"));
-        }
-        let world_dir = paths.world_dir.clone();
-        tracing::info!(id, world, file, "恢复存档备份");
-        let previous = blocking(move || commit_restore(&staged, &world_dir, &disposer)).await?;
-        Ok(RestoreOutcome {
-            world: world.to_owned(),
-            previous_in_recycle_bin: previous,
-        })
+        Ok(staged)
     }
 
     /// 删除一份备份：zip 交给 `disposer`（生产是回收站，可以找回），再从清单里摘掉。清单里有、盘上已经
@@ -379,7 +506,7 @@ impl Petalfall {
                     .map(drop),
                 PlayedWorld::Unnamed(_) => Err(InstanceError::InvalidBackupArgument {
                     field: "world",
-                    reason: "存档文件夹名不是合法的 Unicode，无法备份".to_owned(),
+                    reason: BackupArgumentProblem::WorldNotUnicode,
                 }
                 .into()),
             };
@@ -436,11 +563,11 @@ impl Petalfall {
         BackupLayout::new(self.game_dir())
     }
 
-    async fn world_paths(&self, id: &str, world: &str) -> Result<WorldPaths> {
+    pub(crate) async fn world_paths(&self, id: &str, world: &str) -> Result<WorldPaths> {
         if !is_safe_instance_id(world) {
             return Err(InstanceError::InvalidBackupArgument {
                 field: "world",
-                reason: format!("存档文件夹名不合法：{world:?}"),
+                reason: BackupArgumentProblem::UnsafeWorldName(world.to_owned()),
             }
             .into());
         }
@@ -569,6 +696,27 @@ fn scope_of(id: &str, resolved: &ResolvedIsolation) -> WorldScope {
     }
 }
 
+/// 两份存档归属是不是同一份；实例名不分大小写，Windows 上只差大小写的是同一个目录。
+fn same_scope(a: &WorldScope, b: &WorldScope) -> bool {
+    match (a, b) {
+        (WorldScope::Instance(a), WorldScope::Instance(b)) => a.to_lowercase() == b.to_lowercase(),
+        (WorldScope::Shared, WorldScope::Shared) => true,
+        _ => false,
+    }
+}
+
+/// 清单条目按时间倒序，连同总大小。
+fn newest_first(entries: Vec<BackupEntry>) -> (Vec<WorldBackup>, u64) {
+    let mut backups: Vec<WorldBackup> = entries.into_iter().map(Into::into).collect();
+    backups.sort_by(|a, b| {
+        b.created_at
+            .cmp(&a.created_at)
+            .then_with(|| b.file.cmp(&a.file))
+    });
+    let total_bytes = backups.iter().map(|backup| backup.size_bytes).sum();
+    (backups, total_bytes)
+}
+
 /// 配置里的保留策略换算成字节。
 fn retention(settings: WorldBackupSettings) -> RetentionPolicy {
     RetentionPolicy {
@@ -591,44 +739,44 @@ fn check_backup_file(file: &str) -> Result<()> {
     } else {
         Err(InstanceError::InvalidBackupArgument {
             field: "file",
-            reason: format!("备份文件名不合法：{file:?}"),
+            reason: BackupArgumentProblem::UnsafeFileName(file.to_owned()),
         }
         .into())
     }
 }
 
 async fn check_export_dest(dest: &Path, world_dir: &Path) -> Result<()> {
-    let invalid = |reason: &str| -> CoreError {
+    let invalid = |reason| -> CoreError {
         InstanceError::InvalidBackupArgument {
             field: "dest",
-            reason: reason.to_owned(),
+            reason,
         }
         .into()
     };
     if !dest.is_absolute() {
-        return Err(invalid("导出位置必须是完整路径"));
+        return Err(invalid(BackupArgumentProblem::DestNotAbsolute));
     }
     if dest
         .components()
         .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
     {
-        return Err(invalid("导出位置中不能包含 . 或 .."));
+        return Err(invalid(BackupArgumentProblem::DestDotSegment));
     }
     if !dest
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
     {
-        return Err(invalid("导出的文件必须以 .zip 结尾"));
+        return Err(invalid(BackupArgumentProblem::DestNotZip));
     }
     let parent_ok = match dest.parent() {
         Some(parent) => is_dir(parent).await?,
         None => false,
     };
     if !parent_ok {
-        return Err(invalid("导出位置所在的文件夹不存在"));
+        return Err(invalid(BackupArgumentProblem::DestParentMissing));
     }
     if is_within(dest, world_dir) {
-        return Err(invalid("不能导出到此存档自身的文件夹中"));
+        return Err(invalid(BackupArgumentProblem::DestInsideWorld));
     }
     Ok(())
 }
@@ -644,7 +792,7 @@ fn is_within(path: &Path, dir: &Path) -> bool {
     path.len() > dir.len() && path.starts_with(&dir)
 }
 
-async fn ensure_world_exists(id: &str, world: &str, world_dir: &Path) -> Result<()> {
+pub(crate) async fn ensure_world_exists(id: &str, world: &str, world_dir: &Path) -> Result<()> {
     if is_dir(world_dir).await? {
         Ok(())
     } else {
@@ -655,7 +803,7 @@ async fn ensure_world_exists(id: &str, world: &str, world_dir: &Path) -> Result<
     }
 }
 
-async fn ensure_not_in_use(world_dir: &Path) -> Result<()> {
+pub(crate) async fn ensure_not_in_use(world_dir: &Path) -> Result<()> {
     let dir = world_dir.to_path_buf();
     if blocking(move || world_in_use(&dir)).await? {
         return Err(InstanceError::WorldInUse {
@@ -740,14 +888,14 @@ impl PlayedWorld {
     }
 }
 
-fn now_millis() -> Result<u64> {
+pub(crate) fn now_millis() -> Result<u64> {
     Ok(SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(CoreError::SystemClock)?
         .as_millis() as u64)
 }
 
-async fn path_exists(path: &Path) -> Result<bool> {
+pub(crate) async fn path_exists(path: &Path) -> Result<bool> {
     match tokio::fs::symlink_metadata(path).await {
         Ok(_) => Ok(true),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -771,7 +919,7 @@ async fn is_dir(path: &Path) -> Result<bool> {
     }
 }
 
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> petalfall_instance::Result<T> + Send + 'static,
 ) -> Result<T> {
     Ok(tokio::task::spawn_blocking(work).await??)
@@ -780,12 +928,12 @@ async fn blocking<T: Send + 'static>(
 // ---- 进程内互斥 ----
 
 /// 按存档备份目录加的锁。
-static WORLD_LOCKS: PathLocks = PathLocks::new();
+pub(crate) static WORLD_LOCKS: PathLocks = PathLocks::new();
 /// 按备份根加的锁：清单读改写与清理。
 static ROOT_LOCKS: PathLocks = PathLocks::new();
 
 /// 占住 `path` 对应的锁。等锁期间响应取消，令牌已触发时不再去拿锁。
-async fn acquire(
+pub(crate) async fn acquire(
     table: &PathLocks,
     path: &Path,
     cancel: Option<&CancellationToken>,
@@ -801,10 +949,27 @@ async fn acquire(
     }
 }
 
+/// 同时占住两个存档备份目录的锁。按锁表的键排序再拿：两次找回互以对方为来源时，先拿各自的来源就会各占一把、
+/// 互相等下去。指到同一个目录时只拿一把。
+async fn acquire_worlds(
+    dirs: [&Path; 2],
+    cancel: Option<&CancellationToken>,
+) -> Result<Vec<OwnedMutexGuard<()>>> {
+    let key = |dir: &&Path| dir.to_string_lossy().to_lowercase();
+    let mut dirs = dirs.to_vec();
+    dirs.sort_by_key(key);
+    dirs.dedup_by_key(|dir| key(dir));
+    let mut held = Vec::new();
+    for dir in dirs {
+        held.push(acquire(&WORLD_LOCKS, dir, cancel).await?);
+    }
+    Ok(held)
+}
+
 // ---- 进度 ----
 
 /// 把打包、解压的进度节流成下载事件：两条之间至少隔 100 ms，最后一条必发；速度按从开始算起的平均值。
-struct Reporter {
+pub(crate) struct Reporter {
     sink: Option<EventSink>,
     started: Instant,
     last_sent: Option<Instant>,
@@ -818,7 +983,7 @@ struct Reporter {
 }
 
 impl Reporter {
-    fn new(sink: Option<&EventSink>) -> Self {
+    pub(crate) fn new(sink: Option<&EventSink>) -> Self {
         Self {
             sink: sink.cloned(),
             started: Instant::now(),
@@ -840,7 +1005,7 @@ impl Reporter {
         self
     }
 
-    fn update(&mut self, progress: PackProgress) {
+    pub(crate) fn update(&mut self, progress: PackProgress) {
         if let Some((announcer, phase)) = self.first_phase.take() {
             announcer.enter(phase);
         }
@@ -858,7 +1023,7 @@ impl Reporter {
         }
     }
 
-    fn finish(&mut self) {
+    pub(crate) fn finish(&mut self) {
         if self.unsent {
             self.send(Instant::now());
         }
@@ -1676,14 +1841,29 @@ mod tests {
         let dir = world(&saves, "w", "w");
         let out = tmp.path().join("导出");
         std::fs::create_dir_all(&out).unwrap();
-        for bad in [
-            PathBuf::from("relative.zip"),
-            out.join("w.rar"),
-            out.join("no-ext"),
-            tmp.path().join("missing").join("w.zip"),
-            dir.join("inside.zip"),
-            dir.join("region").join("deeper.zip"),
-            out.join("..").join("w.zip"),
+        for (bad, expected) in [
+            (
+                PathBuf::from("relative.zip"),
+                BackupArgumentProblem::DestNotAbsolute,
+            ),
+            (out.join("w.rar"), BackupArgumentProblem::DestNotZip),
+            (out.join("no-ext"), BackupArgumentProblem::DestNotZip),
+            (
+                tmp.path().join("missing").join("w.zip"),
+                BackupArgumentProblem::DestParentMissing,
+            ),
+            (
+                dir.join("inside.zip"),
+                BackupArgumentProblem::DestInsideWorld,
+            ),
+            (
+                dir.join("region").join("deeper.zip"),
+                BackupArgumentProblem::DestInsideWorld,
+            ),
+            (
+                out.join("..").join("w.zip"),
+                BackupArgumentProblem::DestDotSegment,
+            ),
         ] {
             let err = petalfall
                 .export_world("a", "w", &bad, None)
@@ -1691,8 +1871,9 @@ mod tests {
                 .unwrap_err();
             assert!(
                 matches!(
-                    err,
-                    CoreError::Instance(InstanceError::InvalidBackupArgument { field: "dest", .. })
+                    &err,
+                    CoreError::Instance(InstanceError::InvalidBackupArgument { field: "dest", reason })
+                        if *reason == expected
                 ),
                 "{}: {err:?}",
                 bad.display()
@@ -2576,5 +2757,225 @@ mod tests {
         assert_eq!(disposer.seen(), vec![dir.clone()]);
         assert_eq!(snapshot(&dir), at_backup);
         assert!(!saves.join(format!("w{RESTORE_SUFFIX}")).exists());
+    }
+
+    /// 直接写一份清单：列出能找回的存档只读清单，不碰 zip。
+    async fn indexed(petalfall: &Petalfall, scope: &WorldScope, world: &str, at: &[u64]) {
+        let entries = at
+            .iter()
+            .map(|&t| BackupEntry {
+                file: BackupKind::Auto.file_name(t),
+                kind: BackupKind::Auto,
+                created_at: t,
+                size_bytes: t,
+                level_name: None,
+            })
+            .collect();
+        let index = petalfall_instance::BackupIndex {
+            version: petalfall_instance::BACKUP_INDEX_VERSION,
+            entries,
+        };
+        let dir = BackupLayout::new(petalfall.game_dir()).world_dir(scope, world);
+        write_backup_index(&dir, &index).await.unwrap();
+    }
+
+    fn listed(found: &RecoverableWorlds) -> Vec<(&str, WorldScope, bool, bool, u64)> {
+        found
+            .worlds
+            .iter()
+            .map(|w| {
+                (
+                    w.world.as_str(),
+                    w.source.clone(),
+                    w.missing,
+                    w.instance_deleted,
+                    w.backups[0].created_at,
+                )
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn recoverable_worlds_put_missing_ones_first_then_everything_left_elsewhere() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let saves = isolated(&petalfall, "a");
+        world(&saves, "w", "w");
+        isolated(&petalfall, "b");
+        shared(&petalfall, "1.21.1");
+        let (a, b) = (
+            WorldScope::Instance("a".into()),
+            WorldScope::Instance("b".into()),
+        );
+        let gone = WorldScope::Instance("已删除".into());
+        indexed(&petalfall, &a, "删掉了", &[10, 30]).await;
+        indexed(&petalfall, &a, "w", &[50]).await;
+        indexed(&petalfall, &b, "x", &[20]).await;
+        indexed(&petalfall, &b, "没有备份", &[]).await;
+        indexed(&petalfall, &gone, "y", &[40]).await;
+        indexed(&petalfall, &WorldScope::Shared, "s", &[25]).await;
+        let broken = backups_root(&petalfall)
+            .join("instances")
+            .join("b")
+            .join("坏的");
+        write(
+            &broken.join(petalfall_instance::BACKUP_INDEX_FILE),
+            b"{ broken",
+        );
+
+        let found = petalfall.recoverable_worlds("a").await.unwrap();
+        assert_eq!(
+            listed(&found),
+            vec![
+                ("删掉了", a.clone(), true, false, 30),
+                ("y", gone.clone(), false, true, 40),
+                ("s", WorldScope::Shared, false, false, 25),
+                ("x", b.clone(), false, false, 20),
+            ],
+            "a 自己还在的 w 与一份备份都没有的不列"
+        );
+        let first = &found.worlds[0];
+        assert_eq!(
+            first
+                .backups
+                .iter()
+                .map(|b| b.created_at)
+                .collect::<Vec<_>>(),
+            vec![30, 10]
+        );
+        assert_eq!(first.total_bytes, 40);
+        assert_eq!(found.unreadable, vec![broken.clone()]);
+
+        // 不隔离的实例：共用存档里不在的 s 排前面，a 自己还在的 w 对它来说是别处的备份。
+        let found = petalfall.recoverable_worlds("1.21.1").await.unwrap();
+        assert_eq!(
+            listed(&found),
+            vec![
+                ("s", WorldScope::Shared, true, false, 25),
+                ("w", a.clone(), false, false, 50),
+                ("y", gone, false, true, 40),
+                ("删掉了", a, false, false, 30),
+                ("x", b, false, false, 20),
+            ]
+        );
+        assert_eq!(found.unreadable, vec![broken]);
+    }
+
+    #[tokio::test]
+    async fn recovering_brings_a_backup_from_elsewhere_in_as_a_new_world() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let from = isolated(&petalfall, "a");
+        let source = world(&from, "w", "旧的");
+        let mut at_backup = snapshot(&source);
+        at_backup.remove("session.lock");
+        let backup = petalfall
+            .backup_world("a", "w", BackupKind::Manual, None)
+            .await
+            .unwrap()
+            .backup;
+        let disposer = RecordingDisposer::new(tmp.path().join("trash"));
+        assert!(
+            petalfall
+                .delete_instance_files("a", disposer.clone())
+                .await
+                .unwrap()
+        );
+        let saves = isolated(&petalfall, "b");
+        let own = world(&saves, "w", "b 的");
+        let untouched = snapshot(&own);
+        let a = WorldScope::Instance("a".into());
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let outcome = petalfall
+            .recover_world("b", &a, "w", &backup.file, Some(&tx))
+            .await
+            .unwrap();
+        assert_eq!(
+            outcome,
+            RestoreOutcome {
+                world: "w (1)".into(),
+                previous_in_recycle_bin: false,
+            }
+        );
+        assert_eq!(snapshot(&saves.join("w (1)")), at_backup);
+        assert_eq!(snapshot(&own), untouched, "同名的现有存档原样不动");
+        assert!(!saves.join(format!("w{RESTORE_SUFFIX}")).exists());
+        assert_eq!(
+            stages(&drain(&mut rx)),
+            vec!["正在校验备份", "正在解压备份"]
+        );
+        assert_eq!(
+            petalfall
+                .recover_world("b", &a, "w", &backup.file, None)
+                .await
+                .unwrap()
+                .world,
+            "w (2)"
+        );
+        // 备份留在原处，还能再找回。
+        let index = read_backup_index(&BackupLayout::new(petalfall.game_dir()).world_dir(&a, "w"))
+            .await
+            .unwrap();
+        assert_eq!(index.entries.len(), 1);
+
+        let err = petalfall
+            .recover_world("b", &a, "w", "1-auto.zip", None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, CoreError::WorldBackupNotFound { version_id, world, file }
+                if version_id == "a" && world == "w" && file == "1-auto.zip"),
+            "{err:?}"
+        );
+        let err = petalfall
+            .recover_world(
+                "b",
+                &WorldScope::Instance("..".into()),
+                "w",
+                &backup.file,
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, CoreError::Instance(InstanceError::InvalidId { .. })),
+            "{err:?}"
+        );
+        assert!(disposer.seen().iter().all(|path| !path.starts_with(&saves)));
+    }
+
+    #[tokio::test]
+    async fn a_world_deleted_in_the_game_comes_back_under_its_own_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let saves = isolated(&petalfall, "a");
+        let dir = world(&saves, "w", "w");
+        let mut at_backup = snapshot(&dir);
+        at_backup.remove("session.lock");
+        let backup = petalfall
+            .backup_world("a", "w", BackupKind::Auto, None)
+            .await
+            .unwrap()
+            .backup;
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let source = petalfall.recoverable_worlds("a").await.unwrap().worlds[0]
+            .source
+            .clone();
+        let outcome = petalfall
+            .recover_world("a", &source, "w", &backup.file, None)
+            .await
+            .unwrap();
+        assert_eq!(outcome.world, "w");
+        assert_eq!(snapshot(&dir), at_backup);
+        assert!(
+            petalfall
+                .recoverable_worlds("a")
+                .await
+                .unwrap()
+                .worlds
+                .is_empty()
+        );
     }
 }

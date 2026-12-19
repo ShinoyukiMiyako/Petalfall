@@ -1,12 +1,14 @@
 //! authlib-injector：第三方验证服务器账户启动时注入的 javaagent。
 //!
 //! 每次用这类账户启动都先查一次最新构建：验证服务器常随 authlib-injector 的新版本调整协议，旧 agent
-//! 登录得进却拿不到皮肤是最常见的反馈。查不到（离线、源挂了）时沿用本地最新的一份，一份都没有才失败。
+//! 登录得进却拿不到皮肤是最常见的反馈。查不到（离线、源挂了）、新版下载不了或校验不过时，沿用本地最新的一份，
+//! 一份都没有才失败。
 //!
 //! 每个构建存成带构建号的独立文件，不覆盖旧文件：正在运行的另一局游戏占着它所用的那份 jar，Windows 上
 //! 替换一个被打开的文件会失败。
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use petalfall_base::mirror::MirrorSource;
 use serde::Deserialize;
@@ -24,6 +26,9 @@ const AGENT_PREFIX: &str = "authlib-injector-";
 const AGENT_SUFFIX: &str = ".jar";
 /// 构建信息正文的上限。实际只有几百字节，上限只防镜像或官方地址回来一个超大文件时整个读进内存。
 const RELEASE_MAX_BYTES: u64 = 1024 * 1024;
+/// 本地已有可用的一份时，每个地址最多等这么久：不限的话，排在前面的源挂着不回应，每次启动都要多等十几到三十秒。
+/// 比公共 DNS 兜底认定「连不上」的 4 秒长一点，连不上的主机来得及记上账，下次换地址去连。
+pub(crate) const LOOKUP_TIMEOUT_WITH_LOCAL: Duration = Duration::from_secs(5);
 
 /// 一个 authlib-injector 构建。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -86,14 +91,16 @@ impl LatestLookupError {
     }
 }
 
-/// 依次查询各地址，第一个成功的为准；全部失败时返回最后一个地址的错误。
+/// 依次查询各地址，第一个成功的为准；全部失败时返回最后一个地址的错误。`limit` 是每个地址从建连到读完正文的时限，
+/// 不给时只受客户端自己的超时约束。
 pub(crate) async fn fetch_latest(
     http: &reqwest::Client,
     urls: &[&str],
+    limit: Option<Duration>,
 ) -> std::result::Result<AgentRelease, LatestLookupError> {
     let mut last = None;
     for &url in urls {
-        match fetch_from(http, url).await {
+        match fetch_from(http, url, limit).await {
             Ok(release) => return Ok(release),
             Err(err) => {
                 tracing::warn!(url, error = %err, "查询 authlib-injector 最新构建失败");
@@ -107,12 +114,18 @@ pub(crate) async fn fetch_latest(
 async fn fetch_from(
     http: &reqwest::Client,
     url: &str,
+    limit: Option<Duration>,
 ) -> std::result::Result<AgentRelease, LatestLookupError> {
     let request_failed = |source| petalfall_download::Error::Request {
         url: url.to_owned(),
         source,
+        remote: None,
     };
-    let mut response = http.get(url).send().await.map_err(request_failed)?;
+    let mut request = http.get(url);
+    if let Some(limit) = limit {
+        request = request.timeout(limit);
+    }
+    let mut response = request.send().await.map_err(request_failed)?;
     let status = response.status();
     if !status.is_success() {
         return Err(petalfall_download::Error::Status {
@@ -161,11 +174,11 @@ pub(crate) async fn matches_checksum(jar: &Path, sha256: &str) -> Result<bool> {
     Ok(actual.eq_ignore_ascii_case(sha256))
 }
 
-/// 本地构建号最大的一份 agent；目录不存在或没有 agent 为 `None`。
+/// 本地构建号最大的一份 agent；目录不存在或没有 agent 为 `None`。`rejected` 是刚认出校验不过的那份，不算在内。
 ///
 /// 目录里的 jar 都是下载完、校验过才改名到位的（下载引擎先写临时文件再原子改名，校验不过的当场删除），
 /// 所以离线时直接用它，不再重新校验。
-pub(crate) async fn newest_local(dir: &Path) -> Result<Option<PathBuf>> {
+pub(crate) async fn newest_local(dir: &Path, rejected: Option<&Path>) -> Result<Option<PathBuf>> {
     let io = |source| petalfall_base::Error::Io {
         path: dir.to_path_buf(),
         source,
@@ -186,6 +199,9 @@ pub(crate) async fn newest_local(dir: &Path) -> Result<Option<PathBuf>> {
         else {
             continue;
         };
+        if rejected.is_some_and(|rejected| rejected == entry.path()) {
+            continue;
+        }
         if newest.as_ref().is_none_or(|(best, _)| build > *best) {
             newest = Some((build, entry.path()));
         }
@@ -232,7 +248,7 @@ mod tests {
         let ok = format!("{}/ok/latest.json", server.uri());
         let http = petalfall_base::http::build_client().unwrap();
 
-        let release = fetch_latest(&http, &[&broken, &ok]).await.unwrap();
+        let release = fetch_latest(&http, &[&broken, &ok], None).await.unwrap();
         assert_eq!(release.build_number, 53);
         assert_eq!(release.version, "1.2.5");
         assert!(release.download_url.ends_with("authlib-injector-1.2.5.jar"));
@@ -242,7 +258,7 @@ mod tests {
         );
 
         // 只剩坏的源时报最后一个源的错误：状态码错不是「离线」。
-        let err = fetch_latest(&http, &[&broken]).await.unwrap_err();
+        let err = fetch_latest(&http, &[&broken], None).await.unwrap_err();
         assert!(
             matches!(
                 &err,
@@ -263,14 +279,41 @@ mod tests {
             .await;
         let http = petalfall_base::http::build_client().unwrap();
         let garbage = format!("{}/latest.json", server.uri());
-        let err = fetch_latest(&http, &[&garbage]).await.unwrap_err();
+        let err = fetch_latest(&http, &[&garbage], None).await.unwrap_err();
         assert!(matches!(err, LatestLookupError::Parse { .. }), "{err:?}");
         assert!(!err.is_offline());
 
-        let err = fetch_latest(&http, &["http://127.0.0.1:9/latest.json"])
+        let err = fetch_latest(&http, &["http://127.0.0.1:9/latest.json"], None)
             .await
             .unwrap_err();
         assert!(err.is_offline(), "{err:?}");
+    }
+
+    /// 给了时限时，挂着不回应的源到点就放弃，下一个源照样问得到。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stalled_source_is_given_up_at_the_limit() {
+        let server = MockServer::start().await;
+        let delay = Duration::from_secs(60);
+        Mock::given(method("GET"))
+            .and(path("/stalled/latest.json"))
+            .respond_with(ResponseTemplate::new(200).set_delay(delay))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/ok/latest.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(LATEST))
+            .mount(&server)
+            .await;
+        let stalled = format!("{}/stalled/latest.json", server.uri());
+        let ok = format!("{}/ok/latest.json", server.uri());
+        let http = petalfall_base::http::build_client().unwrap();
+        let limit = Some(Duration::from_secs(1));
+
+        let started = std::time::Instant::now();
+        let release = fetch_latest(&http, &[&stalled, &ok], limit).await.unwrap();
+
+        assert_eq!(release.build_number, 53);
+        assert!(started.elapsed() < Duration::from_secs(20));
     }
 
     /// 构建信息只有几百字节：镜像回来的正文超出上限时不整个读进内存，报超限而不是读完再解析；
@@ -290,7 +333,7 @@ mod tests {
         let http = petalfall_base::http::build_client().unwrap();
         let url = format!("{}/latest.json", server.uri());
 
-        let err = fetch_latest(&http, &[&url]).await.unwrap_err();
+        let err = fetch_latest(&http, &[&url], None).await.unwrap_err();
 
         assert!(
             matches!(
@@ -307,7 +350,7 @@ mod tests {
     async fn newest_local_picks_highest_build_and_ignores_strangers() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = agent_dir(tmp.path());
-        assert_eq!(newest_local(&dir).await.unwrap(), None);
+        assert_eq!(newest_local(&dir, None).await.unwrap(), None);
 
         std::fs::create_dir_all(&dir).unwrap();
         for name in [
@@ -319,7 +362,15 @@ mod tests {
         ] {
             std::fs::write(dir.join(name), b"x").unwrap();
         }
-        assert_eq!(newest_local(&dir).await.unwrap(), Some(agent_jar(&dir, 53)));
+        let newest = agent_jar(&dir, 53);
+        assert_eq!(
+            newest_local(&dir, None).await.unwrap(),
+            Some(newest.clone())
+        );
+        assert_eq!(
+            newest_local(&dir, Some(&newest)).await.unwrap(),
+            Some(agent_jar(&dir, 9))
+        );
     }
 
     #[tokio::test]

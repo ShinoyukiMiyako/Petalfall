@@ -74,6 +74,7 @@ describe("平台整合包摘要", () => {
       remote_bytes: 512_000_000,
       override_files: 3,
       override_bytes: 2_048,
+      bundled_jars: [],
     };
     ipc.overrides.set("summarize_platform_modpack", () => summary);
 

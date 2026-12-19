@@ -3,6 +3,7 @@
 // 材质源为 null 时目录也为 null；材质源换了由绑定整份替换，订阅者随之重绘。
 
 import { useSyncExternalStore } from "react";
+import { activeLanguage } from "../lib/i18n";
 import type { Rgb } from "./whitelist";
 
 /** 后端 art_blocks 的返回形状（serde 默认 snake_case）。 */
@@ -120,7 +121,8 @@ export function useBlockCatalog(): BlockCatalog | null {
   return useSyncExternalStore(subscribeBlockCatalog, getBlockCatalog, getBlockCatalog);
 }
 
-/** 方块的显示名：有中文名用中文名，其次英文名，都没有时用 id。 */
+/** 方块的显示名：英文界面用英文名；其余用中文名（来自 zh_cn，繁体界面也是简体的名字），没有中文名时用英文名。都没有时用 id。 */
 export function blockDisplayName(block: CatalogBlock): string {
+  if (activeLanguage() === "en-US") return block.nameEn ?? block.id;
   return block.nameZh ?? block.nameEn ?? block.id;
 }

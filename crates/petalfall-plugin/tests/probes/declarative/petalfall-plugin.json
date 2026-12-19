@@ -1,0 +1,17 @@
+{
+  "manifest_version": 1,
+  "id": "net.example.notice-links",
+  "name": "服务器官网入口",
+  "description": "在命令面板中打开服务器官网。",
+  "version": "1.0.0",
+  "api": 1,
+  "license": "MIT",
+  "contributes": {
+    "commands": [
+      { "id": "site", "title": "打开服务器官网", "keywords": ["官网"], "open_url": "https://example.net/" }
+    ]
+  },
+  "permissions": [
+    { "kind": "open_url", "hosts": ["example.net"], "reason": "打开服务器官网" }
+  ]
+}

@@ -198,6 +198,12 @@
   font-weight: var(--sk-w-medium);
 }
 
+/* 排队中暂停键的占位：占着同样的宽度但不可见 */
+.slotReserved {
+  display: inline-flex;
+  visibility: hidden;
+}
+
 .rowMeta {
   display: flex;
   justify-content: space-between;

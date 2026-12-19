@@ -16,16 +16,18 @@ use std::time::UNIX_EPOCH;
 
 use petalfall_launch::logfile::{LATEST_LOG, logs_dir};
 use petalfall_launch::{
-    CrashCategory, ExitCodeNote, LogEntry, LogTail, SessionEnded, analyze_lines, exit_code_clue,
-    explain_exit_code, extract_mod_ids, has_crash_marker, jvm_exception_clue, read_log_tail,
-    redact_access_tokens, session_log_path, suspected_mods,
+    CrashCategory, ExitCodeNote, LogEntry, LogTail, SessionEnded, SessionSummary, analyze_lines,
+    exit_code_clue, explain_exit_code, extract_mod_ids, has_crash_marker, jvm_exception_clue,
+    list_sessions, read_log_tail, read_log_tail_before, redact_access_tokens, session_log_path,
+    suspected_mods,
 };
-use petalfall_modplatform::{InstalledMod, scan_mods_dir};
+use petalfall_modplatform::{ForgeDescriptor, InstalledMod, scan_mods_dir};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 
-use crate::error::Result;
+use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
+use crate::failure::{RecordKind, UnknownRecordFormat};
 use crate::launch::{LaunchWarning, RecordsLaunchWarnings, WithAddedWarnings};
 use crate::modfs::ledger_key;
 use crate::session::JavaUsed;
@@ -38,7 +40,7 @@ pub(crate) const CRASH_REPORT_FORMAT: u32 = 2;
 const READABLE_FORMATS: [u32; 2] = [1, CRASH_REPORT_FORMAT];
 /// 诊断时读日志末尾多少字节。崩溃报告本体（含系统信息与 Mod 列表）在百 KB 量级，取两倍余量，
 /// 让读取与扫描的成本和日志总长脱钩。
-const CRASH_LOG_TAIL_BYTES: u64 = 512 * 1024;
+pub(crate) const CRASH_LOG_TAIL_BYTES: u64 = 512 * 1024;
 /// hs_err 与崩溃报告读开头多少字节：原因都写在开头（hs_err 的 Problematic frame、崩溃报告的异常与
 /// 可疑 Mod），尾部是系统信息与 Mod 清单。
 const CRASH_FILE_HEAD_BYTES: u64 = 512 * 1024;
@@ -301,7 +303,8 @@ impl CrashReport {
         if !exists {
             return Ok(());
         }
-        let mods = scan_mods_dir(&mods_dir).await?;
+        // 只拿 mod id 对文件名，用不到依赖，看哪一份描述文件都一样。
+        let mods = scan_mods_dir(&mods_dir, ForgeDescriptor::default()).await?;
         for suspect in &mut self.suspects {
             suspect.file_name = file_for_mod_id(&mods, &suspect.mod_id);
         }
@@ -375,9 +378,13 @@ fn file_name_matches_mod_id(file_name: &str, mod_id: &str) -> bool {
     rest.is_empty() || rest.starts_with(['-', '_', '+', '.', ' '])
 }
 
-/// 读会话日志尾部供诊断。
-pub(crate) async fn read_tail_for_diagnosis(path: &Path) -> Result<LogTail> {
-    Ok(read_log_tail(path, CRASH_LOG_TAIL_BYTES, usize::MAX).await?)
+/// 读会话日志尾部供诊断。`game_end` 是游戏这一局的输出在日志里的终点：退出后命令的输出从那里接着写，命令输出
+/// 多时会把游戏自己的崩溃行挤出读取范围，所以只读到它为止；没有接着写的内容时为 `None`，读到文件末尾。
+pub(crate) async fn read_tail_for_diagnosis(path: &Path, game_end: Option<u64>) -> Result<LogTail> {
+    Ok(match game_end {
+        Some(end) => read_log_tail_before(path, end, CRASH_LOG_TAIL_BYTES, usize::MAX).await?,
+        None => read_log_tail(path, CRASH_LOG_TAIL_BYTES, usize::MAX).await?,
+    })
 }
 
 /// 文件修改时间的 Unix 毫秒。早于 1970 年的时间戳（文件系统或复制工具写坏的）按 0 算，它必然早于
@@ -519,7 +526,7 @@ struct CrashMoment {
     at: Option<u64>,
 }
 
-/// 读实例目录里的崩溃报告文件；没有为 `None`，格式版本不对按解析失败报。
+/// 读实例目录里的崩溃报告文件；没有为 `None`，格式版本不认识报 [`CoreError::RecordFormatUnknown`]。
 async fn load_crash_file<R: serde::de::DeserializeOwned>(version_dir: &Path) -> Result<Option<R>> {
     let path = crash_report_path(version_dir);
     let bytes = match tokio::fs::read(&path).await {
@@ -534,15 +541,14 @@ async fn load_crash_file<R: serde::de::DeserializeOwned>(version_dir: &Path) -> 
             source,
         })?;
     if !READABLE_FORMATS.contains(&file.format) {
-        return Err(petalfall_instance::Error::Json {
-            context: "崩溃报告",
+        return Err(CoreError::RecordFormatUnknown {
             path,
-            source: serde::de::Error::custom(format!(
-                "格式版本为 {}，当前只支持 {READABLE_FORMATS:?}",
-                file.format
-            )),
-        }
-        .into());
+            source: UnknownRecordFormat {
+                record: RecordKind::CrashReport,
+                found: file.format,
+                supported: READABLE_FORMATS,
+            },
+        });
     }
     Ok(Some(file.report))
 }
@@ -649,8 +655,38 @@ impl Petalfall {
 
     /// 该实例最近一次启动的日志；从没启动过为 `None`。
     pub async fn last_launch_log(&self, version_id: &str) -> Result<Option<LaunchLog>> {
+        let Some(path) = self.launch_log_path(version_id, None).await? else {
+            return Ok(None);
+        };
+        Ok(Some(read_launch_log(&path).await?))
+    }
+
+    /// 该实例保留着的各局启动日志，新的在前；从没启动过为空。
+    pub async fn launch_sessions(&self, version_id: &str) -> Result<Vec<SessionSummary>> {
         let version_dir = self.existing_instance_dir(version_id).await?;
-        let path = logs_dir(&version_dir).join(LATEST_LOG);
+        Ok(list_sessions(&logs_dir(&version_dir)).await?)
+    }
+
+    /// 该实例开始于 `started_at` 的那一局的启动日志；已被轮换淘汰为 `None`。
+    pub async fn launch_log(&self, version_id: &str, started_at: u64) -> Result<Option<LaunchLog>> {
+        let Some(path) = self.launch_log_path(version_id, Some(started_at)).await? else {
+            return Ok(None);
+        };
+        Ok(Some(read_launch_log(&path).await?))
+    }
+
+    /// 某一局启动日志的文件：`started_at` 为 `None` 时是最近一次启动的 `latest.log`。文件已不在（从没启动过，
+    /// 或那一局已被轮换淘汰）为 `None`。
+    pub async fn launch_log_path(
+        &self,
+        version_id: &str,
+        started_at: Option<u64>,
+    ) -> Result<Option<PathBuf>> {
+        let logs = logs_dir(&self.existing_instance_dir(version_id).await?);
+        if let Some(started_at) = started_at {
+            return Ok(session_log_path(&logs, started_at).await?);
+        }
+        let path = logs.join(LATEST_LOG);
         let exists =
             tokio::fs::try_exists(&path)
                 .await
@@ -658,18 +694,20 @@ impl Petalfall {
                     path: path.clone(),
                     source,
                 })?;
-        if !exists {
-            return Ok(None);
-        }
-        let tail = read_log_tail(&path, LAUNCH_LOG_TAIL_BYTES, LAUNCH_LOG_MAX_LINES).await?;
-        Ok(Some(LaunchLog {
-            path: tail.path.display().to_string(),
-            started_at: tail.started_at,
-            omitted: tail.omitted(),
-            ended: tail.ended,
-            lines: tail.entries,
-        }))
+        Ok(exists.then_some(path))
     }
+}
+
+/// 日志页读一局日志：末尾至多 [`LAUNCH_LOG_MAX_LINES`] 行。
+async fn read_launch_log(path: &Path) -> Result<LaunchLog> {
+    let tail = read_log_tail(path, LAUNCH_LOG_TAIL_BYTES, LAUNCH_LOG_MAX_LINES).await?;
+    Ok(LaunchLog {
+        path: tail.path.display().to_string(),
+        started_at: tail.started_at,
+        omitted: tail.omitted(),
+        ended: tail.ended,
+        lines: tail.entries,
+    })
 }
 
 #[cfg(test)]
@@ -1121,6 +1159,8 @@ mod tests {
         for err in [
             petalfall.last_crash("ghost").await.unwrap_err(),
             petalfall.last_launch_log("ghost").await.unwrap_err(),
+            petalfall.launch_sessions("ghost").await.unwrap_err(),
+            petalfall.launch_log("ghost", 1).await.unwrap_err(),
             petalfall.diagnose_crash("ghost", "x").await.unwrap_err(),
         ] {
             assert!(
@@ -1857,5 +1897,74 @@ mod tests {
                 outcome: SessionOutcome::Exited,
             })
         );
+    }
+
+    /// 以前的某一局按开始时刻读回，读的是轮换后的那份归档；淘汰了的那一局读不到，也找不到文件。
+    #[tokio::test]
+    async fn an_earlier_session_is_read_back_by_its_start_until_rotated_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let version_dir = put_version(tmp.path(), "1.21");
+        let logs = logs_dir(&version_dir);
+        assert_eq!(petalfall.launch_sessions("1.21").await.unwrap(), Vec::new());
+        assert_eq!(petalfall.launch_log_path("1.21", None).await.unwrap(), None);
+        for (started_at, outcome) in [
+            (1_000, SessionOutcome::Crashed),
+            (2_000, SessionOutcome::Exited),
+        ] {
+            let mut log = SessionLog::create(&logs, "1.21", started_at).await.unwrap();
+            log.write(
+                started_at + 1,
+                LogSource::Game,
+                None,
+                &format!("from {started_at}"),
+            )
+            .await
+            .unwrap();
+            log.finish(started_at + 500, outcome).await.unwrap();
+        }
+
+        let sessions = petalfall.launch_sessions("1.21").await.unwrap();
+        let starts: Vec<u64> = sessions.iter().map(|s| s.started_at).collect();
+        assert_eq!(starts, [2_000, 1_000]);
+        let earlier = petalfall.launch_log("1.21", 1_000).await.unwrap().unwrap();
+        assert_eq!(earlier.started_at, 1_000);
+        assert_eq!(earlier.lines[0].text, "from 1000");
+        assert_eq!(
+            earlier.ended,
+            Some(SessionEnded {
+                at: 1_500,
+                outcome: SessionOutcome::Crashed,
+            })
+        );
+        assert_eq!(
+            petalfall
+                .launch_log_path("1.21", Some(1_000))
+                .await
+                .unwrap(),
+            Some(logs.join("1000.log"))
+        );
+        assert_eq!(
+            petalfall.launch_log_path("1.21", None).await.unwrap(),
+            Some(logs.join(LATEST_LOG))
+        );
+
+        for started_at in 3_000..3_004 {
+            SessionLog::create(&logs, "1.21", started_at)
+                .await
+                .unwrap()
+                .finish(started_at + 1, SessionOutcome::Exited)
+                .await
+                .unwrap();
+        }
+        assert_eq!(petalfall.launch_log("1.21", 1_000).await.unwrap(), None);
+        assert_eq!(
+            petalfall
+                .launch_log_path("1.21", Some(1_000))
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(petalfall.launch_sessions("1.21").await.unwrap().len(), 5);
     }
 }

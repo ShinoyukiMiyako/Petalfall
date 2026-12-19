@@ -14,15 +14,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use petalfall_install::{
     FORGE_MAVEN_METADATA, LoaderBuild, LoaderFlavor, LoaderInstaller,
-    NEOFORGE_LEGACY_MAVEN_METADATA, NEOFORGE_MAVEN_METADATA, VanillaInstaller, builds_for,
-    fetch_maven_versions, forge_builds, neoforge_builds,
+    NEOFORGE_LEGACY_MAVEN_METADATA, NEOFORGE_MAVEN_METADATA, OptiFineBuild, OptiFineInstaller,
+    VanillaInstaller, builds_for, fetch_maven_versions, forge_builds, neoforge_builds,
 };
 use petalfall_version::{RuntimeContext, VersionJson, VersionManifest, select_libraries};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
-use crate::error::Result;
+use crate::error::{CoreError, Result};
 use crate::facade::{Petalfall, make_context};
 use crate::install::LoaderChoice;
 use crate::instances::LEGACY_JAVA_MAJOR;
@@ -60,23 +60,23 @@ pub struct LoaderEndpoints {
 }
 
 /// 新建实例页要的版本清单：清单本身、每个游戏版本可装的加载器，以及离线时的说明。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 pub struct ManifestOverview {
     pub manifest: VersionManifest,
     /// 游戏版本 id -> 支持它的加载器（按 [`LoaderChoice::ALL`] 的顺序）。
     pub loaders: HashMap<String, Vec<LoaderChoice>>,
     /// 拉不到、也没有缓存的加载器及原因；这些加载器在 `loaders` 里一律缺席。
-    pub loader_errors: Vec<(LoaderChoice, String)>,
+    pub loader_errors: Vec<(LoaderChoice, CoreError)>,
     /// 有部分数据来自缓存时，其中最旧那份的写入时刻（Unix 毫秒）。
     pub stale_since: Option<u64>,
-    /// 退回缓存的原因（第一处拉取失败的错误原文）。
-    pub fetch_error: Option<String>,
+    /// 退回缓存的原因（第一处拉取失败的错误）。
+    pub fetch_error: Option<CoreError>,
 }
 
 /// 拉取结果：新鲜的，或退回的缓存。
 struct Fetched<T> {
     data: T,
-    stale: Option<(u64, String)>,
+    stale: Option<(u64, CoreError)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -169,6 +169,37 @@ impl Petalfall {
         }
     }
 
+    /// 某游戏版本能安装的 OptiFine 正式版，新的在前；没有时为空列表。BMCLAPI 的列表一份含全部游戏版本，整份缓存，
+    /// 断网时退回缓存。
+    pub async fn list_optifine_builds(&self, mc_version: &str) -> Result<Vec<OptiFineBuild>> {
+        let fetched = self
+            .fetch_or_cached(Some("optifine-builds"), async {
+                let layout = self.layout();
+                let pool = self.download_pool();
+                let policy = self.retry_policy();
+                let http = self.http();
+                let manual = self.http_manual();
+                let cx = make_context(
+                    &http,
+                    &pool,
+                    &layout,
+                    self.runtime(),
+                    &policy,
+                    self.cancel_token(),
+                );
+                Ok(OptiFineInstaller::new(cx, &manual)
+                    .with_base_url(self.optifine_base())
+                    .fetch_builds()
+                    .await?)
+            })
+            .await?;
+        Ok(fetched
+            .data
+            .into_iter()
+            .filter(|build| build.mc_version == mc_version)
+            .collect())
+    }
+
     /// 版本清单，附带每个游戏版本支持的加载器。清单与各加载器列表并行拉取，单个加载器失败不影响其余。
     pub async fn manifest_overview(&self) -> Result<ManifestOverview> {
         self.manifest_overview_at(&self.loader_endpoints()).await
@@ -192,7 +223,7 @@ impl Petalfall {
             })
             .await?;
 
-        let mut stale: Vec<(u64, String)> = manifest.stale.into_iter().collect();
+        let mut stale: Vec<(u64, CoreError)> = manifest.stale.into_iter().collect();
         let mut per_loader: BTreeMap<usize, (LoaderChoice, Vec<String>)> = BTreeMap::new();
         let mut loader_errors = Vec::new();
         while let Some(joined) = set.join_next().await {
@@ -209,7 +240,7 @@ impl Petalfall {
                 Err(err) if err.is_cancelled() => return Err(err),
                 Err(err) => {
                     tracing::warn!(loader = choice.key(), error = %err, "加载器支持列表拉取失败");
-                    loader_errors.push((choice, err.to_string()));
+                    loader_errors.push((choice, err));
                 }
             }
         }
@@ -221,12 +252,11 @@ impl Petalfall {
                 loaders.entry(version).or_default().push(choice);
             }
         }
-        let oldest = stale.iter().min_by_key(|(at, _)| *at).cloned();
         Ok(ManifestOverview {
             manifest: manifest.data,
             loaders,
             loader_errors,
-            stale_since: oldest.as_ref().map(|(at, _)| *at),
+            stale_since: stale.iter().map(|(at, _)| *at).min(),
             fetch_error: stale.into_iter().next().map(|(_, error)| error),
         })
     }
@@ -420,7 +450,7 @@ impl Petalfall {
                     tracing::warn!(name, error = %err, fetched_at = cached.fetched_at, "元数据拉取失败，沿用缓存");
                     Ok(Fetched {
                         data: cached.data,
-                        stale: Some((cached.fetched_at, err.to_string())),
+                        stale: Some((cached.fetched_at, err)),
                     })
                 }
                 Ok(None) => Err(err),
@@ -497,7 +527,6 @@ fn now_millis() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::CoreError;
     use crate::instances::tests::petalfall_at;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -622,7 +651,7 @@ mod tests {
         assert!(!overview.loaders.contains_key("1.5.2"));
         assert!(overview.loader_errors.is_empty());
         assert_eq!(overview.stale_since, None);
-        assert_eq!(overview.fetch_error, None);
+        assert!(overview.fetch_error.is_none());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -648,7 +677,11 @@ mod tests {
         assert_eq!(offline.manifest, online.manifest);
         assert_eq!(offline.loaders, online.loaders);
         assert!(offline.stale_since.is_some());
-        assert!(offline.fetch_error.is_some());
+        assert!(
+            matches!(offline.fetch_error, Some(CoreError::Install(_))),
+            "实际：{:?}",
+            offline.fetch_error
+        );
 
         // 没有缓存可退时如实报错。
         let empty = tempfile::tempdir().unwrap();
@@ -838,6 +871,48 @@ mod tests {
         );
         assert_eq!(cache_name("fabric-loaders-../x"), None);
         assert_eq!(cache_name("fabric-loaders-a b"), None);
+    }
+
+    /// OptiFine 列表整份缓存，按游戏版本筛：端点失效时同一份缓存照样筛得出别的游戏版本。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn optifine_builds_come_per_game_version_and_survive_going_offline() {
+        let server = MockServer::start().await;
+        mount(
+            &server,
+            "/optifine/versionList",
+            r#"[
+                {"mcversion":"1.20.1","type":"HD_U","patch":"I5","filename":"OptiFine_1.20.1_HD_U_I5.jar","forge":"Forge 47.0.35"},
+                {"mcversion":"1.20.1","type":"HD_U","patch":"I6","filename":"OptiFine_1.20.1_HD_U_I6.jar","forge":"Forge 47.2.18"},
+                {"mcversion":"1.12.2","type":"HD_U","patch":"G5","filename":"OptiFine_1.12.2_HD_U_G5.jar","forge":"Forge #2847"}
+            ]"#
+            .into(),
+        )
+        .await;
+        let tmp = tempfile::tempdir().unwrap();
+        let online = petalfall_at(tmp.path())
+            .with_optifine_base(server.uri())
+            .list_optifine_builds("1.20.1")
+            .await
+            .unwrap();
+        assert_eq!(
+            online
+                .iter()
+                .map(|b| b.edition.as_str())
+                .collect::<Vec<_>>(),
+            ["HD_U_I6", "HD_U_I5"]
+        );
+
+        let dead = MockServer::start().await;
+        let offline = petalfall_at(tmp.path())
+            .with_optifine_base(dead.uri())
+            .list_optifine_builds("1.12.2")
+            .await
+            .unwrap();
+        assert_eq!(offline.len(), 1);
+        assert_eq!(
+            offline[0].forge,
+            petalfall_install::ForgeRequirement::Build(2847)
+        );
     }
 
     /// 快照上的取消令牌一直传到加载器列表的元数据抓取（Fabric meta 经安装上下文，Forge 的 Maven

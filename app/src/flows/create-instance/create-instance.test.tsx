@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 // @module-tag heavy-page
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { DEFAULT_COVER } from "../../art/iso/covers";
-import { coverLabel, INSTANCE_NAME_ERROR, SLOW_LOADING_HINT } from "../../copy/flows";
+import { coverLabel, INSTANCE_NAME_ERROR, INSTANCE_NAME_UNREADABLE, SLOW_LOADING_HINT } from "../../copy/flows";
 import { SLOW_HINT_MS } from "../../domain/limits";
 // 版本清单、加载器版本、Java 这几条查询落到假后端。静态引入让假后端在首个查询之前就加载完：
 // 几条查询同时触发桥里的动态引入时，后到的会拿到还没执行完的模块。
 import { IpcError } from "../../ipc/errors";
+import { loadNameCharset } from "../../ipc/instances";
 import { fade, springAt } from "../../lib/motion";
 import type { JavaInstallationDto } from "../../ipc/java";
 import type { ManifestDto } from "../../state/queries/catalog";
@@ -272,6 +273,23 @@ describe("新建实例：名称", () => {
     setInput(nameInput(), "周末生存");
     expect(button(CREATE_COPY.next).disabled).toBe(false);
     expect(dialog().textContent).toContain("4/32");
+  });
+
+  it("含 Java 读不了的字符：点名是哪个字符并挡住下一步；同样读不了的建议名称不摆出来", async () => {
+    ipc.overrides.set("get_name_charset", () => "建筑创造");
+    await loadNameCharset();
+    onTestFinished(async () => {
+      ipc.overrides.set("get_name_charset", () => null);
+      await loadNameCharset();
+    });
+    await mount();
+    const ideas = () => [...dialog().querySelectorAll("button")].map((b) => b.textContent).filter((text) => CREATE_COPY.name.ideas.some((idea) => idea === text));
+    expect(ideas()).toEqual(["建筑创造"]);
+    setInput(nameInput(), "建筑 한글");
+    expect(dialog().textContent).toContain(INSTANCE_NAME_UNREADABLE.error("한"));
+    expect(button(CREATE_COPY.next).disabled).toBe(true);
+    setInput(nameInput(), "建筑 2");
+    expect(button(CREATE_COPY.next).disabled).toBe(false);
   });
 
   it("灵感片填入名称，预览随之更新；Enter 进入下一步", async () => {
@@ -559,7 +577,7 @@ describe("新建实例：完整走一遍", () => {
 
   const java21 = (vendor: string, security: number, missing: string[]): JavaInstallationDto => ({
     path: `C:/Java/${vendor}-21.0.${security}/bin/java.exe`,
-    version: { major: 21, minor: 0, security, build: 0, raw: `21.0.${security}` },
+    version: { major: 21, minor: 0, security, patch: 0, build: 0, raw: `21.0.${security}` },
     is_64bit: true,
     vendor,
     source: "registry",
@@ -787,8 +805,8 @@ describe("新建实例：版本与加载器的联动", () => {
     ipc.overrides.set("list_manifest", async () => ({
       ...(await mockInvoke<ManifestDto>("list_manifest")),
       loader_errors: [
-        { loader: "forge", message: offline },
-        { loader: "neoforge", message: offline },
+        { loader: "forge", code: "install_failed", message: offline, detail: { network: "timeout" } },
+        { loader: "neoforge", code: "install_failed", message: offline, detail: { network: "timeout" } },
       ],
     }));
     await mount();
@@ -808,6 +826,27 @@ describe("新建实例：版本与加载器的联动", () => {
     expect(button(CREATE_COPY.version.snapshots).getAttribute("aria-checked")).toBe("true");
   });
 
+  it("为装 Mod 带预设打开：加载器停在预设的那个上，不勾「创建后打开」，建好后把新实例交给打开它的地方", async () => {
+    const onCreated = vi.fn<(id: string) => void>();
+    await mount({ mcVersion: "1.20.1", loaders: ["neoforge", "forge"], onCreated });
+    await fillName("装 Mod");
+    expect(checkedRadio()?.textContent).toContain("1.20.1");
+    await next();
+    // 1.20.1 上 Forge 排在 NeoForge 前面
+    expect(checkedRadio()?.textContent).toContain("Forge");
+    expect(checkedRadio()?.textContent).not.toContain("NeoForge");
+    await next();
+    await next();
+    await next();
+    expect(subtitle()).toBe("第 6 步，共 6 步 · 确认");
+    expect(button(CREATE_COPY.confirm.openAfter).getAttribute("aria-checked")).toBe("false");
+    click(button(CREATE_COPY.create));
+    await flush();
+    expect(callsOf(ipc, "install_version")).toEqual([expect.objectContaining({ id: "1.20.1", loader: "forge", targetName: "装 Mod" })]);
+    expect(onCreated).toHaveBeenCalledWith("装 Mod");
+    expect(nav.route).toEqual({ page: "home" });
+  });
+
   it("版本搜索按版本号子串过滤，没有结果时说明", async () => {
     await mount();
     await fillName("搜索");
@@ -816,7 +855,7 @@ describe("新建实例：版本与加载器的联动", () => {
       if (el === null) throw new Error("版本步没有搜索框");
       return el;
     };
-    expect(dialog().textContent).toContain("共 4 个版本");
+    expect(dialog().textContent).toContain("共 5 个版本");
     setInput(search(), "1.20");
     expect(radios().map((r) => r.textContent?.split("正式版")[0])).toEqual(["1.20.1"]);
     expect(dialog().textContent).toContain("共 1 个版本");
@@ -938,7 +977,7 @@ describe("新建实例：确认步的 Java 与全局固定的默认 Java", () =>
 
   const runtime = (path: string, major: number, missing: string[]): JavaInstallationDto => ({
     path,
-    version: { major, minor: 0, security: 5, build: 0, raw: `${major}.0.5` },
+    version: { major, minor: 0, security: 5, patch: 0, build: 0, raw: `${major}.0.5` },
     is_64bit: true,
     vendor: "Eclipse Adoptium",
     source: "registry",
@@ -975,7 +1014,7 @@ describe("新建实例：确认步的开局选项", () => {
   const isBlocked = (el: HTMLElement) => el.getAttribute("aria-disabled") === "true";
 
   /** 走到 1.21.1 的确认步；loader 为 null 时停在原版。 */
-  async function toConfirm(name: string, loader: "Fabric" | "Quilt" | "NeoForge" | null) {
+  async function toConfirm(name: string, loader: "Fabric" | "Quilt" | "Forge" | "NeoForge" | null) {
     await mount();
     await fillName(name);
     await next();
@@ -1034,7 +1073,7 @@ describe("新建实例：确认步的开局选项", () => {
     bootOverrides(ipc);
     ipc.overrides.set("install_version", () => deferred<never>().promise);
     await toConfirm("原版", null);
-    expect(checkboxLabels()).toEqual([s.template, CREATE_COPY.confirm.openAfter]);
+    expect(checkboxLabels()).toEqual([s.template, s.optifine, CREATE_COPY.confirm.openAfter]);
     expect(dialog().textContent).not.toContain(s.footnote);
     expect(callsOf(ipc, "starter_mods")).toEqual([]);
   });
@@ -1090,7 +1129,7 @@ describe("新建实例：确认步的开局选项", () => {
     await toConfirm("关了沿用", "Fabric");
     const off = checkbox(s.template);
     expect([isChecked(off), isBlocked(off)]).toEqual([false, true]);
-    expect(dialog().textContent).toContain("新建实例时沿用默认设置已关闭。可在设置的「游戏」分区开启。");
+    expect(dialog().textContent).toContain("新建实例时沿用默认设置已关闭。可在「设置 · 游戏」中开启。");
     expect(dialog().textContent).not.toContain("取自「樱花生存」");
     click(button(CREATE_COPY.create));
     await flush();
@@ -1137,6 +1176,48 @@ describe("新建实例：确认步的开局选项", () => {
     // 这个版本一项都装不了：两项仍禁用，原因换成缺版本
     expect(isBlocked(checkbox("同时安装 Fabric API"))).toBe(true);
     expect(isBlocked(checkbox("安装性能优化组合"))).toBe(true);
+  });
+
+  it("原版与 Forge 多一项 OptiFine：默认不勾，说明写出要装的那一版；勾上后提交它的版本号，Forge 时按所选 Forge 查并写明放进 mods", async () => {
+    await toConfirm("光影", null);
+    const optifine = checkbox(s.optifine);
+    expect([isChecked(optifine), isBlocked(optifine)]).toEqual([false, false]);
+    expect(dialog().textContent).toContain("将安装 OptiFine HD U J1");
+    expect(callsOf(ipc, "list_optifine_builds")).toEqual([{ mcVersion: "1.21.1", forgeVersion: null }]);
+    click(optifine);
+    expect(isChecked(optifine)).toBe(true);
+    const spy = vi.spyOn(launcher.actions, "createInstance");
+    click(button(CREATE_COPY.create));
+    await flush();
+    expect(spy.mock.calls[0][0].optifine).toBe("HD_U_J1");
+    view?.unmount();
+    view = undefined;
+
+    resetRecorder(ipc);
+    bootOverrides(ipc);
+    ipc.overrides.set("install_version", () => deferred<never>().promise);
+    await toConfirm("锻造光影", "Forge");
+    expect(isBlocked(checkbox(s.optifine))).toBe(false);
+    expect(dialog().textContent).toContain("将安装 OptiFine HD U J1，作为 Mod 放入 mods 文件夹");
+    // 停在原版的前几步已经按原版查过一次；到了确认步按所选的 Forge 版本查
+    expect(callsOf(ipc, "list_optifine_builds").at(-1)).toEqual({ mcVersion: "1.21.1", forgeVersion: "52.0.20" });
+  });
+
+  it("OptiFine 用不上时不勾并写出原因：都要更新的 Forge 时点名所选的 Forge 版本；Fabric 没有这一项", async () => {
+    ipc.overrides.set("list_optifine_builds", () => [{ edition: "HD_U_J1", forge_fit: "needs_newer" }]);
+    await toConfirm("旧锻造", "Forge");
+    const optifine = checkbox(s.optifine);
+    expect([isChecked(optifine), isBlocked(optifine)]).toEqual([false, true]);
+    expect(dialog().textContent).toContain("OptiFine 不支持 Forge 52.0.20。请在「加载器版本」一步选择更新的版本");
+    click(optifine);
+    expect(isChecked(optifine)).toBe(false);
+    view?.unmount();
+    view = undefined;
+
+    resetRecorder(ipc);
+    bootOverrides(ipc);
+    await toConfirm("织布", "Fabric");
+    expect(checkboxLabels()).not.toContain(s.optifine);
   });
 });
 
@@ -1518,7 +1599,7 @@ describe("新建实例：占位与换态", () => {
     await mount();
     await fillName("离线");
     const count = dialog().querySelector('[class*="_filterCount_"]');
-    expect(count?.textContent).toBe("共 4 个版本");
+    expect(count?.textContent).toBe("共 5 个版本");
     expect(count?.hasAttribute("data-pending")).toBe(false);
     expect(live('[class*="_listNote_"]').map((el) => el.textContent)).toEqual([CREATE_COPY.version.stale(since, Date.now())]);
   });
@@ -1540,7 +1621,7 @@ describe("新建实例：占位与换态", () => {
     await fillName("筛选");
     expect(reflowed.has(versionList())).toBe(true);
     const kept = radios();
-    expect(kept).toHaveLength(4);
+    expect(kept).toHaveLength(5);
 
     click(button(CREATE_COPY.version.snapshots));
     const entered = radio("24w14a");
@@ -1556,7 +1637,7 @@ describe("新建实例：占位与换态", () => {
     // 搜索收窄：删掉的行直接离开，留下的行不重播入场，列表也不重新淡入
     calls.length = 0;
     setInput(versionSearch(), "1.2");
-    expect(radios().map((r) => r.textContent?.match(/^[\w.]+/)?.[0])).toEqual(["1.21.1", "1.20.1"]);
+    expect(radios().map((r) => r.textContent?.match(/^[\w.]+/)?.[0])).toEqual(["1.21.1", "1.21", "1.20.1"]);
     expect(versionList().style.opacity).toBe("");
     expect(calls).toEqual([]);
     await flush();
@@ -1574,16 +1655,18 @@ describe("新建实例：占位与换态", () => {
   it("一次进出超过 40 行算换了一批：整个列表从透明淡入一次，这一批不让位、也不逐行入场", async () => {
     ipc.overrides.set("list_manifest", async () => {
       const base = await mockInvoke<ManifestDto>("list_manifest");
-      const snapshots = Array.from({ length: 41 }, (_, i) => ({ ...base.versions[1], id: `25w${10 + i}a` }));
+      const snapshot = base.versions.find((v) => v.release_type === "snapshot");
+      if (snapshot === undefined) throw new Error("模拟版本清单里没有快照");
+      const snapshots = Array.from({ length: 41 }, (_, i) => ({ ...snapshot, id: `25w${10 + i}a` }));
       return { ...base, versions: [...base.versions, ...snapshots] };
     });
     const calls = stubButtonAnimations();
     await mount();
     await fillName("筛选");
-    expect(radios()).toHaveLength(4);
+    expect(radios()).toHaveLength(5);
 
     click(button(CREATE_COPY.version.snapshots));
-    expect(radios()).toHaveLength(46);
+    expect(radios()).toHaveLength(47);
     // 透明度在提交时就压到 0；暂停开关与这一批增删同一次提交打开，下一帧关上
     expect(versionList().style.opacity).toBe("0");
     expect(versionList().hasAttribute("data-reflow-paused")).toBe(true);
@@ -1594,7 +1677,7 @@ describe("新建实例：占位与换态", () => {
 
     // 关回去：一次走掉 42 行，同样整批换上
     click(button(CREATE_COPY.version.snapshots));
-    expect(radios()).toHaveLength(4);
+    expect(radios()).toHaveLength(5);
     expect(versionList().style.opacity).toBe("0");
     expect(versionList().hasAttribute("data-reflow-paused")).toBe(true);
     await flush();

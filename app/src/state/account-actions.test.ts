@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACCOUNT_CHANGED_EVENT, type AccountDto } from "../ipc/accounts";
 import { IpcError } from "../ipc/errors";
 import { emitMockEvent } from "../ipc/mock/events";
+import { APP_NAME } from "../lib/app-info";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { accountDto, bootOverrides, callsOf, resetRecorder, settle, startedStore } from "../test/launcher";
 import { resources } from "./resource";
@@ -73,7 +74,14 @@ describe("刷新账户", () => {
     });
     expect(await store.actions.refreshAccount("ms-1")).toBe("not_approved");
     expect(store.getState().accounts.find((a) => a.uuid === "ms-1")?.status).not.toBe("expired");
-    expect(store.getState().toasts).toMatchObject([{ tone: "error", title: "登录应用未获批准", action: { label: "打开设置", to: { page: "settings", section: "general" } } }]);
+    expect(store.getState().toasts).toMatchObject([
+      {
+        tone: "error",
+        title: "登录应用未获批准",
+        body: `${APP_NAME}使用的微软应用（client_id）尚未获准访问 Minecraft 服务，与账户或网络无关。可在「设置 · 常规 · 高级」中更换为已获批准的 client_id`,
+        action: { label: "打开设置", to: { page: "settings", section: "general" } },
+      },
+    ]);
   });
 
   it("这个版本没有 client_id：通知说清缺的是什么并给去设置的入口，账户不当成失效", async () => {
@@ -82,7 +90,14 @@ describe("刷新账户", () => {
     });
     expect(await store.actions.refreshAccount("ms-1")).toBe("no_client_id");
     expect(store.getState().accounts.find((a) => a.uuid === "ms-1")?.status).not.toBe("expired");
-    expect(store.getState().toasts).toMatchObject([{ tone: "error", title: "此版本未内置微软登录", action: { label: "打开设置", to: { page: "settings", section: "general" } } }]);
+    expect(store.getState().toasts).toMatchObject([
+      {
+        tone: "error",
+        title: "此版本未内置微软登录",
+        body: `此版本的${APP_NAME}未内置微软应用的 client_id，自行构建与 fork 的版本都是这样。如需登录，请在「设置 · 常规 · 高级」中填入自行注册并获准的 client_id`,
+        action: { label: "打开设置", to: { page: "settings", section: "general" } },
+      },
+    ]);
   });
 
   it("其余失败原样抛出", async () => {

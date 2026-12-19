@@ -6,27 +6,37 @@
 import { IpcError } from "../../errors";
 import type { HistoryEvent } from "../../history";
 import type {
-  Compatibility,
+  BridgeMatch,
+  CompatibilityWire,
+  DependencyIssue,
+  DependencyRepairPlan,
   InstallPlan,
   InstalledCopy,
   InstalledMod,
   InstalledSource,
-  InstanceMatch,
+  InstanceMatchWire,
   InstanceSources,
   LocalModResult,
   MatchState,
+  MissingDependenciesOutcomeDto,
+  ModDependencyReport,
   ModLoader,
   ModMetadata,
   ModUpdateOutcomeDto,
   ModChangelog,
+  ModDependency,
   ModToggleResult,
+  ModUpdatesDto,
   ModVersionInfo,
   ModVersionList,
+  OptionalDependency,
   PlannedItem,
   ReleaseChannel,
+  SkipNoteDto,
   StarterGroup,
   StarterLoader,
   StarterModsDto,
+  UnresolvedReason,
   UpdateCandidate,
   UpdateHold,
 } from "../../mods";
@@ -36,7 +46,7 @@ import { byCodeUnit, findMockSource, newestFirst, sourceVersions, type MockProje
 import { emitMockEvent } from "../events";
 import type { MockArgs, MockHandlers, MockPersist } from "../types";
 import { ensureMockGameDir } from "./config";
-import { argReader, eventOwner, forgetMockPackFiles, mockPackFiles, parsePlatform as parsePlatformArg, renameMockPackFiles, runMockTask, simulateDownload, type MockPackFile } from "./discover";
+import { argReader, cloneMockPackFiles, eventOwner, forgetMockPackFiles, mockPackFiles, mockPresentPacks, parsePlatform as parsePlatformArg, renameMockPackFiles, runMockTask, simulateDownload, type MockPackFile } from "./discover";
 import { acquireMockInstance, mockInstanceFacts, mockInstanceIds, withMockInstance } from "./instances";
 import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
 
@@ -79,14 +89,14 @@ export interface MockInstance {
   history: HistoryEvent[];
 }
 
-function metadata(modId: string, name: string, ver: string, minecraft = "~1.20.1"): ModMetadata {
+function metadata(modId: string, name: string, ver: string, minecraft = "~1.20.1", requires: string[] = []): ModMetadata {
   return {
     mod_id: modId,
     name,
     version: ver,
     description: null,
     authors: [],
-    depends: ["fabricloader", "minecraft"],
+    depends: ["fabricloader", "minecraft", ...requires],
     minecraft_version: minecraft,
     icon: `assets/${modId}/icon.png`,
     loader: "fabric",
@@ -120,7 +130,8 @@ function ledgerRow(file: DiskFile, projectId: string, versionId: string, version
 function seedInstances(): Map<string, MockInstance> {
   const day = 86_400_000;
   const base = Date.UTC(2026, 9, 1);
-  const sodium: DiskFile = { file_name: "AANobbMI-0.5.3.jar", size: 1_048_576, modified_ms: base - 30 * day, metadata: metadata("sodium", "Sodium", "0.5.3") };
+  // 卷宗记 Fabric API 随 Sodium 带入，Sodium 的描述文件也就得声明它，依赖体检才不把它当成孤儿前置。
+  const sodium: DiskFile = { file_name: "AANobbMI-0.5.3.jar", size: 1_048_576, modified_ms: base - 30 * day, metadata: metadata("sodium", "Sodium", "0.5.3", "~1.20.1", ["fabric-api"]) };
   const fabricApi: DiskFile = { file_name: "P7dR8mSH-0.92.2.jar", size: 2_097_152, modified_ms: base - 30 * day, metadata: metadata("fabric-api", "Fabric API", "0.92.2") };
   const lithium: DiskFile = { file_name: "gvQqBUqZ-0.11.2.jar.disabled", size: 524_288, modified_ms: base - 10 * day, metadata: metadata("lithium", "Lithium", "0.11.2") };
   return new Map<string, MockInstance>([
@@ -196,6 +207,16 @@ let instances = seedInstances();
 // ---- 与 history.ts 共用的工具 ----
 
 /** 实例是否存在以实例 mock 为准；这里只保存 Mod 一侧的状态，没种过数据的实例按空 mods 目录起步。 */
+/** 能加载光影包的 Mod 的 mod_id，与后端 `SHADER_LOADER_MOD_IDS` 同一份。 */
+const SHADER_LOADER_MOD_IDS: ReadonlySet<string> = new Set(["iris", "oculus", "optifabric"]);
+
+/** 与后端同一口径：版本带着 OptiFine，或启用着能加载光影的 Mod。 */
+function hasShaderLoader(id: string, instance: MockInstance): boolean {
+  const facts = mockInstanceFacts(id);
+  if (facts !== null && facts.loaders.includes("optifine")) return true;
+  return instance.files.some((f) => !f.file_name.endsWith(DISABLED_SUFFIX) && f.file_name.endsWith(".jar") && f.metadata !== null && SHADER_LOADER_MOD_IDS.has(f.metadata.mod_id));
+}
+
 export function mockInstance(versionId: unknown): MockInstance {
   const id = requireString(versionId, "versionId");
   const facts = mockInstanceFacts(id);
@@ -265,10 +286,10 @@ export { BACKUP_SUFFIX, DISABLED_SUFFIX };
 
 // ---- 判定 ----
 
-const LOADER_NAMES: Record<ModLoader, string> = { fabric: "Fabric", quilt: "Quilt", forge: "Forge", neoforge: "NeoForge", liteloader: "LiteLoader" };
+const MOD_LOADERS: Readonly<Record<ModLoader, true>> = { fabric: true, quilt: true, forge: true, neoforge: true, liteloader: true };
 
 function isModLoader(name: string): name is ModLoader {
-  return name in LOADER_NAMES;
+  return name in MOD_LOADERS;
 }
 
 /**
@@ -282,32 +303,29 @@ function runnableKinds(kinds: readonly ModLoader[], mcVersion: string | null): M
   return runnable;
 }
 
-function classify(v: ModVersionInfo, mcVersion: string | null, instanceLoaders: string[]): Compatibility {
+function classify(v: ModVersionInfo, mcVersion: string | null, instanceLoaders: string[]): CompatibilityWire {
   const kinds = instanceLoaders.filter(isModLoader);
   if (v.loaders.length > 0) {
-    if (kinds.length === 0) return { kind: "mismatch", reason: "该实例未安装 Mod 加载器" };
+    if (kinds.length === 0) return { kind: "mismatch", reason: { kind: "no_mod_loader" } };
     const runnable = runnableKinds(kinds, mcVersion);
     if (!v.loaders.some((l) => runnable.includes(l))) {
-      return {
-        kind: "mismatch",
-        reason: `需要 ${v.loaders.map((l) => LOADER_NAMES[l]).join("/")}，该实例安装的是 ${kinds.map((l) => LOADER_NAMES[l]).join("/")}`,
-      };
+      return { kind: "mismatch", reason: { kind: "loader_mismatch", needed: v.loaders, installed: kinds } };
     }
   }
   const game = classifyGameVersion(v, mcVersion);
-  if (game.kind === "match" && v.loaders.length === 0) return { kind: "unknown", reason: "平台未标注此版本支持的加载器" };
+  if (game.kind === "match" && v.loaders.length === 0) return { kind: "unknown", reason: { kind: "loaders_unlisted" } };
   return game;
 }
 
 /** 只看游戏版本一维：资源包、光影、数据包由游戏本体读取，与 Mod 加载器无关（与后端同一口径）。 */
-function classifyGameVersion(v: ModVersionInfo, mcVersion: string | null): Compatibility {
-  if (mcVersion === null) return { kind: "unknown", reason: "未能识别该实例基于的 MC 版本，无法确认是否适配" };
-  if (v.game_versions.length === 0) return { kind: "unknown", reason: "平台未标注此版本支持的 MC 版本" };
-  if (!v.game_versions.includes(mcVersion)) return { kind: "mismatch", reason: `不支持 MC ${mcVersion}` };
+function classifyGameVersion(v: ModVersionInfo, mcVersion: string | null): CompatibilityWire {
+  if (mcVersion === null) return { kind: "unknown", reason: { kind: "instance_version_unknown" } };
+  if (v.game_versions.length === 0) return { kind: "unknown", reason: { kind: "game_versions_unlisted" } };
+  if (!v.game_versions.includes(mcVersion)) return { kind: "mismatch", reason: { kind: "game_version_mismatch", mc_version: mcVersion } };
   return { kind: "match" };
 }
 
-function judge(type: InstallableResourceType, v: ModVersionInfo, instance: MockInstance): Compatibility {
+function judge(type: InstallableResourceType, v: ModVersionInfo, instance: MockInstance): CompatibilityWire {
   return type === "mod" ? classify(v, instance.mc_version, instance.loaders) : classifyGameVersion(v, instance.mc_version);
 }
 
@@ -328,9 +346,9 @@ function parseMatchType(value: unknown): InstallableResourceType {
   }
 }
 
-function pickBest(type: InstallableResourceType, versions: ModVersionInfo[], instance: MockInstance): [Compatibility, ModVersionInfo | null] {
-  let unknown: [Compatibility, ModVersionInfo] | null = null;
-  let firstReason: Compatibility | null = null;
+export function pickBest(type: InstallableResourceType, versions: ModVersionInfo[], instance: MockInstance): [CompatibilityWire, ModVersionInfo | null] {
+  let unknown: [CompatibilityWire, ModVersionInfo] | null = null;
+  let firstReason: CompatibilityWire | null = null;
   for (const v of newestFirst(versions)) {
     const c = judge(type, v, instance);
     if (c.kind === "match") return [c, v];
@@ -338,10 +356,36 @@ function pickBest(type: InstallableResourceType, versions: ModVersionInfo[], ins
     if (c.kind === "mismatch" && firstReason === null) firstReason = c;
   }
   if (unknown) return unknown;
-  return [firstReason ?? { kind: "mismatch", reason: "该工程暂无可用版本" }, null];
+  return [firstReason ?? { kind: "mismatch", reason: { kind: "no_versions" } }, null];
 }
 
 const TIER: Record<MatchState, number> = { compatible: 0, maybe: 1, installed: 2, incompatible: 3 };
+
+/** Connector 的 mod id，与后端 `CONNECTOR_MOD_IDS` 同一份：Forge 1.20.1 上是 connectormod，NeoForge 各版是 connector。 */
+const CONNECTOR_MOD_IDS: ReadonlySet<string> = new Set(["connectormod", "connector"]);
+
+/** Connector 发布过的版本线。后端按 Connector 在 Modrinth 上的版本列表判，假目录里没有 Connector 这个工程，按它实际发布过的写死。 */
+const MOCK_CONNECTOR_LINES: readonly { loader: ModLoader; mc: string }[] = [
+  { loader: "forge", mc: "1.20.1" },
+  { loader: "neoforge", mc: "1.21.1" },
+];
+
+/**
+ * 与后端同一口径：只给 Modrinth 上的 Mod，原生构建一份都用不上（best 为空）、实例是 Forge 或 NeoForge、Connector 有这条版本线、
+ * 工程有这个 MC 版本的 Fabric 构建时，给出经桥接要装的那一份。假后端的安装计划不会带上 Connector 与 Forgified Fabric API。
+ */
+function mockBridge(platform: PlatformId, type: InstallableResourceType, versions: ModVersionInfo[], instance: MockInstance, best: ModVersionInfo | null): BridgeMatch | null {
+  if (platform !== "modrinth" || type !== "mod" || best !== null || instance.mc_version === null) return null;
+  const mc = instance.mc_version;
+  const kinds = instance.loaders.filter(isModLoader);
+  if (kinds.includes("fabric") || kinds.includes("quilt")) return null;
+  const native = kinds.includes("neoforge") ? "neoforge" : kinds.includes("forge") ? "forge" : null;
+  if (native === null || !MOCK_CONNECTOR_LINES.some((line) => line.loader === native && line.mc === mc)) return null;
+  const fabric = newestFirst(versions).find((v) => v.loaders.includes("fabric") && !v.loaders.includes(native) && v.game_versions.includes(mc));
+  if (fabric === undefined) return null;
+  const connectorInstalled = instance.files.some((f) => !f.file_name.endsWith(DISABLED_SUFFIX) && f.metadata !== null && CONNECTOR_MOD_IDS.has(f.metadata.mod_id));
+  return { version: fabric, connector_installed: connectorInstalled };
+}
 
 // ---- 目录查询 ----
 
@@ -359,7 +403,7 @@ function project(platform: PlatformId, projectId: string): { project: MockProjec
 function projectVersions(platform: PlatformId, projectId: string): ModVersionInfo[] {
   return sourceVersions(project(platform, projectId).source)
     .filter((v) => !isDelisted(platform, projectId, v.version_id))
-    .map(withChannel);
+    .map((v) => withDependencies(withChannel(v)));
 }
 
 function findVersion(platform: PlatformId, projectId: string, versionId: string): ModVersionInfo {
@@ -367,7 +411,7 @@ function findVersion(platform: PlatformId, projectId: string, versionId: string)
   if (found === undefined || isDelisted(platform, projectId, versionId)) {
     throw new IpcError("mod_version_not_found", `平台 ${platform === "modrinth" ? "Modrinth" : "CurseForge"} 上工程 ${projectId} 未找到版本 ${versionId}`);
   }
-  return withChannel(found.info);
+  return withDependencies(withChannel(found.info));
 }
 
 const channelOverrides = new Map<string, ReleaseChannel>();
@@ -383,6 +427,22 @@ export function setMockVersionChannel(platform: PlatformId, versionId: string, c
 function withChannel(v: ModVersionInfo): ModVersionInfo {
   const channel = channelOverrides.get(`${v.platform}:${v.version_id}`);
   return channel === undefined ? v : { ...v, release_channel: channel };
+}
+
+const dependencyOverrides = new Map<string, ModDependency[]>();
+
+/**
+ * 测试与演示用：改写某个版本声明的依赖。种子目录里的可选前置只有 Sodium 声明的 Mod Menu，Mod Menu 自己又不带前置，
+ * 「勾选的可选前置带出它的必需前置」「可选前置被别处的必需声明带进计划」这类关系只能这样造出来；
+ * 版本列表与安装计划读到的都是改写后的值。
+ */
+export function setMockVersionDependencies(platform: PlatformId, versionId: string, dependencies: ModDependency[]): void {
+  dependencyOverrides.set(`${platform}:${versionId}`, dependencies);
+}
+
+function withDependencies(v: ModVersionInfo): ModVersionInfo {
+  const dependencies = dependencyOverrides.get(`${v.platform}:${v.version_id}`);
+  return dependencies === undefined ? v : { ...v, dependencies };
 }
 
 function matchesFilters(v: ModVersionInfo, gameVersions: string[], loaders: ModLoader[]): boolean {
@@ -403,55 +463,71 @@ function installedAny(instance: MockInstance, platform: PlatformId, projectId: s
 
 /** unmet 与后端同一口径：skipped 里说必需前置的那几条，只随更新结果带回，确认计划的出参没有这个键。 */
 interface MockPlan extends InstallPlan {
-  unmet: string[];
+  unmet: SkipNoteDto[];
 }
 
-function plan(instance: MockInstance, root: ModVersionInfo): MockPlan {
+/** selected 是玩家勾选的可选前置（工程标识）；对不上任何一条可选声明的不起作用。 */
+function plan(instance: MockInstance, root: ModVersionInfo, selected: readonly string[]): MockPlan {
   const items: PlannedItem[] = [];
-  const skipped: string[] = [];
-  const unmet: string[] = [];
-  const skipRequired = (note: string) => {
+  const optional: OptionalDependency[] = [];
+  const skipped: SkipNoteDto[] = [];
+  const unmet: SkipNoteDto[] = [];
+  const skipRequired = (note: SkipNoteDto) => {
     skipped.push(note);
     unmet.push(note);
   };
   const visited = new Set([root.project_id]);
-  const name = (id: string | null) => {
-    if (id === null) return "未标明工程的前置";
+  const titleOf = (id: string): string | null => {
     const found = findMockSource(root.platform, id);
-    return found === undefined ? id : found.project.title;
+    return found === undefined ? null : found.project.title;
+  };
+  // 取不到标题时留着工程标识
+  const name = (id: string): string => titleOf(id) ?? id;
+  const nameOrNull = (id: string | null): string | null => (id === null ? null : name(id));
+  // 必需前置与勾选了的可选前置共用这一段：已展开过的不再进计划，装着的沿用，否则择优；没有可用版本时记说明、不出计划项
+  const resolve = (owner: ModVersionInfo, projectId: string): PlannedItem[] => {
+    if (visited.has(projectId)) return [];
+    visited.add(projectId);
+    const kept = installedAny(instance, owner.platform, projectId);
+    if (kept) {
+      // 装着的那一版在平台上没了也算已满足，只按卷宗列出，与后端一致
+      return [
+        isDelisted(kept.platform, kept.project_id, kept.version_id)
+          ? plannedFromLedger(kept, owner.project_id)
+          : plannedFromPlatform(findVersion(owner.platform, projectId, kept.version_id), owner.project_id, true),
+      ];
+    }
+    const candidates = projectVersions(owner.platform, projectId);
+    const chosen = newestFirst(candidates).find((c) => classify(c, instance.mc_version, instance.loaders).kind !== "mismatch");
+    if (chosen) return [plannedFromPlatform(chosen, owner.project_id, false)];
+    skipRequired({ kind: "no_compatible_version", project: name(projectId) });
+    return [];
   };
   const stack: PlannedItem[] = [plannedFromPlatform(root, null, installedExact(instance, root))];
   for (let item = stack.pop(); item !== undefined; item = stack.pop()) {
     const v = item.version;
     const children: PlannedItem[] = [];
     for (const dep of v.dependencies) {
-      if (dep.kind === "optional") skipped.push(`可选前置 ${name(dep.project_id)} 未自动安装，需要时请手动添加`);
-      else if (dep.kind === "incompatible") skipped.push(`${v.file_name} 声明与 ${name(dep.project_id)} 不兼容，未做任何处理`);
-      else if (dep.kind === "embedded") skipped.push(`内嵌前置 ${name(dep.project_id)} 已打包在 ${v.file_name} 内，无需单独安装`);
-      else if (dep.kind === "tool") skipped.push(`工具类关联 ${name(dep.project_id)} 未自动安装`);
-      else if (dep.project_id === null) skipRequired(`${v.file_name} 的一条必需前置未提供工程标识，无法自动解析`);
-      else if (!visited.has(dep.project_id)) {
-        visited.add(dep.project_id);
-        const kept = installedAny(instance, v.platform, dep.project_id);
-        if (kept) {
-          // 装着的那一版在平台上没了也算已满足，只按卷宗列出，与后端一致
-          children.push(
-            isDelisted(kept.platform, kept.project_id, kept.version_id)
-              ? plannedFromLedger(kept, v.project_id)
-              : plannedFromPlatform(findVersion(v.platform, dep.project_id, kept.version_id), v.project_id, true),
-          );
-          continue;
+      if (dep.kind === "optional") {
+        if (dep.project_id === null) skipped.push({ kind: "optional" });
+        // 已在计划里或实例里已装着的不列出，也不记说明
+        else if (!visited.has(dep.project_id) && installedAny(instance, v.platform, dep.project_id) === undefined) {
+          const id = dep.project_id;
+          if (!optional.some((o) => o.project_id === id)) optional.push({ project_id: id, title: titleOf(id), declared_by: v.project_id });
+          if (selected.includes(id)) children.push(...resolve(v, id));
         }
-        const candidates = projectVersions(v.platform, dep.project_id);
-        const chosen = newestFirst(candidates).find((c) => classify(c, instance.mc_version, instance.loaders).kind !== "mismatch");
-        if (chosen) children.push(plannedFromPlatform(chosen, v.project_id, false));
-        else skipRequired(`前置 ${name(dep.project_id)} 没有适配该实例的版本，未加入计划`);
-      }
+      } else if (dep.kind === "incompatible") skipped.push({ kind: "incompatible", file_name: v.file_name, project: nameOrNull(dep.project_id) });
+      else if (dep.kind === "embedded") skipped.push({ kind: "embedded", file_name: v.file_name, project: nameOrNull(dep.project_id) });
+      else if (dep.kind === "tool") skipped.push({ kind: "tool", project: nameOrNull(dep.project_id) });
+      else if (dep.project_id === null) skipRequired({ kind: "missing_project_id", file_name: v.file_name });
+      else children.push(...resolve(v, dep.project_id));
     }
     stack.push(...children.reverse());
     items.push(item);
   }
-  return { items, skipped, unmet };
+  // 没勾选、列出之后又被别的项的必需声明带进计划的，不再让玩家勾选
+  const listed = optional.filter((o) => selected.includes(o.project_id) || !visited.has(o.project_id));
+  return { items, optional: listed, skipped, unmet };
 }
 
 // 目录不带图（假后端不托管图片），平台给的计划项图标为空
@@ -585,13 +661,13 @@ function localModPaths(value: unknown): string[] {
 /** 已经占住实例之后的单个本地 jar：与后端一样按文件名与 mod_id 查重，返回落盘的文件名。假后端读不到真文件，mod_id 取文件名去掉扩展名。 */
 function addLocalFile(instance: MockInstance, source: string): string {
   const name = source.slice(source.lastIndexOf("\\") + 1);
-  const refused = (message: string) => new IpcError("local_mod_refused", message, { path: source });
-  if (!name.toLowerCase().endsWith(".jar")) throw refused(`${name} 不是 .jar 文件`);
+  const refused = (message: string, reason: Record<string, string>) => new IpcError("local_mod_refused", message, { path: source, ...reason });
+  if (!name.toLowerCase().endsWith(".jar")) throw refused(`${name} 不是 .jar 文件`, { reason: "not_jar", file_name: name });
   const stem = name.slice(0, -".jar".length);
   const fileName = `${stem}.jar`;
-  if (present(instance, fileName)) throw refused(`mods 目录中已有 ${fileName}。请先移除该文件再添加`);
+  if (present(instance, fileName)) throw refused(`mods 目录中已有 ${fileName}。请先移除该文件再添加`, { reason: "name_taken", file_name: fileName });
   const twin = instance.files.find((f) => f.metadata !== null && f.metadata.mod_id === stem);
-  if (twin !== undefined) throw refused(`实例中已有同一个 Mod（${twin.file_name}）。请先移除该 Mod 再添加`);
+  if (twin !== undefined) throw refused(`实例中已有同一个 Mod（${twin.file_name}）。请先移除该 Mod 再添加`, { reason: "mod_installed", existing: twin.file_name });
   instance.files.push({ file_name: fileName, size: 4_096, modified_ms: Date.now(), metadata: metadata(stem, stem, "1.0") });
   return fileName;
 }
@@ -615,6 +691,11 @@ function sameHold(a: UpdateHold | null, b: UpdateHold | null): boolean {
   if (a === null || b === null) return a === b;
   if (a.kind === "ignored" || b.kind === "ignored") return a.kind === b.kind;
   return a.version_id === b.version_id;
+}
+
+/** 与后端 UpdateHold::after_switch 一致：更新、回滚把 Mod 从 from 换到 to 时，锁在 from 上的锁定跟到 to，别的设置照旧。 */
+export function holdAfterSwitch(hold: UpdateHold | null, from: string, to: string): UpdateHold | null {
+  return hold !== null && hold.kind === "pinned" && hold.version_id === from ? { kind: "pinned", version_id: to } : hold;
 }
 
 const changelogOverrides = new Map<string, string | null>();
@@ -657,6 +738,18 @@ export function renameMockMods(from: string, to: string): void {
   instances.set(to, known);
 }
 
+/**
+ * 复制实例时 Mod 与资源包这一侧的状态（文件、卷宗、历史与装过的资源包、光影、数据包）整份复制一份给新实例，两边此后各改各的
+ * （后端的 mods、resourcepacks 等目录与元数据目录随实例目录整份复制）。源实例从没被读过 Mod 时没有记录，新实例同样按空 mods
+ * 目录起步。
+ */
+export function cloneMockMods(from: string, to: string): void {
+  cloneMockPackFiles(from, to);
+  const known = instances.get(from);
+  if (known === undefined) return;
+  instances.set(to, structuredClone(known));
+}
+
 /** 实例删除时一并忘掉 Mod 与资源包这一侧的状态，免得同名新实例凭空带着旧 Mod。 */
 export function forgetMockMods(versionId: string): void {
   forgetMockPackFiles(versionId);
@@ -667,14 +760,23 @@ export function forgetMockMods(versionId: string): void {
  * 资源包、光影、数据包没有卷宗，与后端一样拿装着的文件对工程的版本列表：同名且大小对得上才认作那个版本。
  * 数据包看全部存档，几个存档都有时取存档名排在最前的那个。
  */
-function installedPack(versionId: string, type: Exclude<InstallableResourceType, "mod">, known: readonly ModVersionInfo[]): InstalledCopy | null {
-  const files = mockPackFiles(versionId).filter((f) => f.type === type);
-  if (type === "data_pack") files.sort((a, b) => byCodeUnit(packWorld(a), packWorld(b)));
-  for (const file of files) {
+function installedPack(versionId: string, type: "resource_pack" | "shader", known: readonly ModVersionInfo[]): InstalledCopy | null {
+  for (const file of mockPresentPacks(versionId, type)) {
     const version = known.find((v) => v.file_name === file.file_name && (v.file_size === null || v.file_size === file.size));
-    if (version !== undefined) return { file_name: file.file_name, version_id: version.version_id, version_number: version.version_number, world: file.world };
+    if (version !== undefined) return { file_name: file.file_name, version_id: version.version_id, version_number: version.version_number, world: null };
   }
   return null;
+}
+
+/** 数据包按存档各认各的：每个存档取认得出的里面发布最新的那个，按存档文件夹名排序，与后端 find_data_packs 一致。 */
+function installedWorldPacks(versionId: string, known: readonly ModVersionInfo[]): InstalledCopy[] {
+  const files = mockPackFiles(versionId).filter((f) => f.type === "data_pack");
+  const worlds = [...new Set(files.map(packWorld))].sort(byCodeUnit);
+  return worlds.flatMap((world) => {
+    const here = files.filter((f) => f.world === world);
+    const version = known.find((v) => here.some((f) => f.file_name === v.file_name && (v.file_size === null || v.file_size === f.size)));
+    return version === undefined ? [] : [{ file_name: version.file_name, version_id: version.version_id, version_number: version.version_number, world }];
+  });
 }
 
 function packWorld(file: MockPackFile): string {
@@ -711,6 +813,134 @@ function listMods(versionId: string, instance: MockInstance): InstalledMod[] {
     });
 }
 
+/** 加载器与游戏自己提供的 id：不当成要另装的前置，不算重复。与后端依赖体检同一张表。 */
+const PLATFORM_IDS: ReadonlySet<string> = new Set(["minecraft", "java", "fabricloader", "quilt_loader", "forge", "neoforge", "fml", "javafml", "mixinextras"]);
+
+/**
+ * 依赖体检，口径同后端：id 不分大小写，平台 id 与自己提供的不算前置；缺前置只看已启用的要求方，关系图启用停用都进。
+ * 种子的元数据只有 mod_id 与 depends，没有 provides、内嵌与版本约束，所以只产出缺前置与重复，不产出版本不符。
+ */
+function dependencyReport(instance: MockInstance): ModDependencyReport {
+  const files = modFiles(instance).sort((a, b) => byCodeUnit(a.file_name, b.file_name));
+  const enabled = (f: DiskFile): boolean => !f.file_name.endsWith(DISABLED_SUFFIX);
+  const sorted = (names: Iterable<string>): string[] => [...names].sort(byCodeUnit);
+  const providersOf = (id: string): DiskFile[] => files.filter((f) => f.metadata !== null && f.metadata.mod_id.toLowerCase() === id);
+
+  const requires = files.map(() => new Set<string>());
+  const requiredBy = new Map<string, Set<string>>();
+  const missing = new Map<string, { requiredBy: Set<string>; disabled: Set<string> }>();
+  files.forEach((f, i) => {
+    if (f.metadata === null) return;
+    const own = f.metadata.mod_id.toLowerCase();
+    for (const id of new Set(f.metadata.depends.map((d) => d.toLowerCase()))) {
+      if (PLATFORM_IDS.has(id) || id === own) continue;
+      const found = providersOf(id);
+      for (const p of found) {
+        requires[i].add(p.file_name);
+        requiredBy.set(p.file_name, (requiredBy.get(p.file_name) ?? new Set<string>()).add(f.file_name));
+      }
+      if (!enabled(f) || found.some(enabled)) continue;
+      const entry = missing.get(id) ?? { requiredBy: new Set<string>(), disabled: new Set<string>() };
+      entry.requiredBy.add(f.file_name);
+      for (const p of found) entry.disabled.add(p.file_name);
+      missing.set(id, entry);
+    }
+  });
+
+  const topLevel = new Map<string, string[]>();
+  for (const f of files) {
+    if (f.metadata === null || !enabled(f)) continue;
+    const id = f.metadata.mod_id.toLowerCase();
+    if (!PLATFORM_IDS.has(id)) topLevel.set(id, [...(topLevel.get(id) ?? []), f.file_name]);
+  }
+
+  const byId = <T>(map: Map<string, T>): [string, T][] => [...map.entries()].sort(([a], [b]) => byCodeUnit(a, b));
+  const issues: DependencyIssue[] = [
+    ...byId(missing).map(([id, entry]): DependencyIssue => ({ kind: "missing", id, required_by: sorted(entry.requiredBy), disabled_providers: sorted(entry.disabled) })),
+    ...byId(topLevel)
+      .filter(([, owners]) => owners.length >= 2)
+      .map(([id, owners]): DependencyIssue => ({ kind: "duplicate", id, files: sorted(owners) })),
+  ];
+
+  const nodes = files.map((f, i) => {
+    const row = instance.ledger.find((r) => r.file_name === ledgerKey(f.file_name));
+    return {
+      file_name: f.file_name,
+      enabled: enabled(f),
+      mod_id: f.metadata === null ? null : f.metadata.mod_id,
+      requires: sorted(requires[i]),
+      required_by: sorted(requiredBy.get(f.file_name) ?? []),
+      dependency_of: row ? row.dependency_of : null,
+    };
+  });
+  const orphans = sorted(nodes.filter((n) => n.mod_id !== null && n.dependency_of !== null && n.required_by.length === 0).map((n) => n.file_name));
+  return { nodes, issues, orphans };
+}
+
+/**
+ * 缺前置的补装计划，口径同后端：只收提供方全都不在的缺前置，要求方按卷宗行的平台版本重跑一次安装计划（主项已满足），
+ * 剩下没装的就是要补的前置。同一平台版本的要求方只算一次，前置按平台与工程去重，装不了的按 id 与原因合成一条。
+ * 假后端没有 CurseForge key 的概念，不产出 curseforge_key_missing。
+ */
+function dependencyRepairPlan(instance: MockInstance): DependencyRepairPlan {
+  const wanted = new Map<string, Set<string>>();
+  for (const issue of dependencyReport(instance).issues) {
+    if (issue.kind !== "missing" || issue.disabled_providers.length > 0) continue;
+    for (const file of issue.required_by) wanted.set(file, (wanted.get(file) ?? new Set<string>()).add(issue.id));
+  }
+  const result: DependencyRepairPlan = { targets: [], items: [], skipped: [], unresolved: [] };
+  const unresolved = (ids: ReadonlySet<string>, reason: UnresolvedReason, files: readonly string[]): void => {
+    for (const id of [...ids].sort(byCodeUnit)) {
+      const known = result.unresolved.find((u) => u.id === id && u.reason === reason);
+      if (known) known.required_by.push(...files);
+      else result.unresolved.push({ id, required_by: [...files], reason });
+    }
+  };
+
+  const groups: { row: LedgerRow; files: string[]; ids: Set<string> }[] = [];
+  for (const [file, ids] of [...wanted.entries()].sort(([a], [b]) => byCodeUnit(a, b))) {
+    const row = instance.ledger.find((r) => r.file_name === ledgerKey(file));
+    if (row === undefined) {
+      unresolved(ids, "local_dependent", [file]);
+      continue;
+    }
+    const group = groups.find((g) => g.row.platform === row.platform && g.row.project_id === row.project_id && g.row.version_id === row.version_id);
+    if (group === undefined) groups.push({ row, files: [file], ids: new Set(ids) });
+    else {
+      group.files.push(file);
+      for (const id of ids) group.ids.add(id);
+    }
+  }
+
+  for (const { row, files, ids } of groups) {
+    let root: ModVersionInfo;
+    try {
+      root = findVersion(row.platform, row.project_id, row.version_id);
+    } catch (error) {
+      if (!(error instanceof IpcError) || error.code !== "mod_version_not_found") throw error;
+      unresolved(ids, "version_gone", files);
+      continue;
+    }
+    const planned = plan(instance, root, []);
+    for (const note of planned.unmet) if (!result.skipped.some((known) => JSON.stringify(known) === JSON.stringify(note))) result.skipped.push(note);
+    const pending = planned.items.filter((i) => !i.already_satisfied && i.required_by !== null);
+    if (pending.length === 0) {
+      unresolved(ids, "not_declared", files);
+      continue;
+    }
+    let bytes: number | null = 0;
+    for (const item of pending) bytes = bytes === null || item.version.file_size === null ? null : bytes + item.version.file_size;
+    result.targets.push({ platform: row.platform, project_id: row.project_id, version_id: row.version_id, file_name: files[0], title: planned.items[0].title, download_bytes: bytes });
+    for (const item of pending) {
+      if (!result.items.some((known) => known.version.platform === item.version.platform && known.version.project_id === item.version.project_id)) result.items.push(item);
+    }
+  }
+
+  for (const requirement of result.unresolved) requirement.required_by = [...new Set(requirement.required_by)].sort(byCodeUnit);
+  result.unresolved.sort((a, b) => byCodeUnit(a.id, b.id));
+  return result;
+}
+
 /** 通道的稳定程度：正式版 0、测试版 1、预览版 2。 */
 const CHANNEL_RANK: Readonly<Record<ReleaseChannel, number>> = { release: 0, beta: 1, alpha: 2 };
 
@@ -745,22 +975,24 @@ function pickUpdate(versions: readonly ModVersionInfo[], currentId: string, hold
   return picked === undefined ? null : picked;
 }
 
-function checkUpdates(instance: MockInstance): UpdateCandidate[] {
+/** 与后端一样：查过的是检查那一刻 mods 目录里的 .jar（按启用态文件名），没有 Mod 加载器或认不出游戏版本时什么都不查。 */
+function checkUpdates(instance: MockInstance): ModUpdatesDto {
   const kinds = instance.loaders.filter(isModLoader);
   const mc = instance.mc_version;
-  if (kinds.length === 0 || mc === null) return [];
+  if (kinds.length === 0 || mc === null) return { checked: [], candidates: [] };
   const keys = [...new Set(instance.files.filter((f) => ledgerKey(f.file_name).endsWith(".jar")).map((f) => ledgerKey(f.file_name)))].sort();
   const found: UpdateCandidate[] = [];
   for (const key of keys) {
     const row = instance.ledger.find((r) => r.file_name === key);
-    // 忽略更新的 Mod 连版本列表都不去取
-    if (!row || (row.update_hold !== null && row.update_hold.kind === "ignored")) continue;
+    // 忽略更新与锁在当前版本上的 Mod 连版本列表都不去取
+    const hold = row === undefined ? null : row.update_hold;
+    if (!row || (hold !== null && (hold.kind === "ignored" || hold.version_id === row.version_id))) continue;
     const versions = newestFirst(projectVersions(row.platform, row.project_id)).filter((v) => matchesFilters(v, [mc], kinds));
     const latest = pickUpdate(versions, row.version_id, row.update_hold);
     if (latest === null) continue;
     found.push({ file_name: key, title: row.title, current_version_id: row.version_id, current_version_number: row.version_number, latest });
   }
-  return found;
+  return { checked: keys, candidates: found };
 }
 
 /** 落位：同工程的旧文件改名为 `.old`，新文件放进来，卷宗换身份，历史记事件。 */
@@ -786,7 +1018,7 @@ function place(instance: MockInstance, items: PlannedItem[]): void {
     if (v.file_size === null) throw new Error(`mock 目录里的版本 ${v.version_id} 缺少 file_size`);
     // 启用状态跟着 Mod 走，停用的旧版换下来新版也停用；卷宗与历史仍按启用态文件名记账，与后端一致
     instance.files.push({ file_name: wasDisabled ? `${target}${DISABLED_SUFFIX}` : target, size: v.file_size, modified_ms: Date.now(), metadata: null });
-    // 换版本还是同一个 Mod：装进实例的时刻与更新检查设置跟着走
+    // 换版本还是同一个 Mod：装进实例的时刻与更新检查设置跟着走，锁在原版本上的锁定改锁换上的版本
     instance.ledger.push({
       file_name: target,
       platform: v.platform,
@@ -797,7 +1029,7 @@ function place(instance: MockInstance, items: PlannedItem[]): void {
       icon_url: item.icon_url,
       dependency_of: item.required_by,
       installed_at: previous ? previous.installed_at : at,
-      update_hold: previous ? previous.update_hold : null,
+      update_hold: previous ? holdAfterSwitch(previous.update_hold, previous.version_id, v.version_id) : null,
     });
     if (previous) {
       instance.history.push({
@@ -830,7 +1062,10 @@ function stage(taskId: string, step: number | null, message: string): void {
   emitMockEvent(CORE_EVENT, { kind: "stage", ...eventOwner(taskId, step), message });
 }
 
-/** 与后端 install_mod 同一条管线：按计划装上主项与缺的必需前置，卷宗登记来源，历史记一条安装事件。 */
+/**
+ * 与后端 install_mod 同一条管线：按计划装上主项与缺的必需前置，卷宗登记来源，历史记一条安装事件。
+ * 假后端的文件没有 Mod 标识，认不出别处来的同一个 Mod，所以不看 asDependency，kept 恒为空。
+ */
 function installMod(args: MockArgs): Promise<ModInstallOutcomeDto> {
   const read = argReader("install_mod", args);
   const taskId = read.string("taskId");
@@ -844,7 +1079,7 @@ function installMod(args: MockArgs): Promise<ModInstallOutcomeDto> {
   return runMockTask(taskId, async () => {
     const instance = mockInstance(versionId);
     stage(taskId, step, `准备从 ${platform === "modrinth" ? "Modrinth" : "CurseForge"} 安装 Mod 到 ${versionId}`);
-    const result = plan(instance, findVersion(platform, projectId, modVersionId));
+    const result = plan(instance, findVersion(platform, projectId, modVersionId), []);
     const pending = result.items.filter((i) => !i.already_satisfied);
     const bytes = pending.reduce((sum, i) => {
       if (i.version.file_size === null) throw new Error(`mock 目录里的版本 ${i.version.version_id} 缺少 file_size`);
@@ -856,7 +1091,39 @@ function installMod(args: MockArgs): Promise<ModInstallOutcomeDto> {
     place(instance, result.items);
     stage(taskId, step, `Mod ${main.file_name} 已安装`);
     const onDisk = diskName(instance, main.file_name);
-    return { file_name: onDisk, path: `${mockModsDir(versionId)}/${onDisk}`, platform: main.platform, skipped: result.unmet };
+    return { file_name: onDisk, path: `${mockModsDir(versionId)}/${onDisk}`, platform: main.platform, skipped: result.unmet, kept: [] };
+  }).finally(() => hold.release());
+}
+
+/** 与后端 install_missing_dependencies 同一口径：要求方仍装着这一版才补它缺的前置，主项不动；已不是这一版时什么都不装，只回一条说明。 */
+function installMissingDependencies(args: MockArgs): Promise<MissingDependenciesOutcomeDto> {
+  const read = argReader("install_missing_dependencies", args);
+  const taskId = read.string("taskId");
+  const step = read.nullableInteger("step");
+  const versionId = read.string("versionId");
+  const platform = parsePlatformArg(read.string("platform"));
+  const projectId = read.string("projectId");
+  const modVersionId = read.string("modVersionId");
+  ensureMockGameDir(args, "install_missing_dependencies");
+  const hold = acquireMockInstance(versionId, "modifying");
+  return runMockTask(taskId, async () => {
+    const instance = mockInstance(versionId);
+    const result = plan(instance, findVersion(platform, projectId, modVersionId), []);
+    const root = result.items[0];
+    if (!root.already_satisfied) {
+      const name = root.title === null ? root.version.file_name : root.title;
+      const changed: SkipNoteDto = { kind: "requirer_changed", name };
+      return { skipped: [changed] };
+    }
+    const pending = result.items.filter((i) => !i.already_satisfied);
+    const bytes = pending.reduce((sum, i) => {
+      if (i.version.file_size === null) throw new Error(`mock 目录里的版本 ${i.version.version_id} 缺少 file_size`);
+      return sum + i.version.file_size;
+    }, 0);
+    if (pending.length > 0) await simulateDownload(taskId, root.version.file_name, bytes, step);
+    assertNotBusy(versionId, pending.map((i) => i.version.file_name));
+    place(instance, result.items);
+    return { skipped: result.unmet };
   }).finally(() => hold.release());
 }
 
@@ -936,11 +1203,36 @@ export function placeMockPackMods(versionId: string, mcVersion: string, loaders:
   });
 }
 
+/**
+ * 整合包就地更新、回到上一版落地时换 mods/ 里由整合包管着的文件：remove 按盘上的写法（含 .disabled）删，add 按要落地的写法放；
+ * 同时换上实例此刻的游戏版本与加载器（换线之后 Mod 的落位判定按新的来）。与导入一样不进卷宗、没有元数据；
+ * 要删的不在、要放的已在都是调用方算错了，直接抛错。
+ */
+export function replaceMockPackMods(
+  versionId: string,
+  change: { add: readonly { file_name: string; size: number }[]; remove: readonly string[]; mcVersion: string; loaders: readonly string[] },
+): void {
+  const instance = mockInstance(versionId);
+  for (const name of change.remove) {
+    if (!hasFile(instance, name)) throw new Error(`mock 实例 ${versionId} 的 mods 里没有 ${name}`);
+  }
+  instance.files = instance.files.filter((f) => !change.remove.includes(f.file_name));
+  const now = Date.now();
+  for (const file of change.add) {
+    if (hasFile(instance, file.file_name)) throw new Error(`mock 实例 ${versionId} 的 mods 里已有 ${file.file_name}`);
+    instance.files.push({ file_name: file.file_name, size: file.size, modified_ms: now, metadata: null });
+  }
+  instance.mc_version = change.mcVersion;
+  instance.loaders = change.loaders.filter(isModLoader);
+}
+
 export const handlers: MockHandlers = {
   list_mods: (args) => {
     const id = requireString(args.versionId, "versionId");
     return listMods(id, mockInstance(id));
   },
+  // 只读：不占实例，与 list_mods 一样
+  mod_dependency_report: (args): ModDependencyReport => dependencyReport(mockInstance(requireString(args.versionId, "versionId"))),
   // 改动 Mod 与后端一样先校验参数、再占住实例（modifying）：与改名、删除、新建、补全互斥，与运行中的游戏兼容
   set_mod_enabled: (args) => {
     const id = requireString(args.versionId, "versionId");
@@ -1047,7 +1339,7 @@ export const handlers: MockHandlers = {
     if (args.gameDir !== undefined) ensureMockGameDir(args, "check_updates");
     return withMockInstance(id, "modifying", () => checkUpdates(mockInstance(id)));
   },
-  update_mod: async (args): Promise<ModUpdateOutcomeDto> => {
+  update_mod: async (args): Promise<ModUpdateOutcomeDto | null> => {
     const taskId = requireString(args.taskId, "taskId");
     const step = argReader("update_mod", args).nullableInteger("step");
     const id = requireString(args.versionId, "versionId");
@@ -1063,10 +1355,12 @@ export const handlers: MockHandlers = {
     }
     try {
       const instance = mockInstance(id);
+      // 作为组合任务的一项：旧文件已随前面某个 Mod 的更新换掉或已移除时跳过，与后端一致
+      if (step !== null && !present(instance, ledgerKey(fileName))) return null;
       const row = instance.ledger.find((r) => r.file_name === ledgerKey(fileName));
       if (!row) throw refuse(`${mockModsDir(id)}/${fileName}`, `${fileName} 没有平台来源记录，无法自动更新。请先检查更新以识别此文件`);
       stage(taskId, step, `准备将 ${fileName} 更新到版本 ${modVersionId}`);
-      const result = plan(instance, findVersion(row.platform, row.project_id, modVersionId));
+      const result = plan(instance, findVersion(row.platform, row.project_id, modVersionId), []);
       // 真实后端在下载阶段观察取消；这里让出一次事件循环，给 cancel_task 留出到达的机会。
       await Promise.resolve();
       if (isMockTaskCancelled(taskId)) throw new IpcError("cancelled", "已取消");
@@ -1094,7 +1388,7 @@ export const handlers: MockHandlers = {
     const unfiltered = gameVersions.length === 0 && loaders.length === 0;
     return { versions, truncated: unfiltered && truncatedListings.has(`${platform}:${projectId}`) };
   },
-  match_instances: (args): InstanceMatch[] => {
+  match_instances: (args): InstanceMatchWire[] => {
     const platform = parsePlatform(args.platform);
     const projectId = requireNonEmpty(args.projectId, "projectId");
     const type = parseMatchType(args.resourceType);
@@ -1103,9 +1397,9 @@ export const handlers: MockHandlers = {
     // 资源包这类靠版本列表认盘上的文件；指定了版本也要整份列表，才认得出装着的是别的版本。
     const known = type === "mod" || pinned === null ? versions : projectVersions(platform, projectId);
     const ready = mockInstanceIds().filter((id) => mockInstanceFacts(id) !== null);
-    const rows: InstanceMatch[] = ready.map((id) => {
+    const rows: InstanceMatchWire[] = ready.map((id) => {
       const instance = mockInstance(id);
-      let compatibility: Compatibility;
+      let compatibility: CompatibilityWire;
       let best: ModVersionInfo | null;
       if (pinned === null) [compatibility, best] = pickBest(type, versions, instance);
       else {
@@ -1113,9 +1407,13 @@ export const handlers: MockHandlers = {
         best = compatibility.kind === "mismatch" ? null : versions[0];
       }
       let installed: InstalledCopy | null;
+      let worldCopies: InstalledCopy[] | null = null;
       if (type === "mod") {
         const row = instance.ledger.find((r) => r.platform === platform && r.project_id === projectId && present(instance, r.file_name));
         installed = row ? { file_name: row.file_name, version_id: row.version_id, version_number: row.version_number, world: null } : null;
+      } else if (type === "data_pack") {
+        worldCopies = installedWorldPacks(id, newestFirst(known));
+        installed = worldCopies.length === 0 ? null : worldCopies[0];
       } else {
         installed = installedPack(id, type, newestFirst(known));
       }
@@ -1128,6 +1426,9 @@ export const handlers: MockHandlers = {
         compatibility,
         best_version: best,
         installed,
+        world_copies: worldCopies,
+        shader_loader: type === "shader" ? hasShaderLoader(id, instance) : null,
+        bridge: mockBridge(platform, type, versions, instance, best),
       };
     });
     return rows.sort((a, b) => TIER[a.state] - TIER[b.state] || byCodeUnit(a.version_id, b.version_id));
@@ -1147,14 +1448,19 @@ export const handlers: MockHandlers = {
         }
         return { status: "ready", version_id: id, sources };
       }),
-  plan_install: (args) => {
+  plan_install: (args): InstallPlan => {
+    // 类型不对在真机上是 Tauri 的反序列化错误，先于命令体里的校验
+    const selected = argReader("plan_install", args).strings("optional");
     const platform = parsePlatform(args.platform);
     const projectId = requireNonEmpty(args.projectId, "projectId");
     const modVersionId = requireNonEmpty(args.modVersionId, "modVersionId");
     const instance = mockInstance(args.versionId);
-    const { items, skipped } = plan(instance, findVersion(platform, projectId, modVersionId));
-    return { items, skipped };
+    const { items, optional, skipped } = plan(instance, findVersion(platform, projectId, modVersionId), selected);
+    return { items, optional, skipped };
   },
+  // 只读：不占实例，与 plan_install 一样
+  plan_dependency_repair: (args): DependencyRepairPlan => dependencyRepairPlan(mockInstance(requireString(args.versionId, "versionId"))),
+  install_missing_dependencies: installMissingDependencies,
 };
 
 export function reset(): void {
@@ -1163,10 +1469,11 @@ export function reset(): void {
   truncatedListings.clear();
   delistedVersions.clear();
   channelOverrides.clear();
+  dependencyOverrides.clear();
   changelogOverrides.clear();
 }
 
-// 工程目录是固定的种子，不存；被占用的文件只在一次命令里有意义，也不存。测试钩子登记的通道与更新日志同样不存。
+// 工程目录是固定的种子，不存；被占用的文件只在一次命令里有意义，也不存。测试钩子登记的通道、依赖与更新日志同样不存。
 // 版本 2：卷宗行加了装进实例的时刻与更新检查设置。
 export const persist: MockPersist = {
   version: 2,

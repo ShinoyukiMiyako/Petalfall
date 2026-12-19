@@ -8,18 +8,20 @@ import { hueOf } from "../../../art/illustrations/seed";
 import { Spinner } from "../../../art/Spinner";
 import { LOADER_NAME } from "../../../copy/flows";
 import type { InstanceSummary } from "../../../domain/adapt";
-import { formatBytes, formatCount, formatDate, formatRelative } from "../../../domain/format";
+import { formatBytes, formatCount, formatDate, formatRelativeLabel } from "../../../domain/format";
 import { useLoadingGate } from "../../../lib/loading-gate";
 import { fade, springs } from "../../../lib/motion";
 import { REFLOW_PAUSED_ATTR, useReflow } from "../../../lib/reflow";
 import { cx } from "../../../lib/util";
 import type { Platform } from "../../../domain/types";
-import { useShell } from "../../../shell/shell";
+import { useNav, useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
-import { useLauncherActions, useLauncherSelector, useNow } from "../../../state/launcher";
+import { errorText } from "../../../state/errors";
+import { shallowArrayEqual, useLauncherActions, useLauncherSelector, useNow } from "../../../state/launcher";
 import { useManifest } from "../../../state/queries/catalog";
-import { useModVersions, useProjectDetail, type DependencyProject, type HitSource, type ModVersionList, type ProjectDetail, type ResourceType, type ZhName } from "../../../state/queries/discover";
+import { useModVersionsCovering, useProjectDetail, type DependencyProject, type HitSource, type ModVersionList, type ProjectDetail, type ResourceType, type ZhName } from "../../../state/queries/discover";
 import type { ResourceResult } from "../../../state/resource";
+import type { DiscoverSubscribe } from "../../../state/route";
 import { Icon, type IconName } from "../../../art/Icon";
 import { Appear } from "../../../ui/Appear";
 import { Button } from "../../../ui/Button";
@@ -42,13 +44,14 @@ import { parseBody } from "../../../ui/richtext-parse";
 import { Thumb } from "../../../ui/Thumb";
 import { tabStep } from "../../instance/model";
 import { BLOCKED_COPY, DETAIL_COPY, INSTALL_COPY, KIND_LABEL, MODPACK_COPY, PLATFORM_LABEL, SEARCH_COPY, ZH_COPY } from "../copy";
-import { categoryDisplay, entryHue, parsePlatformTime, projectOrigins, resourceKindOf } from "../model";
+import { categoryDisplay, entryHue, instanceGameVersions, parsePlatformTime, projectOrigins, resourceKindOf } from "../model";
 import { dotLoaders } from "../ResultCard";
 import { fitsAnyInstance, gameVersionSummary, sortGameVersions } from "../versions";
-import { useShowZhName } from "../zh-names";
-import { InstallLabel, InstallPanel } from "./InstallPanel";
+import { showsZhName } from "../zh-names";
+import { InstallLabel, InstallPanel, installableType } from "./InstallPanel";
 import { useKept } from "./kept";
 import { ModpackPanel } from "./ModpackPanel";
+import { SubscribeFacts } from "./SubscribeFacts";
 import styles from "./detail.module.css";
 
 /** 头图高度。 */
@@ -69,6 +72,8 @@ const TARGET_SKELETON_ROWS = 2;
 const LAYER_SHIFT = 16;
 /** 新一层的入场：位移走 soft，透明度走淡入补间。 */
 const LAYER_ENTER: Transition = { ...springs.soft, opacity: fade.in };
+/** 整合包的版本列表不按实例的游戏版本补拉：同一份空表，选择器每次给出的都是它。 */
+const NO_GAME_VERSIONS: readonly string[] = [];
 
 export interface DetailTarget {
   platform: Platform;
@@ -84,9 +89,11 @@ export interface ResourceDetailProps {
   onClose: () => void;
   fitInstance: string | null;
   online: boolean;
+  /** 从平台链接订阅进入详情时携带的上下文；未传时尝试在打开首帧从路由接手。 */
+  subscribe?: DiscoverSubscribe | null;
 }
 
-export function ResourceDetail({ target, onClose, fitInstance, online }: ResourceDetailProps) {
+export function ResourceDetail({ target, onClose, fitInstance, online, subscribe }: ResourceDetailProps) {
   const [footerHost, setFooterHost] = useState<HTMLElement | null>(null);
   // 弹窗定高，介绍常常超出、版本与骨架常常不超出：换标签、骨架换正文时滚动条出没，头图、统计条与两栏跟着横移一个槽宽。
   // 槽位常驻，代价是头图与统计条右侧总留一条槽宽的空边
@@ -103,7 +110,15 @@ export function ResourceDetail({ target, onClose, fitInstance, online }: Resourc
       footer={<div ref={setFooterHost} className={styles.footerHost} />}
     >
       {target !== null && (
-        <DetailStack key={`${target.platform}:${target.projectId}`} target={target} onClose={onClose} fitInstance={fitInstance} online={online} footerHost={footerHost} />
+        <DetailStack
+          key={`${target.platform}:${target.projectId}`}
+          target={target}
+          onClose={onClose}
+          fitInstance={fitInstance}
+          online={online}
+          footerHost={footerHost}
+          subscribe={subscribe}
+        />
       )}
     </Modal>
   );
@@ -123,6 +138,7 @@ interface DetailStackProps {
   fitInstance: string | null;
   online: boolean;
   footerHost: HTMLElement | null;
+  subscribe?: DiscoverSubscribe | null;
 }
 
 /** 「返回」按钮上的上一层名称：上一层的详情一定先加载过才能点进前置，标题拿不到时退回工程 id。 */
@@ -148,7 +164,16 @@ type LayerDir = 1 | -1 | 0;
  * 换层时新的一层从它在层级里那一侧滑进来，看得出是进了一层还是退了一层；旧的一层同帧撤掉，不和新层叠着淡出
  * （它的底栏挂在弹窗页脚里，叠着就是两份底栏）。点进前置从新资源的开头看起，返回回到点进去之前看到的位置与来源。
  */
-function DetailStack({ target, onClose, fitInstance, online, footerHost }: DetailStackProps) {
+function DetailStack({ target, onClose, fitInstance, online, footerHost, subscribe }: DetailStackProps) {
+  const { route } = useNav();
+  const [capturedSubscribe] = useState<DiscoverSubscribe | null>(() => {
+    if (subscribe !== undefined) return subscribe;
+    if (route.page === "discover" && route.subscribe !== undefined && route.open?.platform === target.platform && route.open?.projectId === target.projectId) {
+      return route.subscribe;
+    }
+    return null;
+  });
+  const activeSubscribe = subscribe !== undefined ? subscribe : capturedSubscribe;
   const [nav, setNav] = useState<{ stack: StackEntry[]; dir: LayerDir }>({ stack: [{ ...target, picked: null }], dir: 0 });
   const [titles, setTitles] = useState<ReadonlyMap<string, string>>(() => new Map());
   const rememberTitle = useCallback((key: string, title: string) => setTitles((prev) => (prev.get(key) === title ? prev : new Map(prev).set(key, title))), []);
@@ -198,6 +223,7 @@ function DetailStack({ target, onClose, fitInstance, online, footerHost }: Detai
         fitInstance={fitInstance}
         online={online}
         footerHost={footerHost}
+        subscribe={level === 1 ? activeSubscribe : null}
       />
     </motion.div>
   );
@@ -214,6 +240,7 @@ interface DetailSourcesProps {
   fitInstance: string | null;
   online: boolean;
   footerHost: HTMLElement | null;
+  subscribe: DiscoverSubscribe | null;
 }
 
 /** 合并卡：两个平台都有这个工程，可以切换来源。 */
@@ -398,7 +425,7 @@ function DetailError({ onClose, footerHost, error, retry }: DetailSourcesProps &
       <EmptyState
         scene="error"
         title={DETAIL_COPY.loadFailed}
-        body={<span className={styles.selectable}>{error.message}</span>}
+        body={<span className={styles.selectable}>{errorText(error)}</span>}
         action={
           <Button variant="secondary" icon="refresh" onClick={retry}>
             {SEARCH_COPY.retry}
@@ -434,9 +461,9 @@ interface DetailBodyProps extends DetailSourcesProps {
   platforms: readonly Platform[];
 }
 
-function DetailBody({ entry, detail, onTitle, onClose, onOpenDependency, fitInstance, online, footerHost, sourceSwitch, platforms }: DetailBodyProps) {
+function DetailBody({ entry, detail, onTitle, onClose, onOpenDependency, fitInstance, online, footerHost, sourceSwitch, platforms, subscribe }: DetailBodyProps) {
   const tabsId = useId();
-  const zh = useShowZhName() ? detail.zh_name : null;
+  const zh = showsZhName() ? detail.zh_name : null;
   // 点进前置后，返回按钮要写上一层的名字：与头图的标题一致
   const titleKey = `${entry.platform}:${entry.projectId}`;
   const title = zh === null ? detail.title : zh.zh;
@@ -447,12 +474,15 @@ function DetailBody({ entry, detail, onTitle, onClose, onOpenDependency, fitInst
   const onTab = useCallback((next: DetailTab) => setTabNav((prev) => (prev.tab === next ? prev : { tab: next, dir: tabStep(DETAIL_TAB_ORDER, prev.tab, next) })), []);
   // 切换来源时本组件不重新挂载（标签、安装面板的勾选都留着），但选定的版本只属于它所在的平台：换了平台回到「自动」
   const detailKey = `${detail.platform}:${detail.project_id}`;
-  const [pin, setPin] = useState<{ key: string; versionId: string | null }>({ key: detailKey, versionId: null });
+  const [pin, setPin] = useState<{ key: string; versionId: string | null }>(() => ({ key: detailKey, versionId: subscribe === null ? null : subscribe.versionId }));
   const pinned = pin.key === detailKey ? pin.versionId : null;
   const onPin = useCallback((versionId: string | null) => setPin({ key: detailKey, versionId }), [detailKey]);
-  const versions = useModVersions(detail.platform, detail.project_id, [], []);
   const kind = resourceKindOf(detail.resource_type);
   const isPack = kind === "modpack";
+  // 整合包装出新实例，不装进已有实例：列表截断时不按实例的游戏版本补拉
+  const gameVersions = useLauncherSelector((s) => (isPack ? NO_GAME_VERSIONS : instanceGameVersions(s.instances)), shallowArrayEqual);
+  // 版本标签与安装面板的版本下拉都只列能当这种资源装的版本：同一工程下几种资源并存时，选不到别种资源的文件
+  const versions = useModVersionsCovering(detail.platform, detail.project_id, gameVersions, isPack ? null : installableType(detail));
   const switching = sourceSwitch !== null && sourceSwitch.switching;
   // 画的这份详情不属于选中的平台：新平台的还在路上，或者没取到。两种情况下版本列表与右栏都是上一个平台的，
   // 点选会记在旧平台上、安装会装错平台，所以按「是不是这个平台的」判，不按「是不是正在加载」判
@@ -472,6 +502,7 @@ function DetailBody({ entry, detail, onTitle, onClose, onOpenDependency, fitInst
     <div className={styles.root} aria-busy={switching || undefined}>
       <DetailHero detail={detail} zh={zh} listedType={detail.platform === entry.platform ? entry.listedType : null} platforms={platforms} stale={stale} />
       <StatsBar detail={detail} stale={stale} />
+      <SubscribeFacts subscribe={subscribe} />
       <div ref={tier === "compact" ? gridReflow : undefined} className={styles.bodyGrid}>
         <div ref={mainReflow} className={styles.mainColumn}>
           <div className={styles.tabsRow}>
@@ -514,7 +545,7 @@ function DetailBody({ entry, detail, onTitle, onClose, onOpenDependency, fitInst
                 }
               >
                 <span className={styles.errorTitle}>{DETAIL_COPY.loadFailed}</span>
-                <span className={styles.errorText}>{sourceSwitch.failed.error.message}</span>
+                <span className={styles.errorText}>{errorText(sourceSwitch.failed.error)}</span>
               </Callout>
             )}
           </Appear>
@@ -545,6 +576,7 @@ function DetailBody({ entry, detail, onTitle, onClose, onOpenDependency, fitInst
               showingPrevious={showingPrevious}
               footerHost={footerHost}
               onClose={onClose}
+              subscribe={subscribe}
             />
           ) : (
             <InstallPanel
@@ -588,7 +620,7 @@ function SwitchSpinner() {
 
 /**
  * 类型标与结果卡一致：同时发布成 Mod 与数据包的工程，Modrinth 的详情说不出它也是数据包，
- * 从「数据包」点进来却标 Mod 就对不上卡。只改这个标：安装面板仍按详情的类型走，这类工程的版本里 jar 与 zip 混着。
+ * 从「数据包」点进来却标 Mod 就对不上卡。只改这个标：安装面板与版本列表仍按详情的类型走，只标了数据包的版本不列。
  */
 function DetailHero({ detail, zh, listedType, platforms, stale }: DetailHeroProps) {
   const kind = resourceKindOf(listedType === null ? detail.resource_type : listedType);
@@ -688,7 +720,7 @@ function StatsBar({ detail, stale }: { detail: ProjectDetail; stale: boolean }) 
       <Stat icon="download" label={DETAIL_COPY.statDownloads} value={formatCount(detail.downloads)} />
       <Stat icon="heart" label={DETAIL_COPY.statFollows} value={detail.follows === null ? DETAIL_COPY.notProvided : formatCount(detail.follows)} />
       <Stat icon="layers" label={DETAIL_COPY.statLatest} value={latest === null ? DETAIL_COPY.noVersion : latest.version_number} />
-      <Stat icon="clock" label={DETAIL_COPY.statUpdated} value={modified === null ? DETAIL_COPY.notProvided : formatRelative(modified, now)} />
+      <Stat icon="clock" label={DETAIL_COPY.statUpdated} value={modified === null ? DETAIL_COPY.notProvided : formatRelativeLabel(modified, now)} />
       <Stat
         icon="file"
         label={isPack ? DETAIL_COPY.statPackSize : DETAIL_COPY.statFileSize}
@@ -714,7 +746,7 @@ function IntroTab({ detail, onOpenDependency }: { detail: ProjectDetail; onOpenD
   const reflow = useReflow<HTMLDivElement>();
   return (
     <div ref={reflow} className={styles.intro}>
-      {blocks.length > 0 ? <RichText blocks={blocks} /> : <p className={styles.bodyParagraph}>{detail.summary === "" ? DETAIL_COPY.noBody : detail.summary}</p>}
+      {blocks.length > 0 ? <RichText blocks={blocks} imageScope="body" /> : <p className={styles.bodyParagraph}>{detail.summary === "" ? DETAIL_COPY.noBody : detail.summary}</p>}
       {(kind === "mod" || kind === "modpack") && loaders.length > 0 && (
         <section className={styles.section}>
           <h3 className={styles.sectionTitle}>{DETAIL_COPY.loadersTitle}</h3>
@@ -815,7 +847,7 @@ function VersionsTab({ detail, versions, pinned, onPin, showingPrevious }: Versi
     return (
       <Callout tone="danger" fullText action={<Button size="sm" variant="ghost" onClick={versions.reload}>{SEARCH_COPY.retry}</Button>}>
         <span className={styles.errorTitle}>{DETAIL_COPY.versionsFailed}</span>
-        <span className={styles.errorText}>{versions.error.message}</span>
+        <span className={styles.errorText}>{errorText(versions.error)}</span>
       </Callout>
     );
   }
@@ -927,7 +959,7 @@ function VersionsList({ detail, data, stale, showingPrevious, dim, filter, shown
                   meta={meta}
                   trailing={
                     showLoaders && loaders.length > 0 ? (
-                      <span className={styles.versionLoaders} role="img" aria-label={loaders.map((l) => LOADER_NAME[l]).join("、")}>
+                      <span className={styles.versionLoaders} role="img" aria-label={DETAIL_COPY.loaderList(loaders.map((l) => LOADER_NAME[l]))}>
                         {loaders.map((l) => (
                           <LoaderDot key={l} loader={l} />
                         ))}

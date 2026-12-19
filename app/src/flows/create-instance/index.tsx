@@ -4,12 +4,14 @@
 // 选择之间的联动：关掉快照或远古版本的显示而当前版本被藏起来时回到最新正式版；换了游戏版本而当前加载器
 // 不支持时回到原版；换了加载器（含被动回到原版）时已到达的进度收回到当前步，免得跳过新出现的「加载器版本」。
 // 加载器版本默认取推荐版，只有用户在那一步明确选过才记住，且只对选它时的加载器与游戏版本有效。
+// 带预设打开时游戏版本与加载器停在预设的那个上，照样逐步走过，随时能改。
 //
 // 创建只是把安装任务放进下载队列：成功后通知「开始安装」、把新实例设为当前实例、关闭弹窗，
 // 勾选了「创建后打开」就进实例详情；失败时弹窗停在确认步，顶部给出原因。
 //
-// 确认步的开局选项（沿用默认设置、加载器的 API、性能组合）的勾选记在这里而不是确认步里：跳回前面改了加载器或版本
-// 再回来，用户动过的勾选还在。默认设置与开局 Mod 从选定加载器起就开始查，到确认步时多半已经查好。
+// 确认步的开局选项（沿用默认设置、加载器的 API、性能组合、OptiFine）的勾选记在这里而不是确认步里：跳回前面改了加载器或版本
+// 再回来，用户动过的勾选还在。默认设置、开局 Mod 与 OptiFine 从选定加载器起就开始查，到确认步时多半已经查好。
+// OptiFine 只在原版（单独安装）与 Forge（放进 mods）时出现，装的是能装的最新正式版。
 
 import { AnimatePresence, motion, useComposedRefs, useIsPresent, useReducedMotionConfig, type AnimationDefinition } from "framer-motion";
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref } from "react";
@@ -17,6 +19,7 @@ import { Icon } from "../../art/Icon";
 import { DEFAULT_COVER, type InstanceCover } from "../../art/iso/covers";
 import { InstanceAvatarBase } from "../../art/iso/InstanceAvatarBase";
 import { ACTION_ERROR, coverLabel, LOADER_NAME } from "../../copy/flows";
+import { preselectedLoader } from "../../domain/game-versions";
 import { instanceNameError } from "../../domain/rules";
 import type { LoaderKind } from "../../domain/types";
 import { springAt, stepPane, stepPaneFade } from "../../lib/motion";
@@ -27,7 +30,7 @@ import { useNav, useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import type { FlowProps } from "../../state/flows";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
-import { useLoaderVersions, useManifest, useVersionRequirements } from "../../state/queries/catalog";
+import { useLoaderVersions, useManifest, useOptiFineBuilds, useVersionRequirements } from "../../state/queries/catalog";
 import { useStarterMods, useTemplateInfo } from "../../state/queries/starter";
 import { canPinMore } from "../../state/selectors";
 import { Appear } from "../../ui/Appear";
@@ -48,6 +51,9 @@ import {
   manifestProblem,
   newInstanceIsolated,
   NO_PICKS,
+  offersOptiFine,
+  optifineBlock,
+  optifineChoice,
   optionChecked,
   recommendedLoaderVersion,
   STARTER_API,
@@ -202,10 +208,10 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
   const [snapshotsPick, setSnapshotsPick] = useState<boolean | null>(null);
   const [oldPick, setOldPick] = useState<boolean | null>(null);
   const [query, setQuery] = useState("");
-  const [loader, setLoader] = useState<LoaderKind>("vanilla");
+  const [loaderPick, setLoaderPick] = useState<LoaderKind | null>(null);
   const [loaderVersionPick, setLoaderVersionPick] = useState<LoaderVersionPick | null>(null);
   const [cover, setCover] = useState<InstanceCover>(DEFAULT_COVER);
-  const [openAfter, setOpenAfter] = useState(true);
+  const [openAfter, setOpenAfter] = useState(preset === null || preset.onCreated === undefined);
   const [picks, setPicks] = useState<StarterPicks>(NO_PICKS);
 
   // ---- 步骤
@@ -239,6 +245,10 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
   const version: GameVersion | null = !usable ? null : picked !== undefined ? picked : defaultVersion;
   const shownVersions = versions === null ? [] : filterVersions(versions, filter);
 
+  // 预选的加载器按打开时的默认版本定，之后换了版本也不跟着另挑：新版本装不了它时与手选的一样回到原版（见 pickVersion）
+  const preselected = preset === null || preset.loaders === undefined || defaultVersion === null ? null : preselectedLoader(defaultVersion, preset.loaders);
+  const defaultLoader: LoaderKind = preselected === null ? "vanilla" : preselected;
+  const loader = loaderPick !== null ? loaderPick : defaultLoader;
   const loaderChoice = loader === "vanilla" ? null : loader;
   const loaderVersions = useLoaderVersions(loaderChoice, version === null ? null : version.id);
   const recommended = loaderVersions.data === undefined ? null : recommendedLoaderVersion(loaderVersions.data);
@@ -248,7 +258,13 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
   // ---- 开局选项
   const template = useTemplateInfo();
   const starter = useStarterMods(loader, version === null ? null : version.id);
-  const isolated = settings === null || version === null ? null : newInstanceIsolated(settings.isolationPolicy, loader, version.type);
+  // Forge 要等版本号定下来才知道哪一版 OptiFine 合得来
+  const optifineOffered = offersOptiFine(loader);
+  const optifineBuilds = useOptiFineBuilds(optifineOffered && version !== null && (loader === "vanilla" || loaderVersion !== null) ? version.id : null, loader === "forge" ? loaderVersion : null);
+  const optifineUnavailable = optifineOffered ? optifineBlock(optifineBuilds) : null;
+  const optifine = optifineBuilds.status === "ready" ? optifineChoice(optifineBuilds.data) : null;
+  const optifineChecked = optifineOffered && optionChecked(optifineUnavailable, picks.optifine, false);
+  const isolated = settings === null || version === null ? null : newInstanceIsolated(settings.isolationPolicy, loader, version.type, optifineChecked);
   const templateUnavailable = templateBlock(template, isolated);
   const hasApi = STARTER_API[loader] !== undefined;
   const apiUnavailable = hasApi ? starterBlock(starter, "api") : null;
@@ -257,6 +273,7 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
     template: optionChecked(templateUnavailable, picks.template, true),
     api: hasApi && optionChecked(apiUnavailable, picks.api, true),
     performance: loader !== "vanilla" && optionChecked(performanceUnavailable, picks.performance, false),
+    optifine: optifineChecked,
   };
 
   const visible = visibleSteps(loader);
@@ -292,7 +309,7 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
 
   // ---- 联动
   const changeLoader = (next: LoaderKind) => {
-    setLoader(next);
+    setLoaderPick(next);
     setReached(index);
   };
   const pickVersion = (target: GameVersion) => {
@@ -311,7 +328,7 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
   const filled = filledCount({
     name: trimmed,
     versionChanged: version !== null && defaultVersion !== null && version.id !== defaultVersion.id,
-    loader,
+    loaderChanged: loader !== defaultLoader,
     loaderVersionChanged: loaderVersion !== null && recommended !== null && loaderVersion !== recommended,
     coverChanged: cover.block !== DEFAULT_COVER.block,
   });
@@ -331,8 +348,10 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
     setCreating(true);
     // 上一次的失败横幅留到这一次有结果：先清空再插回，整步内容会上跳再被推下
     const starterMods = starter.status === "ready" ? starterSelection(starter.data, checked.api, checked.performance) : [];
+    if (checked.optifine && optifine === null) throw new Error("勾选了 OptiFine 却没有能装的版本");
+    const optifineEdition = checked.optifine && optifine !== null ? optifine.edition : null;
     const result = await run(
-      () => actions.createInstance({ name: trimmed, mcVersion: version.id, loader, loaderVersion, cover: cover.block, useTemplate: checked.template, starterMods }),
+      () => actions.createInstance({ name: trimmed, mcVersion: version.id, loader, loaderVersion, cover: cover.block, useTemplate: checked.template, starterMods, optifine: optifineEdition }),
       ACTION_ERROR.createInstance,
     );
     if (!result.ok) {
@@ -343,6 +362,7 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
     const id = result.value;
     actions.toast("info", CREATE_COPY.started(trimmed), CREATE_COPY.startedBody);
     onClose();
+    if (preset !== null && preset.onCreated !== undefined) preset.onCreated(id);
     if (openAfter) go({ page: "instance", id, tab: "overview" });
   };
 
@@ -430,6 +450,10 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
               starter,
               apiBlock: apiUnavailable,
               performanceBlock: performanceUnavailable,
+              optifine: optifineBuilds,
+              optifineBlock: optifineUnavailable,
+              optifineEdition: optifine === null ? null : optifine.edition,
+              forgeVersion: loader === "forge" ? loaderVersion : null,
               checked,
               onPick: (key, value) => setPicks((p) => ({ ...p, [key]: value })),
               now,

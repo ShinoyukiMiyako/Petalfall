@@ -1,7 +1,7 @@
 // 发现页测试用的样本构造：只被本目录的 *.test.ts(x) 引用。
 
 import type { InstanceSummary } from "../../domain/adapt";
-import type { InstanceMatch, ModVersionInfo, SearchEntry, SearchResultDto } from "../../state/queries/discover";
+import type { InstanceMatch, InstanceMatchWire, ModVersionInfo, SearchEntry, SearchResultDto } from "../../state/queries/discover";
 
 export function summary(id: string, overrides: Partial<InstanceSummary> = {}): InstanceSummary {
   return {
@@ -35,7 +35,9 @@ export function summary(id: string, overrides: Partial<InstanceSummary> = {}): I
     worldCount: 0,
     resourcePackCount: 0,
     isolated: false,
+    nameOnJavaPath: true,
     memoryMb: null,
+    isolationSetting: "follow_global",
     modpack: null,
     modpackError: null,
     lastCrashAt: null,
@@ -70,7 +72,10 @@ export function modVersion(id: string, overrides: Partial<ModVersionInfo> = {}):
   };
 }
 
-export function match(instanceId: string, overrides: Partial<InstanceMatch> = {}): InstanceMatch {
+/** 落位矩阵的一行：直接测判定时原因是写好的句子，模拟后端返回时是种类与参数。 */
+export function match(instanceId: string, overrides?: Partial<InstanceMatch>): InstanceMatch;
+export function match(instanceId: string, overrides: Partial<InstanceMatchWire>): InstanceMatchWire;
+export function match(instanceId: string, overrides: Partial<InstanceMatch | InstanceMatchWire> = {}): InstanceMatch | InstanceMatchWire {
   return {
     version_id: instanceId,
     mc_version: "1.21.1",
@@ -79,6 +84,9 @@ export function match(instanceId: string, overrides: Partial<InstanceMatch> = {}
     compatibility: { kind: "match" },
     best_version: modVersion("v2"),
     installed: null,
+    world_copies: null,
+    shader_loader: null,
+    bridge: null,
     ...overrides,
   };
 }

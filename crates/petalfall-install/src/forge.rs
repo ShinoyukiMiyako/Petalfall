@@ -301,13 +301,74 @@ enum Target<'t> {
     Instance(&'t str),
 }
 
-/// 同一时刻只让一个 Forge / NeoForge 安装进来。
+/// 同一时刻只让一个 Forge / NeoForge 安装跑处理器。
 ///
 /// 处理器把产物直接写进共享的 libraries（同一游戏版本的映射表、改过的客户端 jar），不经下载引擎的
 /// 原子落位：两个实例同时装同一个 Forge 版本，甚至同一游戏版本的不同 Forge 版本，都会并发写同一批
-/// 文件，产物校验随之失败或留下坏文件。installer 也缓存在共享位置，先装完的一方会把它删掉，另一方
-/// 随后读它就失败。串行的代价只是后来的那个多等一会儿。
+/// 文件，产物校验随之失败或留下坏文件。串行的代价只是后来的那个多等一会儿。
+///
+/// 下载那一段（installer、声明的库、自带库）不用排：下载引擎对同一目标串行落位，自带库解出时是原子写，
+/// 并发写同一文件只会落下同样的字节；共享缓存里的 installer 由 [`InstallerHold`] 防着被别的安装删掉。
 static FORGE_INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// 进程内各安装对缓存里 installer 的占用计数，按路径记。installer 缓存在共享位置，下载又不排队，先装完的
+/// 一方删掉它时，另一方可能正要读它。
+static INSTALLER_HOLDS: std::sync::Mutex<BTreeMap<PathBuf, usize>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+fn installer_holds() -> std::sync::MutexGuard<'static, BTreeMap<PathBuf, usize>> {
+    // 锁里只做计数增减与删文件，不会在改到一半时 panic，中毒后表照样一致。
+    INSTALLER_HOLDS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// 对缓存里某个 installer 的一份占用：放下时计数减一，见 [`INSTALLER_HOLDS`]。
+struct InstallerHold {
+    path: PathBuf,
+}
+
+impl InstallerHold {
+    fn take(path: PathBuf) -> Self {
+        *installer_holds().entry(path.clone()).or_insert(0) += 1;
+        Self { path }
+    }
+
+    /// 安装成功后放下占用：没有别人占着时删掉 installer 与空了的缓存目录，有人占着就留给他。删不掉不影响安装
+    /// 结果，只记日志。
+    fn release_and_discard(self) {
+        let holds = installer_holds();
+        // 判断与删除都在锁里做：放锁之后才占上的安装会看到文件已经没了，自己重下，不会读到删了一半的文件。
+        if holds.get(&self.path) == Some(&1) {
+            match std::fs::remove_file(&self.path) {
+                Ok(()) => {
+                    // 目录里还有别的 installer 时 remove_dir 失败，正是想要的结果。
+                    if let Some(dir) = self.path.parent() {
+                        let _ = std::fs::remove_dir(dir);
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(path = %self.path.display(), %err, "删除已用完的 installer 失败")
+                }
+            }
+        } else {
+            tracing::debug!(path = %self.path.display(), "installer 还被别的安装占着，留给它");
+        }
+        drop(holds);
+    }
+}
+
+impl Drop for InstallerHold {
+    fn drop(&mut self) {
+        let mut holds = installer_holds();
+        if let Some(count) = holds.get_mut(&self.path) {
+            *count -= 1;
+            if *count == 0 {
+                holds.remove(&self.path);
+            }
+        }
+    }
+}
 
 /// 等到 [`FORGE_INSTALL`] 轮到自己；等待期间照样响应取消。
 async fn wait_forge_turn(
@@ -327,9 +388,10 @@ async fn wait_forge_turn(
     }
 }
 
-/// 轮到这一个 Forge / NeoForge 安装的凭据，持有期间别的安装都在排队（见 [`FORGE_INSTALL`]）。
+/// 轮到这一个 Forge / NeoForge 安装跑处理器的凭据，持有期间别的安装的处理器那一段都在排队（见 [`FORGE_INSTALL`]）；
+/// 下载那一段不排。
 ///
-/// 安装器自己也会排队，但那是在调用方备好 Java 之后：调用方要先报排队、拿到凭据再进 Java 一步，就先经
+/// 安装器在跑处理器之前也会自己排队，但那是在调用方备好 Java 之后：调用方要先报排队、拿到凭据再进 Java 一步，就先经
 /// [`ForgeTurn::acquire`] 拿凭据，再经 [`ForgeInstaller::with_turn`] 交给安装器，凭据随安装器一起放下。
 pub struct ForgeTurn {
     _guard: tokio::sync::MutexGuard<'static, ()>,
@@ -384,7 +446,286 @@ pub struct ForgeInstaller<'a> {
     turn: Option<ForgeTurn>,
 }
 
+/// 安装器与它声明的库都已下好，只差跑处理器、写版本 JSON。持有期间缓存目录里的安装器不会被别的安装删掉。
+pub struct ForgeDownloads {
+    installer: PathBuf,
+    profile: InstallProfile,
+    kind: ForgeKind,
+    /// 要装的版本 id，已核对过能作路径段。
+    id: String,
+    /// installer 内嵌的版本 JSON（带 inheritsFrom，尚未与原版合并）。
+    embedded: VersionJson,
+    /// 传统布局原样落盘的版本 JSON 字节。
+    version_bytes: Vec<u8>,
+    libraries: usize,
+    /// 缓存里由本次下载的 installer 才有；调用方给的 installer 不归安装器删。
+    hold: Option<InstallerHold>,
+}
+
+/// installer 是新版（跑处理器）还是旧版（只解出通用 jar）。
+enum ForgeKind {
+    Modern { minecraft: String },
+    Legacy,
+}
+
+/// 下载 installer 与它声明的库（自带的从 installer 解出），不跑处理器，也不用排队等 [`ForgeTurn`]：与原版文件、Java
+/// 同时下。installer 旁的 `.sha1` 按 `sources` 在官方与镜像之间兜底抓取。
+pub async fn download_forge(
+    cx: InstallContext<'_>,
+    sources: Option<&SourcePlan>,
+    installer_url: &str,
+) -> Result<ForgeDownloads> {
+    let file_name = installer_url.rsplit('/').next().unwrap_or("installer.jar");
+    // 地址由加载器版本号拼出，版本号来自远端版本列表或导入的整合包，原样成了文件名：Windows 上
+    // 反斜杠也是分隔符，带 `..` 时会落到缓存目录之外。
+    checked_segment(file_name, || "Forge 安装器的缓存文件名".to_owned())?;
+    let dest = installer_cache_dir(cx.layout).join(file_name);
+    // 下之前就占上：别的安装此刻装完，看到有人占着就不删它。
+    let hold = InstallerHold::take(dest.clone());
+    download_installer(&cx, sources, installer_url, &dest).await?;
+    let mut downloads = prepare_downloads(&cx, &dest).await?;
+    downloads.hold = Some(hold);
+    Ok(downloads)
+}
+
+/// installer 下到 `<根>/.<slug>-cache/<文件名>`，带 Maven 侧 `.sha1` 校验：同一版本重试安装时
+/// 校验通过的旧文件直接复用，不再重下几十 MB。
+async fn download_installer(
+    cx: &InstallContext<'_>,
+    sources: Option<&SourcePlan>,
+    installer_url: &str,
+    dest: &Path,
+) -> Result<()> {
+    let mut task = petalfall_download::DownloadTask::new(installer_url, dest.to_path_buf());
+    match installer_sha1(cx, sources, installer_url).await {
+        Ok(sha1) => task = task.with_sha1(sha1),
+        Err(err) if err.is_cancelled() => return Err(err),
+        // 拿不到校验值只影响复用：没有 sha1 时下载引擎每次都重下，安装本身照常进行。
+        Err(err) => {
+            tracing::warn!(url = installer_url, error = %err, "取不到 installer 的 sha1，本次不复用缓存")
+        }
+    }
+    cx.run_batch(vec![task], "installer", None).await?;
+    Ok(())
+}
+
+fn installer_cache_dir(layout: &crate::layout::GameLayout) -> PathBuf {
+    layout
+        .root()
+        .join(concat!(".", petalfall_base::app_slug!(), "-cache"))
+}
+
+async fn installer_sha1(
+    cx: &InstallContext<'_>,
+    sources: Option<&SourcePlan>,
+    installer_url: &str,
+) -> Result<String> {
+    net::get_decoded_from(
+        cx.client,
+        sources,
+        &format!("{installer_url}.sha1"),
+        cx.policy,
+        cx.cancel,
+        "installer 的 sha1",
+        parse_sha1_file,
+    )
+    .await
+}
+
+/// 读 install_profile，解出自带的库（旧版解出通用 jar），下声明的库。不占 installer：由调用方决定要不要占。
+async fn prepare_downloads(cx: &InstallContext<'_>, installer: &Path) -> Result<ForgeDownloads> {
+    let profile_bytes = read_zip_entry_async(installer, "install_profile.json").await?;
+    let profile: InstallProfile = net::parse_json(&profile_bytes, "install_profile.json")?;
+
+    if profile.install.is_some() && profile.processors.is_empty() {
+        prepare_legacy(cx, installer, profile).await
+    } else if profile.json.is_some() {
+        prepare_modern(cx, installer, profile).await
+    } else {
+        Err(Error::UnsupportedInstallProfile {
+            reason: "既无 processors/json 也无 legacy install 字段".to_owned(),
+        })
+    }
+}
+
+/// 新版：解出 version.json，下 install_profile 与 version.json 声明的库。
+async fn prepare_modern(
+    cx: &InstallContext<'_>,
+    installer: &Path,
+    profile: InstallProfile,
+) -> Result<ForgeDownloads> {
+    let version_id = profile
+        .version
+        .clone()
+        .ok_or_else(|| Error::UnsupportedInstallProfile {
+            reason: "install_profile 缺 version".to_owned(),
+        })?;
+    let minecraft = profile
+        .minecraft
+        .clone()
+        .ok_or_else(|| Error::UnsupportedInstallProfile {
+            reason: "install_profile 缺 minecraft".to_owned(),
+        })?;
+    let json_entry = profile.json.clone().expect("已判定 json 存在");
+    // 两个 id 都来自远端 installer，随后原样拼进 versions/<id>/ 下的路径。
+    checked_segment(&version_id, || "Forge install_profile 的版本 id".to_owned())?;
+    checked_segment(&minecraft, || "Forge install_profile 的游戏版本".to_owned())?;
+
+    let version_bytes = read_zip_entry_async(installer, json_entry.trim_start_matches('/')).await?;
+    let embedded: VersionJson = net::parse_json(&version_bytes, "Forge version.json")?;
+
+    // 下载地址留空的是 installer 自带的（放在 `maven/` 下），从 installer 解出，不进下载批次：空地址交给
+    // 下载引擎只会整批失败。
+    let mut libs = profile.libraries.clone();
+    libs.extend(embedded.libraries.clone());
+    let (bundled, remote): (Vec<_>, Vec<_>) = libs.into_iter().partition(is_bundled);
+    extract_bundled_libraries(installer, &bundled, cx.layout).await?;
+    let tasks = complete::skip_present_unverifiable(plan::tasks_for_libraries(
+        &remote, cx.runtime, cx.layout,
+    )?)
+    .await?;
+    let libraries = cx.run_batch(tasks, "Forge 库", None).await?;
+
+    Ok(ForgeDownloads {
+        installer: installer.to_path_buf(),
+        profile,
+        kind: ForgeKind::Modern { minecraft },
+        id: version_id,
+        embedded,
+        version_bytes,
+        libraries,
+        hold: None,
+    })
+}
+
+/// 旧版：解出通用 jar、下 versionInfo 里的库。
+async fn prepare_legacy(
+    cx: &InstallContext<'_>,
+    installer: &Path,
+    profile: InstallProfile,
+) -> Result<ForgeDownloads> {
+    let version_info =
+        profile
+            .version_info
+            .clone()
+            .ok_or_else(|| Error::UnsupportedInstallProfile {
+                reason: "legacy install 缺 versionInfo".to_owned(),
+            })?;
+    let version_bytes = serde_json::to_vec(&version_info).map_err(|source| Error::Json {
+        context: "legacy versionInfo".to_owned(),
+        source,
+    })?;
+    let embedded: VersionJson =
+        serde_json::from_value(version_info).map_err(|source| Error::Json {
+            context: "legacy versionInfo".to_owned(),
+            source,
+        })?;
+    let id = embedded.id.clone();
+    checked_segment(&id, || "Forge versionInfo 的版本 id".to_owned())?;
+
+    // 从 installer zip 解出通用 jar 到其 maven 落点。
+    let install = profile.install.as_ref().expect("已判定 install 存在");
+    let coord = install
+        .path
+        .clone()
+        .ok_or_else(|| Error::UnsupportedInstallProfile {
+            reason: "legacy install 缺 path".to_owned(),
+        })?;
+    let file_path = install
+        .file_path
+        .clone()
+        .ok_or_else(|| Error::UnsupportedInstallProfile {
+            reason: "legacy install 缺 filePath".to_owned(),
+        })?;
+    let dest = cx.layout.checked_coordinate_path(&coord)?;
+    extract_universal_jar(installer, file_path.trim_start_matches('/'), &dest).await?;
+
+    // versionInfo 里的 Forge 库条目只有坐标和仓库地址，仓库里那个坐标并没有文件（只有
+    // `-universal.jar`）；它就是刚解出的通用 jar，在盘上即算就绪。
+    let tasks = complete::skip_present_unverifiable(plan::tasks_for_libraries(
+        &embedded.libraries,
+        cx.runtime,
+        cx.layout,
+    )?)
+    .await?;
+    let libraries = cx.run_batch(tasks, "Forge 库", None).await?;
+
+    Ok(ForgeDownloads {
+        installer: installer.to_path_buf(),
+        profile,
+        kind: ForgeKind::Legacy,
+        id,
+        embedded,
+        version_bytes,
+        libraries,
+        hold: None,
+    })
+}
+
 impl<'a> ForgeInstaller<'a> {
+    /// 用下好的 `downloads` 按传统布局装完：跑处理器，版本 JSON 写到 `versions/<forge 版本 id>/`。前提：对应原版已装好。
+    pub async fn finish(&self, downloads: ForgeDownloads) -> Result<ForgeSummary> {
+        Ok(self.finish_to(downloads, Target::Standalone).await?.1)
+    }
+
+    /// 用下好的 `downloads` 为实例 `instance_id` 装完，其余同 [`install_for_instance`](Self::install_for_instance)。
+    pub async fn finish_for_instance(
+        &self,
+        downloads: ForgeDownloads,
+        instance_id: &str,
+    ) -> Result<(VersionJson, ForgeSummary)> {
+        self.finish_to(downloads, Target::Instance(instance_id))
+            .await
+    }
+
+    /// 排到处理器那一段（带着凭据时不排）、跑处理器、传统布局写版本 JSON；成功后放下对 installer 的占用，没有别人
+    /// 占着就删掉它。失败时 installer 留在缓存里，重试时校验通过直接复用。
+    async fn finish_to(
+        &self,
+        downloads: ForgeDownloads,
+        target: Target<'_>,
+    ) -> Result<(VersionJson, ForgeSummary)> {
+        let _turn = self.exclusive().await?;
+        // 旧版没有处理器，这一步照样报：步骤表开工前按加载器排定，那时还不知道是新版还是旧版，跳过会让步号断档。
+        self.cx.enter(InstallPhase::LoaderProcessors);
+        let ForgeDownloads {
+            installer,
+            profile,
+            kind,
+            id,
+            embedded,
+            version_bytes,
+            libraries,
+            hold,
+        } = downloads;
+
+        let processors = match kind {
+            ForgeKind::Modern { minecraft } => {
+                self.run_modern(&installer, &profile, &minecraft, target)
+                    .await?
+            }
+            ForgeKind::Legacy => 0,
+        };
+
+        // 版本 JSON 是最后一步。传统布局原样落盘，按实例安装交给调用方。
+        if let Target::Standalone = target {
+            petalfall_base::fs::atomic_write(&self.cx.layout.version_json(&id), &version_bytes)
+                .await?;
+        }
+        if let Some(hold) = hold {
+            hold.release_and_discard();
+        }
+
+        Ok((
+            embedded,
+            ForgeSummary {
+                id,
+                libraries,
+                processors,
+            },
+        ))
+    }
+
     /// 用共享上下文与 java 可执行文件构造，默认安装 client 侧。
     pub fn new(cx: InstallContext<'a>, java_path: impl Into<PathBuf>) -> Self {
         Self {
@@ -437,11 +778,8 @@ impl<'a> ForgeInstaller<'a> {
 
     /// 下载 installer 到缓存目录再安装，版本 JSON 写到 `versions/<forge 版本 id>/`。
     pub async fn install(&self, installer_url: &str) -> Result<ForgeSummary> {
-        let _turn = self.exclusive().await?;
-        let installer = self.download_installer(installer_url).await?;
-        let (_, summary) = self.install_from(&installer, Target::Standalone).await?;
-        self.discard_installer(&installer).await;
-        Ok(summary)
+        let downloads = download_forge(self.cx, self.sources.as_ref(), installer_url).await?;
+        self.finish(downloads).await
     }
 
     /// 为实例 `instance_id` 安装：处理器读实例目录里已就绪的客户端 jar；返回 installer 内嵌的
@@ -451,172 +789,44 @@ impl<'a> ForgeInstaller<'a> {
         installer_url: &str,
         instance_id: &str,
     ) -> Result<(VersionJson, ForgeSummary)> {
-        let _turn = self.exclusive().await?;
-        let installer = self.download_installer(installer_url).await?;
-        let outcome = self
-            .install_from(&installer, Target::Instance(instance_id))
-            .await?;
-        self.discard_installer(&installer).await;
-        Ok(outcome)
+        let downloads = download_forge(self.cx, self.sources.as_ref(), installer_url).await?;
+        self.finish_for_instance(downloads, instance_id).await
     }
 
-    /// 从已下载的 installer jar 安装（传统布局）。
+    /// 从已下载的 installer jar 安装（传统布局）。installer 是调用方的，装完不删。
     pub async fn install_from_installer(&self, installer: &Path) -> Result<ForgeSummary> {
-        let _turn = self.exclusive().await?;
-        Ok(self.install_from(installer, Target::Standalone).await?.1)
+        let downloads = prepare_downloads(&self.cx, installer).await?;
+        self.finish(downloads).await
     }
 
-    /// installer 下到 `<根>/.<slug>-cache/<文件名>`，带 Maven 侧 `.sha1` 校验：同一版本重试安装时
-    /// 校验通过的旧文件直接复用，不再重下几十 MB。
-    async fn download_installer(&self, installer_url: &str) -> Result<PathBuf> {
-        self.cx.enter(InstallPhase::LoaderInstaller);
-        let file_name = installer_url.rsplit('/').next().unwrap_or("installer.jar");
-        // 地址由加载器版本号拼出，版本号来自远端版本列表或导入的整合包，原样成了文件名：Windows 上
-        // 反斜杠也是分隔符，带 `..` 时会落到缓存目录之外。
-        checked_segment(file_name, || "Forge 安装器的缓存文件名".to_owned())?;
-        let dest = self.installer_cache_dir().join(file_name);
-        let mut task = petalfall_download::DownloadTask::new(installer_url, dest.clone());
-        match self.installer_sha1(installer_url).await {
-            Ok(sha1) => task = task.with_sha1(sha1),
-            Err(err) if err.is_cancelled() => return Err(err),
-            // 拿不到校验值只影响复用：没有 sha1 时下载引擎每次都重下，安装本身照常进行。
-            Err(err) => {
-                tracing::warn!(url = installer_url, error = %err, "取不到 installer 的 sha1，本次不复用缓存")
-            }
-        }
-        self.cx.run_batch(vec![task], "installer", None).await?;
-        Ok(dest)
-    }
-
-    fn installer_cache_dir(&self) -> PathBuf {
-        self.cx
-            .layout
-            .root()
-            .join(concat!(".", petalfall_base::app_slug!(), "-cache"))
-    }
-
-    async fn installer_sha1(&self, installer_url: &str) -> Result<String> {
-        net::get_decoded_from(
-            self.cx.client,
-            self.sources.as_ref(),
-            &format!("{installer_url}.sha1"),
-            self.cx.policy,
-            self.cx.cancel,
-            "installer 的 sha1",
-            parse_sha1_file,
-        )
-        .await
-    }
-
-    /// 安装成功后删掉 installer 与空了的缓存目录。删不掉不影响安装结果，只记日志。
-    async fn discard_installer(&self, installer: &Path) {
-        if let Err(err) = tokio::fs::remove_file(installer).await {
-            tracing::warn!(path = %installer.display(), %err, "删除已用完的 installer 失败");
-            return;
-        }
-        // 目录里还有别的 installer（并行安装）时 remove_dir 失败，正是想要的结果。
-        let _ = tokio::fs::remove_dir(self.installer_cache_dir()).await;
-    }
-
-    async fn install_from(
+    /// 新版的处理器那一段：解出 data 表里的文件、跑处理器；返回实际执行的处理器数。
+    async fn run_modern(
         &self,
         installer: &Path,
+        profile: &InstallProfile,
+        minecraft: &str,
         target: Target<'_>,
-    ) -> Result<(VersionJson, ForgeSummary)> {
-        let profile_bytes = read_zip_entry_async(installer, "install_profile.json").await?;
-        let profile: InstallProfile = net::parse_json(&profile_bytes, "install_profile.json")?;
-
-        if profile.install.is_some() && profile.processors.is_empty() {
-            self.install_legacy(installer, &profile, target).await
-        } else if profile.json.is_some() {
-            self.install_modern(installer, profile, target).await
-        } else {
-            Err(Error::UnsupportedInstallProfile {
-                reason: "既无 processors/json 也无 legacy install 字段".to_owned(),
-            })
-        }
-    }
-
-    /// 现代安装：解出 version.json、下库、跑处理器，全部成功后版本 JSON 才落盘（传统布局）。
-    async fn install_modern(
-        &self,
-        installer: &Path,
-        profile: InstallProfile,
-        target: Target<'_>,
-    ) -> Result<(VersionJson, ForgeSummary)> {
-        let version_id =
-            profile
-                .version
-                .clone()
-                .ok_or_else(|| Error::UnsupportedInstallProfile {
-                    reason: "install_profile 缺 version".to_owned(),
-                })?;
-        let minecraft =
-            profile
-                .minecraft
-                .clone()
-                .ok_or_else(|| Error::UnsupportedInstallProfile {
-                    reason: "install_profile 缺 minecraft".to_owned(),
-                })?;
-        let json_entry = profile.json.clone().expect("已判定 json 存在");
-        // 两个 id 都来自远端 installer，随后原样拼进 versions/<id>/ 下的路径。
-        checked_segment(&version_id, || "Forge install_profile 的版本 id".to_owned())?;
-        checked_segment(&minecraft, || "Forge install_profile 的游戏版本".to_owned())?;
-
-        let version_bytes =
-            read_zip_entry_async(installer, json_entry.trim_start_matches('/')).await?;
-        let embedded: VersionJson = net::parse_json(&version_bytes, "Forge version.json")?;
-
-        // 下载 install_profile 与 version.json 声明的库。下载地址留空的是 installer 自带的
-        // （放在 `maven/` 下），从 installer 解出，不进下载批次：空地址交给下载引擎只会整批失败。
-        self.cx.enter(InstallPhase::LoaderLibraries);
-        let mut libs = profile.libraries.clone();
-        libs.extend(embedded.libraries.clone());
-        let (bundled, remote): (Vec<_>, Vec<_>) = libs.into_iter().partition(is_bundled);
-        extract_bundled_libraries(installer, &bundled, self.cx.layout).await?;
-        let tasks = complete::skip_present_unverifiable(plan::tasks_for_libraries(
-            &remote,
-            self.cx.runtime,
-            self.cx.layout,
-        )?)
-        .await?;
-        let libraries = self.cx.run_batch(tasks, "Forge 库", None).await?;
-
+    ) -> Result<usize> {
         // 解出 data 表里 `/jar 内路径` 型取值到独立临时目录。传统布局不放进版本目录：它在版本 JSON
         // 就位之前不该出现，安装的 future 被整个丢弃时临时目录也来不及清，会在版本列表里留下一行。
         let scratch_parent = match target {
-            Target::Standalone => self.installer_cache_dir(),
+            Target::Standalone => installer_cache_dir(self.cx.layout),
             Target::Instance(id) => self.cx.layout.version_dir(id),
         };
         let tmp_dir = scratch_parent.join(concat!(".", petalfall_base::app_slug!(), "-forge-tmp"));
         let minecraft_jar = match target {
-            Target::Standalone => self.cx.layout.version_jar(&minecraft),
+            Target::Standalone => self.cx.layout.version_jar(minecraft),
             Target::Instance(id) => self.cx.layout.version_jar(id),
         };
         let ran = self
-            .run_processors(installer, &profile, &minecraft, &minecraft_jar, &tmp_dir)
+            .run_processors(installer, profile, minecraft, &minecraft_jar, &tmp_dir)
             .await;
 
         // 成败都清：解出的补丁包有几 MB，重试时会重新解出。清不掉不影响安装结果，仅记日志。
         if let Err(err) = tokio::fs::remove_dir_all(&tmp_dir).await {
             tracing::debug!(dir = %tmp_dir.display(), %err, "清理 Forge 安装临时目录失败");
         }
-        let processors = ran?;
-
-        // 传统布局原样落盘，按实例安装交给调用方。
-        if let Target::Standalone = target {
-            let json_path = self.cx.layout.version_json(&version_id);
-            petalfall_base::fs::atomic_write(&json_path, &version_bytes).await?;
-        }
-
-        Ok((
-            embedded,
-            ForgeSummary {
-                id: version_id,
-                libraries,
-                processors,
-            },
-        ))
+        ran
     }
 
     /// 把 data 表里的文件解到 `tmp_dir`，组好占位符表，逐个处理器执行；返回实际执行的处理器数，产物都已
@@ -629,7 +839,6 @@ impl<'a> ForgeInstaller<'a> {
         minecraft_jar: &Path,
         tmp_dir: &Path,
     ) -> Result<usize> {
-        self.cx.enter(InstallPhase::LoaderProcessors);
         let extracted = extract_data_files(installer, &profile.data, &self.side, tmp_dir).await?;
 
         // 组装占位符表：解析后的 data + 安装器注入的特殊变量。
@@ -844,77 +1053,6 @@ impl<'a> ForgeInstaller<'a> {
         );
         Ok(())
     }
-
-    /// legacy 安装：解出通用 jar、下 versionInfo 里的库，全部成功后 versionInfo 才落盘（传统布局）。
-    async fn install_legacy(
-        &self,
-        installer: &Path,
-        profile: &InstallProfile,
-        target: Target<'_>,
-    ) -> Result<(VersionJson, ForgeSummary)> {
-        let version_info =
-            profile
-                .version_info
-                .clone()
-                .ok_or_else(|| Error::UnsupportedInstallProfile {
-                    reason: "legacy install 缺 versionInfo".to_owned(),
-                })?;
-        let bytes = serde_json::to_vec(&version_info).map_err(|source| Error::Json {
-            context: "legacy versionInfo".to_owned(),
-            source,
-        })?;
-        let embedded: VersionJson =
-            serde_json::from_value(version_info).map_err(|source| Error::Json {
-                context: "legacy versionInfo".to_owned(),
-                source,
-            })?;
-        let id = embedded.id.clone();
-        checked_segment(&id, || "Forge versionInfo 的版本 id".to_owned())?;
-
-        // 从 installer zip 解出通用 jar 到其 maven 落点。
-        self.cx.enter(InstallPhase::LoaderLibraries);
-        let install = profile.install.as_ref().expect("已判定 install 存在");
-        let coord = install
-            .path
-            .clone()
-            .ok_or_else(|| Error::UnsupportedInstallProfile {
-                reason: "legacy install 缺 path".to_owned(),
-            })?;
-        let file_path =
-            install
-                .file_path
-                .clone()
-                .ok_or_else(|| Error::UnsupportedInstallProfile {
-                    reason: "legacy install 缺 filePath".to_owned(),
-                })?;
-        let dest = self.cx.layout.checked_coordinate_path(&coord)?;
-        extract_universal_jar(installer, file_path.trim_start_matches('/'), &dest).await?;
-
-        // versionInfo 里的 Forge 库条目只有坐标和仓库地址，仓库里那个坐标并没有文件（只有
-        // `-universal.jar`）；它就是刚解出的通用 jar，在盘上即算就绪。
-        let tasks = complete::skip_present_unverifiable(plan::tasks_for_libraries(
-            &embedded.libraries,
-            self.cx.runtime,
-            self.cx.layout,
-        )?)
-        .await?;
-        let libraries = self.cx.run_batch(tasks, "Forge 库", None).await?;
-        // 旧版没有处理器，这一步照样报：步骤表开工前按加载器排定，那时还不知道是新版还是旧版，跳过会让步号断档。
-        self.cx.enter(InstallPhase::LoaderProcessors);
-
-        if let Target::Standalone = target {
-            petalfall_base::fs::atomic_write(&self.cx.layout.version_json(&id), &bytes).await?;
-        }
-
-        Ok((
-            embedded,
-            ForgeSummary {
-                id,
-                libraries,
-                processors: 0,
-            },
-        ))
-    }
 }
 
 // ---- zip 读取/解出（同步核心 + spawn_blocking 包装）----
@@ -939,7 +1077,7 @@ fn read_zip_entry(archive: &Path, entry: &str) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
-async fn read_zip_entry_async(archive: &Path, entry: &str) -> Result<Vec<u8>> {
+pub(crate) async fn read_zip_entry_async(archive: &Path, entry: &str) -> Result<Vec<u8>> {
     let archive = archive.to_path_buf();
     let entry = entry.to_owned();
     tokio::task::spawn_blocking(move || read_zip_entry(&archive, &entry))
@@ -968,7 +1106,7 @@ async fn extract_universal_jar(installer: &Path, entry: &str, dest: &Path) -> Re
 /// 把 installer 里的库文件写到落点。盘上已经是这些字节时不写：同一 Forge 版本的游戏可能正开着，
 /// Windows 上覆盖被占用的 jar 会失败，而这里常常没有 sha1 可比。写不进去时看落点是不是被占着，
 /// 是就指认文件，否则照原样报 IO 失败。
-async fn write_library(dest: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) async fn write_library(dest: &Path, bytes: &[u8]) -> Result<()> {
     if tokio::fs::read(dest)
         .await
         .is_ok_and(|current| current == bytes)
@@ -1294,7 +1432,7 @@ const OUTPUT_DRAIN_GRACE: std::time::Duration = std::time::Duration::from_secs(2
 
 /// 收集处理器的 stdout 与 stderr：各起一个读取任务，按到达顺序合进同一份末尾缓冲。管道必须一直有人
 /// 读，否则输出多的处理器写满管道缓冲后会卡住不动。
-struct OutputCapture {
+pub(crate) struct OutputCapture {
     tail: std::sync::Arc<std::sync::Mutex<OutputTail>>,
     readers: Vec<tokio::task::JoinHandle<()>>,
 }
@@ -1306,7 +1444,7 @@ struct OutputTail {
 }
 
 impl OutputCapture {
-    fn start(child: &mut Child) -> Self {
+    pub(crate) fn start(child: &mut Child) -> Self {
         let tail = std::sync::Arc::new(std::sync::Mutex::new(OutputTail::default()));
         let mut readers = Vec::with_capacity(2);
         if let Some(stdout) = child.stdout.take() {
@@ -1319,14 +1457,14 @@ impl OutputCapture {
     }
 
     /// 不要输出了：结束读取任务。
-    fn abandon(self) {
+    pub(crate) fn abandon(self) {
         for reader in self.readers {
             reader.abort();
         }
     }
 
     /// 等读取任务读完（两路共用一个 [`OUTPUT_DRAIN_GRACE`] 的时限），交出收集到的输出。
-    async fn finish(self) -> ProcessorOutput {
+    pub(crate) async fn finish(self) -> ProcessorOutput {
         // 截止时刻只算一次：两路都卡住时一共等一个时限。排在后面的那一路过了截止时刻才轮到时，
         // timeout_at 仍会先看它读完没有，已经读完的不算超时。
         let deadline = tokio::time::Instant::now() + OUTPUT_DRAIN_GRACE;
@@ -1507,7 +1645,7 @@ fn push_line(tail: &std::sync::Mutex<OutputTail>, line: String) {
 /// 已经放开之后继续往共享的 libraries 目录写产物，和紧接着的重试互相踩。不弹控制台：java.exe 是
 /// 控制台程序，从没有控制台的启动器里起它，Windows 会给每个处理器开一个黑框，玩家顺手关掉就等于
 /// 杀掉处理器。stdout 与 stderr 接成管道，由 [`OutputCapture`] 收集。
-fn processor_command(java_path: &Path) -> Command {
+pub(crate) fn processor_command(java_path: &Path) -> Command {
     let mut command = Command::new(java_path);
     command
         .kill_on_drop(true)
@@ -1530,7 +1668,7 @@ fn configure_no_window(_command: &mut Command) {}
 /// 等子进程退出并返回退出状态；取消令牌先触发时结束它，等它真正退出后返回 `None`。
 ///
 /// 只发结束信号就返回是不够的：调用方随后会释放实例锁，那一刻处理器必须已经不在了。
-async fn wait_or_kill(
+pub(crate) async fn wait_or_kill(
     child: &mut Child,
     cancel: Option<&CancellationToken>,
 ) -> std::io::Result<Option<ExitStatus>> {
@@ -1933,14 +2071,10 @@ mod tests {
         assert_eq!(embedded.inherits_from.as_deref(), Some("1.12.2"));
         assert_eq!(summary.id, "1.12.2-forge-14.23.5.2860");
         assert_eq!(summary.processors, 0);
-        // 旧版没有处理器，处理器这一步也照报，步号不断档。
+        // 旧版没有处理器，处理器这一步也照报，步号不断档；下载那一段不报步骤。
         assert_eq!(
             entered.into_inner().unwrap(),
-            vec![
-                InstallPhase::LoaderInstaller,
-                InstallPhase::LoaderLibraries,
-                InstallPhase::LoaderProcessors,
-            ]
+            vec![InstallPhase::LoaderProcessors]
         );
         assert!(
             !f.layout.version_dir("1.12.2-forge-14.23.5.2860").exists(),
@@ -2038,8 +2172,8 @@ mod tests {
             .unwrap();
     }
 
-    /// 另一个 Forge 安装正在进行时，新的安装原地等着、不碰共享的 installer 缓存与库；前一个结束后
-    /// 它照常装完。等待中取消立刻以已取消返回。
+    /// 另一个 Forge 安装正在跑处理器时，新的安装下完文件就原地等着；前一个结束后它照常装完。等待中取消立刻以
+    /// 已取消返回。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_second_install_waits_for_the_running_one_and_can_be_cancelled_meanwhile() {
         use wiremock::matchers::{method, path};
@@ -2084,7 +2218,6 @@ mod tests {
             ),
             "实际：{cancelled:?}"
         );
-        assert!(server.received_requests().await.unwrap().is_empty());
 
         let cx = InstallContext::new(&f.client, &f.pool, &f.layout, &f.runtime, &f.policy);
         let forge = ForgeInstaller::new(cx, "java");
@@ -2175,12 +2308,7 @@ mod tests {
         assert_eq!(summary.id, "1.12.2-forge-14.23.5.2860");
         assert_eq!(
             *entered.lock().unwrap(),
-            [
-                InstallPhase::LoaderQueue,
-                InstallPhase::LoaderInstaller,
-                InstallPhase::LoaderLibraries,
-                InstallPhase::LoaderProcessors,
-            ]
+            [InstallPhase::LoaderQueue, InstallPhase::LoaderProcessors]
         );
         // 同一 crate 里别的用例也排这把锁，只能等它空出来，不能要求此刻就是空的。
         drop(
@@ -2188,6 +2316,49 @@ mod tests {
                 .await
                 .expect("安装器放下后凭据应随之放下"),
         );
+    }
+
+    /// 两份下载占着缓存里同一个 installer：先装完的一份不删它，后一份装完才删，连同空了的缓存目录。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_shared_installer_is_discarded_only_by_the_last_holder() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let installer = legacy_installer_bytes();
+        Mock::given(method("GET"))
+            .and(path("/forge-installer.jar"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(installer.clone()))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/forge-installer.jar.sha1"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(sha1_hex(&installer)))
+            .mount(&server)
+            .await;
+        let url = format!("{}/forge-installer.jar", server.uri());
+        let f = fixture();
+        let cache = f
+            .root
+            .join(concat!(".", petalfall_base::app_slug!(), "-cache"));
+        let cached = cache.join("forge-installer.jar");
+
+        let cx = InstallContext::new(&f.client, &f.pool, &f.layout, &f.runtime, &f.policy);
+        let first = download_forge(cx, None, &url).await.unwrap();
+        let second = download_forge(cx, None, &url).await.unwrap();
+        let forge = ForgeInstaller::new(cx, "java");
+
+        let (_, summary) = forge.finish_for_instance(first, "先装完的").await.unwrap();
+        assert_eq!(summary.id, "1.12.2-forge-14.23.5.2860");
+        assert_eq!(
+            std::fs::read(&cached).unwrap(),
+            installer,
+            "另一份下载还占着，installer 不该被删"
+        );
+
+        forge.finish_for_instance(second, "后装完的").await.unwrap();
+        assert!(!cached.exists(), "最后一份装完应删掉 installer");
+        assert!(!cache.exists(), "空了的缓存目录应一并清掉");
     }
 
     /// 按给定条目造一个 installer zip，写到 `dir/installer.jar`。
@@ -2963,10 +3134,7 @@ mod tests {
 
         assert_eq!(
             entered.into_inner().unwrap(),
-            vec![
-                InstallPhase::LoaderLibraries,
-                InstallPhase::LoaderProcessors
-            ]
+            vec![InstallPhase::LoaderProcessors]
         );
         assert_eq!(summary.processors, 0);
         assert_eq!(std::fs::read(library(&f, OUT_A)).unwrap(), a);

@@ -331,6 +331,16 @@
   width: 84px;
 }
 
+/* 放得下「1000」或「0.25」再加单位 */
+.speedLimitInput {
+  width: 128px;
+}
+
+/* 上限一行包在入场层里，跟在后面的「下载任务」不再与设置行相邻，分隔线在这里补上 */
+.speedLimitItem + .tasksRow {
+  border-top: 1px solid var(--sk-line);
+}
+
 .avatarStack {
   display: inline-flex;
   flex: none;
@@ -433,11 +443,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   user-select: text;
-}
-
-.calloutActions {
-  display: flex;
-  gap: var(--sk-space-4);
 }
 
 /* 说明块之外的提醒：文字与说明块的文字对齐，换行不限行数 */
@@ -907,4 +912,12 @@
 
 :global([data-sk-tier="compact"]) .channelSkeleton {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/*
+ * 「立即切换到…」一行：上沿紧挨选项块的下边线，自己补一条下边线与「自动检查更新」隔开。它包在条件出现的那层里，
+ * 与下面的设置行不是相邻兄弟，设置行之间的分隔线规则够不到它。
+ */
+.switchRow {
+  border-bottom: 1px solid var(--sk-line);
 }

@@ -2,9 +2,11 @@
 // 页面、外壳与启动层只认这里输出的形状。取值集合之外的值一律抛错：前后端随同一个安装包发布，
 // 未知取值说明契约被破坏，静默回落只会把缺口藏起来。
 
-import { incompleteReason } from "../copy/flows";
+import { failureReasonText } from "../copy/backend-reasons";
+import { brokenReasonText, incompleteReason, MARKER_UNREADABLE_CODE, unrepairableReasonText } from "../copy/instance-state";
 import type { AccountDto, AccountType, AuthServerDto, AuthlibProfileDto } from "../ipc/accounts";
 import type { SkinInfoDto } from "../ipc/art";
+import type { FailureReasonDto } from "../ipc/backend-reasons";
 import { PROXY_MODES, UI_LANGUAGES, type AfterLaunch, type ConfigDto, type ConfigPatch, type DownloadSourcePolicy, type IsolationPolicy, type ProxyMode, type UiLanguage } from "../ipc/config";
 import type {
   DetectedLoaderKind,
@@ -18,6 +20,8 @@ import type {
 } from "../ipc/instances";
 import type { LaunchDownloadDto, LogLineDto } from "../ipc/launch";
 import type { TaskRecordDto } from "../ipc/tasks";
+export type { SignedStatusDto } from "../ipc/pack-signed";
+import { errorRecordText } from "../state/errors";
 import {
   BASE_BLOCKING_ACTIVITIES,
   COVER_BACKGROUNDS,
@@ -34,6 +38,7 @@ import {
   type Platform,
   type SessionDownload,
   type Task,
+  type TaskKind,
 } from "./types";
 
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], what: string): T {
@@ -117,9 +122,9 @@ export type InstanceStatus = "ready" | "installing" | "broken";
 export type ReleaseType = "release" | "snapshot" | "old";
 export type ExtraLoaderKind = "optifine" | "liteloader";
 
-const UNREPAIRABLE_KINDS = ["unreadable", "no_record", "modpack"] as const;
-/** 补全为什么修不好：版本 JSON 读不出来、没有记下当初装的是什么、整合包没导入完。 */
-export type UnrepairableKind = (typeof UNREPAIRABLE_KINDS)[number];
+const UNREPAIRABLE_DTO_KINDS = ["unreadable", "no_record", "unknown_loader", "modpack"] as const;
+/** 补全为什么修不好：版本 JSON 读不出来、没有能照着重装的记录（包括认不出记录里的加载器）、整合包没导入完。 */
+export type UnrepairableKind = Exclude<(typeof UNREPAIRABLE_DTO_KINDS)[number], "unknown_loader">;
 
 /** 实例所来自的整合包。 */
 export interface InstanceModpack {
@@ -136,8 +141,8 @@ export interface InstanceIncomplete {
   kind: IncompleteDto["kind"];
   outcome: IncompleteDto["outcome"];
   startedAt: number | null;
-  spec: { mcVersion: string; loader: LoaderChoice | null; loaderVersion: string | null } | null;
-  error: { code: string; message: string } | null;
+  spec: { mcVersion: string; loader: LoaderChoice | null; loaderVersion: string | null; optifine: string | null } | null;
+  error: IncompleteDto["error"];
 }
 
 /**
@@ -175,14 +180,14 @@ export interface InstanceSummary {
   /** status 为 broken 时的原因；其余为 null。 */
   brokenReason: string | null;
   /**
-   * 补全修不好时后端给的原因（补全会以同一句话拒绝）：只在 status 为 broken 时可能非空，补全修得好的损坏实例与别的状态都为 null。
+   * 补全修不好时的原因（补全会以同一个原因拒绝）：只在 status 为 broken 时可能非空，补全修得好的损坏实例与别的状态都为 null。
    * 整合包没导入完的另由 needsReimport 判定，后端在它版本 JSON 还在时不报这一项。点修复有没有用看 rules 的 canRepair，
    * 修不好时还剩什么出路看 rules 的 repairExit。
    */
   unrepairableReason: string | null;
-  /** 补全为什么修不好，取值与含义同 InstanceDto.unrepairable_kind；unrepairableReason 为 null 时为 null。界面分支只看它，不解析原因文字。 */
+  /** 补全为什么修不好，含义同 UnrepairableDto（unknown_loader 归在 no_record）；unrepairableReason 为 null 时为 null。界面分支只看它，不解析原因文字。 */
   unrepairableKind: UnrepairableKind | null;
-  /** 把实例改成这个名字就能认出来；只在 unrepairableKind 为 no_record 时可能非空，含义同 InstanceDto.rename_to。 */
+  /** 把实例改成这个名字就能认出来；只在 unrepairableKind 为 no_record 时可能非空，含义同 UnrepairableDto 的 rename_to。 */
   renameTo: string | null;
   createdAt: number | null;
   /** 上次游玩的毫秒时间戳；没玩过或游玩记录读不出时为 null，要说「从未游玩」先看 playError。 */
@@ -201,12 +206,18 @@ export interface InstanceSummary {
   resourcePackCount: number | null;
   /** 隔离的生效值；何时为 null 同 modCount。 */
   isolated: boolean | null;
+  /** 名字是否落在启动时交给 Java 的路径上：是的话改名、复制不收 Java 读不了的字符，不是的话只提示。 */
+  nameOnJavaPath: boolean;
   /** 实例设置里的最大内存 MB；null 为跟随全局（或设置读不出）。 */
   memoryMb: number | null;
+  /** 实例设置里的版本隔离（不是生效值，生效值见 isolated）；设置读不出时为 null。 */
+  isolationSetting: IsolationOverride | null;
   /** 从整合包导入的实例记下的整合包；不是整合包实例或记录读不出时为 null。 */
   modpack: InstanceModpack | null;
   /** 整合包记录读不出来的原因。 */
   modpackError: string | null;
+  /** 是否为自托管签名清单订阅的实例；非签名档或占位项默认 false。 */
+  signedPack?: boolean;
   /** 最近一次崩溃的毫秒时间戳；没崩溃过或记录读不出时为 null。 */
   lastCrashAt: number | null;
   /** 崩溃记录读不出来的原因。 */
@@ -223,7 +234,7 @@ export interface InstanceSummary {
   placeholder: boolean;
 }
 
-const LOADER_PRIORITY: readonly LoaderChoice[] = ["neoforge", "forge", "fabric", "quilt"];
+export const LOADER_PRIORITY: readonly LoaderChoice[] = ["neoforge", "forge", "fabric", "quilt"];
 const DETECTED_LOADERS: readonly DetectedLoaderKind[] = ["fabric", "quilt", "forge", "neoforge", "optifine", "liteloader"];
 
 const RELEASE_TYPES: Readonly<Record<string, ReleaseType>> = {
@@ -246,7 +257,7 @@ export function incompleteFromDto(dto: IncompleteDto): InstanceIncomplete {
     kind: oneOf(dto.kind, ["install", "repair", "modpack", "unknown"] as const, "未完成标记类型"),
     outcome: oneOf(dto.outcome, ["pending", "failed", "cancelled", "unknown"] as const, "未完成标记结局"),
     startedAt: dto.started_at,
-    spec: dto.spec === null ? null : { mcVersion: dto.spec.mc_version, loader: dto.spec.loader, loaderVersion: dto.spec.loader_version },
+    spec: dto.spec === null ? null : { mcVersion: dto.spec.mc_version, loader: dto.spec.loader, loaderVersion: dto.spec.loader_version, optifine: dto.spec.optifine },
     error: dto.error,
   };
 }
@@ -273,17 +284,27 @@ type Unrepairable = Pick<InstanceSummary, "unrepairableReason" | "unrepairableKi
 const REPAIRABLE: Unrepairable = { unrepairableReason: null, unrepairableKind: null, renameTo: null };
 
 /**
- * 后端给的修不好的原因、种类与改名目标一起带过，不另做推断。有种类却没原因、改名目标出在 no_record 之外、种类说整合包没导入完
- * 却没有整合包的未完成标记，都是契约破了：界面按种类给出路，错开了就会把读不出来的实例引去删除，或给出一个改不成的名字。
+ * 补全修不好的判定换成界面用的原因、种类与改名目标。认不出记录里的加载器归在 no_record：出路一样，都是照它装不回去。修不好却没说
+ * 版本 JSON 为什么用不了、种类说整合包没导入完却没有整合包的未完成标记，都是契约破了：界面按种类给出路，错开了就会把读不出来的实例引去删除。
  */
 function unrepairableFromDto(dto: InstanceDto, incomplete: InstanceIncomplete | null): Unrepairable {
-  const kind = dto.unrepairable_kind === null ? null : oneOf(dto.unrepairable_kind, UNREPAIRABLE_KINDS, "补全修不好的种类");
-  if (dto.unrepairable_reason === null && kind !== null) throw new Error(`实例 ${dto.id} 没说补全为什么修不好，却给了修不好的种类：${kind}`);
-  // 页面按种类分出路，不解析原因文字：只有原因没有种类的话，读不出来的实例会被当成只能删除
-  if (dto.unrepairable_reason !== null && kind === null) throw new Error(`实例 ${dto.id} 说补全修不好，却没给修不好的种类：${dto.unrepairable_reason}`);
-  if (dto.rename_to !== null && kind !== "no_record") throw new Error(`实例 ${dto.id} 修不好的种类是 ${String(kind)}，却给了改名目标：${dto.rename_to}`);
+  const { unrepairable } = dto;
+  if (unrepairable === null) return REPAIRABLE;
+  const kind = oneOf(unrepairable.kind, UNREPAIRABLE_DTO_KINDS, "补全修不好的种类");
+  if (dto.broken_reason === null) throw new Error(`实例 ${dto.id} 说补全修不好（${kind}），却没说版本 JSON 为什么用不了`);
   if (kind === "modpack" && (incomplete === null || incomplete.kind !== "modpack")) throw new Error(`实例 ${dto.id} 说整合包没有导入完，却没有整合包的未完成标记`);
-  return { unrepairableReason: dto.unrepairable_reason, unrepairableKind: kind, renameTo: dto.rename_to };
+  return {
+    unrepairableReason: unrepairableReasonText(unrepairable, dto.broken_reason),
+    unrepairableKind: kind === "unknown_loader" ? "no_record" : kind,
+    renameTo: unrepairable.kind === "no_record" ? unrepairable.rename_to : null,
+  };
+}
+
+/** 未完成标记对应的原因。标记里记着的错误按界面语言取正文；标记本身读不出来的没有错误可取，句子按是哪个文件写。 */
+export function incompleteText(incomplete: InstanceIncomplete): string {
+  const { error } = incomplete;
+  if (error === null || error.code === MARKER_UNREADABLE_CODE) return incompleteReason(incomplete);
+  return incompleteReason({ ...incomplete, error: { code: error.code, message: errorRecordText(error) } });
 }
 
 function instanceStatus(
@@ -292,21 +313,24 @@ function instanceStatus(
   ctx: InstanceContext,
 ): { status: InstanceStatus; brokenReason: string | null } & Unrepairable {
   // 后端只对版本 JSON 不可用的实例下这个结论；版本 JSON 可用却说修不好，两端对这个字段的理解已经错开
-  if (dto.unrepairable_reason !== null && dto.status !== "broken") throw new Error(`实例 ${dto.id} 没有损坏，却说补全修不好：${dto.unrepairable_reason}`);
+  if (dto.unrepairable !== null && dto.status !== "broken") throw new Error(`实例 ${dto.id} 没有损坏，却说补全修不好：${dto.unrepairable.kind}`);
   const unrepairable = unrepairableFromDto(dto, incomplete);
-  // 正在安装或补全时版本目录里也有未完成标记，必须先判安装中，否则排队中的新实例会被画成损坏
-  if (ctx.busyTaskInstanceIds.has(dto.id) || dto.activity === "installing" || dto.activity === "repairing") {
+  // 正在安装、补全或升级时版本目录里也有未完成标记，必须先判安装中，否则排队中的新实例会被画成损坏
+  if (ctx.busyTaskInstanceIds.has(dto.id) || dto.activity === "installing" || dto.activity === "repairing" || dto.activity === "upgrading") {
     return { status: "installing", brokenReason: null, ...REPAIRABLE };
   }
   if (dto.status === "broken") {
-    if (dto.broken_reason !== null) return { status: "broken", brokenReason: dto.broken_reason, ...unrepairable };
-    if (incomplete !== null) return { status: "broken", brokenReason: incompleteReason(incomplete), ...unrepairable };
+    if (dto.broken_reason !== null) return { status: "broken", brokenReason: brokenReasonText(dto.broken_reason), ...unrepairable };
+    if (incomplete !== null) return { status: "broken", brokenReason: incompleteText(incomplete), ...unrepairable };
     throw new Error(`实例 ${dto.id} 标为损坏却没有原因`);
   }
   if (dto.status !== "ready") throw new Error(`未知的实例状态：${String(dto.status)}`);
-  if (incomplete !== null) return { status: "broken", brokenReason: incompleteReason(incomplete), ...REPAIRABLE };
+  if (incomplete !== null) return { status: "broken", brokenReason: incompleteText(incomplete), ...REPAIRABLE };
   return { status: "ready", brokenReason: null, ...REPAIRABLE };
 }
+
+/** 实例的附属文件或目录读不出来的原因，按界面语言写成句子；读得出为 null。 */
+const readFailureText = (reason: FailureReasonDto | null): string | null => (reason === null ? null : failureReasonText(reason));
 
 export function instanceFromDto(dto: InstanceDto, ctx: InstanceContext): InstanceSummary {
   const loaders = dto.loaders.map((l) => ({ kind: oneOf(l.kind, DETECTED_LOADERS, "加载器"), version: l.version }));
@@ -349,21 +373,24 @@ export function instanceFromDto(dto: InstanceDto, ctx: InstanceContext): Instanc
     createdAt: dto.created_at,
     lastPlayedAt: dto.last_played_at,
     playtimeMin: dto.playtime_min,
-    playError: dto.play_error,
-    dirError: dto.dir_error,
+    playError: readFailureText(dto.play_error),
+    dirError: readFailureText(dto.dir_error),
     modCount: dto.mod_count,
     worldCount: dto.world_count,
     resourcePackCount: dto.resource_pack_count,
     isolated: dto.isolated,
+    nameOnJavaPath: dto.name_on_java_path,
     memoryMb: dto.memory_mb,
+    isolationSetting: dto.isolation === null ? null : isolationOverride(dto.isolation),
     modpack: dto.modpack === null ? null : modpackFromDto(dto.modpack),
-    modpackError: dto.modpack_error,
+    modpackError: readFailureText(dto.modpack_error),
+    signedPack: dto.signed_pack ?? false,
     lastCrashAt: dto.last_crash_at,
-    lastCrashError: dto.last_crash_error,
+    lastCrashError: readFailureText(dto.last_crash_error),
     activity: dto.activity,
     usedBy: dto.used_by,
     baseBusy: dto.base_busy === null ? null : { id: dto.base_busy.id, activity: oneOf(dto.base_busy.activity, BASE_BLOCKING_ACTIVITIES, "基底的活动") },
-    settingsError: dto.settings_error,
+    settingsError: readFailureText(dto.settings_error),
     incomplete,
     placeholder: false,
   };
@@ -378,6 +405,9 @@ export const JAVA_AUTO = "auto";
 export function javaPinned(settings: InstanceSettings): boolean {
   return settings.java !== JAVA_AUTO;
 }
+
+const ISOLATION_OVERRIDES: readonly IsolationOverride[] = ["follow_global", "enabled", "disabled"];
+const isolationOverride = (raw: string): IsolationOverride => oneOf(raw, ISOLATION_OVERRIDES, "隔离设置");
 
 export interface InstanceSettings {
   description: string | null;
@@ -404,7 +434,7 @@ export function instanceSettingsFromDto(dto: InstanceSettingsDto): InstanceSetti
     coverImage: dto.cover_image,
     background: oneOf(dto.background, COVER_BACKGROUNDS, "卡面背景"),
     backgroundImage: dto.background_image,
-    isolation: oneOf(dto.isolation, ["follow_global", "enabled", "disabled"] as const, "隔离设置"),
+    isolation: isolationOverride(dto.isolation),
     memoryMb: dto.memory_mb,
     java: dto.java,
     jvmArgs: dto.jvm_args,
@@ -439,6 +469,10 @@ export interface Settings {
   versionListSource: DownloadSourcePolicy;
   /** 同时下载的文件数。 */
   downloadConcurrency: number;
+  /** 限制下载速度：全部下载共用 `downloadSpeedLimit` 这个上限。 */
+  limitDownloadSpeed: boolean;
+  /** 下载速度上限，字节/秒。限速关着时也留着上次填的值。 */
+  downloadSpeedLimit: number;
   memory: { maxMb: number; minMb: number | null; auto: boolean };
   isolationPolicy: IsolationPolicy;
   hasClientId: boolean;
@@ -446,6 +480,8 @@ export interface Settings {
   autoDownloadJava: boolean;
   /** 作者不允许第三方分发的 CurseForge 文件改从拼出的 CDN 地址下载，探不到时仍要手动下载。 */
   downloadRestrictedCurseforgeFiles: boolean;
+  /** 手动下载清单打开期间自动认领系统下载文件夹里的清单文件。 */
+  watchDownloadsForCurseforgeFiles: boolean;
   /** "auto" 或 java 可执行文件绝对路径。 */
   defaultJava: string;
   afterLaunch: AfterLaunch;
@@ -490,12 +526,15 @@ export function settingsFromDto(dto: ConfigDto): Settings {
     downloadSource: oneOf(dto.download_source, SOURCES, "下载源"),
     versionListSource: oneOf(dto.version_list_source, SOURCES, "版本列表源"),
     downloadConcurrency: dto.download_concurrency,
+    limitDownloadSpeed: dto.limit_download_speed,
+    downloadSpeedLimit: dto.download_speed_limit,
     memory: { maxMb: dto.memory.max_mb, minMb: dto.memory.min_mb, auto: dto.memory.auto },
     isolationPolicy: oneOf(dto.isolation_policy, ISOLATION, "版本隔离策略"),
     hasClientId: dto.has_client_id,
     microsoftLoginAvailable: dto.microsoft_login_available,
     autoDownloadJava: dto.auto_download_java,
     downloadRestrictedCurseforgeFiles: dto.download_restricted_curseforge_files,
+    watchDownloadsForCurseforgeFiles: dto.watch_downloads_for_curseforge_files,
     defaultJava: dto.default_java,
     afterLaunch: oneOf(dto.after_launch, AFTER_LAUNCH, "游戏启动后的窗口行为"),
     checkUpdates: dto.check_updates,
@@ -521,10 +560,14 @@ export interface SettingsPatch {
   downloadSource?: DownloadSourcePolicy;
   versionListSource?: DownloadSourcePolicy;
   downloadConcurrency?: number;
+  /** 开关与上限可以分开写：后端各改各的，只改上限不会把限速打开。 */
+  limitDownloadSpeed?: boolean;
+  downloadSpeedLimit?: number;
   memory?: { maxMb: number; minMb: number | null; auto: boolean };
   isolationPolicy?: IsolationPolicy;
   autoDownloadJava?: boolean;
   downloadRestrictedCurseforgeFiles?: boolean;
+  watchDownloadsForCurseforgeFiles?: boolean;
   cacheDirectory?: string;
   clientId?: string;
   clearClientId?: true;
@@ -582,13 +625,41 @@ export function installPhasesFromDto(plan: readonly string[]): InstallPhase[] {
 
 // ---------------------------------------------------------------- 任务日志
 
+/**
+ * 这一版新加、旧版本认不出的任务种类，写进任务日志时折成旧种类，读回时按命令认回。旧版本读任务日志时种类不认识会整份
+ * 读不出来，折叠后旧版本照常读，只是把这两类任务显示成移动、补全；这样不必为任务日志加数据格式号。
+ */
+const JOURNAL_KIND: Readonly<Partial<Record<TaskKind, TaskKind>>> = { instance_clone: "instance_move", instance_upgrade: "repair", world_import: "world_restore", world_copy: "world_backup" };
+const KIND_BY_COMMAND: ReadonlyMap<string, TaskKind> = new Map([
+  ["clone_instance", "instance_clone"],
+  ["upgrade_instance", "instance_upgrade"],
+  ["import_worlds", "world_import"],
+  ["copy_worlds", "world_copy"],
+  ["switch_isolation", "world_copy"],
+]);
+
+/** 写进日志的种类：要折叠的取折叠后的旧种类，其余原样。 */
+function journalKind(kind: TaskKind): TaskKind {
+  const folded = JOURNAL_KIND[kind];
+  return folded === undefined ? kind : folded;
+}
+
+/** 读回的种类：命令是折叠过的那几条时，记录里的种类必须是折叠后的值（不是说明契约破了），再按命令认回。 */
+function kindFromRecord(dto: TaskRecordDto): TaskKind {
+  const recognized = KIND_BY_COMMAND.get(dto.spec.command);
+  if (recognized === undefined) return oneOf(dto.kind, TASK_KINDS, "任务类别");
+  const expected = journalKind(recognized);
+  if (dto.kind !== expected) throw new Error(`任务 ${dto.id} 的命令 ${dto.spec.command} 应记为种类 ${expected}，日志里却是 ${String(dto.kind)}`);
+  return recognized;
+}
+
 export function taskFromRecord(dto: TaskRecordDto): Task {
   if (typeof dto.spec?.command !== "string" || typeof dto.spec.args !== "object" || dto.spec.args === null) {
     throw new Error(`任务 ${dto.id} 的重试参数形状不对`);
   }
   return {
     id: dto.id,
-    kind: oneOf(dto.kind, TASK_KINDS, "任务类别"),
+    kind: kindFromRecord(dto),
     title: dto.title,
     detail: dto.detail,
     instanceId: dto.instance_id,
@@ -605,6 +676,9 @@ export function taskFromRecord(dto: TaskRecordDto): Task {
     phase: null,
     speedBps: dto.speed_bps,
     startedAt: dto.started_at === undefined ? null : dto.started_at,
+    // 较早的日志没有暂停时长：写它们的版本还不能暂停
+    pausedMs: dto.paused_ms === undefined ? 0 : dto.paused_ms,
+    pausedAt: null,
     attempt: dto.attempt,
     error: dto.error,
     createdAt: dto.created_at,
@@ -625,11 +699,12 @@ function journalGameDir(dto: TaskRecordDto): string | null {
 export function taskToRecord(task: Task): TaskRecordDto {
   return {
     id: task.id,
-    kind: task.kind,
+    kind: journalKind(task.kind),
     title: task.title,
     detail: task.detail,
     instance_id: task.instanceId,
-    status: task.status,
+    // 暂停不跨运行保留；记成 running 也让旧版本照样读得了这份日志
+    status: task.status === "paused" ? "running" : task.status,
     progress: task.progress,
     bytes: task.bytes,
     total_bytes: task.totalBytes,
@@ -637,6 +712,7 @@ export function taskToRecord(task: Task): TaskRecordDto {
     transferred_bytes: task.transferredBytes,
     speed_bps: task.speedBps,
     started_at: task.startedAt,
+    paused_ms: task.pausedMs,
     attempt: task.attempt,
     error: task.error,
     created_at: task.createdAt,

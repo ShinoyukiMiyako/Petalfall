@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { IpcError } from "../../ipc/errors";
 import type { ModpackPreviewDto, PackModDto } from "../../ipc/modpack";
+import { APP_NAME } from "../../lib/app-info";
 import { claimStatuses, destinationDir } from "./BlockedFilesModal";
 import { droppedFile, excludedPaths, importLayoutKey, previewErrorText, readFace, shownChooseError, typedPath } from "./ImportModpackDialog";
 
@@ -52,7 +53,7 @@ describe("previewErrorText", () => {
     expect(previewErrorText(new IpcError("curseforge_key_missing", "CurseForge API key 未配置"))).toBe(
       "部分文件只能从 CurseForge 下载。请先设置环境变量 PETALFALL_CURSEFORGE_API_KEY",
     );
-    expect(previewErrorText(new IpcError("curseforge_key_rejected", "403"))).toContain("CurseForge 拒绝了下载密钥");
+    expect(previewErrorText(new IpcError("curseforge_key_rejected", "403"))).toBe(`无法连接 CurseForge，更新${APP_NAME}后可能恢复`);
     expect(previewErrorText(new IpcError("io", "读文件失败"))).toBe("读文件失败");
   });
 
@@ -104,7 +105,7 @@ describe("readFace", () => {
 
 describe("shownChooseError", () => {
   const OLD = "文件不完整或已损坏，请重新下载后重试";
-  const NEW = "只支持 .mrpack 与 CurseForge 导出的 .zip";
+  const NEW = "只支持 .mrpack 与 .zip 文件";
 
   it("等待期界面照旧：上一次读完时的错误先留着，这一次的结果还不算", () => {
     expect(shownChooseError("pending", null, OLD)).toBe(OLD);
@@ -120,9 +121,9 @@ describe("shownChooseError", () => {
 });
 
 describe("importLayoutKey", () => {
-  const confirm = { reread: false, blocked: 2, extras: 1 };
+  const confirm = { reread: false, blocked: 2, extras: 1, bundled: 0 };
 
-  it("只随步骤、底部那一处说明、有没有其他可选文件、选文件步的错误变化", () => {
+  it("只随步骤、底部那一处说明、有没有其他可选文件、有没有自带 jar、选文件步的错误变化", () => {
     const keys = [
       importLayoutKey(null, null),
       importLayoutKey(null, "文件不完整或已损坏，请重新下载后重试"),
@@ -130,13 +131,15 @@ describe("importLayoutKey", () => {
       importLayoutKey({ ...confirm, reread: true }, null),
       importLayoutKey({ ...confirm, blocked: 0 }, null),
       importLayoutKey({ ...confirm, extras: 0 }, null),
+      importLayoutKey({ ...confirm, bundled: 1 }, null),
     ];
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it("重读期间受限数怎么变都不量布局（那一处已经是重读行）；可选文件的个数变了而有无没变也不量", () => {
-    expect(importLayoutKey({ reread: true, blocked: 2, extras: 1 }, null)).toBe(importLayoutKey({ reread: true, blocked: 0, extras: 1 }, null));
+  it("重读期间受限数怎么变都不量布局（那一处已经是重读行）；可选文件与自带 jar 的个数变了而有无没变也不量", () => {
+    expect(importLayoutKey({ reread: true, blocked: 2, extras: 1, bundled: 0 }, null)).toBe(importLayoutKey({ reread: true, blocked: 0, extras: 1, bundled: 0 }, null));
     expect(importLayoutKey({ ...confirm, extras: 3 }, null)).toBe(importLayoutKey(confirm, null));
+    expect(importLayoutKey({ ...confirm, bundled: 4 }, null)).toBe(importLayoutKey({ ...confirm, bundled: 1 }, null));
   });
 });
 

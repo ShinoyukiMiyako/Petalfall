@@ -18,8 +18,8 @@ use tokio::task::JoinHandle;
 use crate::error::Result;
 use crate::logfile::{SessionClock, SessionLog};
 use crate::process::{
-    Exited, KillRequest, KillSwitch, LineSplitter, LogBatchSink, LogLine, LogMarker, LogStream,
-    OUTPUT_DRAIN_DEADLINE, PumpOutcome, SessionEnd, conclude, pump,
+    Exited, KillRequest, KillRequests, KillSwitch, LineSplitter, LogBatchSink, LogLine, LogMarker,
+    LogStream, OUTPUT_DRAIN_DEADLINE, PumpOutcome, SessionEnd, conclude, pump,
 };
 use crate::redact::redact_access_tokens;
 
@@ -195,7 +195,7 @@ impl AttachedSession {
             // 追读任务已经自己结束时收不到，那也就不用停了。
             let _ = stop.send(());
         }
-        conclude(
+        let mut end = conclude(
             Exited {
                 status,
                 terminated_by_launcher,
@@ -205,7 +205,9 @@ impl AttachedSession {
             self.pump,
             OUTPUT_DRAIN_DEADLINE,
         )
-        .await
+        .await;
+        end.kill_requests = KillRequests(Some(self.kill_rx));
+        end
     }
 }
 
@@ -709,6 +711,7 @@ mod tests {
         assert!(end.report.terminated_by_launcher);
         assert_eq!(end.report.code, Some(1));
         assert!(!crate::process::detect_crash(&end.report));
+        drop(end);
         assert!(!switch.kill().await.unwrap());
     }
 

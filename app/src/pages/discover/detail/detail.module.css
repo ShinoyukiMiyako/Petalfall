@@ -412,6 +412,19 @@
   gap: var(--sk-space-2);
 }
 
+/* 版本选择与「另存为…」同一行：按钮按文字宽，下拉占满余下的宽度 */
+.versionRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+.versionSelect {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
 .panelTitle {
   margin: 0;
   font-size: var(--sk-fs-section);
@@ -425,6 +438,28 @@
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
   color: var(--sk-text-2);
+}
+
+/* 面板里的勾选项与下面那行说明是一体的，比面板里块与块之间靠得近：安装面板的「经 Sinytra Connector 安装」、整合包面板的「启动前自动更新」 */
+.optionBlock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  min-width: 0;
+}
+
+/* 提醒的三个子元素依次是图标、正文、按钮。按钮长（英文，或「新建可安装此 Mod 的实例」）时正文只剩一行三四个字词：
+   栏宽不够就把按钮换到正文下面靠右 */
+.notice {
+  flex-wrap: wrap;
+}
+
+.notice > :nth-child(2) {
+  flex-basis: 180px;
+}
+
+.notice > :nth-child(3) {
+  margin-inline-start: auto;
 }
 
 .errorTitle {
@@ -461,6 +496,20 @@
   color: var(--sk-warn);
 }
 
+/* 英文的原因一行只放得下开头两三个词：折到三行，更长的照旧悬停看全文。行随文字变高时上下留出边距 */
+.targetReason:lang(en) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.target:lang(en) > * {
+  padding-block: var(--sk-space-6);
+}
+
 .worldRow {
   display: flex;
   flex-direction: column;
@@ -473,6 +522,26 @@
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
   color: var(--sk-text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 存档名在左，装着的版本或挡住的原因靠右；栏窄时原因先截断，存档名留着 */
+.worldChoice {
+  display: flex;
+  gap: var(--sk-space-8);
+  align-items: center;
+  min-width: 0;
+}
+
+.worldNote {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  color: var(--sk-text-2);
+  text-align: end;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -512,10 +581,13 @@
   color: var(--sk-text-2);
 }
 
+/* 版本号与右端说明长短不定，全排在一行会把名称挤没：名称按自己的宽度占位，放不下的换到下一行靠右 */
 .previewRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--sk-space-8);
+  justify-content: flex-end;
+  gap: var(--sk-space-2) var(--sk-space-8);
   min-width: 0;
   font-size: var(--sk-fs-small);
   line-height: var(--sk-lh-small);
@@ -525,6 +597,19 @@
 /* 已满足的行仍是要读到的信息（哪个前置被跳过），只退到次要文字；与待下载行的区分另由圆点与右端说明承担 */
 .previewRow[data-satisfied] {
   color: var(--sk-text-2);
+}
+
+/*
+ * 行首一格：圆点与可选前置的复选框同占这一格，宽取复选框方框的边长，各行的名称左缘对齐。
+ * 格高取行高：复选框的命中区比行高略高，居中后上下各探进行距一点，不把这一行撑高
+ */
+.previewLead {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: var(--sk-lh-small);
 }
 
 .previewDot {
@@ -539,9 +624,11 @@
   background: var(--sk-line-2);
 }
 
+/* 最宽让出行首那一格（18）与它后面的间距（8），再长的名称才截断，不会自己换到下一行 */
 .previewName {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
+  max-width: calc(100% - 26px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

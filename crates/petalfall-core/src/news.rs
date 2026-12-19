@@ -8,8 +8,8 @@
 //! [`CACHE_TTL`] 内直接用缓存；取不到时退回缓存并标记离线，连缓存都没有才报错。
 //!
 //! 启动器资讯取本启动器公开仓库（[`REPO_URL`]）的 GitHub Releases，免鉴权，进程内缓存
-//! [`LAUNCHER_CACHE_TTL`]；草稿一律不收，偏好的更新通道与安装包的通道都是正式版时不收预发布，两者中较快的是
-//! 测试版时只收测试版的预发布（[`LauncherChannel`]）。
+//! [`LAUNCHER_CACHE_TTL`]；草稿与存放吊销列表的那条（标签 `revocations`）一律不收，偏好的更新通道与安装包的
+//! 通道都是正式版时不收预发布，两者中较快的是测试版时只收测试版的预发布（[`LauncherChannel`]）。
 //! 取不到时同样退回缓存并标记离线；连缓存都没有时只在 [`NewsFeed::launcher_error`] 里报错，
 //! 官方资讯照常返回。取不到之后按 [`LAUNCHER_BACKOFF`] 退避：退避期内不请求 GitHub，直接给上次取到的
 //! 发布（标记离线）或上次的失败，主页不必每次都等满请求时限；调用方明确要求重试时（重试按钮、恢复联网
@@ -46,6 +46,8 @@ const CACHE_FILE: &str = "news.json";
 pub const GITHUB_API_BASE: &str = "https://api.github.com";
 /// 钉住 REST API 版本：不带这个头时服务端按默认版本回应，默认版本前进时响应形状可能跟着变。
 const GITHUB_API_VERSION: &str = "2026-03-10";
+/// 吊销列表在 GitHub 上的分发地址是这个固定标签的 Release 附件。它没有安装包，不是启动器的发布。
+const REVOCATION_RELEASE_TAG: &str = "revocations";
 /// 启动器发布的进程内缓存有效期。免鉴权调用按 IP 每小时只有 60 次额度，一小时取一次远在额度内。
 pub const LAUNCHER_CACHE_TTL: Duration = Duration::from_secs(60 * 60);
 /// 启动器发布连续第 n 次取不到之后，等第 n 档时长再请求，超出表长按最后一档。GitHub 连不上通常不是
@@ -658,6 +660,10 @@ fn parse_releases(bytes: &[u8], url: &str) -> Result<Vec<LauncherRelease>> {
             if release.draft {
                 return None;
             }
+            // 它标着预发布，正式版与测试版两档本就看不到；预览版一档预发布全看，要按标签滤掉。
+            if release.tag_name == REVOCATION_RELEASE_TAG {
+                return None;
+            }
             let id = format!("launcher-{}", release.id);
             let Some(published_at) = release.published_at.as_deref() else {
                 tracing::warn!(id, "启动器发布没有发布时刻，跳过这一条");
@@ -1108,6 +1114,34 @@ mod tests {
             ["launcher-324", "launcher-323"]
         );
         assert_eq!(visible(LauncherChannel::Prerelease).len(), 7);
+    }
+
+    /// 存放吊销列表的 Release 不是启动器的发布，标没标预发布都不进资讯。
+    #[test]
+    fn revocation_list_release_is_not_news() {
+        let release = |id: u64, tag: &str, name: &str, prerelease: bool| {
+            serde_json::json!({
+                "id": id,
+                "tag_name": tag,
+                "name": name,
+                "body": "当前吊销列表编号：1",
+                "draft": false,
+                "prerelease": prerelease,
+                "published_at": "2026-12-20T08:00:00Z",
+            })
+        };
+        let body = serde_json::to_string(&[
+            release(403, "revocations", "吊销列表", true),
+            release(402, "revocations", "吊销列表", false),
+            release(401, "dev-build", "Dev 构建 1.0.0-dev.102", true),
+        ])
+        .unwrap();
+        let ids: Vec<String> = parse_releases(body.as_bytes(), "releases")
+            .unwrap()
+            .into_iter()
+            .map(|release| release.item.id)
+            .collect();
+        assert_eq!(ids, ["launcher-401"]);
     }
 
     #[test]

@@ -248,7 +248,7 @@ function optionValue(el: HTMLElement): string {
 
 export interface ListRowProps {
   title: ReactNode;
-  /** 元信息（md / lg）：次级色，单行省略。 */
+  /** 元信息（md / lg）：次级色，单行省略；是字符串时悬停显示全文。 */
   meta?: ReactNode;
   /** 前导：sm 24-28、md 36-40、lg 44 的头像或图标。 */
   leading?: ReactNode;
@@ -320,7 +320,12 @@ export function ListRow({
       {leading !== undefined && <span className={styles.leading}>{leading}</span>}
       <span className={styles.body}>
         <span className={styles.title}>{titleNode}</span>
-        {meta !== undefined && <span className={styles.meta}>{meta}</span>}
+        {/* 单行省略：是一段文字时悬停看全文；拆成几段节点的由调用方自己给各段 */}
+        {meta !== undefined && (
+          <span className={styles.meta} title={typeof meta === "string" ? meta : undefined}>
+            {meta}
+          </span>
+        )}
         {progress !== undefined && <span className={styles.progress}>{progress}</span>}
       </span>
       {trailing !== undefined && <span className={styles.trailing}>{trailing}</span>}

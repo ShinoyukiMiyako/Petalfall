@@ -33,3 +33,11 @@
   --scrim-top: 45%;
   --scrim-bottom: 70%;
 }
+
+/* 系统对比度主题不改画布里的颜色，罩层的渐变又会被去掉，全景会以原图压在系统底色上，所以整层不显示。
+ * 量到的尺寸为 0 时重绘直接返回，不再重采样大图。 */
+@media (forced-colors: active) {
+  .backdrop {
+    display: none;
+  }
+}

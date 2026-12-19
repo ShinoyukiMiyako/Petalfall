@@ -4,6 +4,8 @@
 //! 界面在输入时用同样的规则提示，这里是落盘前的最后一道关：名字一旦成了文件夹名，再出问题就是
 //! 「Windows 悄悄去掉了结尾的点」「两个实例指向同一个文件夹」这类没有报错的故障。
 
+use std::borrow::Cow;
+
 /// 名称长度上限，按 UTF-16 码元计：与界面输入框的 `maxLength` 计法一致，两边对同一个名字的判断不会分叉。
 pub const MAX_NAME_UNITS: usize = 32;
 
@@ -31,6 +33,9 @@ pub enum NameViolation {
     LeadingDot,
     /// 与其他实例重名（不分大小写）：Windows 的文件夹名不分大小写，`ABC` 与 `abc` 是同一个文件夹。
     Duplicate,
+    /// 含系统代码页表示不了的字符（带着第一个），而名字落在启动时交给 Java 的路径上：这样的实例一定启动不了。
+    /// 代码页与路径都要到启动那一层才知道，由 `petalfall-core` 判，这里的函数不产生它。
+    UnreadableByJava(char),
 }
 
 impl NameViolation {
@@ -43,19 +48,23 @@ impl NameViolation {
             NameViolation::ReservedByWindows => "reserved",
             NameViolation::LeadingDot => "leading_dot",
             NameViolation::Duplicate => "duplicate",
+            NameViolation::UnreadableByJava(_) => "unreadable",
         }
     }
 
     /// 给用户看的说明。
-    pub fn message(self) -> &'static str {
-        match self {
+    pub fn message(self) -> Cow<'static, str> {
+        Cow::Borrowed(match self {
             NameViolation::Empty => "请输入实例名称",
             NameViolation::TooLong => "名称最多 32 个字",
             NameViolation::IllegalChar => "名称中不能包含 \\ / : * ? \" < > | 这些字符",
             NameViolation::ReservedByWindows => "Windows 不允许将此名称用作文件夹名",
             NameViolation::LeadingDot => "名称不能以 . 开头",
             NameViolation::Duplicate => "已存在同名实例，请使用其他名称",
-        }
+            NameViolation::UnreadableByJava(ch) => {
+                return Cow::Owned(format!("此电脑上的 Java 无法读取「{ch}」，请更换此字符"));
+            }
+        })
     }
 }
 
@@ -259,6 +268,12 @@ mod tests {
         );
         assert_eq!(NameViolation::Empty.message(), "请输入实例名称");
         assert_eq!(NameViolation::ReservedByWindows.code(), "reserved");
+        let unreadable = NameViolation::UnreadableByJava('\u{1F338}');
+        assert_eq!(unreadable.code(), "unreadable");
+        assert_eq!(
+            unreadable.message(),
+            "此电脑上的 Java 无法读取「\u{1F338}」，请更换此字符"
+        );
     }
 
     #[test]

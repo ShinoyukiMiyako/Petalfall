@@ -5,16 +5,26 @@
 //! 恢复正常速度，所以值得盯着吞吐：最近一个窗口的平均速度低于阈值就放弃当前终点，由引擎向原地址
 //! 重新要一个终点接着续传。
 //!
+//! 换不出终点时文件级不盯：后面已没有源可换、终点又与原地址同一个节点（原地址直接送数据、不跳转）时，
+//! 重新要到的还是这个节点，引擎这次传输不武装看门狗。慢的可能只是那一条连接：这时由读响应体的循环按
+//! [`StreamPace`] 盯每条响应流，慢得离谱就丢下这条连接、从断点用现建的客户端另起一条接着下，已写下的字节不丢
+//! （见 `Downloader::with_fresh_clients`）。
+//!
 //! 低于阈值不一定是终点的错：一批几十个文件同时下时，带宽被大家分走，每个文件分到的速度都可能
 //! 低于阈值。这时放弃终点只会白丢在途分片，还把正常的主机记成故障，最后全落到恰恰更慢的源上。
 //! 所以 `LinkMeter` 记下整条链路的总字节与各传输占着的连接，判慢前先分清这笔账算谁的（见 `Tally::blame`）。
+//!
+//! 慢也可能是落樱自己限速限出来的：窗口里有读取在下载闸前等过（[`crate::gate`]），这个窗口就不判慢。
+//! 限速占满时总速率本来就到不了链路下限，各条的份额也由闸上的排队而不是链路决定，哪一条都算不到终点头上。
+//! 本文件一路也没在读、又有请求在排队等连接名额的窗口同样不判：那时等的是落樱自己的名额。只看本文件自己排没
+//! 排队，别的文件在排队不算：占着名额的连接一个字节都收不到时，排队的再多也不是限速造成的。
 //!
 //! 只盯声明大小超过 [`WATCHDOG_MIN_FILE_SIZE`] 的文件：小文件一个往返就下完了，窗口都攒不满，
 //! 判慢只会白白多发请求。大小未知的文件同样不盯，因为无法排除它是小文件。
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -62,7 +72,26 @@ pub struct WatchdogConfig {
     pub tick: Duration,
     /// 每个源、每次尝试最多换几次终点。
     pub max_endpoint_switches: u32,
+    /// 单条响应流换连接：照现在的速度这么久内能读完的不换，换一次的握手与慢启动不值。
+    pub stream_finish_within: Duration,
+    /// 单条响应流最多换几次连接，用完照旧读到底。
+    pub max_stream_swaps: u32,
+    /// 线路每条连接分到的速度取最近这么久里的峰值。
+    pub share_horizon: Duration,
 }
+
+/// 见 [`WatchdogConfig::stream_finish_within`]。
+pub const STREAM_FINISH_WITHIN: Duration = Duration::from_secs(5);
+
+/// 见 [`WatchdogConfig::max_stream_swaps`]。每次换的都是现建的连接，连着几次都落到慢连接上的机会随次数很快变小，
+/// 次数给得宽些。
+pub const MAX_STREAM_SWAPS: u32 = 8;
+
+/// 见 [`WatchdogConfig::share_horizon`]。
+pub const SHARE_HORIZON: Duration = Duration::from_secs(180);
+
+/// 每条连接分到的速度抹平几个采样。
+const SHARE_SMOOTHING: usize = 3;
 
 impl Default for WatchdogConfig {
     fn default() -> Self {
@@ -74,6 +103,9 @@ impl Default for WatchdogConfig {
             window: SLOW_WINDOW,
             tick: WATCHDOG_TICK,
             max_endpoint_switches: MAX_ENDPOINT_SWITCHES,
+            stream_finish_within: STREAM_FINISH_WITHIN,
+            max_stream_swaps: MAX_STREAM_SWAPS,
+            share_horizon: SHARE_HORIZON,
         }
     }
 }
@@ -94,14 +126,40 @@ pub enum SlowCause {
     Link,
 }
 
-/// 发请求的是哪个客户端。下载引擎轮流用一组客户端，带凭据的下载另用一组不跳转的，每个客户端
-/// 各有自己的连接池，见 `Downloader::with_lanes`。
+/// 发请求的客户端在哪一组：各组的序号都从 0 起，不分组会把两组里同一序号的客户端认成一条连接。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum LaneGroup {
+    /// 普通下载用的共享客户端。
+    Shared,
+    /// 带凭据的下载用的不跳转客户端。
+    Credentialed,
+    /// 带主机策略、拒绝局域网地址的受守卫客户端。
+    GuardedPublic,
+    /// 带主机策略、放行局域网地址的受守卫客户端。
+    GuardedLan,
+    /// 换慢连接时现建、只给一条响应流用的客户端，见 `Downloader::with_fresh_clients`。每个都有自己的连接池，
+    /// 不与哪一组的哪一个客户端共用连接。
+    Fresh,
+}
+
+/// 发请求的是哪个客户端。下载引擎每个请求按名额的号在组内选客户端，换慢连接的那个请求用现建的，每个客户端有
+/// 自己的连接池，见 `Downloader::with_lanes` 与 `Downloader::with_fresh_clients`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Lane {
-    /// 是不是带凭据的那一组。
-    pub(crate) credentialed: bool,
-    /// 组内第几个。
+    pub(crate) group: LaneGroup,
+    /// 组内第几个；现建的客户端是进程里建出来的序号，各不相同。
     pub(crate) index: usize,
+}
+
+impl Lane {
+    /// 给一个现建的客户端编号。
+    pub(crate) fn fresh() -> Self {
+        static BUILT: AtomicUsize = AtomicUsize::new(0);
+        Self {
+            group: LaneGroup::Fresh,
+            index: BUILT.fetch_add(1, Ordering::Relaxed),
+        }
+    }
 }
 
 /// 一条 HTTP/2 连接：哪个客户端连的哪个源站。
@@ -166,6 +224,55 @@ pub(crate) struct LinkMeter {
     /// 发给下一个文件的编号：共用连接上的几路靠它分清是谁的。
     next_file: AtomicU64,
     riders: Mutex<Riders>,
+    share: Mutex<ShareMeter>,
+}
+
+/// 线路上每条在读的连接分到的速度：总速率除以在读的连接数，按采样间隔取样，抹平几个采样后记下，供取最近一段
+/// 时间里的峰值。取峰值而不取当前值：一批快下完时大家都在拖尾，当前值本身就被拖慢的连接拉低了。
+#[derive(Debug, Default)]
+pub(crate) struct ShareMeter {
+    last: Option<(Instant, u64)>,
+    recent: VecDeque<u64>,
+    smoothed: VecDeque<(Instant, u64)>,
+}
+
+impl ShareMeter {
+    /// 到 `now` 为止线路读到 `wire` 字节、此刻 `conns` 条连接在读；距上一个采样不足 `every` 时不记。
+    pub(crate) fn record(&mut self, now: Instant, wire: u64, conns: u64, every: Duration) {
+        let Some((at, bytes)) = self.last else {
+            self.last = Some((now, wire));
+            return;
+        };
+        let elapsed = now.saturating_duration_since(at);
+        if elapsed < every || elapsed.is_zero() {
+            return;
+        }
+        self.last = Some((now, wire));
+        // 没人在读的那段不算份额：总速率为零不说明线路慢。
+        if conns == 0 {
+            self.recent.clear();
+            return;
+        }
+        let rate = u128::from(wire.saturating_sub(bytes)) * 1_000_000_000 / elapsed.as_nanos();
+        let per = u64::try_from(rate / u128::from(conns)).unwrap_or(u64::MAX);
+        self.recent.push_back(per);
+        if self.recent.len() > SHARE_SMOOTHING {
+            self.recent.pop_front();
+        }
+        let sum: u128 = self.recent.iter().map(|&rate| u128::from(rate)).sum();
+        let smooth = u64::try_from(sum / self.recent.len() as u128).unwrap_or(u64::MAX);
+        self.smoothed.push_back((now, smooth));
+    }
+
+    /// 最近 `horizon` 里抹平后的峰值，字节/秒；还没有采样时为 `None`。
+    pub(crate) fn peak(&mut self, now: Instant, horizon: Duration) -> Option<u64> {
+        if let Some(cutoff) = now.checked_sub(horizon) {
+            while self.smoothed.front().is_some_and(|(at, _)| *at < cutoff) {
+                self.smoothed.pop_front();
+            }
+        }
+        self.smoothed.iter().map(|(_, rate)| *rate).max()
+    }
 }
 
 /// 此刻在读的响应体占着哪些连接，按文件编号记路数。只留在读的：读完最后一路即移除。
@@ -243,6 +350,18 @@ impl LinkMeter {
         seen
     }
 
+    /// 线路最近 `horizon` 里每条连接分到的速度峰值，顺手按 `every` 采一个样；见 [`ShareMeter`]。
+    pub(crate) fn share_peak(&self, every: Duration, horizon: Duration) -> Option<u64> {
+        let conns = {
+            let riders = self.riders();
+            riders.dedicated.values().sum::<u64>() + riders.multiplexed.len() as u64
+        };
+        let now = Instant::now();
+        let mut share = self.share.lock().unwrap_or_else(PoisonError::into_inner);
+        share.record(now, self.wire_bytes(), conns, every);
+        share.peak(now, horizon)
+    }
+
     fn riders(&self) -> MutexGuard<'_, Riders> {
         // 表里只有计数，持锁的人中途 panic 也不会留下拼了一半的结构。
         self.riders.lock().unwrap_or_else(PoisonError::into_inner)
@@ -282,6 +401,9 @@ pub(crate) struct Tally {
     own_conns: u64,
     /// 整条链路的连接数之和，见 [`Occupancy::link`]。
     link_conns: u64,
+    /// 下载闸前有读取在等的时长（见 [`crate::gate::DownloadGate::held`]），加上本传输一路也没在读、又有请求在
+    /// 排队等连接名额的时长，纳秒。
+    held: u64,
 }
 
 impl Tally {
@@ -291,6 +413,7 @@ impl Tally {
             link: self.link.saturating_sub(anchor.link),
             own_conns: self.own_conns.saturating_sub(anchor.own_conns),
             link_conns: self.link_conns.saturating_sub(anchor.link_conns),
+            held: self.held.saturating_sub(anchor.held),
         }
     }
 
@@ -385,12 +508,15 @@ impl ThroughputWindow {
             .is_some_and(|(seen, elapsed)| below_rate(seen.own, elapsed, min_bytes_per_sec))
     }
 
-    /// 观察满一个窗口后的判定：本传输低于单条阈值，且账能算到谁头上才判慢。
+    /// 观察满一个窗口后的判定：本传输低于单条阈值，窗口里没有读取在下载闸前等过，且账能算到谁头上才判慢。
     pub(crate) fn verdict(&self, now: Instant, config: &WatchdogConfig) -> Option<Slow> {
         if !self.stalled(now, config.min_bytes_per_sec) {
             return None;
         }
         let (seen, elapsed) = self.span(now)?;
+        if seen.held > 0 {
+            return None;
+        }
         let cause = seen.blame(elapsed, config.link_floor_bytes_per_sec)?;
         Some(Slow {
             bytes_per_sec: self.bytes_per_sec(now)?,
@@ -404,6 +530,75 @@ impl ThroughputWindow {
         let (seen, elapsed) = self.span(now)?;
         let nanos = elapsed.as_nanos().max(1);
         Some(u64::try_from(u128::from(seen.own) * 1_000_000_000 / nanos).unwrap_or(u64::MAX))
+    }
+}
+
+/// 单条响应流换连接的判定。文件级看门狗没武装时由读响应体的循环每个采样间隔问一次：这条流最近一个窗口慢得
+/// 离谱、线路又不是人人都慢，就丢下这条连接从断点另起一条。纯计算，时刻由调用方传入。
+#[derive(Debug)]
+pub(crate) struct StreamPace {
+    /// 时刻、这条流已读到的字节、[`FileProgress::held`] 的读数。
+    samples: VecDeque<(Instant, u64, Duration)>,
+}
+
+/// 一次换连接的判定结论，记日志用。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Laggard {
+    /// 这条流窗口内的平均速度，字节/秒。
+    pub(crate) bytes_per_sec: u64,
+    /// 线路每条连接分到的速度峰值，字节/秒。
+    pub(crate) share: u64,
+}
+
+impl StreamPace {
+    /// 从 `started` 起观察，那一刻已读 `read` 字节、闸前与暂停累计 `held`。
+    pub(crate) fn new(started: Instant, read: u64, held: Duration) -> Self {
+        Self {
+            samples: VecDeque::from([(started, read, held)]),
+        }
+    }
+
+    /// 记一个样本并判定：观察满一个窗口，窗口内没在闸前等过也没暂停过，平均速度低于单条阈值且不到线路份额
+    /// 峰值 `share` 的一半，照这个速度 `remaining` 字节也读不完于 [`WatchdogConfig::stream_finish_within`]，才换。
+    /// `share` 为 `None`（线路还没有份额可比）时不换：分不清是不是整条线路都慢。
+    pub(crate) fn judge(
+        &mut self,
+        now: Instant,
+        read: u64,
+        held: Duration,
+        remaining: u64,
+        share: Option<u64>,
+        config: &WatchdogConfig,
+    ) -> Option<Laggard> {
+        self.samples.push_back((now, read, held));
+        let cutoff = now.checked_sub(config.window)?;
+        while self.samples.len() >= 2 && self.samples[1].0 <= cutoff {
+            self.samples.pop_front();
+        }
+        let &(at, from, held_from) = self.samples.front()?;
+        if at > cutoff || held > held_from {
+            return None;
+        }
+        let elapsed = now.saturating_duration_since(at);
+        let got = read.saturating_sub(from);
+        if !below_rate(got, elapsed, config.min_bytes_per_sec) {
+            return None;
+        }
+        let share = share?;
+        if u128::from(got) * 2 * 1_000_000_000 >= u128::from(share) * elapsed.as_nanos() {
+            return None;
+        }
+        let bytes_per_sec =
+            u64::try_from(u128::from(got) * 1_000_000_000 / elapsed.as_nanos().max(1))
+                .unwrap_or(u64::MAX);
+        let finish = u128::from(bytes_per_sec) * config.stream_finish_within.as_nanos();
+        if u128::from(remaining) * 1_000_000_000 <= finish {
+            return None;
+        }
+        Some(Laggard {
+            bytes_per_sec,
+            share,
+        })
     }
 }
 
@@ -463,6 +658,9 @@ async fn watch(
 ) {
     let baseline = file.wire_bytes();
     let link_baseline = file.link_bytes();
+    let held_baseline = file.held();
+    // 本文件一路也没在读、又有请求在排队等连接名额的那几拍，按采样间隔累计。
+    let mut queued = Duration::ZERO;
     let mut tally = Tally::default();
     let mut window = ThroughputWindow::new(Instant::now(), config.window);
     // 零周期会让 interval 直接 panic；配置给 0 时按 1 毫秒采样。
@@ -483,6 +681,12 @@ async fn watch(
         tally.link = file.link_bytes().saturating_sub(link_baseline);
         tally.own_conns += own_conns;
         tally.link_conns += seen.link.max(own_conns);
+        // 等的是落樱自己的名额，算不到终点头上；只看本文件，理由见模块文档。
+        if seen.streams == 0 && file.queued_for_seat() {
+            queued += tick;
+        }
+        let held = file.held().saturating_sub(held_baseline) + queued;
+        tally.held = u64::try_from(held.as_nanos()).unwrap_or(u64::MAX);
         window.record(now, tally);
         if let Some(slow) = window.verdict(now, &config) {
             // 先记结论再取消：观察到取消的一方读 fired 时它一定已经写好。
@@ -521,6 +725,7 @@ mod tests {
             link,
             own_conns,
             link_conns,
+            held: 0,
         }
     }
 
@@ -718,19 +923,16 @@ mod tests {
     }
 
     /// 第 `index` 个客户端连到 `origin` 的 HTTP/2 连接。
-    fn h2_at(credentialed: bool, index: usize, origin: &str) -> Carrier {
+    fn h2_at(group: LaneGroup, index: usize, origin: &str) -> Carrier {
         Carrier::Multiplexed(Connection {
-            lane: Lane {
-                credentialed,
-                index,
-            },
+            lane: Lane { group, index },
             origin: origin.to_owned(),
         })
     }
 
     /// 第 `index` 个共享客户端连到测试源站的 HTTP/2 连接。
     fn h2(index: usize) -> Carrier {
-        h2_at(false, index, "https://cdn.example")
+        h2_at(LaneGroup::Shared, index, "https://cdn.example")
     }
 
     /// 默认的 64 路并发、32 个客户端都打同一个 HTTP/2 源站：大文件的 8 个分片落在前 8 个客户端上，
@@ -739,10 +941,10 @@ mod tests {
         link: &Arc<LinkMeter>,
         others: impl IntoIterator<Item = usize>,
     ) -> (FileProgress, Vec<OpenStream>) {
-        let big = FileProgress::on_link(None, link.clone());
+        let big = FileProgress::on_test_link(link.clone());
         let mut reading: Vec<_> = (0..8).map(|lane| big.open_stream(h2(lane))).collect();
         for lane in others {
-            reading.push(FileProgress::on_link(None, link.clone()).open_stream(h2(lane)));
+            reading.push(FileProgress::on_test_link(link.clone()).open_stream(h2(lane)));
         }
         assert_eq!(reading.len(), 64);
         (big, reading)
@@ -807,8 +1009,8 @@ mod tests {
     #[test]
     fn an_http2_connection_counts_once_and_belongs_to_a_file_only_alone() {
         let link = Arc::new(LinkMeter::default());
-        let file = FileProgress::on_link(None, link.clone());
-        let other = FileProgress::on_link(None, link.clone());
+        let file = FileProgress::on_test_link(link.clone());
+        let other = FileProgress::on_test_link(link.clone());
 
         // 同一个文件的两个分片挤在一条连接上：整条归它，算一条。
         let first = file.open_stream(h2(0));
@@ -841,19 +1043,21 @@ mod tests {
             }
         );
 
-        // 换个客户端、换个源站、带凭据那一组的同号客户端、HTTP/1.1，各是另一条连接。
+        // 换个客户端、换个源站、别的几组里的同号客户端、HTTP/1.1，各是另一条连接。
         let elsewhere = [
             other.open_stream(h2(1)),
-            other.open_stream(h2_at(false, 0, "https://mirror.example")),
-            other.open_stream(h2_at(true, 0, "https://cdn.example")),
+            other.open_stream(h2_at(LaneGroup::Shared, 0, "https://mirror.example")),
+            other.open_stream(h2_at(LaneGroup::Credentialed, 0, "https://cdn.example")),
+            other.open_stream(h2_at(LaneGroup::GuardedPublic, 0, "https://cdn.example")),
+            other.open_stream(h2_at(LaneGroup::GuardedLan, 0, "https://cdn.example")),
             other.open_stream(Carrier::Dedicated),
         ];
         assert_eq!(
             other.occupancy(),
             Occupancy {
-                streams: 5,
-                own: 4,
-                link: 5
+                streams: 7,
+                own: 6,
+                link: 7
             }
         );
 
@@ -864,7 +1068,7 @@ mod tests {
             Occupancy {
                 streams: 2,
                 own: 1,
-                link: 5
+                link: 7
             }
         );
         drop(elsewhere);
@@ -921,6 +1125,132 @@ mod tests {
         // 下一秒一个字节都没来：低于阈值，也远不到份额。
         window.record(t0 + secs(2), seen(min, 2, 200 * MIB, 4));
         assert_eq!(window.verdict(t0 + secs(2), &config), Some(silent()));
+    }
+
+    /// 窗口里有读取在下载闸前等过：总速率见底、独自一条都不判慢，那是落樱自己限出来的。等过的那一段滑出
+    /// 窗口之后照常判。
+    #[test]
+    fn a_window_with_reads_held_at_the_gate_is_never_judged() {
+        let t0 = Instant::now();
+        let config = WatchdogConfig::default();
+        let mut window = ThroughputWindow::new(t0, secs(10));
+        let mut tally = Tally::default();
+        for n in 1..=20 {
+            // 独自一条、每秒只读到 1 KiB；前 3 秒一直有读取在闸前等着。
+            tally.own += KIB;
+            tally.link += KIB;
+            tally.own_conns += 1;
+            tally.link_conns += 1;
+            if n <= 3 {
+                tally.held += 1_000_000_000;
+            }
+            window.record(t0 + secs(n), tally);
+            let verdict = window.verdict(t0 + secs(n), &config);
+            if n <= 12 {
+                assert_eq!(verdict, None, "第 {n} 秒窗口里还有等过的那一段");
+            } else {
+                assert_eq!(
+                    verdict.map(|slow| slow.cause),
+                    Some(SlowCause::Endpoint),
+                    "第 {n} 秒等过的那一段已滑出窗口"
+                );
+            }
+        }
+    }
+
+    /// 限速占满时，独自下载的大文件慢到判慢线以下也不开火。
+    #[tokio::test]
+    async fn reads_held_at_the_gate_keep_the_token_alive() {
+        use crate::gate::DownloadGate;
+        use std::num::NonZeroU64;
+
+        let gate = Arc::new(DownloadGate::with_limit(NonZeroU64::new(4 * KIB)));
+        let file = FileProgress::on_link(None, Arc::default(), gate.clone(), None);
+        let reading = file.open_stream(Carrier::Dedicated);
+        let armed = Armed::arm(quick(Duration::from_millis(200)), &file, None);
+        let reader = async {
+            loop {
+                reading.ticket().admit().await;
+                reading.ticket().charge(KIB);
+                file.transferred(KIB);
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_millis(1500), reader).await;
+        assert!(gate.held() > Duration::ZERO);
+        assert!(
+            !armed.token().is_cancelled(),
+            "每秒 4 KiB 远低于判慢线，但慢在闸上"
+        );
+        assert_eq!(armed.disarm(), None);
+    }
+
+    /// 任务暂停着、一个字节都不流动时也不开火：停是玩家让停的，不是终点慢。
+    #[tokio::test]
+    async fn a_paused_task_is_never_judged_slow() {
+        use crate::pause::PauseSwitch;
+
+        let pause = Arc::new(PauseSwitch::new());
+        pause.pause();
+        let file = FileProgress::on_link(None, Arc::default(), Arc::default(), Some(pause.clone()));
+        let armed = Armed::arm(quick(Duration::from_millis(200)), &file, None);
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        assert!(!armed.token().is_cancelled(), "暂停期间没有字节是应当的");
+        assert_eq!(armed.disarm(), None);
+    }
+
+    /// 只有一个连接名额的闸。
+    fn one_seat() -> Arc<crate::gate::DownloadGate> {
+        Arc::new(crate::gate::DownloadGate::with_limit(
+            std::num::NonZeroU64::new(crate::gate::CONNECTION_FLOOR_BYTES_PER_SEC),
+        ))
+    }
+
+    /// 在后台替 `file` 排队等一个名额，占上后交回。
+    fn queue_for_seat(
+        gate: &Arc<crate::gate::DownloadGate>,
+        file: &FileProgress,
+    ) -> tokio::task::JoinHandle<crate::gate::Seat> {
+        let gate = gate.clone();
+        let queued = file.seat_queue();
+        tokio::spawn(async move { gate.seat(&queued).await })
+    }
+
+    /// 本文件一路也没在读、请求在排队等连接名额时不开火：等的是落樱自己的名额。占着名额的那条一个字节都没读，
+    /// 闸前没有读取在等，所以这里不是靠闸前等着的时长挡下的。
+    #[tokio::test]
+    async fn a_file_queued_for_a_connection_is_never_judged_slow() {
+        let gate = one_seat();
+        let link = Arc::new(LinkMeter::default());
+        let holder = FileProgress::on_link(None, link.clone(), gate.clone(), None);
+        let file = FileProgress::on_link(None, link, gate.clone(), None);
+        let _taken = gate.seat(&holder.seat_queue()).await;
+        let waiting = queue_for_seat(&gate, &file);
+        let armed = Armed::arm(quick(Duration::from_millis(200)), &file, None);
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        assert!(file.queued_for_seat());
+        assert_eq!(gate.held(), Duration::ZERO);
+        assert!(!armed.token().is_cancelled(), "排队等名额不是终点慢");
+        assert_eq!(armed.disarm(), None);
+        waiting.abort();
+    }
+
+    /// 别的文件在排队等名额时，占着名额、一个字节都收不到的本文件照样判慢：慢的正是占着名额的这条。
+    #[tokio::test]
+    async fn others_queued_for_a_connection_do_not_shield_a_silent_reader() {
+        let gate = one_seat();
+        let link = Arc::new(LinkMeter::default());
+        let file = FileProgress::on_link(None, link.clone(), gate.clone(), None);
+        let other = FileProgress::on_link(None, link, gate.clone(), None);
+        let _taken = gate.seat(&file.seat_queue()).await;
+        let _reading = file.open_stream(Carrier::Dedicated);
+        let waiting = queue_for_seat(&gate, &other);
+        let armed = Armed::arm(quick(Duration::from_millis(100)), &file, None);
+        tokio::time::timeout(secs(2), armed.token().cancelled())
+            .await
+            .expect("占着名额却一个字节都收不到，应判慢");
+        assert!(other.queued_for_seat(), "判慢时别的文件一直在排队");
+        assert_eq!(armed.disarm(), Some(silent()));
+        waiting.abort();
     }
 
     fn quick(window: Duration) -> WatchdogConfig {
@@ -985,8 +1315,8 @@ mod tests {
     #[tokio::test]
     async fn a_transfer_waiting_for_headers_still_counts_as_one_stream() {
         let link = Arc::new(LinkMeter::default());
-        let file = FileProgress::on_link(None, link.clone());
-        let other = FileProgress::on_link(None, link.clone());
+        let file = FileProgress::on_test_link(link.clone());
+        let other = FileProgress::on_test_link(link.clone());
         let _reading = other.open_stream(Carrier::Dedicated);
         let armed = Armed::arm(quick(Duration::from_millis(100)), &file, None);
         let feeder = tokio::spawn(async move {
@@ -1007,7 +1337,7 @@ mod tests {
     async fn sharing_the_link_equally_keeps_the_token_alive() {
         let link = Arc::new(LinkMeter::default());
         let files: Vec<_> = (0..4)
-            .map(|_| FileProgress::on_link(None, link.clone()))
+            .map(|_| FileProgress::on_test_link(link.clone()))
             .collect();
         let _reading: Vec<_> = files
             .iter()
@@ -1054,8 +1384,8 @@ mod tests {
     #[tokio::test]
     async fn a_transfer_starved_on_a_shared_connection_is_not_fired() {
         let link = Arc::new(LinkMeter::default());
-        let file = FileProgress::on_link(None, link.clone());
-        let other = FileProgress::on_link(None, link.clone());
+        let file = FileProgress::on_test_link(link.clone());
+        let other = FileProgress::on_test_link(link.clone());
         let _starved = file.open_stream(h2(0));
         let _served = other.open_stream(h2(0));
         let armed = Armed::arm(quick(Duration::from_millis(200)), &file, None);
@@ -1073,8 +1403,8 @@ mod tests {
     #[tokio::test]
     async fn a_transfer_starved_on_its_own_connection_is_fired() {
         let link = Arc::new(LinkMeter::default());
-        let file = FileProgress::on_link(None, link.clone());
-        let other = FileProgress::on_link(None, link.clone());
+        let file = FileProgress::on_test_link(link.clone());
+        let other = FileProgress::on_test_link(link.clone());
         let _starved = file.open_stream(h2(1));
         let _served = other.open_stream(h2(0));
         let armed = Armed::arm(quick(Duration::from_millis(200)), &file, None);
@@ -1103,7 +1433,7 @@ mod tests {
             .await;
         let url = format!("{}/file", server.uri());
         let lane = Lane {
-            credentialed: true,
+            group: LaneGroup::Credentialed,
             index: 5,
         };
 
@@ -1130,5 +1460,116 @@ mod tests {
         let response = fetch(h1, &url).await;
         assert_eq!(response.version(), reqwest::Version::HTTP_11);
         assert_eq!(Carrier::of(&response, lane), Carrier::Dedicated);
+    }
+
+    #[test]
+    fn share_meter_keeps_smoothed_peak_within_horizon() {
+        let mut meter = ShareMeter::default();
+        let t0 = Instant::now();
+        let s = Duration::from_secs(1);
+        meter.record(t0, 0, 4, s);
+        // 每秒 400 KiB 分给 4 条，每条 100 KiB/s，连着三秒。
+        meter.record(t0 + s, 400 * 1024, 4, s);
+        meter.record(t0 + 2 * s, 800 * 1024, 4, s);
+        meter.record(t0 + 3 * s, 1200 * 1024, 4, s);
+        // 拖尾：之后总速率掉到 40 KiB/s，峰值仍是 100 KiB/s。
+        meter.record(t0 + 4 * s, 1240 * 1024, 4, s);
+        assert_eq!(
+            meter.peak(t0 + 4 * s, Duration::from_secs(60)),
+            Some(100 * 1024)
+        );
+        // 距上一个采样不足一个间隔的不记。
+        meter.record(t0 + 4 * s + Duration::from_millis(500), 9_999_999, 1, s);
+        assert_eq!(
+            meter.peak(t0 + 4 * s, Duration::from_secs(60)),
+            Some(100 * 1024)
+        );
+        // 峰值滑出视野后只剩之后的低值。
+        let late = t0 + Duration::from_secs(64);
+        meter.record(late, 1240 * 1024 + 60 * 4 * 1024, 4, s);
+        assert!(meter.peak(late, Duration::from_secs(3)).unwrap() < 100 * 1024);
+    }
+
+    fn pace_config() -> WatchdogConfig {
+        WatchdogConfig {
+            window: Duration::from_secs(15),
+            ..WatchdogConfig::default()
+        }
+    }
+
+    #[test]
+    fn stream_pace_swaps_only_a_laggard_on_a_healthy_link() {
+        let config = pace_config();
+        let t0 = Instant::now();
+        let end = t0 + Duration::from_secs(15);
+        // 15 秒只读 15 KiB（1 KiB/s），线路每条连接 200 KiB/s，还剩 10 MiB：换。
+        let mut pace = StreamPace::new(t0, 0, Duration::ZERO);
+        let lag = pace.judge(
+            end,
+            15 * 1024,
+            Duration::ZERO,
+            10 << 20,
+            Some(200 * 1024),
+            &config,
+        );
+        assert_eq!(
+            lag,
+            Some(Laggard {
+                bytes_per_sec: 1024,
+                share: 200 * 1024
+            })
+        );
+        // 整条线路都慢（每条只有 1.5 KiB/s）：不换。
+        let mut pace = StreamPace::new(t0, 0, Duration::ZERO);
+        assert_eq!(
+            pace.judge(
+                end,
+                15 * 1024,
+                Duration::ZERO,
+                10 << 20,
+                Some(1536),
+                &config
+            ),
+            None
+        );
+        // 窗口里在闸前等过或暂停过：不换。
+        let mut pace = StreamPace::new(t0, 0, Duration::ZERO);
+        assert_eq!(
+            pace.judge(
+                end,
+                15 * 1024,
+                Duration::from_millis(1),
+                10 << 20,
+                Some(200 * 1024),
+                &config
+            ),
+            None
+        );
+        // 照现在的速度 5 秒内读得完：不换。
+        let mut pace = StreamPace::new(t0, 0, Duration::ZERO);
+        assert_eq!(
+            pace.judge(
+                end,
+                15 * 1024,
+                Duration::ZERO,
+                4 * 1024,
+                Some(200 * 1024),
+                &config
+            ),
+            None
+        );
+        // 没观察满一个窗口：不换。
+        let mut pace = StreamPace::new(t0, 0, Duration::ZERO);
+        assert_eq!(
+            pace.judge(
+                t0 + Duration::from_secs(14),
+                0,
+                Duration::ZERO,
+                10 << 20,
+                Some(200 * 1024),
+                &config
+            ),
+            None
+        );
     }
 }

@@ -24,7 +24,7 @@ import { describeError } from "../../state/errors";
 import { useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
 import { useGameDirectories } from "../../state/queries/catalog";
 import { useInstanceContent } from "../../state/queries/instance";
-import { findInstance, gameDirectoryBusy } from "../../state/selectors";
+import { findInstance, gameDirInUse } from "../../state/selectors";
 import type { SliceStatus } from "../../state/store";
 import { Button } from "../../ui/Button";
 import { Card, type ResponsiveValue } from "../../ui/Card";
@@ -164,7 +164,8 @@ function HeroError({ error, retrying }: { error: Error; retrying: boolean }) {
  */
 function NoInstances() {
   const { openCreateInstance } = useShell();
-  const busy = useLauncherSelector(gameDirectoryBusy);
+  const { go } = useNav();
+  const busy = useLauncherSelector(gameDirInUse);
   const dirs = useGameDirectories();
   const switchTo = useSwitchDirectory();
   // 说法取决于目录列表：等它回来再定，不先闪一下「暂无可继续的实例」
@@ -189,7 +190,7 @@ function NoInstances() {
                 title={suggestion === null ? HOME_COPY.continueEmptyTitle : GAME_DIR_SWITCH_COPY.emptyTitle}
                 body={suggestion === null ? HOME_COPY.continueEmptyBody : GAME_DIR_SWITCH_COPY.emptyBody(suggestion.dir.name, suggestion.versions)}
                 action={
-                  <div className={s.emptyActions}>
+                  <>
                     {suggestion !== null && (
                       <Button
                         variant="primary"
@@ -203,7 +204,13 @@ function NoInstances() {
                     <Button variant={suggestion === null ? "primary" : "secondary"} icon="plus" onClick={() => openCreateInstance()}>
                       {HOME_COPY.createInstance}
                     </Button>
-                  </div>
+                    {/* 正文写着「或在发现页导入整合包」时才给：切换目录的建议那一面不提整合包 */}
+                    {suggestion === null && (
+                      <Button variant="secondary" icon="compass" onClick={() => go({ page: "discover", kind: "modpack" })}>
+                        {HOME_COPY.importModpack}
+                      </Button>
+                    )}
+                  </>
                 }
               />
             </div>
@@ -348,8 +355,9 @@ function HeroContent({ inst, height }: { inst: InstanceSummary; height: number }
 
   // 游戏退出后状态层作废这个实例的存档缓存，这里订阅着就会重取，信息行里的存档名才是刚玩的那个。
   // 实例列表已数过 saves/：一个存档都没有就不必读目录（信息行本来就省略这一段）；数不出来时照常去读。
-  // 版本 JSON 坏了或缺失时例外：工作目录解析不出来，读也只会报错，首页每回来一次就多弹一条通知，而大卡上已经写着要修复
-  const skipWorlds = inst.placeholder || inst.worldCount === 0 || (inst.worldCount === null && inst.status === "broken");
+  // 版本 JSON 坏了或缺失时例外：工作目录解析不出来，读也只会报错，首页每回来一次就多弹一条通知，而大卡上已经写着要修复。
+  // 安装中（新建、导入、订阅、补全、升级）同样不读：新实例的目录先建好、版本 JSON 最后才写，升级途中版本 JSON 正在换；装好后状态一变就照常读
+  const skipWorlds = inst.placeholder || inst.status === "installing" || inst.worldCount === 0 || (inst.worldCount === null && inst.status === "broken");
   const content = useInstanceContent(skipWorlds ? null : inst.id);
   useReportOnce(content.status === "error" ? content.error : null, HOME_COPY.worldsError);
   const world = content.status === "ready" ? latestWorld(content.data.worlds) : null;
@@ -422,7 +430,7 @@ function HeroContent({ inst, height }: { inst: InstanceSummary; height: number }
         <div ref={actionsRef} className={s.heroActions}>
           <LaunchCapsule instanceId={inst.id} size="lg" onMorphStart={actionsRef.sync} />
           {/* 外面提示气泡的包裹是 display: contents，让位会越过它直接移动按钮，不必再垫一层盒子 */}
-          <Button size="lg" variant="secondary" iconRight="arrow-right" onClick={() => go({ page: "instance", id: inst.id, tab: "overview" })}>
+          <Button size="lg" variant="ghost" className={s.heroDetails} iconRight="arrow-right" onClick={() => go({ page: "instance", id: inst.id, tab: "overview" })}>
             {HOME_COPY.details}
           </Button>
         </div>

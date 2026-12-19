@@ -7,7 +7,7 @@
 //!
 //! 账户变更不属于哪一条命令，后台续期与启动时都会发，另走门面上的广播通道，由 [`forward_account_changes`] 常驻转发。
 
-use petalfall_core::{CoreEvent, DownloadProgress, EventSink};
+use petalfall_core::{CoreEvent, DownloadProgress, EventSink, PublishStage};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
@@ -56,18 +56,20 @@ pub enum CoreEventKind {
     Stage { message: String },
     /// 非阻断性告警。
     Warning { message: String },
-    /// 当前这一批下载的进度快照。安装要连跑好几批，每批都从 `finished = 0` 重新计起。
+    /// 当前这一批下载的进度快照。安装要连跑好几批，每批都从 `finished = 0` 重新计起。几路同时跑、合用文件名额的下载
+    /// 合成一批报。
     Download {
         /// 这一批在这次命令里的序号，从 0 计，同一批的快照同一个号（见 [`BatchNumbering`]）。前端按它分批：先后两批
-        /// 文件数与声明大小都相同时（整合包文件整批下载失败、换备用地址重下的那一轮），单看快照分不清。
+        /// 文件数与声明大小都相同时（整合包文件整批下载失败、换备用地址重下的那一轮），单看快照分不清；合并的一批
+        /// 文件数与声明大小会变大，单看快照会当成新的一批。
         batch: u32,
-        /// 本批文件数。
+        /// 本批文件数。合并的一批里，后开工的几路加进来时会变大。
         total: u64,
         /// 已结束文件数（成功与最终失败都计入）。
         finished: u64,
         /// 有效字节：已就绪的字节，不含重传；声明大小与实际不符时仍可能越过 `total_bytes`，画进度时要封顶。
         bytes: u64,
-        /// 本批声明大小之和；有文件大小未知时为 `null`。
+        /// 本批声明大小之和；有文件大小未知时为 `null`。合并的一批里，后开工的几路加进来时会变大。
         total_bytes: Option<u64>,
         /// 传输字节：网络上实际读到的字节，含重传，跳过的完整文件不算；批内只增不减，本地任务恒为 0。
         transferred: u64,
@@ -86,6 +88,8 @@ pub enum CoreEventKind {
         count: usize,
         name: String,
     },
+    /// 发布签名整合包进到了哪一步：`stage` 是种类加参数，前端按当前语言写成句子。
+    Publish { stage: PublishStage },
 }
 
 impl CoreEventKind {
@@ -103,6 +107,15 @@ impl CoreEventKind {
                 transferred: p.transferred,
                 speed: p.speed,
             },
+            CoreEvent::GroupDownload { group, progress: p } => CoreEventKind::Download {
+                batch: batches.number_group(group),
+                total: p.total,
+                finished: p.finished,
+                bytes: p.bytes,
+                total_bytes: p.total_bytes,
+                transferred: p.transferred,
+                speed: p.speed,
+            },
             CoreEvent::Phase { plan, index } => CoreEventKind::Phase {
                 plan: plan.into_iter().map(|phase| phase.key()).collect(),
                 index,
@@ -110,6 +123,7 @@ impl CoreEventKind {
             CoreEvent::Source { index, count, name } => {
                 CoreEventKind::Source { index, count, name }
             }
+            CoreEvent::Publish(stage) => CoreEventKind::Publish { stage },
         }
     }
 }
@@ -126,14 +140,28 @@ const RECENT_BATCHES: usize = 4;
 /// 认不出的只有一种：新的一批与之前某一批文件数、声明大小都相同，节流又正好挤掉了那一批的末尾与这一批的开头，
 /// 这一批送到的第一条快照里已结束文件数与传输字节都不比那一批最后送到的少。这时这一批已经追到那一批停下的地方，
 /// 当成同一批只进不退，界面最多停到它追上为止。
+///
+/// 几路合用文件名额的下载合并成一批报（[`CoreEvent::GroupDownload`]），文件数与声明大小随后开工的几路变大，上面的
+/// 规则会把每次变大都认成新的一批。门面给每组一个编号，这里按编号认：同一组始终一个批次号，第一次见到时与普通批次
+/// 从同一个计数器取号，两种快照交错到达也互不占号。
 #[derive(Debug, Default)]
 struct BatchNumbering {
     /// 最近几批的批次号与它们最后一条快照，新开的在后。
     recent: std::collections::VecDeque<(u32, DownloadProgress)>,
+    /// 见过的下载组与它们的批次号。一次命令只有寥寥几组，全记着。
+    groups: std::collections::HashMap<u64, u32>,
     next: u32,
 }
 
 impl BatchNumbering {
+    fn number_group(&mut self, group: u64) -> u32 {
+        *self.groups.entry(group).or_insert_with(|| {
+            let batch = self.next;
+            self.next += 1;
+            batch
+        })
+    }
+
     fn number(&mut self, progress: DownloadProgress) -> u32 {
         if let Some((batch, last)) = self
             .recent
@@ -332,9 +360,9 @@ mod tests {
                 CoreEvent::Phase {
                     plan: vec![
                         InstallPhase::Metadata,
-                        InstallPhase::Libraries,
-                        InstallPhase::Assets,
-                        InstallPhase::Natives,
+                        InstallPhase::Downloads,
+                        InstallPhase::LoaderQueue,
+                        InstallPhase::LoaderProcessors,
                     ],
                     index: 2,
                 },
@@ -346,7 +374,7 @@ mod tests {
             json!({
                 "task_id": "t#1",
                 "kind": "phase",
-                "plan": ["metadata", "libraries", "assets", "natives"],
+                "plan": ["metadata", "downloads", "loader_queue", "loader_processors"],
                 "index": 2
             })
         );
@@ -375,6 +403,27 @@ mod tests {
                 "index": 1,
                 "count": 4,
                 "name": "hk"
+            })
+        );
+    }
+
+    /// 发布的阶段带种类与参数，不带写好的句子：前端按当前语言取说法。
+    #[test]
+    fn publish_payload_carries_the_stage_kind_and_parameters() {
+        let payload = CoreEventPayload {
+            task_id: Some("publish#1".into()),
+            step: None,
+            event: CoreEventKind::translate(
+                CoreEvent::Publish(PublishStage::Hash { count: 12 }),
+                &mut BatchNumbering::default(),
+            ),
+        };
+        assert_eq!(
+            serde_json::to_value(&payload).unwrap(),
+            json!({
+                "task_id": "publish#1",
+                "kind": "publish",
+                "stage": { "kind": "hash", "count": 12 }
             })
         );
     }
@@ -548,6 +597,100 @@ mod tests {
             batches.number(progress(n + 1, 0, 0, None, 0));
         }
         assert_eq!(batches.number(first), RECENT_BATCHES as u32 + 1);
+    }
+
+    /// 经 [`CoreEventKind::translate`] 译一条快照，取它的批次号。
+    fn batch_of(batches: &mut BatchNumbering, event: CoreEvent) -> u32 {
+        match CoreEventKind::translate(event, batches) {
+            CoreEventKind::Download { batch, .. } => batch,
+            other => panic!("下载快照译成了 {other:?}"),
+        }
+    }
+
+    fn grouped(group: u64, progress: DownloadProgress) -> CoreEvent {
+        CoreEvent::GroupDownload { group, progress }
+    }
+
+    /// 合并的一批：游戏本体先开工，加载器与整合包文件后加进来，文件数与声明大小一路变大，有效字节因失败退回变少，
+    /// 始终是同一个批次号；负载照样是 download，文件数与大小原样带出。
+    #[test]
+    fn a_growing_group_keeps_one_batch() {
+        let mut batches = BatchNumbering::default();
+        let snapshots = [
+            progress(10, 0, 0, Some(1000), 0),
+            progress(10, 4, 400, Some(1000), 400),
+            progress(25, 4, 400, Some(4000), 400),
+            progress(25, 9, 300, Some(4000), 900),
+            progress(60, 9, 300, None, 900),
+            progress(60, 60, 9000, None, 9500),
+        ];
+        let numbered: Vec<u32> = snapshots
+            .into_iter()
+            .map(|p| batch_of(&mut batches, grouped(7, p)))
+            .collect();
+        assert_eq!(numbered, [0; 6]);
+
+        assert_eq!(
+            CoreEventKind::translate(grouped(7, progress(60, 60, 9000, None, 9500)), &mut batches),
+            CoreEventKind::Download {
+                batch: 0,
+                total: 60,
+                finished: 60,
+                bytes: 9000,
+                total_bytes: None,
+                transferred: 9500,
+                speed: 0,
+            }
+        );
+    }
+
+    /// 两组各取一个号，按第一次见到的先后；同样形状的快照也不会因为组不同而合到一起。
+    #[test]
+    fn two_groups_get_one_batch_each() {
+        let mut batches = BatchNumbering::default();
+        let same = progress(5, 1, 100, Some(500), 100);
+        assert_eq!(batch_of(&mut batches, grouped(42, same)), 0);
+        assert_eq!(batch_of(&mut batches, grouped(9, same)), 1);
+        assert_eq!(
+            batch_of(
+                &mut batches,
+                grouped(42, progress(8, 2, 200, Some(800), 200))
+            ),
+            0
+        );
+        assert_eq!(
+            batch_of(
+                &mut batches,
+                grouped(9, progress(9, 3, 300, Some(900), 300))
+            ),
+            1
+        );
+    }
+
+    /// 组的快照与普通批次的快照交错到达：两边从同一个计数器取号、互不占号；普通批次照旧按形状续上自己那一批，
+    /// 不会因为中间夹着组的快照而换号，也不会认到组的号上。
+    #[test]
+    fn group_snapshots_interleave_with_plain_batches() {
+        let mut batches = BatchNumbering::default();
+        let plain = CoreEvent::Download;
+        let numbered = [
+            batch_of(&mut batches, plain(progress(3, 0, 0, Some(300), 0))),
+            batch_of(&mut batches, grouped(1, progress(3, 0, 0, Some(300), 0))),
+            batch_of(&mut batches, plain(progress(3, 1, 100, Some(300), 100))),
+            batch_of(
+                &mut batches,
+                grouped(1, progress(12, 1, 100, Some(1200), 100)),
+            ),
+            batch_of(&mut batches, plain(progress(3, 3, 300, Some(300), 300))),
+            // 普通批次的下一批
+            batch_of(&mut batches, plain(progress(2, 0, 0, None, 0))),
+            batch_of(
+                &mut batches,
+                grouped(1, progress(12, 12, 1200, Some(1200), 1200)),
+            ),
+            batch_of(&mut batches, plain(progress(2, 2, 50, None, 50))),
+        ];
+        assert_eq!(numbered, [0, 1, 0, 1, 0, 2, 1, 2]);
     }
 
     /// 转发器给每条下载快照标上批次号，一次命令一套号；组合任务每一项各有自己的转发器，各自从 0 编起。

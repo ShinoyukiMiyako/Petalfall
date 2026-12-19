@@ -154,18 +154,26 @@
   padding: var(--sk-space-14) var(--cr-preview-clear) var(--sk-space-12) var(--sk-space-14);
 }
 
+/* 方块左边只有八十来像素，英文名字一行常放不下：最多折成两行 */
 .previewName {
+  display: -webkit-box;
   overflow: hidden;
   color: var(--sk-text);
   font-size: var(--sk-fs-section);
   font-weight: var(--sk-w-title);
   line-height: var(--sk-lh-section);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 
-/* 块级而非弹性盒：版本号加加载器版本可能超宽，块级容器里的行内内容才能出省略号。版本没到时空着也占一行 */
+/*
+ * 块级而非弹性盒：版本号加加载器版本可能超宽，块级容器里的行内内容才能出省略号。版本没到时空着也占一行。
+ * 这一行在方块下沿以下，用负外边距吃掉给方块让出的那一段，占满卡宽
+ */
 .previewMeta {
+  margin-right: calc(var(--sk-space-14) - var(--cr-preview-clear));
   min-height: var(--sk-lh-caption);
   overflow: hidden;
   color: var(--sk-text-2);
@@ -882,7 +890,7 @@
 
 .swatchLabel {
   overflow: hidden;
-  padding: var(--sk-space-4) var(--sk-space-8);
+  padding: var(--sk-space-4) var(--sk-space-2);
   border-top: 1px solid var(--sk-line);
   font-size: var(--sk-fs-caption);
   font-weight: var(--sk-w-medium);

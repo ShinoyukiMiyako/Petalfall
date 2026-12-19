@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { REPAIR_EXIT_COPY, sentence } from "../copy/flows";
-import { instanceDto } from "../test/launcher";
+import { instanceDto, unreadableJson } from "../test/launcher";
 import { instanceFromDto, type InstanceIncomplete, type InstanceSummary } from "./adapt";
 import { canRepair, needsReimport, repairExit, repairRefusal, type RepairExit } from "./rules";
 
@@ -62,9 +62,10 @@ describe("补全修不好时剩下的出路", () => {
 
   it("从列表项适配出来的实例直接能问：读不出来的给重新扫描，带改名目标的给改名，排上补全之后没有出路", () => {
     const idle = { pins: [] as string[], busyTaskInstanceIds: new Set<string>() };
-    const locked = instanceDto("锁着的", { status: "broken", broken_reason: UNREADABLE, unrepairable_reason: UNREADABLE, unrepairable_kind: "unreadable", mc_version: null });
+    const LOCKED = unreadableJson("D:\\Games\\.minecraft\\versions\\锁着的\\锁着的.json", "另一个程序正在使用此文件，进程无法访问。 (os error 32)");
+    const locked = instanceDto("锁着的", { status: "broken", broken_reason: LOCKED, unrepairable: { kind: "unreadable" }, mc_version: null });
     expect(repairExit(instanceFromDto(locked, idle))).toEqual({ kind: "rescan" });
-    const moved = instanceDto("改过名的", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: HINTED, unrepairable_kind: "no_record", rename_to: "1.20.1-Fabric", mc_version: null });
+    const moved = instanceDto("改过名的", { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: "1.20.1-Fabric" }, mc_version: null });
     expect(repairExit(instanceFromDto(moved, idle))).toEqual({ kind: "rename", to: "1.20.1-Fabric" });
     expect(repairExit(instanceFromDto(moved, { pins: [], busyTaskInstanceIds: new Set(["改过名的"]) }))).toBeNull();
   });

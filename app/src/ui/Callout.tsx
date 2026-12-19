@@ -11,11 +11,11 @@ export interface CalloutProps {
   tone: FeedbackTone;
   icon?: IconName;
   children: ReactNode;
-  /** 可选一个幽灵小按钮，放在文字之后。 */
+  /** 可选的幽灵小按钮，放在文字之后。几个按钮直接并列传入，由插槽排开，不另加包裹。 */
   action?: ReactNode;
   /** 操作后动态出现时为真。 */
   announce?: boolean;
-  /** 内容是后端原文（失败原因、跳过的前置这类逐条说明）时为真：按实际行数显示，不截成两行。 */
+  /** 内容是后端原文（失败原因、跳过的前置这类逐条说明），或提示条在窄列里、两行写不完时为真：按实际行数显示，不截成两行。 */
   fullText?: boolean;
   className?: string;
 }

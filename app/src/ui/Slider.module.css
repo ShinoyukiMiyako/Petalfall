@@ -192,3 +192,12 @@
 .slider[data-disabled] .control:hover .knob {
   transform: none;
 }
+
+/* 系统对比度主题：圆钮上的 box-shadow 聚焦环被去掉；全局 :focus-visible 的 outline 落在真正获得焦点的原生 input 上，
+ * 而它整体 opacity: 0，outline 一并透明。焦点环改画在圆钮上，用系统色 outline。 */
+@media (forced-colors: active) {
+  .input:focus-visible ~ .thumb .knob {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}

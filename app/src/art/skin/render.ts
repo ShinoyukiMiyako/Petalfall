@@ -4,7 +4,7 @@
 
 import { blankPixels, context2d, offscreen, pixelsToCanvas, readPixels, type AnyContext, type Pixels } from "../illustrations/canvas";
 import { shadePixels } from "../iso/pixels";
-import { figureQuads, REST_POSE, type FigurePose, type SkinRect } from "./figure3d";
+import { figureQuads, REST_POSE, type FigurePose, type FigureQuad, type SkinRect } from "./figure3d";
 import { FACE_RECT, FIGURE_FRAME, HAT_RECT, type SkinModel } from "./layout";
 
 /** 皮肤位图：取到的皮肤是解码后的 ImageBitmap，人偶是在内存里生成的离屏画布。 */
@@ -16,6 +16,8 @@ export interface LoadedSkin {
   /** 是否叠帽子层（外层全不透明且纯色的旧皮肤不叠，免得一整块色板盖住脸）。 */
   hat: boolean;
   model: SkinModel;
+  /** 立绘背后的披风（64 × 32），key 是它的来源（远程披风的 sha1），进立绘成图的缓存键。头像与人偶不带。 */
+  cape: { bitmap: SkinBitmap; key: string } | null;
 }
 
 function canvasFor(cssWidth: number, cssHeight: number, dpr: number) {
@@ -34,11 +36,11 @@ function paintFace(source: CanvasImageSource, hat: boolean, face: number, dpr: n
 
 const skinRenders = new WeakMap<SkinBitmap, Map<string, OffscreenCanvas>>();
 
-function cachedForSkin(skin: LoadedSkin, key: string, build: () => OffscreenCanvas): OffscreenCanvas {
-  let renders = skinRenders.get(skin.bitmap);
+function cachedForBitmap(bitmap: SkinBitmap, key: string, build: () => OffscreenCanvas): OffscreenCanvas {
+  let renders = skinRenders.get(bitmap);
   if (!renders) {
     renders = new Map();
-    skinRenders.set(skin.bitmap, renders);
+    skinRenders.set(bitmap, renders);
   }
   const hit = renders.get(key);
   if (hit) return hit;
@@ -48,7 +50,7 @@ function cachedForSkin(skin: LoadedSkin, key: string, build: () => OffscreenCanv
 }
 
 export function skinFaceCanvas(skin: LoadedSkin, face: number, dpr: number): OffscreenCanvas {
-  return cachedForSkin(skin, `face|${face}|${dpr}|${skin.hat}`, () => paintFace(skin.bitmap, skin.hat, face, dpr));
+  return cachedForBitmap(skin.bitmap, `face|${face}|${dpr}|${skin.hat}`, () => paintFace(skin.bitmap, skin.hat, face, dpr));
 }
 
 const skinPixels = new WeakMap<SkinBitmap, Pixels>();
@@ -86,10 +88,16 @@ function cropPixels(source: Pixels, { x, y, w, h }: SkinRect): Pixels {
  * 外层有透明洞，不能画完再用 multiply 或 source-atop 压暗，洞后面已经画好的内容会跟着变暗；
  * 也不能直接从整张皮肤取片，Chromium 的 drawImage 不把采样夹在源矩形内，抗锯齿的边缘像素
  * 会读到贴图上相邻区域的颜色。整图作源时出界夹到自身边缘，和等距方块的每面一张图同理。
- * 亮度是量化过的，单张皮肤的面图数量有上限。
+ * 亮度是量化过的，单张皮肤的面图数量有上限。面图挂在切它的那张位图上：披风图与皮肤图的同一块矩形是两回事。
  */
-function shadedFace(skin: LoadedSkin, rect: SkinRect, shade: number): OffscreenCanvas {
-  return cachedForSkin(skin, `face3d|${rect.x},${rect.y},${rect.w},${rect.h}|${shade}`, () => pixelsToCanvas(shadePixels(cropPixels(pixelsOf(skin.bitmap), rect), shade)));
+function shadedFace(bitmap: SkinBitmap, rect: SkinRect, shade: number): OffscreenCanvas {
+  return cachedForBitmap(bitmap, `face3d|${rect.x},${rect.y},${rect.w},${rect.h}|${shade}`, () => pixelsToCanvas(shadePixels(cropPixels(pixelsOf(bitmap), rect), shade)));
+}
+
+function quadBitmap(skin: LoadedSkin, source: FigureQuad["source"]): SkinBitmap {
+  if (source === "skin") return skin.bitmap;
+  if (skin.cape === null) throw new Error("立绘里有披风的面，皮肤却没有带披风图");
+  return skin.cape.bitmap;
 }
 
 /**
@@ -104,20 +112,21 @@ const SEAM_OVERLAP = 0.75;
  * 各面的透视缩短不同，接缝重叠要按各自方向的放大率换算回贴图像素。
  */
 export function paintSkinFigure(ctx: AnyContext, skin: LoadedSkin, pose: FigurePose, unit: number): void {
-  for (const quad of figureQuads(skin.format, skin.model, skin.hat, pose)) {
+  for (const quad of figureQuads(skin.format, skin.model, skin.hat, pose, skin.cape !== null)) {
     const [a, b, c, d, e, f] = quad.matrix;
     const { w, h } = quad.uv;
     const epsS = SEAM_OVERLAP / (Math.hypot(a, b) * unit);
     const epsT = SEAM_OVERLAP / (Math.hypot(c, d) * unit);
     ctx.setTransform(a * unit, b * unit, c * unit, d * unit, e * unit, f * unit);
-    ctx.drawImage(shadedFace(skin, quad.uv, quad.shade), 0, 0, w, h, -epsS, -epsT, w + 2 * epsS, h + 2 * epsT);
+    ctx.drawImage(shadedFace(quadBitmap(skin, quad.source), quad.uv, quad.shade), 0, 0, w, h, -epsS, -epsT, w + 2 * epsS, h + 2 * epsT);
   }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
 }
 
-/** 默认姿态的立绘，外框大小。交互中的姿态不走这里，转动时每帧直接 paintSkinFigure。 */
+/** 默认姿态的立绘，外框大小。交互中的姿态不走这里，转动时每帧直接 paintSkinFigure。成图挂在皮肤位图上，键里带披风的来源。 */
 export function skinFigureCanvas(skin: LoadedSkin, scale: number, dpr: number): OffscreenCanvas {
-  return cachedForSkin(skin, `figure|${skin.format}|${skin.model}|${skin.hat}|${scale}|${dpr}`, () => {
+  const cape = skin.cape === null ? "-" : skin.cape.key;
+  return cachedForBitmap(skin.bitmap, `figure|${skin.format}|${skin.model}|${skin.hat}|${cape}|${scale}|${dpr}`, () => {
     const { canvas, ctx } = canvasFor(FIGURE_FRAME.width * scale, FIGURE_FRAME.height * scale, dpr);
     paintSkinFigure(ctx, skin, REST_POSE, scale * dpr);
     return canvas;

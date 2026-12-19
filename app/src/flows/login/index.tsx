@@ -33,6 +33,7 @@ export default function LoginFlow({ login }: FlowProps<"login">) {
           subtitle={shown.subtitle}
           closeOnScrim={shown.closeOnScrim}
           layoutKey={`${shown.kind}:${shown.layoutKey}`}
+          footerStart={shown.footerStart}
           footer={shown.footer}
         >
           <Swap id={shown.kind} onEnter={focusArrived}>

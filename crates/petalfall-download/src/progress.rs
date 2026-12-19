@@ -1,6 +1,6 @@
 //! 下载进度上报。
 //!
-//! [`DownloadProgress`] 是暴露给前端进度条的快照结构；[`ProgressReporter`] 是引擎内部的
+//! [`DownloadProgress`] 是暴露给前端进度条的快照结构；`ProgressReporter` 是引擎内部的
 //! 累加器（原子计数 + 采样器），通过 [`tokio::sync::watch`] 把快照推给观察者。
 //!
 //! 字节有两套计数，各司其职：
@@ -19,12 +19,15 @@
 //! 速度由独立采样任务按固定间隔对传输字节增量做 EWMA 平滑得到。
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tokio::sync::watch;
 use tokio::time::MissedTickBehavior;
 
+use crate::gate::{DownloadGate, GateTicket};
+use crate::merge::MergedProgress;
+use crate::pause::PauseSwitch;
 use crate::watchdog::{Carrier, LinkMeter, Occupancy};
 
 /// 面向前端进度条的进度快照。字段语义见模块文档。
@@ -52,16 +55,45 @@ pub(crate) struct ProgressReporter {
 }
 
 struct ReporterInner {
+    tally: Arc<Tally>,
+    sink: Sink,
+}
+
+/// 一批的快照推到哪里。
+enum Sink {
+    /// 没有观察者：推送皆为空操作。
+    Silent,
+    /// 这一批自己的观察者。
+    Own(watch::Sender<DownloadProgress>),
+    /// 并进组里的合并进度，由组加总后推给组的观察者。
+    Group(Arc<MergedProgress>),
+}
+
+/// 一批的计数。单独成块是为了让组的合并进度只持有计数、不持有推送目标，两边不互相引用。
+pub(crate) struct Tally {
     total: u64,
     total_bytes: Option<u64>,
     finished: AtomicU64,
     effective: AtomicU64,
     transferred: AtomicU64,
     speed: AtomicU64,
-    sender: Option<watch::Sender<DownloadProgress>>,
+    /// 这一批已收尾，计数不会再变。
+    closed: AtomicBool,
 }
 
-impl ReporterInner {
+impl Tally {
+    fn new(total: u64, total_bytes: Option<u64>) -> Self {
+        Self {
+            total,
+            total_bytes,
+            finished: AtomicU64::new(0),
+            effective: AtomicU64::new(0),
+            transferred: AtomicU64::new(0),
+            speed: AtomicU64::new(0),
+            closed: AtomicBool::new(false),
+        }
+    }
+
     fn snapshot(&self) -> DownloadProgress {
         DownloadProgress {
             total: self.total,
@@ -73,10 +105,36 @@ impl ReporterInner {
         }
     }
 
+    /// 这一批在组的合并进度里占的那一份，`total_bytes` 恒有值。
+    ///
+    /// 没声明总量的批按此刻的有效字节算，合并的总量才能一直有值。收尾之后总量与文件数改按最终结果算：
+    /// 失败的文件不再占着声明的大小，换备用地址另起一批重下它时就不会被算两遍。
+    pub(crate) fn share(&self) -> DownloadProgress {
+        let own = self.snapshot();
+        if self.closed.load(Ordering::Acquire) {
+            DownloadProgress {
+                total: own.finished,
+                total_bytes: Some(own.bytes),
+                ..own
+            }
+        } else {
+            DownloadProgress {
+                total_bytes: Some(own.total_bytes.unwrap_or(own.bytes)),
+                ..own
+            }
+        }
+    }
+}
+
+impl ReporterInner {
     fn publish(&self) {
-        if let Some(sender) = &self.sender {
+        match &self.sink {
+            Sink::Silent => {}
             // send_replace 无视有无接收者都成功；观察者随时能借到最新快照。
-            let _ = sender.send_replace(self.snapshot());
+            Sink::Own(sender) => {
+                let _ = sender.send_replace(self.tally.snapshot());
+            }
+            Sink::Group(merge) => merge.publish(),
         }
     }
 }
@@ -88,28 +146,43 @@ impl ProgressReporter {
         total_bytes: Option<u64>,
         sender: Option<watch::Sender<DownloadProgress>>,
     ) -> Self {
+        let sink = sender.map_or(Sink::Silent, Sink::Own);
+        Self::with_sink(Arc::new(Tally::new(total, total_bytes)), sink)
+    }
+
+    /// 新建组里一批的累加器：组还没 seal 时并进组的合并进度，不看 `sender`；已 seal 时同 [`new`](Self::new)。
+    pub(crate) fn joined(
+        total: u64,
+        total_bytes: Option<u64>,
+        sender: Option<watch::Sender<DownloadProgress>>,
+        merge: &Arc<MergedProgress>,
+    ) -> Self {
+        let tally = Arc::new(Tally::new(total, total_bytes));
+        let sink = if !merge.enlist(&tally) {
+            sender.map_or(Sink::Silent, Sink::Own)
+        } else if merge.has_sender() {
+            Sink::Group(merge.clone())
+        } else {
+            Sink::Silent
+        };
+        Self::with_sink(tally, sink)
+    }
+
+    fn with_sink(tally: Arc<Tally>, sink: Sink) -> Self {
         Self {
-            inner: Arc::new(ReporterInner {
-                total,
-                total_bytes,
-                finished: AtomicU64::new(0),
-                effective: AtomicU64::new(0),
-                transferred: AtomicU64::new(0),
-                speed: AtomicU64::new(0),
-                sender,
-            }),
+            inner: Arc::new(ReporterInner { tally, sink }),
         }
     }
 
     /// 网络上读到 `n` 字节：传输与有效两套计数同时前进。
     fn transferred(&self, n: u64) {
-        self.inner.transferred.fetch_add(n, Ordering::Relaxed);
-        self.inner.effective.fetch_add(n, Ordering::Relaxed);
+        self.inner.tally.transferred.fetch_add(n, Ordering::Relaxed);
+        self.inner.tally.effective.fetch_add(n, Ordering::Relaxed);
     }
 
     /// 计入 `n` 个不经网络就已就绪的字节（跳过的完整文件、复用的分片）。
     fn credit(&self, n: u64) {
-        self.inner.effective.fetch_add(n, Ordering::Relaxed);
+        self.inner.tally.effective.fetch_add(n, Ordering::Relaxed);
     }
 
     /// 退回 `n` 个有效字节。传输计数不动——那笔流量真的走过网线。
@@ -119,17 +192,25 @@ impl ProgressReporter {
         if n == 0 {
             return;
         }
-        let _ =
-            self.inner
-                .effective
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
-                    Some(current.saturating_sub(n))
-                });
+        let _ = self.inner.tally.effective.fetch_update(
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+            |current| Some(current.saturating_sub(n)),
+        );
     }
 
     /// 标记一个文件任务结束（成功或最终失败），并立即推送一次快照。
     pub(crate) fn finish_file(&self) {
-        self.inner.finished.fetch_add(1, Ordering::Relaxed);
+        self.inner.tally.finished.fetch_add(1, Ordering::Relaxed);
+        self.inner.publish();
+    }
+
+    /// 一次标记 `n` 个文件结束并推送一次快照。批量池收尾时用它补记先前因可能重试而没计的失败文件。
+    pub(crate) fn finish_files(&self, n: u64) {
+        if n == 0 {
+            return;
+        }
+        self.inner.tally.finished.fetch_add(n, Ordering::Relaxed);
         self.inner.publish();
     }
 
@@ -140,17 +221,23 @@ impl ProgressReporter {
 
     /// 是否配置了观察者。无观察者则无需起采样任务。
     pub(crate) fn has_sender(&self) -> bool {
-        self.inner.sender.is_some()
+        !matches!(self.inner.sink, Sink::Silent)
     }
 
     /// 本批累计的有效字节。
     pub(crate) fn effective_bytes(&self) -> u64 {
-        self.inner.effective.load(Ordering::Relaxed)
+        self.inner.tally.effective.load(Ordering::Relaxed)
     }
 
     /// 本批累计的传输字节（含重传）。
     pub(crate) fn transferred_bytes(&self) -> u64 {
-        self.inner.transferred.load(Ordering::Relaxed)
+        self.inner.tally.transferred.load(Ordering::Relaxed)
+    }
+
+    /// 本批采样器最近一次算出的速度。
+    #[cfg(test)]
+    pub(crate) fn speed(&self) -> u64 {
+        self.inner.tally.speed.load(Ordering::Relaxed)
     }
 
     /// 起一个后台采样任务，按 `interval` 计算并推送速度。返回句柄供池在结束时 abort。
@@ -161,7 +248,8 @@ impl ProgressReporter {
 
     /// 收尾：速度归零并推送最终快照（此时 `finished` 应已达 `total`）。
     pub(crate) fn finalize(&self) {
-        self.inner.speed.store(0, Ordering::Relaxed);
+        self.inner.tally.speed.store(0, Ordering::Relaxed);
+        self.inner.tally.closed.store(true, Ordering::Release);
         self.inner.publish();
     }
 }
@@ -182,24 +270,64 @@ pub(crate) struct FileProgress {
     id: u64,
     /// 整条下载链路的计量，该文件读到的字节与占的连接都计入。
     link: Arc<LinkMeter>,
+    /// 该文件的每一路读下一块之前都要过的闸。
+    gate: Arc<DownloadGate>,
+    /// 该文件所属任务的暂停开关；不能暂停的下载为 `None`。
+    pause: Option<Arc<PauseSwitch>>,
+    /// 该文件此刻在下载闸上排队等连接名额的请求数，克隆出的分片共用，见 `DownloadGate::seat`。
+    queued: Arc<AtomicUsize>,
 }
 
 impl FileProgress {
-    /// 挂到批次累加器与链路计量上；`reporter` 为 `None` 时有效字节记账都是空操作，原始字节照计。
-    pub(crate) fn on_link(reporter: Option<&ProgressReporter>, link: Arc<LinkMeter>) -> Self {
+    /// 挂到批次累加器、链路计量、下载闸与暂停开关上；`reporter` 为 `None` 时有效字节记账都是空操作，原始字节照计。
+    pub(crate) fn on_link(
+        reporter: Option<&ProgressReporter>,
+        link: Arc<LinkMeter>,
+        gate: Arc<DownloadGate>,
+        pause: Option<Arc<PauseSwitch>>,
+    ) -> Self {
         Self {
             reporter: reporter.cloned(),
             credited: Arc::new(AtomicU64::new(0)),
             wire: Arc::new(AtomicU64::new(0)),
             id: link.enroll(),
             link,
+            gate,
+            pause,
+            queued: Arc::default(),
         }
     }
 
-    /// 独占一条链路的文件，供不关心链路计量的单元测试用。
+    /// 独占一条链路、不限速的文件，供不关心链路计量的单元测试用。
     #[cfg(test)]
     pub(crate) fn new(reporter: Option<&ProgressReporter>) -> Self {
-        Self::on_link(reporter, Arc::default())
+        Self::on_link(reporter, Arc::default(), Arc::default(), None)
+    }
+
+    /// 挂在 `link` 上、不限速的文件，供关心链路计量、不关心限速的单元测试用。
+    #[cfg(test)]
+    pub(crate) fn on_test_link(link: Arc<LinkMeter>) -> Self {
+        Self::on_link(None, link, Arc::default(), None)
+    }
+
+    /// 落樱自己让读取停着的累计时长：下载闸前等着的（见 [`DownloadGate::held`]）加上任务暂停着的
+    /// （见 [`PauseSwitch::held`]）。
+    pub(crate) fn held(&self) -> std::time::Duration {
+        let paused = self
+            .pause
+            .as_ref()
+            .map_or(std::time::Duration::ZERO, |pause| pause.held());
+        self.gate.held() + paused
+    }
+
+    /// 该文件排队等连接名额的计数，给为它发请求的路由用：排队时记在这里。
+    pub(crate) fn seat_queue(&self) -> Arc<AtomicUsize> {
+        self.queued.clone()
+    }
+
+    /// 该文件此刻有没有请求在排队等连接名额。
+    pub(crate) fn queued_for_seat(&self) -> bool {
+        self.queued.load(Ordering::Relaxed) > 0
     }
 
     /// 该文件迄今在网络上读到的原始字节。
@@ -212,19 +340,29 @@ impl FileProgress {
         self.link.wire_bytes()
     }
 
+    /// 整条链路最近 `horizon` 里每条在读的连接分到的速度峰值，见 [`LinkMeter::share_peak`]。
+    pub(crate) fn link_share_peak(
+        &self,
+        every: std::time::Duration,
+        horizon: std::time::Duration,
+    ) -> Option<u64> {
+        self.link.share_peak(every, horizon)
+    }
+
     /// 该文件此刻在链路上占着的连接，与整条链路的连接数。
     pub(crate) fn occupancy(&self) -> Occupancy {
         self.link.occupancy(self.id)
     }
 
     /// 开始在 `carrier` 上读一条响应体；返回的守卫释放即下线。走守卫是因为读响应体的路径上有好几处
-    /// 提前返回，漏减一次，这条链路此后每个传输的份额都会偏低。
+    /// 提前返回，漏减一次，这条链路此后每个传输的份额都会偏低。守卫带着这一路在下载闸上的票。
     pub(crate) fn open_stream(&self, carrier: Carrier) -> OpenStream {
         self.link.stream_opened(self.id, &carrier);
         OpenStream {
             link: self.link.clone(),
             file: self.id,
             carrier,
+            ticket: self.gate.ticket(),
         }
     }
 
@@ -270,6 +408,14 @@ pub(crate) struct OpenStream {
     link: Arc<LinkMeter>,
     file: u64,
     carrier: Carrier,
+    ticket: GateTicket,
+}
+
+impl OpenStream {
+    /// 这一路在下载闸上的票：读下一块之前过闸，读到之后记账。
+    pub(crate) fn ticket(&self) -> &GateTicket {
+        &self.ticket
+    }
 }
 
 impl Drop for OpenStream {
@@ -284,16 +430,16 @@ async fn sample_loop(inner: Arc<ReporterInner>, interval: Duration) {
     // 采样滞后时直接跳到当前时刻，不追赶补发，避免速度尖刺。
     ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let per_second = 1000.0 / interval.as_millis().max(1) as f64;
-    let mut last_bytes = inner.transferred.load(Ordering::Relaxed);
+    let mut last_bytes = inner.tally.transferred.load(Ordering::Relaxed);
     let mut ewma = 0.0f64;
     loop {
         ticker.tick().await;
-        let current = inner.transferred.load(Ordering::Relaxed);
+        let current = inner.tally.transferred.load(Ordering::Relaxed);
         let delta = current.saturating_sub(last_bytes);
         last_bytes = current;
         let instant = delta as f64 * per_second;
         ewma = 0.5 * instant + 0.5 * ewma;
-        inner.speed.store(ewma as u64, Ordering::Relaxed);
+        inner.tally.speed.store(ewma as u64, Ordering::Relaxed);
         inner.publish();
     }
 }
@@ -431,8 +577,8 @@ mod tests {
     #[test]
     fn files_on_one_link_add_up_and_streams_close_on_drop() {
         let link = Arc::new(LinkMeter::default());
-        let first = FileProgress::on_link(None, link.clone());
-        let second = FileProgress::on_link(None, link.clone());
+        let first = FileProgress::on_test_link(link.clone());
+        let second = FileProgress::on_test_link(link.clone());
         first.transferred(1000);
         second.transferred(24);
         // 重置只退回有效字节：链路上真走过的字节不随文件的重试退回。

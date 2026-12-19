@@ -7,6 +7,7 @@ import { mockInvoke, resetMocks } from "../ipc/mock";
 import type { BlockedFileDto } from "../ipc/modpack";
 import { CORE_EVENT, type TaskJournalDto, type TaskRecordDto } from "../ipc/tasks";
 import { TASK_JOURNAL_DEBOUNCE_MS } from "../domain/limits";
+import { APP_NAME } from "../lib/app-info";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, callsOf, deferred, emit, instanceDto, resetRecorder, settle, startedStore, type Deferred } from "../test/launcher";
 import type { LauncherStore } from "./store";
@@ -378,7 +379,7 @@ describe("需要手动下载的文件清单随失败记录进任务日志", () =
     await settle();
     const [failed] = store.getState().tasks;
     expect(failed.error).toEqual({ code: "curseforge_key_rejected", message: "CurseForge 拒绝了下载密钥（HTTP 401）：https://edge.forgecdn.net/files/1/2/a.jar" });
-    expect(store.getState().toasts.map((t) => t.body)).toContain("CurseForge 拒绝了下载密钥。请在环境变量 PETALFALL_CURSEFORGE_API_KEY 中设置可用的密钥后重试");
+    expect(store.getState().toasts.map((t) => t.body)).toContain(`无法连接 CurseForge，更新${APP_NAME}后可能恢复`);
   });
 });
 
@@ -390,16 +391,16 @@ describe("分步任务的步骤不进任务日志", () => {
     await settle();
     const [task] = store.getState().tasks;
     expect(task.status).toBe("running");
-    emit(CORE_EVENT, { kind: "phase", task_id: `${task.id}#1`, plan: ["metadata", "libraries", "assets", "natives"], index: 1 });
-    expect(store.getState().tasks[0].phase).toEqual({ plan: ["metadata", "libraries", "assets", "natives"], index: 1, batch: null, fraction: 0 });
+    emit(CORE_EVENT, { kind: "phase", task_id: `${task.id}#1`, plan: ["metadata", "downloads", "template"], index: 1 });
+    expect(store.getState().tasks[0].phase).toEqual({ plan: ["metadata", "downloads", "template"], index: 1, batch: null, fraction: 0 });
     await vi.advanceTimersByTimeAsync(TASK_JOURNAL_DEBOUNCE_MS);
     const saved = callsOf(ipc, "save_task_journal").at(-1);
     if (saved === undefined) throw new Error("新建入队后应写回任务日志");
     const records = saved.tasks as TaskRecordDto[];
     expect(records).toHaveLength(1);
     expect(Object.keys(records[0])).not.toContain("phase");
-    // 原版四步的权重 1 / 7 / 11 / 1：进入第二步时整体进度是 1 / 20
-    expect(records[0].progress).toBeCloseTo(0.05, 10);
+    // 原版三步的权重 1 / 30 / 1：进入第二步时整体进度是 1 / 32
+    expect(records[0].progress).toBeCloseTo(1 / 32, 10);
 
     store.stop();
     journal = () => ({ seq: 1, tasks: records });

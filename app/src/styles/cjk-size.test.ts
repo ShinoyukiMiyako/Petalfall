@@ -24,6 +24,8 @@ const CJK_TEXT: readonly (readonly [string, readonly string[]])[] = [
   ["../pages/instance/instance.module.css", [".modFile", ".fileChip"]],
   ["../launch/LaunchCapsule.module.css", [".go", ".sub", ".title", ".pill"]],
   ["../shell/StatusIsland.module.css", [".logLine"]],
+  // 岛上的名称（.title）与状态文字（.label）不单独定字号，继承根类的字号，所以登记根类
+  ["../shell/island/IslandOutline.module.css", [".root"]],
   ["../shell/PageError.module.css", [".detail"]],
   ["../shell/UpdatePanel.module.css", [".failureRaw"]],
   ["../setup/views/Legal.module.css", [".licenseText", ".failedDetail"]],

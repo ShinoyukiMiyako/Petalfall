@@ -9,7 +9,8 @@ use petalfall_core::folders::{
 };
 use petalfall_core::{
     AfterLaunch, CoreError, DownloadSourcePolicy, GameDirProblem, GameDirectoryEntry,
-    IsolationPolicy, MemorySettings, NamedDirectory, Petalfall, ProxyMode, WorldBackupSettings,
+    IsolationPolicy, MemorySettings, NamedDirectory, Petalfall, ProxyMode, TextureService,
+    WorldBackupSettings,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -23,6 +24,9 @@ pub const DEFAULT_JAVA_AUTO: &str = "auto";
 
 /// 同时下载的文件数的取值范围（设置页滑杆 8-256，步进 8；后端只挡住会让下载池卡死或失控的值）。
 const CONCURRENCY_RANGE: std::ops::RangeInclusive<usize> = 1..=256;
+
+/// 下载速度上限的取值范围，字节/秒，与设置页一致：0.1 到 1000 MB/s（MB 按 1024 × 1024 字节）。
+const SPEED_LIMIT_RANGE: std::ops::RangeInclusive<u64> = 104_858..=1000 * 1024 * 1024;
 
 /// 最大堆的下限（MB），与设置页内存滑杆的最小值一致。
 const MIN_MAX_MEMORY_MB: u32 = 1024;
@@ -51,6 +55,10 @@ pub struct ConfigDto {
     pub version_list_source: DownloadSourcePolicy,
     /// 批量下载文件级并发上限。
     pub download_concurrency: usize,
+    /// 是否限制下载速度。
+    pub limit_download_speed: bool,
+    /// 下载速度上限，字节/秒。关着限速时也照样回传，界面打开时显示上次填的值。
+    pub download_speed_limit: u64,
     /// 内存分配设置（含是否自动分配）。
     pub memory: MemorySettings,
     /// 全局版本隔离档位。
@@ -75,7 +83,7 @@ pub struct ConfigDto {
     pub skipped_update_version: Option<String>,
     /// 自动检查已提示过的启动器版本。
     pub notified_update_version: Option<String>,
-    /// 界面语言：`"zh-CN"` 或 `"en-US"`。
+    /// 生效的界面语言（选过的，或没选过时按系统显示语言推出）：`"zh-CN"`、`"en-US"` 或 `"zh-TW"`。
     pub language: UiLanguage,
     /// 手动添加的 java 可执行文件路径（java.exe），只经 add_java_path / remove_java_path 修改。
     pub extra_java_paths: Vec<String>,
@@ -89,6 +97,8 @@ pub struct ConfigDto {
     pub world_backup: WorldBackupSettings,
     /// 作者关掉了第三方分发的 CurseForge 文件拿不到下载地址时，是否拼出 CDN 地址直接下载。
     pub download_restricted_curseforge_files: bool,
+    /// 手动下载清单打开期间是否定期检查系统的下载文件夹，自动认领清单上的文件。
+    pub watch_downloads_for_curseforge_files: bool,
     /// 游戏语言是否跟随系统显示语言。
     pub follow_system_game_language: bool,
     /// 联网代理档位：`system`、`none`、`http`、`socks5`。
@@ -108,6 +118,8 @@ pub(crate) fn config_dto(petalfall: &Petalfall) -> ConfigDto {
         download_source: config.download_source,
         version_list_source: config.version_list_source,
         download_concurrency: config.download_concurrency,
+        limit_download_speed: config.limit_download_speed,
+        download_speed_limit: config.download_speed_limit,
         memory: config.memory,
         isolation_policy: config.isolation_policy,
         has_client_id: config.msa_client_id.is_some(),
@@ -126,7 +138,7 @@ pub(crate) fn config_dto(petalfall: &Petalfall) -> ConfigDto {
         selected_version: config.selected_version.clone(),
         skipped_update_version: config.skipped_update_version.clone(),
         notified_update_version: config.notified_update_version.clone(),
-        language: config.language,
+        language: petalfall.ui_language(),
         extra_java_paths: config
             .extra_java_paths
             .iter()
@@ -137,6 +149,7 @@ pub(crate) fn config_dto(petalfall: &Petalfall) -> ConfigDto {
         new_instance_template: config.new_instance_template,
         world_backup: config.world_backup,
         download_restricted_curseforge_files: config.download_restricted_curseforge_files,
+        watch_downloads_for_curseforge_files: config.watch_downloads_for_curseforge_files,
         follow_system_game_language: config.follow_system_game_language,
         proxy_mode: config.proxy_mode,
         proxy_host: config.proxy_host.clone().unwrap_or_default(),
@@ -153,6 +166,13 @@ pub(crate) async fn read_config(facade: &Facade) -> ConfigDto {
 #[tauri::command]
 pub async fn get_config(facade: State<'_, Facade>) -> Result<ConfigDto, CommandError> {
     Ok(read_config(&facade).await)
+}
+
+/// 本次生效的界面语言（选过的，或没选过时按系统显示语言推出）。前端在加载任何文案之前读一次；只读内存，不会被
+/// 任何长任务挡住。
+#[tauri::command]
+pub async fn get_ui_language(facade: State<'_, Facade>) -> Result<UiLanguage, CommandError> {
+    Ok(facade.read().await.ui_language())
 }
 
 /// 内存设置入参：三个字段都必须给出。缺 `auto` 时若按默认值补上，界面上关掉的自动分配会被
@@ -181,6 +201,8 @@ pub(crate) struct ConfigPatch {
     download_source: Option<DownloadSourcePolicy>,
     version_list_source: Option<DownloadSourcePolicy>,
     download_concurrency: Option<usize>,
+    limit_download_speed: Option<bool>,
+    download_speed_limit: Option<u64>,
     memory: Option<MemorySettings>,
     isolation_policy: Option<IsolationPolicy>,
     auto_download_java: Option<bool>,
@@ -199,6 +221,7 @@ pub(crate) struct ConfigPatch {
     new_instance_template: Option<bool>,
     world_backup: Option<WorldBackupSettings>,
     download_restricted_curseforge_files: Option<bool>,
+    watch_downloads_for_curseforge_files: Option<bool>,
     follow_system_game_language: Option<bool>,
     proxy_mode: Option<ProxyMode>,
     /// `Some(None)` 是清掉填过的主机（入参为空串）。
@@ -212,6 +235,8 @@ pub(crate) struct RawConfigPatch {
     pub download_source: Option<String>,
     pub version_list_source: Option<String>,
     pub download_concurrency: Option<usize>,
+    pub limit_download_speed: Option<bool>,
+    pub download_speed_limit: Option<u64>,
     pub memory: Option<MemoryInput>,
     pub isolation_policy: Option<String>,
     pub auto_download_java: Option<bool>,
@@ -230,6 +255,7 @@ pub(crate) struct RawConfigPatch {
     pub new_instance_template: Option<bool>,
     pub world_backup: Option<WorldBackupInput>,
     pub download_restricted_curseforge_files: Option<bool>,
+    pub watch_downloads_for_curseforge_files: Option<bool>,
     pub follow_system_game_language: Option<bool>,
     pub proxy_mode: Option<String>,
     pub proxy_host: Option<String>,
@@ -245,6 +271,8 @@ pub async fn update_config(
     download_source: Option<String>,
     version_list_source: Option<String>,
     download_concurrency: Option<usize>,
+    limit_download_speed: Option<bool>,
+    download_speed_limit: Option<u64>,
     memory: Option<MemoryInput>,
     isolation_policy: Option<String>,
     auto_download_java: Option<bool>,
@@ -263,16 +291,20 @@ pub async fn update_config(
     new_instance_template: Option<bool>,
     world_backup: Option<WorldBackupInput>,
     download_restricted_curseforge_files: Option<bool>,
+    watch_downloads_for_curseforge_files: Option<bool>,
     follow_system_game_language: Option<bool>,
     proxy_mode: Option<String>,
     proxy_host: Option<String>,
     proxy_port: Option<u32>,
     facade: State<'_, Facade>,
+    textures: State<'_, TextureService>,
 ) -> Result<(), CommandError> {
     let raw = RawConfigPatch {
         download_source,
         version_list_source,
         download_concurrency,
+        limit_download_speed,
+        download_speed_limit,
         memory,
         isolation_policy,
         auto_download_java,
@@ -291,12 +323,28 @@ pub async fn update_config(
         new_instance_template,
         world_backup,
         download_restricted_curseforge_files,
+        watch_downloads_for_curseforge_files,
         follow_system_game_language,
         proxy_mode,
         proxy_host,
         proxy_port,
     };
-    update_config_with(&facade, raw).await
+    update_config_and_textures(&facade, &textures, raw).await
+}
+
+/// 同 [`update_config_with`]；改了代理设置时让托管的材质服务换用门面的新客户端，它是启动时按门面当时的客户端建的，
+/// 不会跟着门面换。拿着读锁换：之后再改代理的命令要等它放开，换上的不会是被后来者取代的那个客户端。
+async fn update_config_and_textures(
+    facade: &Facade,
+    textures: &TextureService,
+    raw: RawConfigPatch,
+) -> Result<(), CommandError> {
+    let proxy = raw.proxy_mode.is_some() || raw.proxy_host.is_some() || raw.proxy_port.is_some();
+    update_config_with(facade, raw).await?;
+    if proxy {
+        facade.read().await.refresh_texture_client(textures);
+    }
+    Ok(())
 }
 
 pub(crate) async fn update_config_with(
@@ -329,6 +377,11 @@ async fn parse_patch(raw: RawConfigPatch) -> Result<ConfigPatch, CommandError> {
             .download_concurrency
             .map(validate_concurrency)
             .transpose()?,
+        limit_download_speed: raw.limit_download_speed,
+        download_speed_limit: raw
+            .download_speed_limit
+            .map(validate_speed_limit)
+            .transpose()?,
         memory: raw.memory.map(validate_memory).transpose()?,
         isolation_policy: raw
             .isolation_policy
@@ -354,6 +407,7 @@ async fn parse_patch(raw: RawConfigPatch) -> Result<ConfigPatch, CommandError> {
         new_instance_template: raw.new_instance_template,
         world_backup: raw.world_backup.map(validate_world_backup).transpose()?,
         download_restricted_curseforge_files: raw.download_restricted_curseforge_files,
+        watch_downloads_for_curseforge_files: raw.watch_downloads_for_curseforge_files,
         follow_system_game_language: raw.follow_system_game_language,
         proxy_mode: raw
             .proxy_mode
@@ -378,6 +432,16 @@ fn apply_patch(petalfall: &mut Petalfall, patch: ConfigPatch) -> Result<(), Comm
     }
     if let Some(concurrency) = patch.download_concurrency {
         petalfall.set_download_concurrency(concurrency);
+    }
+    if patch.limit_download_speed.is_some() || patch.download_speed_limit.is_some() {
+        let config = petalfall.config();
+        let enabled = patch
+            .limit_download_speed
+            .unwrap_or(config.limit_download_speed);
+        let limit = patch
+            .download_speed_limit
+            .unwrap_or(config.download_speed_limit);
+        petalfall.set_download_speed_limit(enabled, limit);
     }
     if let Some(memory) = patch.memory {
         petalfall.set_memory(memory);
@@ -431,6 +495,9 @@ fn apply_patch(petalfall: &mut Petalfall, patch: ConfigPatch) -> Result<(), Comm
     }
     if let Some(enabled) = patch.download_restricted_curseforge_files {
         petalfall.set_download_restricted_curseforge_files(enabled);
+    }
+    if let Some(enabled) = patch.watch_downloads_for_curseforge_files {
+        petalfall.set_watch_downloads_for_curseforge_files(enabled);
     }
     if let Some(enabled) = patch.follow_system_game_language {
         petalfall.set_follow_system_game_language(enabled);
@@ -490,8 +557,9 @@ fn parse_language(name: &str) -> Result<UiLanguage, CommandError> {
     match name {
         "zh-CN" => Ok(UiLanguage::ZhCn),
         "en-US" => Ok(UiLanguage::EnUs),
+        "zh-TW" => Ok(UiLanguage::ZhTw),
         other => Err(CommandError::invalid_argument(format!(
-            "未知的界面语言 {other}（支持 zh-CN/en-US）"
+            "未知的界面语言 {other}（支持 zh-CN、en-US、zh-TW）"
         ))),
     }
 }
@@ -509,7 +577,7 @@ fn parse_proxy_mode(name: &str) -> Result<ProxyMode, CommandError> {
 }
 
 /// 代理主机：去掉首尾空白，空串表示清掉；IPv6 可带方括号，存的时候去掉。只收主机名或 IP，协议、端口、路径、
-/// 账号都不收：拼代理地址时它们会拼出另一个地址。
+/// 账号都不收：拼代理地址时它们会拼出另一个地址。不合法的 detail 带 `reason`（`bad_proxy_host`）与 `host`。
 fn parse_proxy_host(raw: &str) -> Result<Option<String>, CommandError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -530,7 +598,10 @@ fn parse_proxy_host(raw: &str) -> Result<Option<String>, CommandError> {
     if malformed {
         return Err(CommandError::invalid_argument(format!(
             "代理主机 {trimmed} 不合法：请只填写主机名或 IP，端口单独填写"
-        )));
+        ))
+        .with_detail(
+            json!({ "field": "proxyHost", "reason": "bad_proxy_host", "host": trimmed }),
+        ));
     }
     Ok(Some(host.to_owned()))
 }
@@ -540,7 +611,8 @@ fn validate_proxy_port(value: u32) -> Result<u16, CommandError> {
         Ok(port) if port != 0 => Ok(port),
         _ => Err(CommandError::invalid_argument(format!(
             "代理端口须在 1 到 65535 之间，收到 {value}"
-        ))),
+        ))
+        .with_detail(json!({ "field": "proxyPort", "reason": "bad_proxy_port", "port": value }))),
     }
 }
 
@@ -552,6 +624,18 @@ fn validate_concurrency(value: usize) -> Result<usize, CommandError> {
             "同时下载的文件数须在 {} 到 {} 之间，收到 {value}",
             CONCURRENCY_RANGE.start(),
             CONCURRENCY_RANGE.end()
+        )))
+    }
+}
+
+fn validate_speed_limit(value: u64) -> Result<u64, CommandError> {
+    if SPEED_LIMIT_RANGE.contains(&value) {
+        Ok(value)
+    } else {
+        Err(CommandError::invalid_argument(format!(
+            "下载速度上限须在 {} 到 {} 字节/秒之间，收到 {value}",
+            SPEED_LIMIT_RANGE.start(),
+            SPEED_LIMIT_RANGE.end()
         )))
     }
 }
@@ -634,7 +718,8 @@ fn validate_client_id(id: String) -> Result<String, CommandError> {
     Ok(trimmed.to_owned())
 }
 
-/// `"auto"` 为自动选择；否则必须是存在的 java 可执行文件的绝对路径。
+/// `"auto"` 为自动选择；否则必须是存在的 java 可执行文件的绝对路径。文件不在的 detail 带 `reason`
+/// （`java_missing`）与 `path`：列表是之前探测的，选中时 Java 可能已被卸载。
 async fn parse_default_java(value: &str) -> Result<Option<PathBuf>, CommandError> {
     if value == DEFAULT_JAVA_AUTO {
         return Ok(None);
@@ -649,9 +734,12 @@ async fn parse_default_java(value: &str) -> Result<Option<PathBuf>, CommandError
         .await
         .is_ok_and(|meta| meta.is_file());
     if !is_file {
-        return Err(CommandError::invalid_argument(format!(
-            "默认 Java 指向的文件不存在：{value}"
-        )));
+        return Err(
+            CommandError::invalid_argument(format!("默认 Java 指向的文件不存在：{value}"))
+                .with_detail(
+                    json!({ "field": "defaultJava", "reason": "java_missing", "path": value }),
+                ),
+        );
     }
     Ok(Some(path))
 }
@@ -885,11 +973,11 @@ mod tests {
             let name = serde_json::to_value(after).unwrap();
             assert_eq!(parse_after_launch(name.as_str().unwrap()).unwrap(), after);
         }
-        for language in [UiLanguage::ZhCn, UiLanguage::EnUs] {
+        for language in [UiLanguage::ZhCn, UiLanguage::EnUs, UiLanguage::ZhTw] {
             let name = serde_json::to_value(language).unwrap();
             assert_eq!(parse_language(name.as_str().unwrap()).unwrap(), language);
         }
-        for bad in ["zh-cn", "zh_CN", "en", "fr-FR", ""] {
+        for bad in ["zh-cn", "zh_CN", "zh-HK", "en", "fr-FR", ""] {
             assert_eq!(
                 parse_language(bad).unwrap_err().code,
                 code::INVALID_ARGUMENT,
@@ -1449,6 +1537,53 @@ mod tests {
         assert_eq!(raw["download_restricted_curseforge_files"], false);
     }
 
+    /// 自动识别下载文件夹中的 CurseForge 文件默认关；update_config 带 watchDownloadsForCurseforgeFiles 打开后
+    /// get_config 回读为开、落了盘、重载后仍是开，再关回去同样落盘。它与自动下载受限文件是两个键，互不带动。
+    #[tokio::test]
+    async fn watch_downloads_for_curseforge_files_patch_reads_back_and_persists() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_in(dir.path());
+        let path = dir.path().join("config.json");
+        let initial = serde_json::to_value(read_config(&facade).await).unwrap();
+        assert_eq!(initial["watch_downloads_for_curseforge_files"], false);
+
+        update_config_with(
+            &facade,
+            RawConfigPatch {
+                watch_downloads_for_curseforge_files: Some(true),
+                ..RawConfigPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+        let dto = serde_json::to_value(read_config(&facade).await).unwrap();
+        assert_eq!(dto["watch_downloads_for_curseforge_files"], true);
+        assert_eq!(dto["download_restricted_curseforge_files"], false);
+        let raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(raw["watch_downloads_for_curseforge_files"], true);
+        let reloaded = petalfall_core::ConfigStore::at(&path).load().await.unwrap();
+        assert!(reloaded.watch_downloads_for_curseforge_files);
+
+        update_config_with(
+            &facade,
+            RawConfigPatch {
+                watch_downloads_for_curseforge_files: Some(false),
+                ..RawConfigPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            !read_config(&facade)
+                .await
+                .watch_downloads_for_curseforge_files
+        );
+        let raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(raw["watch_downloads_for_curseforge_files"], false);
+    }
+
     /// 游戏语言默认跟随系统语言；update_config 带 followSystemGameLanguage 关掉后 get_config 回读为关，并落了盘。
     /// 同一补丁里别的参数非法时整体拒绝，这一项也不生效；不带这一项的补丁不动它。
     #[tokio::test]
@@ -1536,20 +1671,45 @@ mod tests {
         assert_eq!(dto["proxy_host"], "");
         assert_eq!(dto["proxy_port"], serde_json::Value::Null);
 
-        for rejected in [
-            proxy_patch(Some("http"), None, None),
-            proxy_patch(Some("socks5"), Some("127.0.0.1"), None),
-            proxy_patch(Some("http"), None, Some(7890)),
-            proxy_patch(Some("https"), Some("127.0.0.1"), Some(7890)),
-            proxy_patch(Some("http"), Some("127.0.0.1"), Some(0)),
-            proxy_patch(Some("http"), Some("127.0.0.1"), Some(65536)),
-            proxy_patch(Some("http"), Some("127.0.0.1:7890"), Some(7890)),
-            proxy_patch(Some("http"), Some("http://127.0.0.1"), Some(7890)),
-            proxy_patch(Some("http"), Some("user@proxy"), Some(7890)),
-            proxy_patch(Some("http"), Some("my proxy"), Some(7890)),
+        let incomplete = || Some(json!({ "reason": "proxy_incomplete" }));
+        let bad_host = |host: &str| {
+            Some(json!({ "field": "proxyHost", "reason": "bad_proxy_host", "host": host }))
+        };
+        let bad_port = |port: u32| {
+            Some(json!({ "field": "proxyPort", "reason": "bad_proxy_port", "port": port }))
+        };
+        for (mode, host, port, detail) in [
+            ("http", None, None, incomplete()),
+            ("socks5", Some("127.0.0.1"), None, incomplete()),
+            ("http", None, Some(7890), incomplete()),
+            ("https", Some("127.0.0.1"), Some(7890), None),
+            ("http", Some("127.0.0.1"), Some(0), bad_port(0)),
+            ("http", Some("127.0.0.1"), Some(65536), bad_port(65536)),
+            (
+                "http",
+                Some(" 127.0.0.1:7890 "),
+                Some(7890),
+                bad_host("127.0.0.1:7890"),
+            ),
+            (
+                "http",
+                Some("http://127.0.0.1"),
+                Some(7890),
+                bad_host("http://127.0.0.1"),
+            ),
+            (
+                "http",
+                Some("user@proxy"),
+                Some(7890),
+                bad_host("user@proxy"),
+            ),
+            ("http", Some("my proxy"), Some(7890), bad_host("my proxy")),
         ] {
-            let err = update_config_with(&facade, rejected).await.unwrap_err();
+            let err = update_config_with(&facade, proxy_patch(Some(mode), host, port))
+                .await
+                .unwrap_err();
             assert_eq!(err.code, code::INVALID_ARGUMENT);
+            assert_eq!(err.detail, detail, "{mode} {host:?} {port:?}");
         }
         let unchanged = serde_json::to_value(read_config(&facade).await).unwrap();
         assert_eq!(unchanged["proxy_mode"], "system");
@@ -1599,6 +1759,46 @@ mod tests {
         assert_eq!(reloaded.proxy_mode, ProxyMode::System);
         assert_eq!(reloaded.proxy_host, None);
         assert_eq!(reloaded.proxy_port, Some(7891));
+    }
+
+    /// 改成指定代理后，启动时建好的材质服务也经它下皮肤，不用重启。皮肤主机用保留的 .invalid 域名：没走代理连 DNS
+    /// 都过不去。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn texture_downloads_follow_a_proxy_change() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let proxy = MockServer::start().await;
+        let mut skin = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(64, 64, image::Rgba([200, 80, 120, 255]))
+            .write_to(&mut skin, image::ImageFormat::Png)
+            .unwrap();
+        Mock::given(method("GET"))
+            .and(path("/skin.png"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(skin.into_inner()))
+            .mount(&proxy)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_in(dir.path());
+        let textures = facade.snapshot().await.texture_service();
+
+        let port = u32::from(proxy.address().port());
+        update_config_and_textures(
+            &facade,
+            &textures,
+            proxy_patch(Some("http"), Some("127.0.0.1"), Some(port)),
+        )
+        .await
+        .unwrap();
+
+        let skin = petalfall_core::SkinRef {
+            url: "http://petalfall-skin-test.invalid/skin.png".into(),
+            model: petalfall_core::SkinModel::Wide,
+        };
+        assert!(textures.skin_info(&skin).await.is_some());
+        let seen = proxy.received_requests().await.unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].url.host_str(), Some("petalfall-skin-test.invalid"));
     }
 
     /// 老配置文件里没有 follow_system_game_language：读回按开着（加开关之前启动前就一直在补语言），改别的设置
@@ -1758,6 +1958,17 @@ mod tests {
             },
             RawConfigPatch {
                 check_updates: Some(false),
+                limit_download_speed: Some(true),
+                download_speed_limit: Some(0),
+                ..RawConfigPatch::default()
+            },
+            RawConfigPatch {
+                check_updates: Some(false),
+                download_speed_limit: Some(1001 * 1024 * 1024),
+                ..RawConfigPatch::default()
+            },
+            RawConfigPatch {
+                check_updates: Some(false),
                 language: Some("english".into()),
                 ..RawConfigPatch::default()
             },
@@ -1769,11 +1980,76 @@ mod tests {
         assert!(!dir.path().join("config.json").exists());
     }
 
+    /// 限速的开关与上限可以分开改：只改上限不会把关着的限速打开，只开开关沿用存下的上限；改完立刻到门面的闸上。
+    #[tokio::test]
+    async fn speed_limit_toggle_and_value_change_separately() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_in(dir.path());
+        let gate = facade.read().await.download_gate().clone();
+
+        let dto = read_config(&facade).await;
+        assert!(!dto.limit_download_speed);
+        assert_eq!(dto.download_speed_limit, 4 * 1024 * 1024);
+
+        update_config_with(
+            &facade,
+            RawConfigPatch {
+                download_speed_limit: Some(512 * 1024),
+                ..RawConfigPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+        let dto = read_config(&facade).await;
+        assert!(!dto.limit_download_speed, "只改上限不打开限速");
+        assert_eq!(dto.download_speed_limit, 512 * 1024);
+        assert_eq!(gate.limit(), None);
+
+        update_config_with(
+            &facade,
+            RawConfigPatch {
+                limit_download_speed: Some(true),
+                ..RawConfigPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(read_config(&facade).await.limit_download_speed);
+        assert_eq!(gate.limit(), std::num::NonZeroU64::new(512 * 1024));
+        let raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("config.json")).unwrap())
+                .unwrap();
+        assert_eq!(raw["limit_download_speed"], true);
+        assert_eq!(raw["download_speed_limit"], 512 * 1024);
+    }
+
+    /// 选默认 Java 时文件已经不在：说得出是哪个文件。
+    #[tokio::test]
+    async fn missing_default_java_names_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let java = dir.path().join("bin").join("java.exe");
+        let java = java.display().to_string();
+        let err = update_config_with(
+            &facade_in(dir.path()),
+            RawConfigPatch {
+                default_java: Some(java.clone()),
+                ..RawConfigPatch::default()
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.message, format!("默认 Java 指向的文件不存在：{java}"));
+        assert_eq!(
+            err.detail,
+            Some(json!({ "field": "defaultJava", "reason": "java_missing", "path": java }))
+        );
+    }
+
     /// 前端 `ipc/config.ts` 里同样写着这几个语言标签（类型与取值表）；两边各写一份，改了一边这里就失败。
     #[test]
     fn front_end_language_tags_match_serde_names() {
         let ts = include_str!("../../../src/ipc/config.ts");
-        let quoted: Vec<String> = [UiLanguage::ZhCn, UiLanguage::EnUs]
+        let quoted: Vec<String> = [UiLanguage::ZhCn, UiLanguage::EnUs, UiLanguage::ZhTw]
             .into_iter()
             .map(|language| serde_json::to_value(language).unwrap().to_string())
             .collect();
@@ -1786,13 +2062,36 @@ mod tests {
         assert!(ts.contains(&table), "ipc/config.ts 里应有：{table}");
     }
 
+    /// 没选过语言：出参给的是按系统推出的语言，而不是空；改别的设置落盘也不会替用户定下语言。
+    #[tokio::test]
+    async fn unchosen_language_reads_as_the_effective_one_and_stays_unwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_in(dir.path());
+        let effective = facade.read().await.ui_language();
+        assert_eq!(read_config(&facade).await.language, effective);
+
+        update_config_with(
+            &facade,
+            RawConfigPatch {
+                check_updates: Some(false),
+                ..RawConfigPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+        let raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("config.json")).unwrap())
+                .unwrap();
+        assert_eq!(raw["check_updates"], false);
+        assert!(!raw.as_object().unwrap().contains_key("language"));
+        assert_eq!(read_config(&facade).await.language, effective);
+    }
+
     /// 语言补丁：出参是语言标签，切换后落盘；非法值整体拒绝，已设的语言不动。
     #[tokio::test]
     async fn language_patch_switches_persists_and_rejects_unknown_tags() {
         let dir = tempfile::tempdir().unwrap();
         let facade = facade_in(dir.path());
-        let initial = serde_json::to_value(read_config(&facade).await).unwrap();
-        assert_eq!(initial["language"], "zh-CN");
 
         update_config_with(
             &facade,
@@ -1810,7 +2109,8 @@ mod tests {
             .load()
             .await
             .unwrap();
-        assert_eq!(reloaded.language, UiLanguage::EnUs);
+        assert_eq!(reloaded.language, Some(UiLanguage::EnUs));
+        assert_eq!(facade.read().await.ui_language(), UiLanguage::EnUs);
 
         let err = update_config_with(
             &facade,
@@ -1831,13 +2131,13 @@ mod tests {
         update_config_with(
             &facade,
             RawConfigPatch {
-                language: Some("zh-CN".into()),
+                language: Some("zh-TW".into()),
                 ..RawConfigPatch::default()
             },
         )
         .await
         .unwrap();
-        assert_eq!(read_config(&facade).await.language, UiLanguage::ZhCn);
+        assert_eq!(read_config(&facade).await.language, UiLanguage::ZhTw);
     }
 
     /// 存盘失败：命令报错，门面里的配置保持原值，下载源、并发这类后续命令马上要读的值不会悄悄生效。
@@ -1961,7 +2261,7 @@ mod tests {
                 code::DATA_FORMAT_UNREADABLE,
                 serde_json::json!({
                     "path": broken.display().to_string(),
-                    "reason": "缺 data_format",
+                    "reason": { "kind": "no_number" },
                 }),
             ),
         ] {

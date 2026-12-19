@@ -10,6 +10,7 @@ import { Fragment, createContext, useContext, useId, type ReactNode } from "reac
 import { Icon } from "../art/Icon";
 import { cx } from "../lib/util";
 import { Appear } from "./Appear";
+import { CONTROL_COPY } from "./copy";
 import styles from "./Field.module.css";
 
 export interface FieldControl {
@@ -35,7 +36,7 @@ export function mergeDescribedBy(own: string | undefined, field: FieldControl | 
   return ids.length > 0 ? ids.join(" ") : undefined;
 }
 
-export const FIELD_OPTIONAL_SUFFIX = "（可选）";
+export const FIELD_OPTIONAL_SUFFIX = CONTROL_COPY.optional;
 
 export interface FieldProps {
   label: ReactNode;

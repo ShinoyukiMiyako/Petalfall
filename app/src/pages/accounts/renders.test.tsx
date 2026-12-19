@@ -11,6 +11,7 @@ import { CORE_EVENT } from "../../ipc/tasks";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider } from "../../shell/shell";
 import { LauncherProvider, shallowArrayEqual, useLauncher, useLauncherSelector, type LauncherApi } from "../../state/launcher";
+import { sessionById } from "../../state/selectors";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { accountDto, bootOverrides, emit, instanceDto, resetRecorder, settle } from "../../test/launcher";
@@ -113,7 +114,8 @@ describe("账户页按片订阅", () => {
     await flush();
     const [task] = launcher.state.tasks;
     expect(task.status).toBe("running");
-    expect(launcher.state.session).toMatchObject({ instanceId: "创造", phase: "running", accountUuid: ACCOUNTS[0].uuid });
+    expect(launcher.state.sessions).toEqual([expect.objectContaining({ instanceId: "创造", phase: "running", accountUuid: ACCOUNTS[0].uuid })]);
+    const [{ taskId: sessionId }] = launcher.state.sessions;
     // 三张账户卡与当前账户的聚光卡都画出来了
     expect([...view.container.querySelectorAll("h3[class*=\"cardName\"]")].map((h) => h.textContent)).toEqual(["Hanami", "Steve", "Yozakura"]);
     expect(renders.Spotlight).toBeGreaterThan(0);
@@ -126,11 +128,11 @@ describe("账户页按片订阅", () => {
         emit(CORE_EVENT, { kind: "download", task_id: `${task.id}#1`, total: 20, finished: i, bytes: i * 1000, total_bytes: 20_000, speed: 1_000_000 });
       });
       act(() => {
-        emit(GAME_LOG_EVENT, { version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
+        emit(GAME_LOG_EVENT, { session_id: sessionId, version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
       });
     }
     expect(launcher.state.tasks[0].progress).toBe(1);
-    expect(launcher.state.session?.logs).toHaveLength(20);
+    expect(sessionById(launcher.state, sessionId)?.logs).toHaveLength(20);
     expect(commits).toBe(0);
     expect(renders).toEqual(before);
   });

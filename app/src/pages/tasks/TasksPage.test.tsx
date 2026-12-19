@@ -507,6 +507,82 @@ describe("下载任务页：历史", () => {
     expect(hasButton(row("安装 Locked"), "查看这些文件")).toBe(false);
   });
 
+  it("整合包更新因需要手动下载的文件失败：查看清单、认领全部文件后显示「重新更新」，点了原样重排 update_modpack", async () => {
+    resetModpackMock();
+    const file = (name: string, id: number) => ({
+      project_id: 9,
+      file_id: id,
+      file_name: name,
+      web_url: `https://www.curseforge.com/minecraft/mc-mods/locked/files/${id}`,
+      destination: `mods/${name}`,
+      sha1: "a".repeat(40),
+      fingerprint: 0,
+      size: 3,
+    });
+    const args = { id: "生存", versionId: "5880002", planDigest: "d-1", confirmed: [], choices: { restore_missing: [], keep_missing: [], adopt_pack: [] } };
+    bootOverrides(ipc, {
+      journal: [
+        record("failed-pack-update", "failed", {
+          kind: "modpack",
+          title: "更新整合包 FO",
+          instance_id: "生存",
+          error: { code: "distribution_blocked", message: "原文", blocked_files: [file("locked.jar", 90)] },
+          spec: { command: "update_modpack", args },
+        }),
+      ],
+    });
+    ipc.overrides.set("update_modpack", () => new Promise(() => undefined));
+    await mount();
+    const failed = row("更新整合包 FO");
+    act(() => buttonIn(failed, "查看这些文件").click());
+    await flush();
+    expect(dialog().textContent).toContain("locked.jar");
+    expect(hasButton(dialog(), "重新更新")).toBe(false);
+
+    seedMockDownloads(["locked.jar"]);
+    act(() => buttonIn(dialog(), "已下载，重新检查").click());
+    await flush();
+    act(() => buttonIn(dialog(), "重新更新").click());
+    await flush();
+    expect(callsOf(ipc, "update_modpack")).toEqual([{ ...args, taskId: "failed-pack-update#2", gameDir: "D:/Games/.minecraft" }]);
+  });
+
+  it("因需要手动下载的文件失败、发起于别的游戏目录：「查看这些文件」置灰、聚焦写明发起于哪个目录，点了不开清单；同目录的照常打开", async () => {
+    resetModpackMock();
+    const other = "E:\\HMCL\\.minecraft";
+    const blockedMod = (id: string, name: string, gameDir: string) =>
+      record(id, "failed", {
+        kind: "mod",
+        title: `安装 ${name}`,
+        instance_id: "生存",
+        error: {
+          code: "distribution_blocked",
+          message: "原文",
+          blocked_files: [
+            { project_id: 9, file_id: 90, file_name: `${name}.jar`, web_url: "https://www.curseforge.com/minecraft/mc-mods/locked/files/90", destination: `mods/${name}.jar`, sha1: "a".repeat(40), fingerprint: 0, size: 3 },
+          ],
+        },
+        spec: { command: "install_mod", args: { id: "生存", platform: "curseforge", projectId: "9", versionId: "90" } },
+        game_dir: gameDir,
+      });
+    bootOverrides(ipc, { journal: [blockedMod("failed-away", "Locked", other), blockedMod("failed-here", "Pinned", "D:/Games/.minecraft")] });
+    await mount();
+    const view = buttonIn(row("安装 Locked"), "查看这些文件");
+    expect(view.getAttribute("aria-disabled")).toBe("true");
+    act(() => focusByKeyboard(view));
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(`此任务发起于游戏目录 ${other}，请切换回该目录后重试`);
+    act(() => view.click());
+    await flush();
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(0);
+
+    const here = buttonIn(row("安装 Pinned"), "查看这些文件");
+    expect(here.getAttribute("aria-disabled")).toBeNull();
+    act(() => here.click());
+    await flush();
+    expect(dialog().textContent).toContain("需要手动下载的文件");
+    expect(dialog().textContent).toContain("Pinned.jar");
+  });
+
   it("导入因包里的文件落在实例自己的版本文件上失败：重试置灰、聚焦写明结果不会变，点了不发命令；版本目录被占的照常可点", async () => {
     const collision = "整合包里的 overrides/周末包.json 落在实例「周末包」自己的版本文件（版本 JSON、主 jar 或 natives 目录）上，换一个实例名再导入";
     const pack = (id: string, name: string, error: { code: string; message: string }) =>
@@ -658,6 +734,37 @@ describe("下载任务页：断网", () => {
     expect(launcher.state.tasks.map((t) => [t.status, t.attempt])).toEqual([["failed", 1]]);
     expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["warning", "无网络连接", "联网后才能重试"]);
   });
+
+  it("断网：「查看这些文件」不置灰、点了照常打开清单，看文件与认领文件不用联网；同时失败的 Java 下载重试置灰", async () => {
+    resetModpackMock();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    bootOverrides(ipc, {
+      journal: [
+        record("failed-mod", "failed", {
+          kind: "mod",
+          title: "安装 Locked",
+          instance_id: "生存",
+          error: {
+            code: "distribution_blocked",
+            message: "原文",
+            blocked_files: [
+              { project_id: 9, file_id: 90, file_name: "locked.jar", web_url: "https://www.curseforge.com/minecraft/mc-mods/locked/files/90", destination: "mods/locked.jar", sha1: "a".repeat(40), fingerprint: 0, size: 3 },
+            ],
+          },
+          spec: { command: "install_mod", args: { id: "生存", platform: "curseforge", projectId: "9", versionId: "90" } },
+        }),
+        record("failed-java", "failed", { error: { code: "network_failed", message: "dns" }, spec: { command: "install_java", args: { requiredMajor: 17 } } }),
+      ],
+    });
+    await mount();
+    expect(buttonIn(row("failed-java"), "重试").getAttribute("aria-disabled")).toBe("true");
+    const view = buttonIn(row("安装 Locked"), "查看这些文件");
+    expect(view.getAttribute("aria-disabled")).toBeNull();
+    act(() => view.click());
+    await flush();
+    expect(dialog().textContent).toContain("需要手动下载的文件");
+    expect(dialog().textContent).toContain("locked.jar");
+  });
 });
 
 describe("下载任务页：筛选", () => {
@@ -783,7 +890,7 @@ describe("下载任务页：进行中", () => {
     const ids = await fourJavaTasks();
     // 第四个任务排队 30 秒后才轮到
     await advance(30_000);
-    javaRuns.get(`${ids[0]}#1`)?.resolve({ component: "java-runtime-delta", version: { major: 8, minor: 0, security: 1, build: 1, raw: "1.8.0_1" }, java_executable: "C:/java8.exe" });
+    javaRuns.get(`${ids[0]}#1`)?.resolve({ component: "java-runtime-delta", version: { major: 8, minor: 0, security: 1, patch: 0, build: 1, raw: "1.8.0_1" }, java_executable: "C:/java8.exe" });
     await flush();
     expect(launcher.state.tasks.find((t) => t.id === ids[3])?.status).toBe("running");
 
@@ -793,7 +900,7 @@ describe("下载任务页：进行中", () => {
     // 第二批从 0 重新计起
     act(() => emit(CORE_EVENT, { kind: "download", task_id: id, total: 3, finished: 3, bytes: 20 * MB, total_bytes: 20 * MB, transferred: 20 * MB, speed: 10 * MB }));
     await advance(12_000);
-    javaRuns.get(id)?.resolve({ component: "java-runtime-delta", version: { major: 25, minor: 0, security: 1, build: 1, raw: "25.0.1" }, java_executable: "C:/java25.exe" });
+    javaRuns.get(id)?.resolve({ component: "java-runtime-delta", version: { major: 25, minor: 0, security: 1, patch: 0, build: 1, raw: "25.0.1" }, java_executable: "C:/java25.exe" });
     await flush();
 
     const finished = row("Java 25");
@@ -804,7 +911,7 @@ describe("下载任务页：进行中", () => {
   it("任务完成：先在原处把进度推满、留一拍，再换到已结束；通道粘住任务，空出的那条让给排队的，其余通道不换人", async () => {
     const ids = await fourJavaTasks();
     act(() => emit(CORE_EVENT, { kind: "download", task_id: `${ids[0]}#1`, total: 10, finished: 6, bytes: 60 * MB, total_bytes: 100 * MB, speed: 5 * MB }));
-    javaRuns.get(`${ids[0]}#1`)?.resolve({ component: "java-runtime-delta", version: { major: 8, minor: 0, security: 1, build: 1, raw: "1.8.0_1" }, java_executable: "C:/java8.exe" });
+    javaRuns.get(`${ids[0]}#1`)?.resolve({ component: "java-runtime-delta", version: { major: 8, minor: 0, security: 1, patch: 0, build: 1, raw: "1.8.0_1" }, java_executable: "C:/java8.exe" });
     await flush();
     expect(launcher.state.tasks.find((t) => t.id === ids[0])?.status).toBe("done");
     expect(launcher.state.tasks.find((t) => t.id === ids[3])?.status).toBe("running");
@@ -840,7 +947,7 @@ describe("下载任务页：进行中", () => {
     return { present: all.filter(live), leaving: all.filter((li) => !live(li)) };
   }
 
-  const JAVA_8 = { component: "java-runtime-delta", version: { major: 8, minor: 0, security: 1, build: 1, raw: "1.8.0_1" }, java_executable: "C:/java8.exe" };
+  const JAVA_8 = { component: "java-runtime-delta", version: { major: 8, minor: 0, security: 1, patch: 0, build: 1, raw: "1.8.0_1" }, java_executable: "C:/java8.exe" };
 
   /** 换到已结束的新行是完成的样子；原处淡出的那份停在收尾：进度条满格，取消键留在原位但不可用，与有收尾这一拍时离开前的样子相同。 */
   function expectLeavingAsFinishing(id: string) {
@@ -966,7 +1073,7 @@ describe("下载任务页：进行中", () => {
     act(() => emit(CORE_EVENT, { kind: "download", task_id: repaired, total: 900, finished: 900, bytes: 701 * MB, total_bytes: 701 * MB, transferred: 5.5 * MB, speed: MB }));
     act(() => emit(CORE_EVENT, { kind: "download", task_id: present, total: 900, finished: 900, bytes: 701 * MB, total_bytes: 701 * MB, transferred: 0, speed: 0 }));
     await advance(2_000 - SPEED_REFRESH_MS);
-    const java = { component: "java-runtime-delta", version: { major: 8, minor: 0, security: 1, build: 1, raw: "1.8.0_1" }, java_executable: "C:/java8.exe" };
+    const java = { component: "java-runtime-delta", version: { major: 8, minor: 0, security: 1, patch: 0, build: 1, raw: "1.8.0_1" }, java_executable: "C:/java8.exe" };
     javaRuns.get(repaired)?.resolve(java);
     javaRuns.get(present)?.resolve(java);
     await flush();
@@ -1022,7 +1129,7 @@ describe("下载任务页：进行中", () => {
     expect(shown()).toEqual(["100 MB / 100 MB2.0 MB/s · 即将完成", "100 MB", "剩余 0 B · 即将完成"]);
 
     // 任务完成：总览立即不再计它，行换成完成说明
-    javaRuns.get(`${taskId}#1`)?.resolve({ component: "java-runtime-delta", version: { major: 8, minor: 0, security: 1, build: 1, raw: "1.8.0_1" }, java_executable: "C:/java8.exe" });
+    javaRuns.get(`${taskId}#1`)?.resolve({ component: "java-runtime-delta", version: { major: 8, minor: 0, security: 1, patch: 0, build: 1, raw: "1.8.0_1" }, java_executable: "C:/java8.exe" });
     await flush();
     expect(downloaded()).toBe("0 B");
     expect(meta()).not.toContain("/ 100 MB");
@@ -1098,7 +1205,7 @@ describe("下载任务页：进行中", () => {
 
 describe("下载任务页：分步任务的两条进度条", () => {
   const TITLE = "安装 1.21.1";
-  const VANILLA = ["metadata", "libraries", "assets", "natives"];
+  const VANILLA = ["metadata", "downloads", "template"];
 
   /** 行里在场的进度条，按 DOM 顺序：整体在前，这一步在后。 */
   const bars = (title: string) => [...row(title).querySelectorAll<HTMLElement>('[role="progressbar"]')].filter(live);
@@ -1129,25 +1236,25 @@ describe("下载任务页：分步任务的两条进度条", () => {
     await step(attempt, 0);
     await step(attempt, 1);
     await batch(attempt, 40, 10, 15 * MB, 60 * MB);
-    // 权重 1、7、11、1：第 2 步走了四分之一，整体 (1 + 7 × 0.25) / 20 = 13.75%
-    expect(nowOf(TITLE)).toEqual(["14", "25"]);
-    expect(row(TITLE).textContent).toContain("下载游戏本体与库文件 · 第 2/4 步");
+    // 权重 1、30、1：第 2 步走了四分之一，整体 (1 + 30 × 0.25) / 32 ≈ 26.6%
+    expect(nowOf(TITLE)).toEqual(["27", "25"]);
+    expect(row(TITLE).textContent).toContain("下载所需文件 · 第 2/3 步");
   });
 
   it("进到下一步：下面那条从头走，整体那条不倒退", async () => {
     const { attempt } = await creating();
+    await step(attempt, 0);
+    await batch(attempt, 1, 0, 0.5 * MB, 1 * MB);
+    expect(nowOf(TITLE)).toEqual(["2", "50"]);
     await step(attempt, 1);
-    await batch(attempt, 40, 30, 45 * MB, 60 * MB);
-    expect(nowOf(TITLE)).toEqual(["31", "75"]);
-    await step(attempt, 2);
-    // 第 3 步刚开始：前两步的份额 (1 + 7) / 20 记满，这一步还没有批次
-    expect(nowOf(TITLE)).toEqual(["40", "0"]);
-    expect(row(TITLE).textContent).toContain("下载资源文件 · 第 3/4 步");
+    // 第 2 步刚开始：第 1 步的份额 1 / 32 记满，这一步还没有批次
+    expect(nowOf(TITLE)).toEqual(["3", "0"]);
+    expect(row(TITLE).textContent).toContain("下载所需文件 · 第 2/3 步");
     // 上一步晚到的已下完快照不算进这一步
-    await batch(attempt, 40, 40, 60 * MB, 60 * MB);
-    expect(nowOf(TITLE)).toEqual(["40", "0"]);
+    await batch(attempt, 1, 1, 1 * MB, 1 * MB);
+    expect(nowOf(TITLE)).toEqual(["3", "0"]);
     await batch(attempt, 3000, 600, 20 * MB, 100 * MB);
-    expect(nowOf(TITLE)).toEqual(["51", "20"]);
+    expect(nowOf(TITLE)).toEqual(["22", "20"]);
   });
 
   /** 下面那条此刻是不是不定进度。 */
@@ -1155,17 +1262,17 @@ describe("下载任务页：分步任务的两条进度条", () => {
 
   it("这一步给不出进度：等过加载延迟才换成不定进度，不报百分数；整体那条照常", async () => {
     const { attempt } = await creating();
-    await step(attempt, 3);
+    await step(attempt, 2);
     // 刚进这一步先不换：多数步骤紧跟着就有第一条快照，换过去再换回来只是闪一下
-    expect(nowOf(TITLE)).toEqual(["95", "0"]);
+    expect(nowOf(TITLE)).toEqual(["97", "0"]);
     await advance(LOADING_DELAY_MS - 1);
     expect(sweeping(TITLE)).toBe(false);
     await advance(1);
     const [total, stage] = bars(TITLE);
-    expect(total.getAttribute("aria-valuenow")).toBe("95");
+    expect(total.getAttribute("aria-valuenow")).toBe("97");
     expect(stage.hasAttribute("data-indeterminate")).toBe(true);
     expect(stage.hasAttribute("aria-valuenow")).toBe(false);
-    expect(row(TITLE).textContent).toContain("解压本地库 · 第 4/4 步");
+    expect(row(TITLE).textContent).toContain("沿用默认设置 · 第 3/3 步");
   });
 
   it("延迟之内就来了这一步的快照：直接画比例，不经过不定进度", async () => {
@@ -1173,9 +1280,9 @@ describe("下载任务页：分步任务的两条进度条", () => {
     await step(attempt, 1);
     await advance(LOADING_DELAY_MS - 50);
     await batch(attempt, 40, 10, 15 * MB, 60 * MB);
-    expect(nowOf(TITLE)).toEqual(["14", "25"]);
+    expect(nowOf(TITLE)).toEqual(["27", "25"]);
     await advance(LOADING_DELAY_MS);
-    expect(nowOf(TITLE)).toEqual(["14", "25"]);
+    expect(nowOf(TITLE)).toEqual(["27", "25"]);
   });
 
   it("接连两步都给不出：一直是不定进度，不逐步重新等；等到有快照的一步，停够最短时长再换回比例", async () => {
@@ -1188,7 +1295,7 @@ describe("下载任务页：分步任务的两条进度条", () => {
     // 不定进度已经显示了不止最短时长：快照一到就换回比例
     await advance(LOADING_DELAY_MS);
     await batch(attempt, 40, 20, 30 * MB, 60 * MB);
-    expect(nowOf(TITLE)).toEqual(["23", "50"]);
+    expect(nowOf(TITLE)).toEqual(["50", "50"]);
   });
 
   it("认下的那批只有一个没声明大小的文件：下面那条仍是不定进度，不画成一条不动的 0%", async () => {

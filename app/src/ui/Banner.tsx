@@ -9,6 +9,7 @@ import { Icon, type IconName } from "../art/Icon";
 import { cx } from "../lib/util";
 import { Appear } from "./Appear";
 import styles from "./Banner.module.css";
+import { CONTROL_COPY } from "./copy";
 import { IconButton } from "./IconButton";
 import { EntranceBlock, spreadsEntrance } from "./Page";
 
@@ -61,7 +62,7 @@ export function Banner({ tone, title, children, icon, actions, onClose, announce
       {(actions !== undefined || onClose !== undefined) && (
         <div className={styles.actions}>
           {actions}
-          {onClose !== undefined && <IconButton icon="x" label="关闭提示" size="sm" onClick={onClose} />}
+          {onClose !== undefined && <IconButton icon="x" label={CONTROL_COPY.closeBanner} size="sm" onClick={onClose} />}
         </div>
       )}
     </EntranceBlock>

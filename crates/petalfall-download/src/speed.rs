@@ -25,7 +25,7 @@ const SPEED_TTL: Duration = Duration::from_secs(10 * 60);
 /// 刻意不落盘：测速量的是「此刻这条线路」，玩家的网络会换（家宽、校园网、热点、代理），把昨天的
 /// 结论读回来复用等于拿一个可能已失效的判断替玩家做决定。重启即重测，成本是一轮几百毫秒的探针。
 ///
-/// 结论失效有三种途径：超过有效期、[`invalidate`](Self::invalidate) 被显式调用、进程退出。
+/// 结论失效有三种途径：超过有效期、换上一份新的空缓存（[`renewed`](Self::renewed)）、进程退出。
 pub struct SourceSpeedCache {
     /// 探针打的样本地址（官方地址，按 `resolver` 解析到各源）。
     sample_url: String,
@@ -121,22 +121,24 @@ impl SourceSpeedCache {
             self.probe_timeout,
         )
         .await?;
-        for (source, latency) in &measured {
-            match latency {
-                Some(rtt) => tracing::debug!(
-                    source = source.display_name(),
-                    millis = rtt.as_millis() as u64,
-                    "下载源探针返回"
-                ),
-                None => tracing::debug!(source = source.display_name(), "下载源探针超时或失败"),
-            }
-        }
+        // 各源探不通的原因已由 probe_latencies 逐个记下，这里只记结论。
         if measured.iter().all(|(_, latency)| latency.is_none()) {
-            tracing::warn!("所有下载源探针均未返回，本次按兜底顺序下载且不写缓存");
+            tracing::warn!(
+                order = ?names(fallback),
+                "所有下载源探针均未返回，本次按兜底顺序下载且不写缓存"
+            );
             return Ok(fallback.to_vec());
         }
 
         let order = order_by_latency(measured.clone());
+        tracing::info!(
+            probes = ?measured
+                .iter()
+                .map(|&(source, latency)| (source.display_name(), latency))
+                .collect::<Vec<_>>(),
+            order = ?names(&order),
+            "下载源测速完成，按首字节时间排定先后"
+        );
         *self.lock() = Some(Measurement {
             latencies: measured,
             taken_at: Instant::now(),
@@ -144,9 +146,17 @@ impl SourceSpeedCache {
         Ok(order)
     }
 
-    /// 丢弃已有结论，下次 [`measured_order`](Self::measured_order) 重测。
-    pub fn invalidate(&self) {
-        *self.lock() = None;
+    /// 测法相同、还没有结论的一份新缓存。改了代理之后用它换下原来那份，下次取顺序时重测。
+    ///
+    /// 不在原缓存上清空：改代理之前开始的任务仍用旧客户端、仍拿着原来那份，在途的或之后再测的一轮会把经旧线路
+    /// 测出的结论写回去，新任务又照它排先后。
+    pub fn renewed(&self) -> Self {
+        Self::with_probe(
+            self.sample_url.clone(),
+            self.resolver.clone(),
+            self.ttl,
+            self.probe_timeout,
+        )
     }
 
     /// 用未过期的结论重排 `fallback`；结论过期、缺失或没测过其中某个源时返回 `None`。
@@ -172,6 +182,11 @@ impl SourceSpeedCache {
         // 锁内只有整值赋值与查找，不会留下半截状态；别处 panic 毒化了锁，照常读写即可。
         self.latest.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// 源的先后换成名字，进日志用。
+fn names(sources: &[MirrorSource]) -> Vec<&'static str> {
+    sources.iter().map(|source| source.display_name()).collect()
 }
 
 #[cfg(test)]

@@ -27,7 +27,7 @@ import { useOnline } from "../../state/online";
 import type { PageProps, TaskFilter } from "../../state/route";
 import { clearableFinishedCount } from "../../state/selectors";
 import type { BlockedFileDto } from "../../state/store";
-import { isActiveTask, movingKeys, queuePosition, retryBlockedReason } from "../../state/tasks";
+import { isActiveTask, isStartedTask, modpackTaskOp, movingKeys, queuePosition, retryBlockedReason, SAVE_RESOURCE_COMMAND } from "../../state/tasks";
 import { Appear } from "../../ui/Appear";
 import { Banner, BannerSlot } from "../../ui/Banner";
 import { Button } from "../../ui/Button";
@@ -41,7 +41,7 @@ import { EntranceBlock, EntranceBoundary, numberEntrance, Page, useEntranceIndex
 import { PageHeader } from "../../ui/PageHeader";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { Skeleton } from "../../ui/Skeleton";
-import { BlockedFilesModal } from "../discover/BlockedFilesModal";
+import { BlockedFilesModal, type BlockedOrigin } from "../discover/BlockedFilesModal";
 import { FILTER_SKELETON_WIDTH, LIST_SKELETON_ROWS, OVERVIEW_HEIGHT, RELATIVE_TIME_REFRESH_MS } from "./constants";
 import { TASKS_COPY } from "./copy";
 import { useChartFrame } from "./hooks";
@@ -101,7 +101,7 @@ export default function TasksPage({ route }: PageProps<"tasks">) {
   const nav = useNav();
   const { confirm, openCreateInstance } = useShell();
   const run = useRunner();
-  const [blocked, setBlocked] = useState<{ open: boolean; files: readonly BlockedFileDto[]; taskId: string } | null>(null);
+  const [blocked, setBlocked] = useState<{ open: boolean; files: readonly BlockedFileDto[]; taskId: string; origin: Exclude<BlockedOrigin, "import"> } | null>(null);
   const online = useOnline();
   const now = useNow(RELATIVE_TIME_REFRESH_MS);
   const titleId = useId();
@@ -184,6 +184,7 @@ export default function TasksPage({ route }: PageProps<"tasks">) {
       <Card key="load-error">
         <Callout
           tone="danger"
+          fullText
           action={
             <Button variant="ghost" size="sm" onClick={() => void run(() => actions.reload("tasks"), BOOT_SLICE_ERROR.tasks)}>
               {TASKS_COPY.loadError.retry}
@@ -222,10 +223,17 @@ export default function TasksPage({ route }: PageProps<"tasks">) {
             moving={new Set(movingIds)}
             retryBlocked={online ? undefined : TASKS_COPY.offline.retryReason}
             onCancel={(task) => void cancel(task)}
+            onPause={(task) => void run(() => actions.pauseTask(task.id), ACTION_ERROR.pauseTask)}
+            onResume={(task) => void run(() => actions.resumeTask(task.id), ACTION_ERROR.resumeTask)}
             onRetry={(task) => void run(() => actions.retryTask(task.id), ACTION_ERROR.install)}
             onViewBlocked={(task) => {
               if (task.error?.blocked_files === undefined) throw new Error(`任务 ${task.id} 没有需要手动下载的文件清单`);
-              setBlocked({ open: true, files: task.error.blocked_files, taskId: task.id });
+              setBlocked({
+                open: true,
+                files: task.error.blocked_files,
+                taskId: task.id,
+                origin: task.spec.command === SAVE_RESOURCE_COMMAND ? "save_failed" : modpackTaskOp(task) === "update" ? "update_failed" : "failed",
+              });
             }}
             onViewInstance={(id) => nav.go({ page: "instance", id, tab: "overview" })}
           />
@@ -243,14 +251,14 @@ export default function TasksPage({ route }: PageProps<"tasks">) {
           title={TASKS_COPY.empty.title}
           body={TASKS_COPY.empty.body}
           action={
-            <div className={styles.emptyActions}>
+            <>
               <Button variant="secondary" icon="compass" onClick={() => nav.go({ page: "discover" })}>
                 {TASKS_COPY.empty.discover}
               </Button>
               <Button variant="secondary" icon="plus" onClick={() => openCreateInstance()}>
                 {TASKS_COPY.empty.create}
               </Button>
-            </div>
+            </>
           }
         />
       </Card>
@@ -282,7 +290,7 @@ export default function TasksPage({ route }: PageProps<"tasks">) {
         <BlockedFilesModal
           open={blocked.open}
           files={blocked.files}
-          origin="failed"
+          origin={blocked.origin}
           onClose={() => setBlocked({ ...blocked, open: false })}
           onAllFound={() => {
             setBlocked({ ...blocked, open: false });
@@ -345,6 +353,8 @@ interface RowHandlers {
   /** 重试眼下必然失败（断网）时的原因；能重试为 undefined。 */
   retryBlocked: string | undefined;
   onCancel(task: Task): void;
+  onPause(task: Task): void;
+  onResume(task: Task): void;
   onRetry(task: Task): void;
   onViewBlocked(task: Task): void;
   onViewInstance(id: string): void;
@@ -366,7 +376,8 @@ interface TaskListProps extends RowHandlers {
  * 也不读采样，不随进度与每秒换的采样重渲染。
  */
 function TaskListRow({ task: placed, finishing, queuePosition, now, handlers }: { task: Task; finishing: boolean; queuePosition: number | null; now: number; handlers: RowHandlers }) {
-  const running = placed.status === "running";
+  // 暂停着的命令还在跑：已下的字节与步骤照样会变，也可能就此完成，与运行中的一样订阅
+  const running = isStartedTask(placed);
   // 读不到时沿用上一次读到的。任务从表里拿掉是结构变化，在场的行随即被页面撤走，碰上这种情况的只有退场副本（见下）：
   // 淡出途中任务被「清除已结束」拿掉，照拿掉前的样子淡完。不退回 placed：运行中的 placed 停在上一次结构变化时，
   // 进度会倒回去、收尾的满格会换回运行中。行已带 inert，只剩这一百多毫秒；挂载时就读不到仍是列表的错，照样抛
@@ -389,7 +400,10 @@ function TaskListRow({ task: placed, finishing, queuePosition, now, handlers }: 
       meta={{ queuePosition, etaSpeed: running ? etaSpeed(readThroughputHistory(), task) : 0, now }}
       hasInstance={task.instanceId !== null && handlers.hasInstance(task.instanceId)}
       retryBlocked={blockedReason !== null ? blockedReason : retryNeedsNetwork(task) ? handlers.retryBlocked : undefined}
+      viewBlockedReason={blockedReason !== null ? blockedReason : undefined}
       onCancel={() => handlers.onCancel(task)}
+      onPause={() => handlers.onPause(task)}
+      onResume={() => handlers.onResume(task)}
       onRetry={() => handlers.onRetry(task)}
       onViewBlocked={() => handlers.onViewBlocked(task)}
       onViewInstance={() => {

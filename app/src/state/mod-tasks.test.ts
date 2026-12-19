@@ -1,17 +1,18 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IpcError } from "../ipc/errors";
-import type { InstallPlan, ModUpdateOutcomeDto, ModVersionInfo, UpdateCandidate } from "../ipc/mods";
+import type { InstallPlan, ModUpdateOutcomeDto, ModUpdatesDto, ModVersionInfo, SkipNoteDto, UpdateCandidate } from "../ipc/mods";
+import type { PackOriginDto } from "../ipc/packs";
 import { CORE_EVENT } from "../ipc/tasks";
 import type { IpcRecorder } from "../test/fake-bridge";
-import { bootOverrides, callsOf, deferred, emit, resetRecorder, settle, startedStore, type Deferred } from "../test/launcher";
+import { bootOverrides, callsOf, deferred, emit, instanceDto, resetRecorder, settle, startedStore, type Deferred } from "../test/launcher";
 import { resources } from "./resource";
 import type { LauncherStore } from "./store";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
 
-const INSTALLED = { file_name: "x.jar", path: "", platform: "modrinth", skipped: [] };
+const INSTALLED = { file_name: "x.jar", path: "", platform: "modrinth", skipped: [], kept: [] };
 
 function version(projectId: string, versionId: string, overrides: Partial<ModVersionInfo> = {}): ModVersionInfo {
   return {
@@ -34,7 +35,7 @@ function version(projectId: string, versionId: string, overrides: Partial<ModVer
 }
 
 /** update_mod 的成功结果。 */
-function updated(args: Record<string, unknown>, skipped: string[] = []): ModUpdateOutcomeDto {
+function updated(args: Record<string, unknown>, skipped: SkipNoteDto[] = []): ModUpdateOutcomeDto {
   return { file_name: String(args.fileName), path: "", platform: "modrinth", skipped };
 }
 
@@ -47,6 +48,7 @@ function plan(...items: { projectId: string; versionId: string; satisfied?: bool
       required_by: i === 0 ? null : items[0].projectId,
       already_satisfied: item.satisfied === true,
     })),
+    optional: [],
     skipped: [],
   };
 }
@@ -72,7 +74,7 @@ beforeEach(async () => {
   vi.setSystemTime(1_720_000_000_000);
   resetRecorder(ipc);
   bootOverrides(ipc);
-  ipc.overrides.set("install_mod", () => ({ file_name: "x.jar", path: "", platform: "modrinth", skipped: [] }));
+  ipc.overrides.set("install_mod", () => ({ file_name: "x.jar", path: "", platform: "modrinth", skipped: [], kept: [] }));
   store = await startedStore();
 });
 afterEach(() => {
@@ -81,7 +83,10 @@ afterEach(() => {
 });
 
 describe("Mod 集合变化后发现页的落位矩阵失效", () => {
-  it("装好 Mod 后，这个工程与它前置的矩阵、目标实例的安装计划都要重取；别的实例的计划不受影响", async () => {
+  it("装好 Mod 后，这个工程与它前置的矩阵、目标实例的安装计划都要重取；隔离的实例的计划不受影响", async () => {
+    store.stop();
+    bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造", { isolated: true })] });
+    store = await startedStore();
     ipc.overrides.set("plan_install", () => plan({ projectId: "sodium", versionId: "v2" }, { projectId: "fabric-api", versionId: "f1" }));
     const sodium = await cached("match:modrinth:sodium:mod:auto");
     const api = await cached("match:modrinth:fabric-api:mod:auto");
@@ -93,7 +98,7 @@ describe("Mod 集合变化后发现页的落位矩阵失效", () => {
       platform: "modrinth",
       projectId: "sodium",
       name: "Sodium",
-      targets: [{ instanceId: "生存", fileVersionId: "v2", world: null }],
+      targets: [{ instanceId: "生存", fileVersionId: "v2", world: null, optional: [] }],
     });
     await settle();
     expect(callsOf(ipc, "install_mod")).toHaveLength(2);
@@ -112,15 +117,31 @@ describe("Mod 集合变化后发现页的落位矩阵失效", () => {
     expect(await readAgain("match:modrinth:sodium:mod:auto", sodium)).toBe(2);
   });
 
+  it("改了不隔离实例的 Mod：共用 mods 目录的不隔离实例的列表、可更新项、安装计划与内存建议一并重取，隔离的实例不受影响", async () => {
+    store.stop();
+    bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造", { isolated: true }), instanceDto("空岛")] });
+    store = await startedStore();
+    ipc.overrides.set("remove_mod", () => null);
+    const shared = ["mods:空岛", "mod-updates:空岛", "plan:空岛:modrinth:lithium:l2", "memory-advice:空岛"];
+    const sharedFetchers = await Promise.all(shared.map(cached));
+    const isolated = ["mods:创造", "mod-updates:创造", "memory-advice:创造"];
+    const isolatedFetchers = await Promise.all(isolated.map(cached));
+
+    await store.actions.removeMod("生存", "lithium-l1.jar", "Lithium");
+
+    for (const [i, key] of shared.entries()) expect(await readAgain(key, sharedFetchers[i]), key).toBe(2);
+    for (const [i, key] of isolated.entries()) expect(await readAgain(key, isolatedFetchers[i]), key).toBe(1);
+  });
+
   it("装好资源包后矩阵失效", async () => {
-    ipc.overrides.set("install_resource", () => ({ resource_type: "resource_pack", world: null, file_name: "faithful.zip" }));
+    ipc.overrides.set("install_resource", () => ({ resource_type: "resource_pack", world: null, file_name: "faithful.zip", replaced: [], active: false }));
     const pack = await cached("match:modrinth:faithful:resource_pack:auto");
     await store.actions.installResource({
       resourceType: "resource_pack",
       platform: "modrinth",
       projectId: "faithful",
       name: "Faithful",
-      targets: [{ instanceId: "生存", fileVersionId: "r1", world: null }],
+      targets: [{ instanceId: "生存", fileVersionId: "r1", world: null, optional: [] }],
     });
     await settle();
     expect(store.getState().tasks.map((t) => t.status)).toEqual(["done"]);
@@ -128,8 +149,118 @@ describe("Mod 集合变化后发现页的落位矩阵失效", () => {
   });
 });
 
+describe("装好资源包、光影、数据包的通知照实际发生的写", () => {
+  const world = (dir: string, name: string | null) => ({
+    dir_name: dir,
+    level_status: name === null ? "unreadable" : "ok",
+    level_error: null,
+    name,
+    mode: null,
+    last_played: null,
+    game_version: null,
+    size_bytes: 0,
+    modified_at: null,
+  });
+  const worlds = (...list: ReturnType<typeof world>[]) => ({ resource_packs: [], shader_packs: [], worlds: list });
+
+  beforeEach(() => {
+    ipc.overrides.set("list_instance_content", () => worlds(world("w1", "w1")));
+  });
+
+  it.each([
+    ["首次安装的资源包要自己启用", "resource_pack", null, [], false, "已安装资源包 X", "请在实例的「资源」标签中启用"],
+    ["换下启用着的资源包", "resource_pack", null, ["old.zip"], true, "已更新资源包 X", "此资源包已启用。旧文件已移至回收站"],
+    ["换下没启用的资源包", "resource_pack", null, ["old.zip"], false, "已更新资源包 X", "请在实例的「资源」标签中启用。旧文件已移至回收站"],
+    ["首次安装的光影不说成当前光影", "shader", null, [], false, "已安装光影 X", "已放入「生存」，请进入游戏后在光影列表中选择"],
+    ["换下正在用的光影", "shader", null, ["old.zip"], true, "已更新光影 X", "「生存」当前使用此光影。旧文件已移至回收站"],
+    ["首次安装的数据包", "data_pack", "w1", [], null, "已安装数据包 X", "已放入存档「w1」"],
+    ["换下存档里的旧数据包", "data_pack", "w1", ["old.zip"], null, "已更新数据包 X", "已放入存档「w1」。旧文件已移至回收站"],
+  ] as const)("%s", async (_name, resourceType, world, replaced, active, title, body) => {
+    ipc.overrides.set("install_resource", () => ({ resource_type: resourceType, world, file_name: "new.zip", replaced, active }));
+    await store.actions.installResource({ resourceType, platform: "modrinth", projectId: "x", name: "X", targets: [{ instanceId: "生存", fileVersionId: "v1", world, optional: [] }] });
+    await settle();
+    expect(store.getState().toasts.filter((t) => t.tone === "success").map((t) => [t.title, t.body])).toEqual([[title, body]]);
+  });
+
+  it("数据包的任务详情与完成通知写游戏里的存档名，读不出名字的存档写文件夹名", async () => {
+    ipc.overrides.set("list_instance_content", () => worlds(world("New World (2)", "樱花岛"), world("w2", null)));
+    ipc.overrides.set("install_resource", (args) => ({ resource_type: "data_pack", world: args.world, file_name: "new.zip", replaced: [], active: null }));
+    await store.actions.installResource({
+      resourceType: "data_pack",
+      platform: "modrinth",
+      projectId: "x",
+      name: "X",
+      targets: [
+        { instanceId: "生存", fileVersionId: "v1", world: "New World (2)", optional: [] },
+        { instanceId: "生存", fileVersionId: "v1", world: "w2", optional: [] },
+      ],
+    });
+    expect(store.getState().tasks.map((t) => t.detail)).toEqual(["到「生存」 · 存档 樱花岛", "到「生存」 · 存档 w2"]);
+    await settle();
+    expect(store.getState().toasts.filter((t) => t.tone === "success").map((t) => t.body)).toEqual(["已放入存档「樱花岛」", "已放入存档「w2」"]);
+  });
+});
+
+describe("资源标签上资源包的更新与另装", () => {
+  const origin = (keepsCurrent: boolean): PackOriginDto => ({
+    kind: "resource_pack",
+    file_name: "faithful-1.0.zip",
+    platform: "modrinth",
+    project_id: "faithful",
+    title: "Faithful",
+    current: version("faithful", "1.0"),
+    latest: version("faithful", "2.0"),
+    keeps_current: keepsCurrent,
+    enabled: true,
+  });
+
+  it("换得下旧文件：任务行按更新写，详情写从哪版到哪版", async () => {
+    ipc.overrides.set("install_resource", () => new Promise(() => undefined));
+    await store.actions.updatePacks("生存", [origin(false)]);
+    expect(store.getState().tasks.map((t) => [t.title, t.detail])).toEqual([["更新 Faithful", "1.0 → 2.0 · 「生存」"]]);
+  });
+
+  it("换不下旧文件（另装）：任务行按安装写、详情只写新版本，与完成通知的「已安装」一致", async () => {
+    ipc.overrides.set("install_resource", () => ({ resource_type: "resource_pack", world: null, file_name: "faithful-2.0.zip", replaced: [], active: false }));
+    await store.actions.updatePacks("生存", [origin(true)]);
+    expect(store.getState().tasks.map((t) => [t.title, t.detail])).toEqual([["安装 Faithful", "2.0 · 「生存」"]]);
+    await settle();
+    expect(store.getState().toasts.filter((t) => t.tone === "success").map((t) => t.title)).toEqual(["已安装资源包 Faithful"]);
+  });
+});
+
+describe("另存到文件夹", () => {
+  it("排一个不挂在实例上、不带游戏目录的任务；完成通知写落盘的文件名与路径，带「打开所在文件夹」", async () => {
+    ipc.overrides.set("save_resource_file", (args) => ({ file_name: "sodium (1).jar", path: `${String(args.folder)}\\sodium (1).jar` }));
+    await store.actions.saveResourceFile({ resourceType: "mod", platform: "modrinth", projectId: "sodium", fileVersionId: "v2", name: "Sodium", folder: "D:\\服务器\\mods" });
+    await settle();
+    expect(callsOf(ipc, "save_resource_file")).toEqual([{ taskId: expect.any(String), folder: "D:\\服务器\\mods", platform: "modrinth", projectId: "sodium", fileVersionId: "v2" }]);
+    expect(store.getState().tasks.map((t) => [t.kind, t.instanceId, t.title, t.detail, t.status])).toEqual([["mod", null, "下载 Sodium", "保存到 D:\\服务器\\mods", "done"]]);
+    const toasts = store.getState().toasts.map((t) => [t.tone, t.title, t.body, t.action === undefined ? null : t.action.label]);
+    expect(toasts).toEqual([
+      ["info", "已加入下载队列：Sodium", "保存到 D:\\服务器\\mods", null],
+      ["success", "已保存「sodium (1).jar」", "D:\\服务器\\mods\\sodium (1).jar", "打开所在文件夹"],
+    ]);
+  });
+
+  it("同一个文件已在排着存到同一个文件夹：只提示重复，不再排", async () => {
+    ipc.overrides.set("save_resource_file", () => deferred<unknown>().promise);
+    const spec = { resourceType: "shader", platform: "modrinth", projectId: "bsl", fileVersionId: "b1", name: "BSL", folder: "D:\\光影" } as const;
+    await store.actions.saveResourceFile(spec);
+    await store.actions.saveResourceFile(spec);
+    await settle();
+    expect(store.getState().tasks.map((t) => [t.kind, t.status])).toEqual([["shader", "running"]]);
+    expect(store.getState().toasts.map((t) => t.title)).toContain("BSL 已在下载队列中");
+  });
+});
+
 function candidate(projectId: string, current: string, latest: string): UpdateCandidate {
   return { file_name: `${projectId}-${current}.jar`, title: projectId, current_version_id: current, current_version_number: current, latest: version(projectId, latest) };
+}
+
+/** 检查更新的结果：这里只看可更新项，查过哪些文件不相干。 */
+function updatesOf(...candidates: UpdateCandidate[]): ModUpdatesDto {
+  return { checked: [], candidates };
 }
 
 describe("装 Mod 期间实例的状态", () => {
@@ -144,14 +275,14 @@ describe("装 Mod 期间实例的状态", () => {
       platform: "modrinth",
       projectId: "sodium",
       name: "Sodium",
-      targets: [{ instanceId: "生存", fileVersionId: "v2", world: null }],
+      targets: [{ instanceId: "生存", fileVersionId: "v2", world: null, optional: [] }],
     });
     await settle();
     expect(store.getState().tasks.map((t) => [t.spec.command, t.status])).toEqual([["install_mods", "running"]]);
     expect(inst("生存")).toMatchObject({ status: "ready", activity: "modifying", brokenReason: null });
     expect(inst("创造")).toMatchObject({ status: "ready", activity: null });
 
-    install.resolve({ file_name: "x.jar", path: "", platform: "modrinth", skipped: [] });
+    install.resolve({ file_name: "x.jar", path: "", platform: "modrinth", skipped: [], kept: [] });
     await settle();
     expect(inst("生存")).toMatchObject({ status: "ready", activity: null });
 
@@ -166,7 +297,7 @@ describe("装 Mod 期间实例的状态", () => {
 });
 
 describe("一次装进几个实例", () => {
-  const targets = ["生存", "创造", "冒险"].map((instanceId) => ({ instanceId, fileVersionId: "v2", world: null }));
+  const targets = ["生存", "创造", "冒险"].map((instanceId) => ({ instanceId, fileVersionId: "v2", world: null, optional: [] }));
   const infos = () => store.getState().toasts.filter((t) => t.tone === "info").map((t) => [t.title, t.body]);
 
   it("某个实例的安装计划失败时，其余照常排上并通知，最后原样报出那一个的错误", async () => {
@@ -200,9 +331,132 @@ describe("一次装进几个实例", () => {
   });
 });
 
+describe("勾选的可选前置", () => {
+  it("勾选原样交给 plan_install；因勾选进计划的可选前置与它带出的前置，和主项排进同一个任务，详情与通知里的前置数都算上它们", async () => {
+    // 计划：主项 Sodium、它的必需前置 Fabric API、勾选的可选前置 Sodium Extra 与 Sodium Extra 自己的必需前置；
+    // 没勾选的 Iris 只在可选清单里
+    const checked = plan(
+      { projectId: "sodium", versionId: "v2" },
+      { projectId: "fabric-api", versionId: "f1" },
+      { projectId: "sodium-extra", versionId: "e1" },
+      { projectId: "reeses-sodium-options", versionId: "r1" },
+    );
+    checked.items[3] = { ...checked.items[3], required_by: "sodium-extra" };
+    checked.optional = [
+      { project_id: "sodium-extra", title: "Sodium Extra", declared_by: "sodium" },
+      { project_id: "iris", title: "Iris", declared_by: "sodium" },
+    ];
+    ipc.overrides.set("plan_install", () => checked);
+    await store.actions.installResource({
+      resourceType: "mod",
+      platform: "modrinth",
+      projectId: "sodium",
+      name: "Sodium",
+      targets: [{ instanceId: "生存", fileVersionId: "v2", world: null, optional: ["sodium-extra"] }],
+    });
+    await settle();
+
+    expect(callsOf(ipc, "plan_install")).toEqual([{ versionId: "生存", platform: "modrinth", projectId: "sodium", modVersionId: "v2", optional: ["sodium-extra"] }]);
+    const tasks = store.getState().tasks;
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]).toMatchObject({ title: "安装 Sodium", detail: "到「生存」，含 3 个前置", kind: "mod", instanceId: "生存", status: "done" });
+    expect(tasks[0].spec.command).toBe("install_mods");
+    expect((tasks[0].spec.args.items as { projectId: string; modVersionId: string }[]).map((item) => [item.projectId, item.modVersionId])).toEqual([
+      ["sodium", "v2"],
+      ["fabric-api", "f1"],
+      ["sodium-extra", "e1"],
+      ["reeses-sodium-options", "r1"],
+    ]);
+    expect(callsOf(ipc, "install_mod").map((a) => a.projectId)).toEqual(["sodium", "fabric-api", "sodium-extra", "reeses-sodium-options"]);
+    expect(store.getState().toasts.filter((t) => t.tone === "success").map((t) => t.title)).toEqual(["已安装 Sodium 及 3 个前置"]);
+  });
+});
+
+describe("实例里已有同一个 Mod 的前置", () => {
+  const install = () =>
+    store.actions.installResource({
+      resourceType: "mod",
+      platform: "modrinth",
+      projectId: "sodium",
+      name: "Sodium",
+      targets: [{ instanceId: "生存", fileVersionId: "v2", world: null, optional: [] }],
+    });
+  const toastList = () => store.getState().toasts.filter((t) => !t.title.startsWith("已加入下载队列")).map((t) => [t.tone, t.title, t.body]);
+  const KEPT_NOTE: SkipNoteDto = { kind: "kept_existing", project: "Balm", file_name: "sodium-v2.jar" };
+
+  it("计划带进来的前置按前置安装，计划写明要换旧文件的与主项照常；后端说没装的不再装一遍，通知与详情都不把它算进已安装", async () => {
+    const planned = plan(
+      { projectId: "sodium", versionId: "v2" },
+      { projectId: "balm", versionId: "b1" },
+      { projectId: "fabric-api", versionId: "f1" },
+      { projectId: "indium", versionId: "n1" },
+    );
+    planned.items[3] = { ...planned.items[3], replaces: "indium-old.jar" };
+    ipc.overrides.set("plan_install", () => planned);
+    ipc.overrides.set("install_mod", (args) => ({ ...INSTALLED, skipped: args.projectId === "sodium" ? [KEPT_NOTE, { kind: "project_gone", project: "Lib" }] : [], kept: args.projectId === "sodium" ? ["balm"] : [] }));
+    await install();
+    await settle();
+
+    expect(callsOf(ipc, "install_mod").map((a) => [a.projectId, a.asDependency])).toEqual([
+      ["sodium", false],
+      ["fabric-api", true],
+      ["indium", false],
+    ]);
+    expect(toastList()).toEqual([
+      ["success", "已安装 Sodium 及 2 个前置", "安装到「生存」，已保留实例中现有的 1 个前置"],
+      // 确认计划里列过的说明不再重复
+      ["warning", "「生存」有 1 个前置需要注意", "前置 Balm 的现有版本无法与 sodium-v2.jar 指定的版本比较新旧，已保留现有版本"],
+    ]);
+    const [task] = store.getState().tasks;
+    expect(task.status).toBe("done");
+    expect(task.detail).toBe("到「生存」，含 2 个前置 · 前置 Balm 的现有版本无法与 sodium-v2.jar 指定的版本比较新旧，已保留现有版本");
+  });
+
+  it("主项早已装着、要补的前置实例里也有：什么都没装，不报已安装", async () => {
+    ipc.overrides.set("plan_install", () => plan({ projectId: "sodium", versionId: "v2", satisfied: true }, { projectId: "balm", versionId: "b1" }));
+    ipc.overrides.set("install_mod", () => ({ ...INSTALLED, kept: ["balm"] }));
+    await install();
+    await settle();
+
+    expect(callsOf(ipc, "install_mod").map((a) => [a.projectId, a.asDependency])).toEqual([["balm", true]]);
+    expect(toastList()).toEqual([["info", "Sodium 已安装在「生存」中", undefined]]);
+    expect(store.getState().tasks[0].detail).toBe("到「生存」");
+  });
+});
+
 describe("全部更新", () => {
+  it("前面的 Mod 更新时把它指定版本的前置一并换掉：轮到那个前置时跳过，后面的照常更新，通知只算实际更新的", async () => {
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("iris", "i1", "i2"), candidate("sodium", "s1", "s3"), candidate("zoomify", "z1", "z2")));
+    ipc.overrides.set("update_mod", (args) => (args.fileName === "sodium-s1.jar" ? null : updated(args)));
+    await store.actions.updateAllMods("生存");
+    await settle();
+    expect(callsOf(ipc, "update_mod").map((a) => a.fileName)).toEqual(["iris-i1.jar", "sodium-s1.jar", "zoomify-z1.jar"]);
+    expect(store.getState().tasks[0].status).toBe("done");
+    expect(store.getState().toasts.filter((t) => t.tone === "success").map((t) => t.title)).toEqual(["已更新 2 个 Mod"]);
+  });
+
+  it("重试时，上一次随别的 Mod 换了版本的前置不再往上更新", async () => {
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("iris", "i1", "i2"), candidate("sodium", "s1", "s3"), candidate("zoomify", "z1", "z2")));
+    ipc.overrides.set("update_mod", (args) => {
+      if (args.fileName === "zoomify-z1.jar") throw new IpcError("download_failed", "下载源暂时不可用");
+      return args.fileName === "sodium-s1.jar" ? null : updated(args);
+    });
+    await store.actions.updateAllMods("生存");
+    await settle();
+    const [task] = store.getState().tasks;
+    expect(task.status).toBe("failed");
+
+    // sodium 已随 iris 换成 s2，平台上另有更新的 s3
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s2", "s3"), candidate("zoomify", "z1", "z2")));
+    ipc.overrides.set("update_mod", (args) => updated(args));
+    store.actions.retryTask(task.id);
+    await settle();
+    expect(callsOf(ipc, "update_mod").slice(3).map((a) => a.fileName)).toEqual(["zoomify-z1.jar"]);
+  });
+
+
   it("多个可更新合成一个任务：标题写个数，逐个调 update_mod 并共用 taskId，完成只弹一条通知", async () => {
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")));
     ipc.overrides.set("update_mod", (args) => updated(args));
     await store.actions.updateAllMods("生存");
     await settle();
@@ -224,7 +478,7 @@ describe("全部更新", () => {
   });
 
   it("只有一个可更新时退回单个 Mod 的任务与文案", async () => {
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2")));
     ipc.overrides.set("update_mod", (args) => updated(args));
     await store.actions.updateAllMods("生存");
     await settle();
@@ -235,7 +489,7 @@ describe("全部更新", () => {
   });
 
   it("中途失败后重试：已经换过的跳过，其余按现在的文件名接着更新", async () => {
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")));
     ipc.overrides.set("update_mod", (args) => {
       if (args.fileName === "lithium-l1.jar") throw new IpcError("download_failed", "下载源暂时不可用");
       return updated(args);
@@ -248,7 +502,7 @@ describe("全部更新", () => {
 
     // sodium 已是 s2；lithium 被玩家手动换成了另一个文件名；iris 还没动
     const lithiumRenamed = { ...candidate("lithium", "l1", "l2"), file_name: "lithium-fabric-l1.jar" };
-    ipc.overrides.set("check_updates", () => [lithiumRenamed, candidate("iris", "i1", "i2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(lithiumRenamed, candidate("iris", "i1", "i2")));
     ipc.overrides.set("update_mod", (args) => updated(args));
     store.actions.retryTask(task.id);
     await settle();
@@ -261,7 +515,7 @@ describe("全部更新", () => {
 
   /** 三个可更新，第三个（iris）第一次失败；返回失败的那个任务。 */
   async function failOnIris(): Promise<string> {
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")));
     ipc.overrides.set("update_mod", (args) => {
       if (args.fileName === "iris-i1.jar") throw new IpcError("history_write_failed", "变更历史写入失败");
       return updated(args);
@@ -278,7 +532,7 @@ describe("全部更新", () => {
 
   it("单个 Mod 的更新还在跑时，全部更新跳过它，只把其余的合成一个任务", async () => {
     const sodium = deferred<unknown>();
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")));
     ipc.overrides.set("update_mod", (args) => (args.fileName === "sodium-s1.jar" ? sodium.promise : updated(args)));
     await store.actions.updateMod("生存", "sodium-s1.jar");
     await settle();
@@ -295,13 +549,13 @@ describe("全部更新", () => {
 
   it("组合更新还在跑时又多出一个可更新：只把多出的那个单独排上；都在更新了就提示已在队列里", async () => {
     const pending = deferred<unknown>();
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2")));
     ipc.overrides.set("update_mod", () => pending.promise);
     await store.actions.updateAllMods("生存");
     await settle();
     expect(store.getState().tasks.map((t) => [t.spec.command, t.status])).toEqual([["update_mods", "running"]]);
 
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")));
     await store.actions.updateAllMods("生存");
     await settle();
     expect(store.getState().tasks.map((t) => [t.title, t.spec.command])).toEqual([
@@ -320,7 +574,7 @@ describe("全部更新", () => {
 
   it("重试时上次已经全部换好：这次一个都没更新，提示都已是最新，不报「已更新 3 个」", async () => {
     const id = await failOnIris();
-    ipc.overrides.set("check_updates", () => []);
+    ipc.overrides.set("check_updates", () => updatesOf());
     store.actions.retryTask(id);
     await settle();
     expect(store.getState().tasks[0].status).toBe("done");
@@ -332,7 +586,7 @@ describe("全部更新", () => {
 
   it("重试时只剩一个要换：按这一次实际换的写，单个时写 Mod 名", async () => {
     const id = await failOnIris();
-    ipc.overrides.set("check_updates", () => [candidate("iris", "i1", "i2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("iris", "i1", "i2")));
     store.actions.retryTask(id);
     await settle();
     expect(callsOf(ipc, "update_mod").slice(3).map((a) => a.fileName)).toEqual(["iris-i1.jar"]);
@@ -341,7 +595,7 @@ describe("全部更新", () => {
 
   it("重试时剩两个要换：写这一次换的个数", async () => {
     const id = await failOnIris();
-    ipc.overrides.set("check_updates", () => [candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")));
     store.actions.retryTask(id);
     await settle();
     expect(successes()).toEqual([["已更新 2 个 Mod", "「生存」· 旧版本已保留，可回滚"]]);
@@ -376,7 +630,7 @@ describe("全部更新", () => {
         },
       ],
     });
-    ipc.overrides.set("check_updates", () => [candidate("iris", "i1", "i2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("iris", "i1", "i2")));
     ipc.overrides.set("update_mod", (args) => updated(args));
     store = await startedStore();
     store.actions.retryTask("task-old");
@@ -387,39 +641,42 @@ describe("全部更新", () => {
 });
 
 describe("更新时没有照办的前置", () => {
-  const HELD = "前置 Fabric API 按你的更新设置保留现有版本，未换成 sodium-s2.jar 指定的版本";
+  const HELD = "前置 Fabric API 已按更新设置保留现有版本，未更换为 sodium-s2.jar 指定的版本";
   const GONE = "前置 Cloth Config 在平台上已不存在，未加入计划";
   const NO_FIT = "前置 Indium 没有适配该实例的版本，未加入计划";
+  const HELD_NOTE: SkipNoteDto = { kind: "held_back", project: "Fabric API", file_name: "sodium-s2.jar" };
+  const GONE_NOTE: SkipNoteDto = { kind: "project_gone", project: "Cloth Config" };
+  const NO_FIT_NOTE: SkipNoteDto = { kind: "no_compatible_version", project: "Indium" };
   const toastList = () => store.getState().toasts.map((t) => [t.tone, t.title, t.body]);
   const SUCCESS_BODY = "「生存」· 旧版本已保留，可回滚";
 
-  it("单个更新：完成通知之后补一条 warning 写后端原文并能去下载任务页，任务详情留一份全文", async () => {
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2")]);
-    ipc.overrides.set("update_mod", (args) => updated(args, [HELD, GONE]));
+  it("单个更新：完成通知之后补一条 warning 写明是哪几个前置并能去下载任务页，任务详情留一份全文", async () => {
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2")));
+    ipc.overrides.set("update_mod", (args) => updated(args, [HELD_NOTE, GONE_NOTE]));
     await store.actions.updateMod("生存", "sodium-s1.jar");
     await settle();
     expect(toastList()).toEqual([
       ["success", "已更新 sodium", SUCCESS_BODY],
-      ["warning", "「生存」有 2 个前置需要注意", `${HELD}；${GONE}`],
+      ["warning", "「生存」有 2 个前置需要注意", `${HELD}。${GONE}`],
     ]);
     expect(store.getState().toasts[1].action).toMatchObject({ label: "查看", to: { page: "tasks" } });
-    expect(store.getState().tasks[0]).toMatchObject({ status: "done", detail: `s1 → s2 · 「生存」 · ${HELD}；${GONE}` });
+    expect(store.getState().tasks[0]).toMatchObject({ status: "done", detail: `s1 → s2 · 「生存」 · ${HELD}。${GONE}` });
   });
 
   it("全部更新：几项撞上同一个前置时说明只留一条，合成一条通知", async () => {
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")]);
-    ipc.overrides.set("update_mod", (args) => updated(args, args.fileName === "lithium-l1.jar" ? [] : args.fileName === "iris-i1.jar" ? [GONE, NO_FIT] : [GONE]));
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")));
+    ipc.overrides.set("update_mod", (args) => updated(args, args.fileName === "lithium-l1.jar" ? [] : args.fileName === "iris-i1.jar" ? [GONE_NOTE, NO_FIT_NOTE] : [GONE_NOTE]));
     await store.actions.updateAllMods("生存");
     await settle();
     expect(toastList()).toEqual([
       ["success", "已更新 3 个 Mod", SUCCESS_BODY],
-      ["warning", "「生存」有 2 个前置需要注意", `${GONE}；${NO_FIT}`],
+      ["warning", "「生存」有 2 个前置需要注意", `${GONE}。${NO_FIT}`],
     ]);
-    expect(store.getState().tasks[0].detail).toBe(`「生存」 · ${GONE}；${NO_FIT}`);
+    expect(store.getState().tasks[0].detail).toBe(`「生存」 · ${GONE}。${NO_FIT}`);
   });
 
   it("都照办了：只有完成通知，任务详情不变", async () => {
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2")));
     ipc.overrides.set("update_mod", (args) => updated(args));
     await store.actions.updateMod("生存", "sodium-s1.jar");
     await settle();
@@ -428,10 +685,10 @@ describe("更新时没有照办的前置", () => {
   });
 
   it("全部更新停在中途：已经换好的那几项的说明不丢，失败通知照常", async () => {
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")));
     ipc.overrides.set("update_mod", (args) => {
       if (args.fileName === "lithium-l1.jar") throw new IpcError("download_failed", "下载源暂时不可用");
-      return updated(args, [GONE]);
+      return updated(args, [GONE_NOTE]);
     });
     await store.actions.updateAllMods("生存");
     await settle();
@@ -443,8 +700,8 @@ describe("更新时没有照办的前置", () => {
 
   it("全部更新中途取消：已经换好的那几项的说明同样不丢", async () => {
     const lithium = deferred<unknown>();
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2")]);
-    ipc.overrides.set("update_mod", (args) => (args.fileName === "sodium-s1.jar" ? updated(args, [NO_FIT]) : lithium.promise));
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2")));
+    ipc.overrides.set("update_mod", (args) => (args.fileName === "sodium-s1.jar" ? updated(args, [NO_FIT_NOTE]) : lithium.promise));
     ipc.overrides.set("cancel_task", () => true);
     await store.actions.updateAllMods("生存");
     await settle();
@@ -481,7 +738,7 @@ describe("更新时没有照办的前置", () => {
         },
       ],
     });
-    ipc.overrides.set("update_mod", (args) => updated(args, [HELD]));
+    ipc.overrides.set("update_mod", (args) => updated(args, [HELD_NOTE]));
     store = await startedStore();
     store.actions.retryTask("task-one");
     await settle();
@@ -540,12 +797,85 @@ describe("更新预览里勾选的几项", () => {
   });
 });
 
+describe("更换版本", () => {
+  const switched = (fileName: string) => () => ({ file_name: fileName, path: "", platform: "modrinth", skipped: [] });
+  const change = (to: string, offerLock: boolean) => ({ fileName: "sodium-s2.jar", name: "Sodium", from: "s2", version: version("sodium", to), offerLock });
+  const successToasts = () => store.getState().toasts.filter((t) => t.tone === "success");
+
+  it("与更新同一条命令入队，标题写更换版本；换上较新的版本时通知只说原版本已保留", async () => {
+    ipc.overrides.set("update_mod", switched("sodium-s3.jar"));
+    await store.actions.switchModVersion("生存", change("s3", false));
+    expect(store.getState().tasks.map((t) => [t.title, t.detail, t.spec.command])).toEqual([["更换 Sodium 的版本", "s2 → s3 · 「生存」", "update_mod"]]);
+    await settle();
+    expect(callsOf(ipc, "update_mod").map((a) => [a.versionId, a.fileName, a.modVersionId])).toEqual([["生存", "sodium-s2.jar", "s3"]]);
+    expect(successToasts().map((t) => [t.title, t.body, t.action])).toEqual([["已将 Sodium 更换为 s3", "「生存」· 原版本已保留，可回滚", undefined]]);
+  });
+
+  it("换到较旧的版本、没设更新检查：通知说检查更新仍将提示，带「锁定此版本」，按落盘的新文件名锁在换上的版本", async () => {
+    ipc.overrides.set("update_mod", switched("sodium-s1.jar"));
+    ipc.overrides.set("set_mod_update_hold", () => null);
+    await store.actions.switchModVersion("生存", change("s1", true));
+    await settle();
+    const [toast] = successToasts();
+    expect([toast.title, toast.body]).toEqual(["已将 Sodium 更换为 s1", "「生存」· 检查更新时仍将提示较新的版本"]);
+    const action = toast.action;
+    if (action === undefined || !("run" in action)) throw new Error("通知上没有可执行的动作");
+    expect(action.label).toBe("锁定此版本");
+    await action.run();
+    expect(callsOf(ipc, "set_mod_update_hold")).toEqual([{ versionId: "生存", fileName: "sodium-s1.jar", hold: { kind: "pinned", version_id: "s1" } }]);
+    expect(store.getState().toasts.map((t) => [t.title, t.body])).toContainEqual(["已锁定 Sodium 的版本", "检查更新时将跳过此项，可在「更多操作」菜单中取消锁定。升级游戏版本与更新整合包时仍将更换此 Mod"]);
+  });
+});
+
+describe("批量锁定版本", () => {
+  const targets = [
+    { fileName: "sodium.jar", versionId: "s1" },
+    { fileName: "lithium.jar.disabled", versionId: "l1" },
+    { fileName: "iris.jar", versionId: "i1" },
+  ];
+  const toastsNow = () => store.getState().toasts.map((t) => [t.tone, t.title, t.body]);
+
+  it("逐项锁在各自的当前版本上，全成功给一条通知，写明升级与更新整合包时仍会更换；取消锁定逐项写回 null", async () => {
+    ipc.overrides.set("set_mod_update_hold", () => null);
+    await store.actions.setModsLocked("生存", targets, true);
+    expect(callsOf(ipc, "set_mod_update_hold").map((a) => [a.fileName, a.hold])).toEqual([
+      ["sodium.jar", { kind: "pinned", version_id: "s1" }],
+      ["lithium.jar.disabled", { kind: "pinned", version_id: "l1" }],
+      ["iris.jar", { kind: "pinned", version_id: "i1" }],
+    ]);
+    expect(toastsNow()).toEqual([["info", "已锁定 3 个 Mod 的版本", "升级游戏版本与更新整合包时仍将更换已锁定的 Mod"]]);
+
+    await store.actions.setModsLocked("生存", targets.slice(0, 2), false);
+    expect(callsOf(ipc, "set_mod_update_hold").slice(3).map((a) => [a.fileName, a.hold])).toEqual([
+      ["sodium.jar", null],
+      ["lithium.jar.disabled", null],
+    ]);
+    expect(toastsNow().at(-1)).toEqual(["info", "已取消锁定 2 个 Mod", undefined]);
+  });
+
+  it("个别失败不中断其余：warning 通知写失败个数与原因，可更新项照常失效", async () => {
+    const reason = "mods 目录里没有 lithium.jar.disabled，可能已被移除";
+    ipc.overrides.set("set_mod_update_hold", (args) => {
+      if (args.fileName === "lithium.jar.disabled") throw new IpcError("io", reason);
+      return null;
+    });
+    const updates = await cached("mod-updates:生存");
+    await store.actions.setModsLocked("生存", targets, true);
+    expect(callsOf(ipc, "set_mod_update_hold")).toHaveLength(3);
+    expect(toastsNow()).toEqual([["warning", "1 个 Mod 锁定失败", reason]]);
+    expect(await readAgain("mod-updates:生存", updates)).toBe(2);
+  });
+});
+
 describe("添加本地 Mod", () => {
   const toastsNow = () => store.getState().toasts.map((t) => [t.tone, t.title, t.body]);
   const ok = (source: string, fileName: string) => ({ status: "ok", source, file_name: fileName });
   const refused = (source: string, message: string) => ({ status: "error", source, error: { code: "local_mod_refused", message } });
 
-  it("一个加成：success 通知写落盘的文件名，Mod 列表、历史、可更新项与落位矩阵失效，实例摘要重取", async () => {
+  it("一个加成：success 通知写落盘的文件名，Mod 列表、历史、可更新项与落位矩阵失效，实例摘要重取；隔离的实例的列表不受影响", async () => {
+    store.stop();
+    bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造", { isolated: true })] });
+    store = await startedStore();
     ipc.overrides.set("add_local_mods", () => [ok("D:\\dl\\Sodium.JAR", "Sodium.jar")]);
     const mods = await cached("mods:生存");
     const history = await cached("history:生存");
@@ -736,7 +1066,7 @@ describe("忽略与恢复检查更新", () => {
       { versionId: "生存", fileName: "sodium.jar", hold: null },
     ]);
     expect(store.getState().toasts.map((t) => [t.tone, t.title, t.body])).toEqual([
-      ["info", "已忽略 Sodium 的更新", "检查更新时将跳过此项，可在更多菜单中恢复"],
+      ["info", "已忽略 Sodium 的更新", "检查更新时将跳过此项，可在「更多操作」菜单中恢复"],
       ["info", "已恢复检查 Sodium 的更新", undefined],
     ]);
   });
@@ -756,13 +1086,13 @@ describe("组合任务的取消", () => {
       platform: "modrinth",
       projectId: "sodium",
       name: "Sodium",
-      targets: [{ instanceId: "生存", fileVersionId: "v2", world: null }],
+      targets: [{ instanceId: "生存", fileVersionId: "v2", world: null, optional: [] }],
     });
 
   it("某一项在取消宽限期内照常装完、后端按成功返回：不再开始下一项，任务落为已取消，Mod 列表重取", async () => {
     ipc.overrides.set("plan_install", () => plan({ projectId: "sodium", versionId: "v2" }, { projectId: "fabric-api", versionId: "f1" }, { projectId: "lithium", versionId: "l1" }));
     const first = deferred<unknown>();
-    ipc.overrides.set("install_mod", () => (callsOf(ipc, "install_mod").length === 1 ? first.promise : { file_name: "x.jar", path: "", platform: "modrinth", skipped: [] }));
+    ipc.overrides.set("install_mod", () => (callsOf(ipc, "install_mod").length === 1 ? first.promise : { file_name: "x.jar", path: "", platform: "modrinth", skipped: [], kept: [] }));
     // 取消到达时这一项正在运行（返回 true），后端随后不再记着这个 id
     ipc.overrides.set("cancel_task", () => true);
     await installSodium();
@@ -772,7 +1102,7 @@ describe("组合任务的取消", () => {
     const mods = await cached("mods:生存");
 
     await store.actions.cancelTask(task.id);
-    first.resolve({ file_name: "sodium-v2.jar", path: "", platform: "modrinth", skipped: [] });
+    first.resolve({ file_name: "sodium-v2.jar", path: "", platform: "modrinth", skipped: [], kept: [] });
     await settle();
 
     expect(callsOf(ipc, "install_mod").map((a) => a.projectId)).toEqual(["sodium"]);
@@ -785,7 +1115,7 @@ describe("组合任务的取消", () => {
   });
 
   it("全部更新：一项在宽限期内换好后不再更新其余的", async () => {
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")));
     const first = deferred<unknown>();
     ipc.overrides.set("update_mod", (args) => (callsOf(ipc, "update_mod").length === 1 ? first.promise : updated(args)));
     ipc.overrides.set("cancel_task", () => true);
@@ -802,14 +1132,14 @@ describe("组合任务的取消", () => {
   it("取消落在最后一项上、它在宽限期内做完：活已经干完，任务算完成", async () => {
     ipc.overrides.set("plan_install", () => plan({ projectId: "sodium", versionId: "v2" }, { projectId: "fabric-api", versionId: "f1" }));
     const last = deferred<unknown>();
-    ipc.overrides.set("install_mod", () => (callsOf(ipc, "install_mod").length === 2 ? last.promise : { file_name: "x.jar", path: "", platform: "modrinth", skipped: [] }));
+    ipc.overrides.set("install_mod", () => (callsOf(ipc, "install_mod").length === 2 ? last.promise : { file_name: "x.jar", path: "", platform: "modrinth", skipped: [], kept: [] }));
     ipc.overrides.set("cancel_task", () => true);
     await installSodium();
     await settle();
     const [task] = store.getState().tasks;
     expect(callsOf(ipc, "install_mod")).toHaveLength(2);
     await store.actions.cancelTask(task.id);
-    last.resolve({ file_name: "fabric-api-f1.jar", path: "", platform: "modrinth", skipped: [] });
+    last.resolve({ file_name: "fabric-api-f1.jar", path: "", platform: "modrinth", skipped: [], kept: [] });
     await settle();
     expect(store.getState().tasks.map((t) => t.status)).toEqual(["done"]);
     expect(store.getState().toasts.filter((t) => t.tone === "success").map((t) => t.title)).toEqual(["已安装 Sodium 及 1 个前置"]);
@@ -818,14 +1148,14 @@ describe("组合任务的取消", () => {
   it("删除实例时取消运行中的组合任务：同样不再开始下一项", async () => {
     ipc.overrides.set("plan_install", () => plan({ projectId: "sodium", versionId: "v2" }, { projectId: "fabric-api", versionId: "f1" }));
     const first = deferred<unknown>();
-    ipc.overrides.set("install_mod", () => (callsOf(ipc, "install_mod").length === 1 ? first.promise : { file_name: "x.jar", path: "", platform: "modrinth", skipped: [] }));
+    ipc.overrides.set("install_mod", () => (callsOf(ipc, "install_mod").length === 1 ? first.promise : { file_name: "x.jar", path: "", platform: "modrinth", skipped: [], kept: [] }));
     ipc.overrides.set("cancel_task", () => true);
     ipc.overrides.set("delete_instance", () => ({ existed: true }));
     await installSodium();
     await settle();
     const deleting = store.actions.deleteInstance("生存", 0);
     await settle();
-    first.resolve({ file_name: "sodium-v2.jar", path: "", platform: "modrinth", skipped: [] });
+    first.resolve({ file_name: "sodium-v2.jar", path: "", platform: "modrinth", skipped: [], kept: [] });
     await deleting;
     await settle();
     expect(callsOf(ipc, "install_mod")).toHaveLength(1);
@@ -850,7 +1180,7 @@ describe("组合任务的进度按整体累计", () => {
       ...candidate(projectId, current, latest),
       latest: version(projectId, latest, { file_size: size }),
     });
-    ipc.overrides.set("check_updates", () => [sized("sodium", "s1", "s2", 100), sized("lithium", "l1", "l2", 300), sized("iris", "i1", "i2", 600)]);
+    ipc.overrides.set("check_updates", () => updatesOf(sized("sodium", "s1", "s2", 100), sized("lithium", "l1", "l2", 300), sized("iris", "i1", "i2", 600)));
     const calls = pendingCalls("update_mod");
     await store.actions.updateAllMods("生存");
     await settle();
@@ -909,7 +1239,7 @@ describe("组合任务的进度按整体累计", () => {
       platform: "modrinth",
       projectId: "sodium",
       name: "Sodium",
-      targets: [{ instanceId: "生存", fileVersionId: "v2", world: null }],
+      targets: [{ instanceId: "生存", fileVersionId: "v2", world: null, optional: [] }],
     });
     await settle();
     const [{ id }] = store.getState().tasks;
@@ -953,7 +1283,7 @@ describe("组合任务的进度按整体累计", () => {
       platform: "modrinth",
       projectId: "sodium",
       name: "Sodium",
-      targets: [{ instanceId: "生存", fileVersionId: "v2", world: null }],
+      targets: [{ instanceId: "生存", fileVersionId: "v2", world: null, optional: [] }],
     });
     await settle();
     const [{ id }] = store.getState().tasks;
@@ -984,7 +1314,7 @@ describe("组合任务的进度按整体累计", () => {
   async function updateAll(sizes: readonly (number | null)[]): Promise<{ calls: Deferred<unknown>[]; taskId: string }> {
     const names = ["sodium", "lithium", "iris"];
     ipc.overrides.set("check_updates", () =>
-      sizes.map((size, i) => ({ ...candidate(names[i], `${names[i]}1`, `${names[i]}2`), latest: version(names[i], `${names[i]}2`, { file_size: size }) })),
+      updatesOf(...sizes.map((size, i) => ({ ...candidate(names[i], `${names[i]}1`, `${names[i]}2`), latest: version(names[i], `${names[i]}2`, { file_size: size }) }))),
     );
     const calls = pendingCalls("update_mod");
     await store.actions.updateAllMods("生存");

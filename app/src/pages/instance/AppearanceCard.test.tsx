@@ -175,7 +175,7 @@ function patchInstance(patch: Partial<InstanceDto>) {
 }
 
 function java(path: string, major: number): JavaInstallationDto {
-  return { path, version: { major, minor: 0, security: 5, build: 0, raw: `${major}.0.5` }, is_64bit: true, vendor: "Microsoft", source: "registry", missing_files: [] };
+  return { path, version: { major, minor: 0, security: 5, patch: 0, build: 0, raw: `${major}.0.5` }, is_64bit: true, vendor: "Microsoft", source: "registry", missing_files: [] };
 }
 
 beforeAll(async () => {
@@ -235,7 +235,7 @@ beforeEach(() => {
     return settings;
   });
   ipc.overrides.set("list_mods", () => []);
-  ipc.overrides.set("check_updates", () => []);
+  ipc.overrides.set("check_updates", () => ({ checked: [], candidates: [] }));
   ipc.overrides.set("list_instance_content", () => ({ resource_packs: [], shader_packs: [], worlds: [] }));
   ipc.overrides.set("detect_java", () => [java("C:/Java/jdk-21/bin/java.exe", 21)]);
   ipc.overrides.set("memory_advice", () => memoryAdviceDto({ version_id: ID }));

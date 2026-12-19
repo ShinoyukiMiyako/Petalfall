@@ -10,8 +10,9 @@ import type { MenuEntry } from "../../ui/Menu";
 import { MoreMenu } from "../../ui/MoreMenu";
 import { Tag } from "../../ui/Tag";
 import styles from "./accounts.module.css";
-import { ACCOUNTS_COPY, KIND_SHORT } from "./copy";
+import { ACCOUNTS_COPY, KIND_SHORT, SKIN_COPY } from "./copy";
 import { cardFoot, displayUuid, isCredential, KIND_ICON } from "./model";
+import { canChangeSkin } from "./SkinDialog";
 import { Stage } from "./Stage";
 import type { AccountActions } from "./useAccountActions";
 
@@ -33,6 +34,10 @@ export function AccountCard({ account, current, online, act }: AccountCardProps)
   if (isCredential(account) && account.status === "ok") {
     // 这个账户正在刷新时这一项禁用，不发第二次刷新；当前账户的进行中由聚光卡的忙碌按钮交代，不另给原因
     items.push({ label: ACCOUNTS_COPY.refresh, icon: "refresh", disabled: !online || act.refreshing.has(account.uuid), disabledReason: offlineReason, onSelect: () => act.refresh(account.uuid) });
+  }
+  // 打开的是这张卡的账户的弹窗，不先设为当前账户
+  if (canChangeSkin(account)) {
+    items.push({ label: SKIN_COPY.entry, icon: "image", disabled: !online, disabledReason: online ? undefined : SKIN_COPY.needsNetwork, onSelect: () => act.openSkinDialog(account.uuid) });
   }
   items.push(
     { label: ACCOUNTS_COPY.copyUuid, icon: "copy", onSelect: () => act.copyFromMenu(displayUuid(account.uuid)) },

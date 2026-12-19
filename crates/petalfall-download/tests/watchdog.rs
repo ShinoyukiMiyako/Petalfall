@@ -5,6 +5,7 @@
 //! 分发入口（每次请求 302 到某个节点）用 wiremock 扮演：第一次跳到慢节点，之后跳到快节点。
 
 use std::net::SocketAddr;
+use std::num::NonZeroU64;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -13,8 +14,8 @@ use petalfall_base::retry::RetryPolicy;
 use petalfall_download::watchdog::WATCHDOG_MIN_FILE_SIZE;
 use petalfall_download::{
     CancellationToken, ChunkConfig, CredentialScope, DownloadConfig, DownloadCredential,
-    DownloadPool, DownloadTask, Downloader, MirrorSource, SourceHealth, SourcePlan, SourceResolver,
-    WatchdogConfig,
+    DownloadGate, DownloadPool, DownloadTask, Downloader, MirrorSource, SourceHealth, SourcePlan,
+    SourceResolver, WatchdogConfig,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -48,6 +49,7 @@ fn one_at_a_time(chunk_size: u64) -> ChunkConfig {
         chunk_size,
         max_chunks: 16,
         chunk_concurrency: 1,
+        split_below_requests: petalfall_download::chunk::SPLIT_BELOW_REQUESTS,
         excluded_hosts: Vec::new(),
     }
 }
@@ -109,11 +111,25 @@ fn only_dest_left(dir: &Path, dest: &Path) {
     assert_eq!(left, vec![dest.to_path_buf()], "不应留下中间文件");
 }
 
-/// 下载终点对一个请求的发送节奏。
+/// 下载终点收到的一个请求。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Req {
+    /// 解终点的 `Range: bytes=0-0`：分片之前与判慢后向原地址重取终点时都会发。
+    Probe,
+    /// 不带 Range 的整文件请求。
+    Whole,
+    /// 从这个字节起的分片请求。
+    From(u64),
+}
+
+/// 此前还没有收到过分片请求：解终点的探测不算。
+fn no_chunk_yet(seen: &[Req]) -> bool {
+    !seen.iter().any(|req| matches!(req, Req::From(_)))
+}
+
+/// 下载终点对一个请求的发送节奏。解终点的 `bytes=0-0` 照样按节奏答，正文只有一个字节。
 #[derive(Debug, Clone, Copy)]
 enum Pace {
-    /// 只回响应头就关连接：分片前的解跳转探测不读响应体。
-    HeadOnly,
     /// 一口气发完。
     Fast,
     /// 末尾这么多字节每 200 ms 写 2 KiB，之前的一口气发完。
@@ -126,14 +142,14 @@ enum Pace {
     Unavailable,
 }
 
-/// 按本次请求的 Range 起点（不带 Range 为 `None`）与此前收到的全部请求决定节奏。
-type PaceFn = fn(Option<u64>, &[Option<u64>]) -> Pace;
+/// 按本次请求与此前收到的全部请求决定节奏。
+type PaceFn = fn(Req, &[Req]) -> Pace;
 
 /// 手写的下载终点：支持 `Range: bytes=a-b`，每个连接只答一个请求（`Connection: close`），
-/// 按到达顺序记下每个请求的 Range 起点与带来的下载密钥。
+/// 按到达顺序记下每个请求与带来的下载密钥。
 struct Endpoint {
     addr: SocketAddr,
-    seen: Arc<Mutex<Vec<Option<u64>>>>,
+    seen: Arc<Mutex<Vec<Req>>>,
     keys: Arc<Mutex<Vec<Option<String>>>>,
 }
 
@@ -165,14 +181,20 @@ impl Endpoint {
         format!("http://{}{route}", self.addr)
     }
 
-    /// 收到的全部请求，按到达顺序；不带 Range 的记为 `None`。
-    fn requests(&self) -> Vec<Option<u64>> {
+    /// 收到的全部请求，按到达顺序。
+    fn requests(&self) -> Vec<Req> {
         self.seen.lock().unwrap().clone()
     }
 
-    /// 收到的 Range 请求的起点，按到达顺序。
+    /// 收到的分片请求的起点，按到达顺序；解终点的 `bytes=0-0` 不算。
     fn range_starts(&self) -> Vec<u64> {
-        self.requests().into_iter().flatten().collect()
+        self.requests()
+            .into_iter()
+            .filter_map(|req| match req {
+                Req::From(start) => Some(start),
+                Req::Probe | Req::Whole => None,
+            })
+            .collect()
     }
 
     /// 每个请求带来的 `x-api-key` 值，按到达顺序；没带为 `None`。
@@ -212,7 +234,7 @@ async fn read_range(
 async fn answer(
     mut stream: TcpStream,
     body: Arc<Vec<u8>>,
-    log: Arc<Mutex<Vec<Option<u64>>>>,
+    log: Arc<Mutex<Vec<Req>>>,
     key_log: Arc<Mutex<Vec<Option<String>>>>,
     pace: PaceFn,
 ) {
@@ -220,11 +242,15 @@ async fn answer(
         return;
     };
     key_log.lock().unwrap().push(api_key);
-    let start = range.map(|(start, _)| start);
+    let req = match range {
+        None => Req::Whole,
+        Some((0, 0)) => Req::Probe,
+        Some((start, _)) => Req::From(start),
+    };
     let pace = {
         let mut seen = log.lock().unwrap();
-        let pace = pace(start, &seen);
-        seen.push(start);
+        let pace = pace(req, &seen);
+        seen.push(req);
         pace
     };
     if matches!(pace, Pace::Unavailable) {
@@ -256,7 +282,7 @@ async fn answer(
         return;
     }
     let (tail, beat) = match pace {
-        Pace::HeadOnly | Pace::Unavailable => return,
+        Pace::Unavailable => return,
         Pace::Fast | Pace::NoRange => (0, DRIP_SLICE),
         Pace::DripTail(tail) => (tail.min(slice.len()), DRIP_SLICE),
         Pace::Steady(beat) => (slice.len(), beat),
@@ -321,17 +347,15 @@ async fn origin_gets(server: &MockServer) -> usize {
         .len()
 }
 
-fn probe_then_fast(start: Option<u64>, _: &[Option<u64>]) -> Pace {
-    match start {
-        None => Pace::HeadOnly,
-        Some(_) => Pace::Fast,
-    }
+fn probe_then_fast(_: Req, _: &[Req]) -> Pace {
+    Pace::Fast
 }
 
-fn probe_then_drip(start: Option<u64>, _: &[Option<u64>]) -> Pace {
-    match start {
-        None => Pace::HeadOnly,
-        Some(_) => Pace::DripTail(DRIP_ALL),
+/// 解终点的探测照常秒回，真正的传输滴灌。
+fn probe_then_drip(req: Req, _: &[Req]) -> Pace {
+    match req {
+        Req::Probe => Pace::Fast,
+        Req::Whole | Req::From(_) => Pace::DripTail(DRIP_ALL),
     }
 }
 
@@ -342,10 +366,9 @@ async fn slow_endpoint_is_abandoned_and_only_unfinished_chunks_resume_on_a_new_n
     let total = 3 * MIB;
     let body = payload(total);
     let sha1 = sha1_of(&body).await;
-    let slow = Endpoint::start(body.clone(), |start, _| match start {
-        None => Pace::HeadOnly,
-        Some(start) if start < 2 * MIB => Pace::Fast,
-        Some(_) => Pace::DripTail(DRIP_ALL),
+    let slow = Endpoint::start(body.clone(), |req, _| match req {
+        Req::From(start) if start >= 2 * MIB => Pace::DripTail(DRIP_ALL),
+        Req::Probe | Req::Whole | Req::From(_) => Pace::Fast,
     })
     .await;
     let fast = Endpoint::start(body.clone(), probe_then_fast).await;
@@ -368,14 +391,15 @@ async fn slow_endpoint_is_abandoned_and_only_unfinished_chunks_resume_on_a_new_n
     let elapsed = started.elapsed();
 
     assert_eq!(sha1_of_file(&dest).await, sha1);
+    // 第三片滴灌的几 KiB 没攒满写缓冲、没落盘，续传起点仍是这一片的开头。
     assert_eq!(
-        fast.range_starts(),
-        vec![2 * MIB],
-        "快节点只续传没下完的第三片"
+        fast.requests(),
+        vec![Req::Probe, Req::From(2 * MIB)],
+        "快节点：重取终点的探测，之后只续传没下完的第三片"
     );
     assert_eq!(
         slow.requests(),
-        vec![None, Some(0), Some(MIB), Some(2 * MIB)],
+        vec![Req::Probe, Req::From(0), Req::From(MIB), Req::From(2 * MIB)],
         "慢节点上前两片各只请求一次"
     );
     assert_eq!(origin_gets(&origin).await, 2, "首次取终点 + 判慢后重取一次");
@@ -386,12 +410,12 @@ async fn slow_endpoint_is_abandoned_and_only_unfinished_chunks_resume_on_a_new_n
 
 /// 声明大小 `size` 的文件在先快后慢的终点上下载：末尾 24 KiB 滴灌约 2.4 秒，长于 1 秒窗口。
 /// 返回分发入口收到的请求数与两个节点各自收到的请求。
-async fn floor_case(size: u64) -> (usize, Vec<Option<u64>>, Vec<Option<u64>>, Duration) {
+async fn floor_case(size: u64) -> (usize, Vec<Req>, Vec<Req>, Duration) {
     let body = payload(size);
     let sha1 = sha1_of(&body).await;
-    let slow = Endpoint::start(body.clone(), |start, _| match start {
-        None => Pace::HeadOnly,
-        Some(_) => Pace::DripTail(24 * 1024),
+    let slow = Endpoint::start(body.clone(), |req, _| match req {
+        Req::Probe => Pace::Fast,
+        Req::Whole | Req::From(_) => Pace::DripTail(24 * 1024),
     })
     .await;
     let fast = Endpoint::start(body.clone(), probe_then_fast).await;
@@ -433,7 +457,7 @@ async fn files_at_the_size_floor_are_never_watched() {
     );
 
     assert_eq!(at_floor, 1, "不盯的文件不会重取终点");
-    assert_eq!(floor_slow, vec![None, Some(0)]);
+    assert_eq!(floor_slow, vec![Req::Probe, Req::From(0)]);
     assert!(floor_fast.is_empty(), "不该换到快节点：{floor_fast:?}");
     assert!(
         floor_elapsed > test_watchdog().window,
@@ -441,8 +465,16 @@ async fn files_at_the_size_floor_are_never_watched() {
     );
 
     assert_eq!(above, 2, "大一个字节就会判慢并重取终点");
-    assert_eq!(above_slow, vec![None, Some(0)]);
-    assert_eq!(above_fast, vec![None, Some(0)], "唯一一片在快节点上续传");
+    assert_eq!(above_slow, vec![Req::Probe, Req::From(0)]);
+    // 慢节点先快放了大半：唯一一片在快节点上从落了盘的断点接着要。
+    let resumed_at = match above_fast.as_slice() {
+        [Req::Probe, Req::From(start)] => *start,
+        other => panic!("快节点上应是探测加一次续传：{other:?}"),
+    };
+    assert!(
+        resumed_at > 0 && resumed_at < WATCHDOG_MIN_FILE_SIZE + 1,
+        "唯一一片在快节点上从断点续传：{above_fast:?}"
+    );
 }
 
 /// Official 指向分发入口，BmclApi 指向另一台快服务器。
@@ -464,8 +496,8 @@ struct SameNodeOutcome {
     origin_url: String,
     mirror_url: String,
     origin_gets: usize,
-    slow: Vec<Option<u64>>,
-    mirror: Vec<u64>,
+    slow: Vec<Req>,
+    mirror: Vec<Req>,
     health: Arc<SourceHealth>,
 }
 
@@ -514,7 +546,7 @@ async fn same_node_case(threshold: u32) -> SameNodeOutcome {
         mirror_url,
         origin_gets: origin_gets(&origin).await,
         slow: slow.requests(),
-        mirror: mirror.range_starts(),
+        mirror: mirror.requests(),
         health,
     }
 }
@@ -528,13 +560,14 @@ async fn a_source_that_keeps_sending_the_same_slow_node_is_left_for_the_next_sou
         assert_eq!(outcome.origin_gets, 2, "首次取终点 + 判慢后重取一次");
         assert_eq!(
             outcome.slow,
-            vec![None, Some(0), None],
+            vec![Req::Probe, Req::From(0), Req::Probe],
             "慢节点：探测、首片滴灌、重取终点时又被跳回来"
         );
+        // 首片滴灌的几 KiB 没攒满写缓冲、没落盘，第二个源上首片仍从头要。
         assert_eq!(
             outcome.mirror,
-            vec![0, MIB],
-            "第二个源上首片重下、第二片接着下"
+            vec![Req::Probe, Req::From(0), Req::From(MIB)],
+            "第二个源：解终点、首片从头下、第二片接着下"
         );
         assert!(!outcome.health.is_tripped(&outcome.mirror_url));
     }
@@ -590,31 +623,35 @@ async fn a_re_signed_address_of_the_same_slow_node_is_not_a_new_endpoint() {
     );
     assert_eq!(
         slow.requests(),
-        vec![None, Some(0), None],
+        vec![Req::Probe, Req::From(0), Req::Probe],
         "同一个慢节点只滴灌过一次"
     );
-    assert_eq!(mirror.range_starts(), vec![0, MIB], "第二个源上从头下完");
+    assert_eq!(
+        mirror.requests(),
+        vec![Req::Probe, Req::From(0), Req::From(MIB)],
+        "第二个源上从头下完"
+    );
     only_dest_left(dir.path(), &dest);
 }
 
-/// 只有一个候选、第一次连接慢后面快：判慢后原地址换不出新终点，作为最后一个源关掉看门狗再来，
-/// 照样下完。
+/// 只有一个候选、原地址跳到一个第一次连接慢后面快的节点：判慢后照旧向原地址重取终点，仍是这个节点，
+/// 作为最后一个源关掉看门狗再来，照样下完。
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_last_source_finishes_with_the_watchdog_off() {
     let total = 2 * MIB;
     let body = payload(total);
     let sha1 = sha1_of(&body).await;
-    let node = Endpoint::start(body.clone(), |start, seen| match start {
-        None => Pace::HeadOnly,
-        Some(_) if seen.iter().all(Option::is_none) => Pace::DripTail(DRIP_ALL),
-        Some(_) => Pace::Fast,
+    let node = Endpoint::start(body.clone(), |req, seen| match req {
+        Req::From(_) if no_chunk_yet(seen) => Pace::DripTail(DRIP_ALL),
+        Req::Probe | Req::Whole | Req::From(_) => Pace::Fast,
     })
     .await;
+    let hop = node.url("/only.jar?s=a&e=1");
+    let origin = redirector("/only.jar", &hop, &hop).await;
     let downloader = Downloader::new(client(), config(one_at_a_time(MIB), single_source()));
     let dir = tempfile::tempdir().unwrap();
     let dest = dir.path().join("only.jar");
-    let url = node.url("/only.jar");
-    let task = DownloadTask::new(&url, &dest)
+    let task = DownloadTask::new(format!("{}/only.jar", origin.uri()), &dest)
         .with_size(total)
         .with_sha1(&sha1);
 
@@ -627,40 +664,46 @@ async fn the_last_source_finishes_with_the_watchdog_off() {
 
     assert_eq!(sha1_of_file(&dest).await, sha1);
     assert_eq!(
+        origin_gets(&origin).await,
+        3,
+        "首次取终点、判慢后重取一次、关掉看门狗那一轮再取一次"
+    );
+    assert_eq!(
         node.requests(),
         vec![
             // 第一轮：探测、首片滴灌被判慢、向原地址重取终点仍是自己。
-            None,
-            Some(0),
-            None,
-            // 关掉看门狗的一轮：探测、首片重下、第二片。
-            None,
-            Some(0),
-            Some(MIB),
+            Req::Probe,
+            Req::From(0),
+            Req::Probe,
+            // 关掉看门狗的一轮：探测、首片从头下（滴灌的几 KiB 没攒满写缓冲、没落盘）、第二片。
+            Req::Probe,
+            Req::From(0),
+            Req::From(MIB),
         ]
     );
     assert!(elapsed < Duration::from_secs(10), "耗时 {elapsed:?}");
     only_dest_left(dir.path(), &dest);
 }
 
-/// 没有 sha1 的文件在唯一的源上判慢：关掉看门狗续传时，已下完的分片照样复用。分片是同一个源写的，
-/// 换源前那条「没有 sha1 就清分片」的纪律不适用。
+/// 没有 sha1 的文件在唯一的源上判慢（原地址跳到节点，才会盯）：关掉看门狗续传时，已下完的分片照样复用。
+/// 分片是同一个源写的，换源前那条「没有 sha1 就清分片」的纪律不适用。
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_last_source_keeps_finished_chunks_of_a_file_without_sha1() {
     let total = 3 * MIB;
     let body = payload(total);
-    let node = Endpoint::start(body.clone(), |start, seen| match start {
-        None => Pace::HeadOnly,
-        Some(start) if start == 2 * MIB && !seen.contains(&Some(2 * MIB)) => {
+    let node = Endpoint::start(body.clone(), |req, seen| match req {
+        Req::From(start) if start == 2 * MIB && !seen.contains(&Req::From(2 * MIB)) => {
             Pace::DripTail(DRIP_ALL)
         }
-        Some(_) => Pace::Fast,
+        Req::Probe | Req::Whole | Req::From(_) => Pace::Fast,
     })
     .await;
+    let hop = node.url("/nosha.jar?s=a&e=1");
+    let origin = redirector("/nosha.jar", &hop, &hop).await;
     let downloader = Downloader::new(client(), config(one_at_a_time(MIB), single_source()));
     let dir = tempfile::tempdir().unwrap();
     let dest = dir.path().join("nosha.jar");
-    let task = DownloadTask::new(node.url("/nosha.jar"), &dest).with_size(total);
+    let task = DownloadTask::new(format!("{}/nosha.jar", origin.uri()), &dest).with_size(total);
 
     downloader
         .download(&task)
@@ -672,16 +715,115 @@ async fn the_last_source_keeps_finished_chunks_of_a_file_without_sha1() {
         node.requests(),
         vec![
             // 看门狗盯着的一轮：探测、前两片快放、第三片滴灌被判慢、向原地址重取终点仍是自己。
-            None,
-            Some(0),
-            Some(MIB),
-            Some(2 * MIB),
-            None,
-            // 关掉看门狗的一轮：探测、首片照例重下、第二片复用、只续第三片。
-            None,
-            Some(0),
-            Some(2 * MIB),
+            Req::Probe,
+            Req::From(0),
+            Req::From(MIB),
+            Req::From(2 * MIB),
+            Req::Probe,
+            // 关掉看门狗的一轮：探测、前两片复用、只续第三片。
+            Req::Probe,
+            Req::From(2 * MIB),
         ]
+    );
+    only_dest_left(dir.path(), &dest);
+}
+
+/// 滴灌这么多尾巴约 2.4 秒，远长于 1 秒的窗口：盯着的话一定判慢。
+const SLOW_TAIL: usize = 24 * 1024;
+
+/// 唯一的源直接送数据、不跳转（CurseForge、Modrinth 的 CDN 就是这样），送得每秒只有几 KB。
+/// 返回终点收到的请求与耗时。
+async fn lone_direct_source_case(chunk: ChunkConfig, pace: PaceFn) -> (Vec<Req>, Duration) {
+    let total = 2 * MIB;
+    let body = payload(total);
+    let sha1 = sha1_of(&body).await;
+    let node = Endpoint::start(body.clone(), pace).await;
+    let downloader = Downloader::new(client(), config(chunk, single_source()));
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("direct.jar");
+    let task = DownloadTask::new(node.url("/direct.jar"), &dest)
+        .with_size(total)
+        .with_sha1(&sha1);
+
+    let started = Instant::now();
+    downloader
+        .download(&task)
+        .await
+        .expect("唯一的源慢也要下完");
+    let elapsed = started.elapsed();
+
+    assert_eq!(sha1_of_file(&dest).await, sha1);
+    only_dest_left(dir.path(), &dest);
+    (node.requests(), elapsed)
+}
+
+/// 没有别的源、原地址也不跳转：判慢后重新取到的还是这个节点，掐断换不来任何东西。分片与整文件单流
+/// 都不盯，一轮请求慢慢下完，不报 SlowEndpoint、不重取终点。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lone_source_serving_directly_is_never_cut() {
+    let whole = ChunkConfig {
+        enabled: false,
+        ..one_at_a_time(MIB)
+    };
+    let ((chunked, chunked_elapsed), (streamed, streamed_elapsed)) = tokio::join!(
+        lone_direct_source_case(one_at_a_time(MIB), |req, _| match req {
+            Req::From(0) => Pace::DripTail(SLOW_TAIL),
+            Req::Probe | Req::Whole | Req::From(_) => Pace::Fast,
+        }),
+        lone_direct_source_case(whole, |_, _| Pace::DripTail(SLOW_TAIL)),
+    );
+
+    assert_eq!(
+        chunked,
+        vec![Req::Probe, Req::From(0), Req::From(MIB)],
+        "只有一轮：探测、首片慢慢下完、第二片"
+    );
+    assert_eq!(streamed, vec![Req::Whole], "整文件只请求一次");
+    for elapsed in [chunked_elapsed, streamed_elapsed] {
+        assert!(
+            elapsed > 2 * test_watchdog().window,
+            "慢段长过窗口，才说明是没盯而不是没来得及判：{elapsed:?}"
+        );
+    }
+}
+
+/// 直接送数据的源判慢，后面还有源：照旧重取终点、换不出就换源，只有最后一个源才不盯。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_direct_slow_source_is_still_left_while_later_sources_remain() {
+    let total = 2 * MIB;
+    let body = payload(total);
+    let sha1 = sha1_of(&body).await;
+    let slow = Endpoint::start(body.clone(), probe_then_drip).await;
+    let mirror = Endpoint::start(body.clone(), probe_then_fast).await;
+    let sources = SourcePlan::with_resolver(
+        vec![MirrorSource::Official, MirrorSource::BmclApi],
+        Arc::new(TwoSources {
+            official: slow.url("/f.jar"),
+            mirror: mirror.url("/f.jar"),
+        }),
+    );
+    let downloader = Downloader::new(client(), config(one_at_a_time(MIB), sources));
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("f.jar");
+    let task = DownloadTask::new("https://official.example/f.jar", &dest)
+        .with_size(total)
+        .with_sha1(&sha1);
+
+    downloader
+        .download(&task)
+        .await
+        .expect("应在第二个源上下完");
+
+    assert_eq!(sha1_of_file(&dest).await, sha1);
+    assert_eq!(
+        slow.requests(),
+        vec![Req::Probe, Req::From(0), Req::Probe],
+        "探测、首片滴灌被判慢、向原地址重取终点仍是自己"
+    );
+    assert_eq!(
+        mirror.requests(),
+        vec![Req::Probe, Req::From(0), Req::From(MIB)],
+        "第二个源上从头下完"
     );
     only_dest_left(dir.path(), &dest);
 }
@@ -693,10 +835,9 @@ async fn a_slow_source_is_finished_with_the_watchdog_off_when_every_later_source
     let total = 2 * MIB;
     let body = payload(total);
     let sha1 = sha1_of(&body).await;
-    let node = Endpoint::start(body.clone(), |start, seen| match start {
-        None => Pace::HeadOnly,
-        Some(_) if seen.iter().all(Option::is_none) => Pace::DripTail(DRIP_ALL),
-        Some(_) => Pace::Fast,
+    let node = Endpoint::start(body.clone(), |req, seen| match req {
+        Req::From(_) if no_chunk_yet(seen) => Pace::DripTail(DRIP_ALL),
+        _ => Pace::Fast,
     })
     .await;
     let mirror = MockServer::start().await;
@@ -737,13 +878,13 @@ async fn a_slow_source_is_finished_with_the_watchdog_off_when_every_later_source
         node.requests(),
         vec![
             // 看门狗盯着的一轮：探测、首片滴灌被判慢、向原地址重取终点仍是自己。
-            None,
-            Some(0),
-            None,
+            Req::Probe,
+            Req::From(0),
+            Req::Probe,
             // 镜像 404 之后回到这里、关掉看门狗的一轮：探测、首片重下、第二片。
-            None,
-            Some(0),
-            Some(MIB),
+            Req::Probe,
+            Req::From(0),
+            Req::From(MIB),
         ]
     );
     assert!(origin_gets(&mirror).await >= 1, "镜像确实试过");
@@ -885,13 +1026,60 @@ async fn whole_file_stream_switches_endpoint_and_starts_over() {
 
     assert_eq!(sha1_of_file(&dest).await, sha1);
     assert_eq!(origin_gets(&origin).await, 2, "首次下载 + 判慢后重取一次");
-    assert_eq!(slow.requests(), vec![None], "慢节点只被下过一次");
+    assert_eq!(slow.requests(), vec![Req::Whole], "慢节点只被下过一次");
     assert_eq!(
         fast.requests(),
-        vec![None, None],
-        "快节点：重取终点的探测与从头重下，都不带 Range"
+        vec![Req::Probe, Req::Whole],
+        "快节点：重取终点的探测，与不带 Range 的从头重下"
     );
     assert!(elapsed < Duration::from_secs(10), "耗时 {elapsed:?}");
+    only_dest_left(dir.path(), &dest);
+}
+
+/// 限速比判慢线还低：慢在落樱自己的下载闸上，终点一直在满速送。不放弃终点、不重取终点，照常下完。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_download_held_back_by_the_speed_limit_is_not_slow() {
+    let total = 3 * MIB;
+    let body = payload(total);
+    let sha1 = sha1_of(&body).await;
+    let first = Endpoint::start(body.clone(), probe_then_fast).await;
+    let second = Endpoint::start(body.clone(), probe_then_fast).await;
+    let origin = redirector(
+        "/maven/big.jar",
+        &first.url("/node/big.jar?s=first&e=1"),
+        &second.url("/node/big.jar?s=second&e=2"),
+    )
+    .await;
+    let watchdog = WatchdogConfig {
+        min_bytes_per_sec: 8 * MIB,
+        ..test_watchdog()
+    };
+    let gate = Arc::new(DownloadGate::with_limit(NonZeroU64::new(MIB)));
+    let downloader = Downloader::new(
+        client(),
+        DownloadConfig {
+            watchdog,
+            ..config(one_at_a_time(MIB), single_source())
+        },
+    )
+    .with_gate(gate.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("big.jar");
+    let task = DownloadTask::new(format!("{}/maven/big.jar", origin.uri()), &dest)
+        .with_size(total)
+        .with_sha1(&sha1);
+
+    let started = Instant::now();
+    downloader.download(&task).await.expect("限速下应照常下完");
+    let elapsed = started.elapsed();
+
+    assert_eq!(sha1_of_file(&dest).await, sha1);
+    assert_eq!(origin_gets(&origin).await, 1, "没有因为慢而重取终点");
+    assert_eq!(first.range_starts(), vec![0, MIB, 2 * MIB]);
+    assert!(second.requests().is_empty(), "另一个节点不该被用到");
+    // 起步有一秒的额度，之后的 2 MiB 按 1 MiB/s 放行。
+    assert!(elapsed >= Duration::from_millis(1500), "耗时 {elapsed:?}");
+    assert!(gate.held() > Duration::ZERO);
     only_dest_left(dir.path(), &dest);
 }
 
@@ -933,10 +1121,9 @@ async fn credentialed_chunked_download_keeps_the_key_on_the_switched_node() {
     let total = 3 * MIB;
     let body = payload(total);
     let sha1 = sha1_of(&body).await;
-    let slow = Endpoint::start(body.clone(), |start, _| match start {
-        None => Pace::HeadOnly,
-        Some(start) if start < 2 * MIB => Pace::Fast,
-        Some(_) => Pace::DripTail(DRIP_ALL),
+    let slow = Endpoint::start(body.clone(), |req, _| match req {
+        Req::From(start) if start >= 2 * MIB => Pace::DripTail(DRIP_ALL),
+        _ => Pace::Fast,
     })
     .await;
     let fast = Endpoint::start(body.clone(), probe_then_fast).await;
@@ -970,7 +1157,7 @@ async fn credentialed_chunked_download_keeps_the_key_on_the_switched_node() {
         vec![key.clone(), key.clone()],
         "首次取终点与判慢后重取，都带密钥"
     );
-    assert_eq!(fast.requests(), vec![None, Some(2 * MIB)]);
+    assert_eq!(fast.requests(), vec![Req::Probe, Req::From(2 * MIB)]);
     assert_eq!(
         fast.api_keys(),
         vec![key.clone(), key.clone()],
@@ -1074,7 +1261,7 @@ async fn shared_bandwidth_case(files: usize) {
     assert_eq!(report.succeeded, files, "失败明细：{:?}", report.failures);
     assert_eq!(
         node.requests(),
-        vec![None; files],
+        vec![Req::Whole; files],
         "每个文件只请求一次：没有判慢，也没有向原地址重取终点"
     );
     assert!(!health.is_tripped(&url), "分带宽的主机不该记故障");
@@ -1157,11 +1344,11 @@ async fn one_slow_transfer_among_fast_ones_is_slow_and_blamed_on_its_host() {
     assert_eq!(report.succeeded, 4, "失败明细：{:?}", report.failures);
     assert_eq!(
         slow.requests(),
-        vec![None, None],
+        vec![Req::Whole, Req::Probe],
         "慢终点：一次下载、判慢后向原地址重取一次"
     );
-    assert_eq!(mirror.requests(), vec![None], "慢文件换源下完");
-    assert_eq!(steady.requests(), vec![None; 3], "快的三条不受影响");
+    assert_eq!(mirror.requests(), vec![Req::Whole], "慢文件换源下完");
+    assert_eq!(steady.requests(), vec![Req::Whole; 3], "快的三条不受影响");
     assert!(health.is_tripped(&slow_url), "慢的主机记了账");
     assert!(!health.is_tripped(&steady_url), "快的主机不受牵连");
 }
@@ -1203,7 +1390,11 @@ async fn a_link_too_slow_for_everyone_is_not_blamed_on_the_host() {
         .expect("这批不该整批失败");
 
     assert_eq!(report.succeeded, 4, "失败明细：{:?}", report.failures);
-    assert_eq!(mirror.requests(), vec![None; 4], "四个文件都判慢换了源");
+    assert_eq!(
+        mirror.requests(),
+        vec![Req::Whole; 4],
+        "四个文件都判慢换了源"
+    );
     assert!(
         !health.is_tripped(&official_url),
         "主机不该因为链路慢记故障"
@@ -1218,7 +1409,13 @@ async fn falling_back_from_a_node_without_range_keeps_the_switch_count() {
     let body = payload(total);
     let sha1 = sha1_of(&body).await;
     let first = Endpoint::start(body.clone(), probe_then_drip).await;
-    let no_range = Endpoint::start(body.clone(), |_, _| Pace::NoRange).await;
+    // 对 0-0 如实回 206、真分片却无视 Range：解终点时认作可分片，分片拿到 200 才判出不认 Range，
+    // 由此回退整文件。连 0-0 也回 200 的终点在分片路径里就整文件取完，走不到回退。
+    let no_range = Endpoint::start(body.clone(), |req, _| match req {
+        Req::Probe => Pace::Fast,
+        Req::Whole | Req::From(_) => Pace::NoRange,
+    })
+    .await;
     let drip: PaceFn = |_, _| Pace::DripTail(DRIP_ALL);
     let second = Endpoint::start(body.clone(), drip).await;
     let third = Endpoint::start(body.clone(), drip).await;
@@ -1278,9 +1475,10 @@ async fn retrying_on_the_same_source_keeps_the_switch_count() {
     let first = Endpoint::start(body.clone(), probe_then_drip).await;
     let second = Endpoint::start(body.clone(), probe_then_drip).await;
     let third = Endpoint::start(body.clone(), probe_then_drip).await;
-    let unavailable = Endpoint::start(body.clone(), |start, _| match start {
-        None => Pace::HeadOnly,
-        Some(_) => Pace::Unavailable,
+    // 解终点的 0-0 照常回 206，真分片才回 503：探测就被拒的终点换不过去，也就不占换终点次数。
+    let unavailable = Endpoint::start(body.clone(), |req, _| match req {
+        Req::Probe => Pace::Fast,
+        Req::Whole | Req::From(_) => Pace::Unavailable,
     })
     .await;
     let mirror = Endpoint::start(body.clone(), probe_then_fast).await;

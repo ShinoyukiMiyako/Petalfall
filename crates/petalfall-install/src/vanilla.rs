@@ -1,9 +1,10 @@
 //! 原版安装编排。
 //!
-//! 把「选定的原版 id」变为「本地就绪」：拉版本清单 → 下版本 JSON 到临时名（sha1 校验）→ 解析 →
-//! 下 client.jar + 按 rules 过滤的库 + 日志配置 + assetIndex → 读 assetIndex 展开资源对象全量补全
-//! → 解压 natives → 按 virtual/map_to_resources 布局物化资源 → 版本 JSON 改回正式名。下载任务的
-//! 构造在 [`crate::plan`] 里（纯函数、可脱网测试），本模块只负责按序编排与两段式的资源展开。
+//! 把「选定的原版 id」变为「本地就绪」：拉版本清单 → 下版本 JSON 到临时名（sha1 校验）→ 解析
+//! （[`VanillaInstaller::begin`]）→ 交给 [`crate::complete`] 补全文件：客户端 jar、按 rules 过滤的库与日志配置
+//! 一路、assetIndex 与它列的资源对象一路，两路同时下，前一路下完解压 natives → 全部就绪后版本 JSON 改回正式名
+//! （[`VanillaInstall::finish`]）。拆成两半是为了让调用方拿到版本 JSON 就去定 Java 与加载器，与补全同时做。
+//! 下载任务的构造在 [`crate::plan`] 里（纯函数、可脱网测试）。
 //!
 //! 版本列表只凭 `<id>/<id>.json` 认版本，所以它必须最后才出现：失败或取消时这个版本就是没装上。
 
@@ -31,6 +32,8 @@ pub struct VanillaSummary {
     pub libraries: usize,
     /// 补全的资源对象数。
     pub assets: usize,
+    /// 没下完、先放过的资源对象数，见 [`crate::missing_assets`]。
+    pub missing_assets: usize,
     /// 解压出的 natives 文件数。
     pub natives: u32,
 }
@@ -95,31 +98,33 @@ impl<'a> VanillaInstaller<'a> {
         self.install_entry(&entry).await
     }
 
-    /// 按清单条目安装原版：版本 JSON 下到临时名、解析后补全全部文件，全部就绪才改回正式名。
-    ///
-    /// 失败或取消时版本不算装上：目录是这次建的就整个删掉（里面的客户端 jar 重下不贵，留着只会在
-    /// 版本列表里多一行修不了的「缺少版本 JSON」），目录原本就在则只收走临时文件。
-    pub async fn install_entry(&self, entry: &ManifestVersion) -> Result<VanillaSummary> {
+    /// 取下版本 JSON 到临时名、暂不补全文件：调用方据它定 Java 与加载器，与 [`VanillaInstall::finish`] 同时做。
+    /// 失败时的清理同 [`VanillaInstall::finish`]。
+    pub async fn begin(&self, entry: &ManifestVersion) -> Result<VanillaInstall<'a>> {
         // 清单可能来自镜像，id 原样拼进 versions/<id>/<id>.json。
         checked_segment(&entry.id, || "版本清单中的版本 id".to_owned())?;
         let dir = self.cx.layout.version_dir(&entry.id);
         let created = self.claim_version_dir(&dir).await?;
-        let dest = self.cx.layout.version_json(&entry.id);
         let staged = staged_json_path(&dir);
+        let dest = self.cx.layout.version_json(&entry.id);
 
-        let installed = self.install_staged(entry, &staged, &dest).await;
-        if installed.is_err() {
-            discard_unfinished(&dir, created, &staged, &dest).await;
+        match self.fetch_staged(entry, &staged).await {
+            Ok(version) => Ok(VanillaInstall {
+                cx: self.cx,
+                version,
+                dir,
+                created,
+                staged,
+                dest,
+            }),
+            Err(err) => {
+                discard_unfinished(&dir, created, &staged, &dest).await;
+                Err(err)
+            }
         }
-        installed
     }
 
-    async fn install_staged(
-        &self,
-        entry: &ManifestVersion,
-        staged: &Path,
-        dest: &Path,
-    ) -> Result<VanillaSummary> {
+    async fn fetch_staged(&self, entry: &ManifestVersion, staged: &Path) -> Result<VersionJson> {
         let version = self.download_version_json(entry, staged).await?;
         // 版本 JSON 按条目 id 落点，客户端 jar 与 natives 按它自己写的 id 落点：不一致时文件散在两个目录，
         // 失败清理也只管得到条目那一个。
@@ -129,11 +134,12 @@ impl<'a> VanillaInstaller<'a> {
                 actual: version.id,
             });
         }
-        let summary = self.install_files(&version).await?;
-        tokio::fs::rename(staged, dest)
-            .await
-            .map_err(|source| io_err(dest, source))?;
-        Ok(summary)
+        Ok(version)
+    }
+
+    /// 按清单条目安装原版：版本 JSON 下到临时名、解析后补全全部文件，全部就绪才改回正式名。
+    pub async fn install_entry(&self, entry: &ManifestVersion) -> Result<VanillaSummary> {
+        self.begin(entry).await?.finish().await
     }
 
     /// 建出版本目录，返回目录是不是这次建的。
@@ -179,19 +185,60 @@ impl<'a> VanillaInstaller<'a> {
             .map_err(|source| io_err(dest, source))?;
         net::parse_json(&bytes, "版本 JSON")
     }
+}
 
-    /// 已有解析后的原版版本 JSON，补全全部文件与 natives。版本 JSON 的落盘由调用方负责。
+/// 开了头的原版安装：版本 JSON 已下到临时名并解析，文件还没补全。没经 [`finish`](Self::finish) 就放弃的要调
+/// [`abandon`](Self::abandon) 收拾。
+pub struct VanillaInstall<'a> {
+    cx: InstallContext<'a>,
+    version: VersionJson,
+    dir: PathBuf,
+    /// 版本目录是不是这次建的，决定收拾时整个删掉还是只收走临时文件。
+    created: bool,
+    staged: PathBuf,
+    dest: PathBuf,
+}
+
+impl VanillaInstall<'_> {
+    /// 解析好的原版版本 JSON。
+    pub fn version(&self) -> &VersionJson {
+        &self.version
+    }
+
+    /// 补全全部文件，都就绪才把版本 JSON 改回正式名。原版的客户端 jar 与 natives 都落在版本自身目录，
+    /// 补全的目标 id 就是版本 id。
     ///
-    /// 原版的 client jar 与 natives 都落在版本自身目录，故 target_id 即版本 id；复用
-    /// [`complete::ensure_complete`] 的幂等补全逻辑。
-    pub async fn install_files(&self, version: &VersionJson) -> Result<VanillaSummary> {
-        let report = complete::ensure_complete(self.cx, version, &version.id).await?;
+    /// 失败或取消时版本不算装上：目录是这次建的就整个删掉（里面的客户端 jar 重下不贵，留着只会在
+    /// 版本列表里多一行修不了的「缺少版本 JSON」），目录原本就在则只收走临时文件。
+    pub async fn finish(self) -> Result<VanillaSummary> {
+        let landed = self.complete().await;
+        if landed.is_err() {
+            self.discard().await;
+        }
+        landed
+    }
+
+    async fn complete(&self) -> Result<VanillaSummary> {
+        let report = complete::ensure_complete(self.cx, &self.version, &self.version.id).await?;
+        tokio::fs::rename(&self.staged, &self.dest)
+            .await
+            .map_err(|source| io_err(&self.dest, source))?;
         Ok(VanillaSummary {
-            id: version.id.clone(),
+            id: self.version.id.clone(),
             libraries: report.libraries,
             assets: report.assets,
+            missing_assets: report.missing_assets,
             natives: report.natives,
         })
+    }
+
+    /// 不装了：收拾规则同 [`finish`](Self::finish) 失败时。
+    pub async fn abandon(self) {
+        self.discard().await;
+    }
+
+    async fn discard(&self) {
+        discard_unfinished(&self.dir, self.created, &self.staged, &self.dest).await;
     }
 }
 
@@ -331,6 +378,131 @@ mod tests {
         );
         assert!(!layout.version_dir("1.21.1").exists());
         assert!(!layout.version_dir("1.21.2").exists());
+    }
+
+    /// 一套指向临时游戏目录的安装上下文，元数据只试一次。
+    struct Fixture {
+        _tmp: tempfile::TempDir,
+        client: reqwest::Client,
+        pool: DownloadPool,
+        layout: crate::layout::GameLayout,
+        runtime: RuntimeContext,
+        policy: RetryPolicy,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let tmp = tempfile::tempdir().unwrap();
+            let client = petalfall_base::http::build_client().unwrap();
+            Self {
+                pool: DownloadPool::new(Downloader::with_defaults(client.clone()), 1),
+                layout: crate::layout::GameLayout::new(tmp.path()),
+                _tmp: tmp,
+                client,
+                runtime: RuntimeContext::new(OsName::Windows, "x86_64", 64),
+                policy: RetryPolicy {
+                    max_attempts: 1,
+                    initial_delay: Duration::from_millis(1),
+                    max_delay: Duration::from_millis(1),
+                    multiplier: 1.0,
+                    jitter: false,
+                },
+            }
+        }
+
+        fn installer(&self) -> VanillaInstaller<'_> {
+            VanillaInstaller::new(InstallContext::new(
+                &self.client,
+                &self.pool,
+                &self.layout,
+                &self.runtime,
+                &self.policy,
+            ))
+        }
+    }
+
+    /// 远端给一份不带任何下载件的 1.21 版本 JSON，返回它的清单条目。
+    async fn serve_bare_release(server: &MockServer) -> ManifestVersion {
+        Mock::given(method("GET"))
+            .and(path("/1.21.json"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_string(r#"{"id":"1.21","type":"release"}"#),
+            )
+            .mount(server)
+            .await;
+        serde_json::from_value(serde_json::json!({
+            "id": "1.21", "type": "release", "url": format!("{}/1.21.json", server.uri()),
+            "time": "t", "releaseTime": "t"
+        }))
+        .unwrap()
+    }
+
+    fn entries(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// 开了头只有临时名，版本列表还认不出它；补全之后才落到正式名，临时文件不留。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_version_json_gets_its_real_name_only_on_finish() {
+        let server = MockServer::start().await;
+        let entry = serve_bare_release(&server).await;
+        let fx = Fixture::new();
+        let dest = fx.layout.version_json("1.21");
+
+        let install = fx.installer().begin(&entry).await.unwrap();
+
+        assert_eq!(install.version().id, "1.21");
+        assert!(!dest.exists());
+        let staged = entries(&fx.layout.version_dir("1.21"));
+        assert!(
+            staged.len() == 1 && staged[0].ends_with(".json.part"),
+            "{staged:?}"
+        );
+
+        let summary = install.finish().await.unwrap();
+
+        assert_eq!(summary.id, "1.21");
+        assert!(dest.is_file());
+        assert!(
+            !entries(&fx.layout.version_dir("1.21"))
+                .iter()
+                .any(|name| name.ends_with(".part"))
+        );
+    }
+
+    /// 放弃时这次建的目录整个删掉；原本就在的目录只收走临时文件，别的东西原样留着。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn abandoning_removes_only_what_this_install_brought() {
+        let server = MockServer::start().await;
+        let entry = serve_bare_release(&server).await;
+
+        let fresh = Fixture::new();
+        fresh
+            .installer()
+            .begin(&entry)
+            .await
+            .unwrap()
+            .abandon()
+            .await;
+        assert!(!fresh.layout.version_dir("1.21").exists());
+
+        let existing = Fixture::new();
+        let dir = existing.layout.version_dir("1.21");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("options.txt"), b"lang:zh_cn").unwrap();
+        existing
+            .installer()
+            .begin(&entry)
+            .await
+            .unwrap()
+            .abandon()
+            .await;
+        assert_eq!(entries(&dir), vec!["options.txt"]);
     }
 
     /// 官方清单持续 503：还有镜像可换，试一次就换过去取到清单，不再回头请求官方。

@@ -1,9 +1,10 @@
 // 实例库的筛选、搜索、排序与统计：纯函数，页面与测试共用。
 
-import { gameDirSwitchReason } from "../../copy/flows";
+import { gameDirSwitchReason, LOADER_NAME } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import type { LoaderKind } from "../../domain/types";
 import { repairExit, type RepairExit } from "../../domain/rules";
+import { compareText } from "../../lib/i18n";
 import { REFLOW_MAX_ITEMS } from "../../lib/reflow";
 import type { GameDirectoryDto } from "../../state/queries/catalog";
 import type { SelectOption } from "../../ui/Select";
@@ -40,12 +41,24 @@ export function isFiltered(view: LibraryView): boolean {
   return view.loader !== "all" || normalizedQuery(view.query) !== "";
 }
 
-/** 搜索同时看实例名与整合包自己的名字：导入后实例可能被改了名，玩家记得的往往是整合包名。 */
+/**
+ * 搜索看的几样：实例名；整合包自己的名字（导入后实例可能被改了名，玩家记得的往往是整合包名）；游戏版本与加载器
+ * （建议的实例名不带版本号，玩家常常只记得「那个 1.20.1 的」）。与命令面板实例条目的关键词同一组。
+ */
+function searchTerms(inst: InstanceSummary): string[] {
+  const terms = [inst.name, inst.loader, LOADER_NAME[inst.loader]];
+  if (inst.modpack !== null) terms.push(inst.modpack.name);
+  if (inst.mcVersion !== null) terms.push(inst.mcVersion);
+  return terms.map((term) => term.toLowerCase());
+}
+
+/** 搜索词按空白拆开，每一段都要在某一样里出现：「1.20.1 fabric」分别对上版本与加载器。 */
 export function matchesView(inst: InstanceSummary, view: LibraryView): boolean {
   if (view.loader !== "all" && inst.loader !== view.loader) return false;
   const q = normalizedQuery(view.query);
   if (q === "") return true;
-  return inst.name.toLowerCase().includes(q) || (inst.modpack !== null && inst.modpack.name.toLowerCase().includes(q));
+  const terms = searchTerms(inst);
+  return q.split(/\s+/).every((part) => terms.some((term) => term.includes(part)));
 }
 
 /**
@@ -74,12 +87,10 @@ function byPlaytime(a: InstanceSummary, b: InstanceSummary): number {
   return b.playtimeMin - a.playtimeMin;
 }
 
-const nameCollator = new Intl.Collator("zh-CN");
-
 export function sortInstances(list: readonly InstanceSummary[], key: SortKey): InstanceSummary[] {
   const out = [...list];
   if (key === "recent") out.sort(byRecent);
-  else if (key === "name") out.sort((a, b) => nameCollator.compare(a.name, b.name));
+  else if (key === "name") out.sort((a, b) => compareText(a.name, b.name));
   else out.sort(byPlaytime);
   return out;
 }

@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { cx } from "../lib/util";
+import { CONTROL_COPY } from "./copy";
 import { IconButton } from "./IconButton";
 import styles from "./KV.module.css";
 
@@ -41,7 +42,7 @@ let feedback: { owner: object; end: () => void } | null = null;
  * 指针点的那一次强制显示「已复制」提示：按下时悬停出来的提示已经收起，只换名称的话鼠标用户看不到。
  * 键盘触发的不强制：聚焦时打开的提示一直开着，名称换了它就原地换字；强制显示在复原时会把它一起收起，焦点还在按钮上提示却没了。
  */
-export function CopyButton({ text, label, copiedLabel = "已复制", onCopy, feedbackMs, disabled = false }: CopyButtonProps) {
+export function CopyButton({ text, label, copiedLabel = CONTROL_COPY.copied, onCopy, feedbackMs, disabled = false }: CopyButtonProps) {
   const [copied, setCopied] = useState(false);
   const [tipOpen, setTipOpen] = useState(false);
   const timer = useRef<number | undefined>(undefined);
@@ -120,7 +121,7 @@ export function KV({ rows, onCopy, copyFeedbackMs, className }: KVProps) {
           <dd className={styles.value} data-copyable={row.copy === undefined ? undefined : ""}>
             <span className={styles.text}>{row.value}</span>
             {row.copy !== undefined && onCopy !== undefined && copyFeedbackMs !== undefined && (
-              <CopyButton text={row.copy} label="复制" onCopy={onCopy} feedbackMs={copyFeedbackMs} />
+              <CopyButton text={row.copy} label={CONTROL_COPY.copy} onCopy={onCopy} feedbackMs={copyFeedbackMs} />
             )}
           </dd>
         </div>

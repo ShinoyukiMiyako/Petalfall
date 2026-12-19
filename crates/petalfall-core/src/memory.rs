@@ -11,12 +11,15 @@ use petalfall_launch::{
     DISTANT_HORIZONS_MOD_ID, LimitReason, LoaderClass, MemoryAdvice, MemoryEstimate, MemoryProfile,
     NeedFactor, SystemMemory, probe_system_memory,
 };
+use petalfall_modplatform::InstalledMod;
 
 use crate::data_format::GuardMode;
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
+use crate::launch::OtherSessions;
 use crate::modpack::read_instance_modpack;
 use crate::mods::{InstanceDirs, scan_installed};
+use crate::pack_signed::read_binding;
 
 /// 在阻塞线程上读本机物理内存。
 ///
@@ -64,7 +67,8 @@ impl Petalfall {
         let profile = match &version {
             Some(version) => {
                 let dirs = self.instance_dirs(version).await?;
-                self.memory_profile(version, &dirs.working_dir).await?
+                let installed = scan_loaded_mods(version, &dirs.working_dir).await?;
+                self.memory_profile(version, &installed).await?
             }
             None => VANILLA_PROFILE,
         };
@@ -75,42 +79,51 @@ impl Petalfall {
         ))
     }
 
-    /// 估算实例内存需求要的事实。工作目录由调用方给出：启动链路已经按这一局的隔离算好，内存建议按设置现算。
-    ///
-    /// 只有装了 Mod 加载器才扫 mods 目录（走元数据缓存，稳态下不开 jar）：原版与只装 OptiFine 的实例
-    /// 游戏根本不读它。
+    /// 估算实例内存需求要的事实。`installed` 是 [`scan_loaded_mods`] 按这个实例的工作目录扫出的结果：
+    /// 启动链路传依赖体检时扫过的那一份，不再扫第二次；内存建议按设置现算工作目录再扫。
     pub(crate) async fn memory_profile(
         &self,
         version: &DiscoveredVersion,
-        working_dir: &Path,
+        installed: &[InstalledMod],
     ) -> Result<MemoryProfile> {
-        let loader = LoaderClass::of(&version.loaders);
-        let (enabled_mods, distant_horizons) = if loader == LoaderClass::Modded {
-            let installed =
-                scan_installed(&InstanceDirs::in_working_dir(working_dir.to_path_buf())).await?;
-            let enabled: Vec<_> = installed.iter().filter(|m| m.enabled).collect();
-            let distant_horizons = enabled.iter().any(|m| {
-                m.metadata
-                    .as_ref()
-                    .is_some_and(|meta| meta.mod_id == DISTANT_HORIZONS_MOD_ID)
-            });
-            (
-                u32::try_from(enabled.len()).unwrap_or(u32::MAX),
-                distant_horizons,
-            )
-        } else {
-            (0, false)
-        };
-        let modpack_recommended_mb = read_instance_modpack(&version.dir)
+        let enabled: Vec<_> = installed.iter().filter(|m| m.enabled).collect();
+        let distant_horizons = enabled.iter().any(|m| {
+            m.metadata
+                .as_ref()
+                .is_some_and(|meta| meta.mod_id == DISTANT_HORIZONS_MOD_ID)
+        });
+        let modpack_recommended_mb = match read_instance_modpack(&version.dir)
             .await?
-            .and_then(|pack| pack.recommended_ram_mb);
+            .and_then(|pack| pack.recommended_ram_mb)
+        {
+            Some(mb) => Some(mb),
+            None => read_binding(&version.dir)
+                .await?
+                .and_then(|binding| binding.recommended_memory_mb),
+        };
         Ok(MemoryProfile {
-            loader,
-            enabled_mods,
+            loader: LoaderClass::of(&version.loaders),
+            enabled_mods: u32::try_from(enabled.len()).unwrap_or(u32::MAX),
             modpack_recommended_mb,
             distant_horizons,
         })
     }
+}
+
+/// 游戏这一局会加载的 mods 目录内容。只有装了 Mod 加载器才扫（走元数据缓存，稳态下不开 jar）：原版与
+/// 只装 OptiFine 的实例游戏根本不读 mods 目录，返回空表，扫了只会让依赖体检误报、让内存估算多算。
+pub(crate) async fn scan_loaded_mods(
+    version: &DiscoveredVersion,
+    working_dir: &Path,
+) -> Result<Vec<InstalledMod>> {
+    if LoaderClass::of(&version.loaders) != LoaderClass::Modded {
+        return Ok(Vec::new());
+    }
+    scan_installed(&InstanceDirs::in_working_dir(
+        version,
+        working_dir.to_path_buf(),
+    ))
+    .await
 }
 
 /// 启动日志里这一局自动内存的来由。
@@ -131,8 +144,8 @@ pub(crate) fn auto_memory_warnings(estimate: &MemoryEstimate, system: SystemMemo
     let mut warnings = Vec::new();
     if estimate.need_mb > estimate.recommended_mb {
         warnings.push(match estimate.limit.reason {
-            LimitReason::HalfPhysical => format!(
-                "此实例估计需要 {} MB 内存，本机最多分配 {} MB（物理内存的一半），内存紧张时可能卡顿或崩溃",
+            LimitReason::Physical => format!(
+                "此实例估计需要 {} MB 内存，本机最多分配 {} MB（物理内存总量），内存紧张时可能卡顿或崩溃",
                 estimate.need_mb, estimate.recommended_mb
             ),
             LimitReason::Java32Bit => format!(
@@ -148,6 +161,23 @@ pub(crate) fn auto_memory_warnings(estimate: &MemoryEstimate, system: SystemMemo
         ));
     }
     warnings
+}
+
+/// 这一局与在跑的各局最大内存合计超过物理内存四分之三时的启动提醒。最大内存是上限不是实占，合计刚过一半也未必
+/// 出事；留出四分之一给系统与别的程序，过了这条线几局同时吃满时才真会抢不到内存。没有别的局时不会走到这里。
+pub(crate) fn combined_heap_warning(
+    total_mb: u32,
+    this_mb: u32,
+    others: &OtherSessions,
+) -> Option<String> {
+    let sum = u64::from(this_mb) + others.heap_mb();
+    let threshold = u64::from(total_mb) * 3 / 4;
+    (sum > threshold).then(|| {
+        format!(
+            "同时运行的 {} 个游戏最大内存合计 {sum} MB，超过本机物理内存 {total_mb} MB 的四分之三，内存紧张时可能卡顿或崩溃。可结束部分游戏或调小内存",
+            others.running.len() + 1
+        )
+    })
 }
 
 fn factor_text(factor: &NeedFactor) -> String {
@@ -170,7 +200,7 @@ fn factor_text(factor: &NeedFactor) -> String {
 
 fn limit_text(reason: LimitReason) -> &'static str {
     match reason {
-        LimitReason::HalfPhysical => "物理内存的一半",
+        LimitReason::Physical => "物理内存总量",
         LimitReason::Java32Bit => "32 位 Java",
     }
 }
@@ -263,14 +293,13 @@ mod tests {
             total_mb: selected.total_mb,
             available_mb: selected.available_mb,
         };
+        let version = petalfall.instance_version("fabric-1.20.1").await.unwrap();
+        let installed = scan_loaded_mods(&version, &wd).await.unwrap();
         assert_eq!(
             selected.estimate,
             estimate_memory(
                 &petalfall
-                    .memory_profile(
-                        &petalfall.instance_version("fabric-1.20.1").await.unwrap(),
-                        &wd
-                    )
+                    .memory_profile(&version, &installed)
                     .await
                     .unwrap(),
                 system,
@@ -382,7 +411,7 @@ mod tests {
         assert_eq!(
             auto_memory_log(&estimate),
             "自动内存：需要 6144 MB（加载器基数 2765 MB、120 个 Mod 2457 MB、\
-             Distant Horizons 至少 6144 MB），本机上限 8192 MB（物理内存的一半），分配 6144 MB"
+             Distant Horizons 至少 6144 MB），本机上限 16384 MB（物理内存总量），分配 6144 MB"
         );
         assert_eq!(
             auto_memory_warnings(&estimate, system),
@@ -392,8 +421,9 @@ mod tests {
 
     #[test]
     fn launch_warnings_cover_capped_and_busy_machines() {
+        // 8 GB 的机器跑 500 个 Mod：需要 9728，超过物理内存总量才封顶。
         let busy = SystemMemory {
-            total_mb: 16384,
+            total_mb: 8192,
             available_mb: 5000,
         };
         let big = MemoryProfile {
@@ -405,9 +435,20 @@ mod tests {
         assert_eq!(
             auto_memory_warnings(&estimate, busy),
             vec![
-                "此实例估计需要 9728 MB 内存，本机最多分配 8192 MB（物理内存的一半），内存紧张时可能卡顿或崩溃",
+                "此实例估计需要 9728 MB 内存，本机最多分配 8192 MB（物理内存总量），内存紧张时可能卡顿或崩溃",
                 "当前空闲内存只有 5000 MB，少于本次分配的 8192 MB。关闭部分程序可避免卡顿",
             ]
+        );
+        // 同一个实例放到 16 GB 的机器上照需求给满，只剩空闲不足这一条提醒。
+        let sixteen = SystemMemory {
+            total_mb: 16384,
+            available_mb: 5000,
+        };
+        let estimate = estimate_memory(&big, sixteen, true);
+        assert_eq!(estimate.recommended_mb, 9728);
+        assert_eq!(
+            auto_memory_warnings(&estimate, sixteen),
+            vec!["当前空闲内存只有 5000 MB，少于本次分配的 9728 MB。关闭部分程序可避免卡顿"]
         );
 
         let roomy = SystemMemory {
@@ -427,7 +468,45 @@ mod tests {
             vec!["32 位 Java 最多分配 1024 MB，此实例估计需要 2560 MB，改用 64 位 Java 才能满足"]
         );
         assert!(auto_memory_log(&estimate).ends_with("上限 1024 MB（32 位 Java），分配 1024 MB"));
-        assert_eq!(memory_limit(roomy, true).mb, 8192);
+        assert_eq!(memory_limit(roomy, true).mb, 16384);
+    }
+
+    fn running(heaps: &[u32]) -> OtherSessions {
+        OtherSessions {
+            running: heaps
+                .iter()
+                .enumerate()
+                .map(|(i, &max_heap_mb)| crate::launch::OtherSession {
+                    version_id: format!("实例{i}"),
+                    max_heap_mb,
+                    natives_dir: None,
+                })
+                .collect(),
+        }
+    }
+
+    /// 16 GB 的四分之三是 12288 MB：合计正好等于它不提醒，多 1 MB 才提醒；局数把这一局也算上。
+    #[test]
+    fn combined_heap_warns_only_past_three_quarters_of_physical_memory() {
+        assert_eq!(combined_heap_warning(16384, 6144, &running(&[6144])), None);
+        assert_eq!(
+            combined_heap_warning(16384, 6144, &running(&[6145])).as_deref(),
+            Some(
+                "同时运行的 2 个游戏最大内存合计 12289 MB，超过本机物理内存 16384 MB 的四分之三，\
+                 内存紧张时可能卡顿或崩溃。可结束部分游戏或调小内存"
+            )
+        );
+        assert_eq!(
+            combined_heap_warning(16384, 4096, &running(&[4096, 4096])),
+            None
+        );
+        assert_eq!(
+            combined_heap_warning(16384, 4096, &running(&[4096, 4097])).as_deref(),
+            Some(
+                "同时运行的 3 个游戏最大内存合计 12289 MB，超过本机物理内存 16384 MB 的四分之三，\
+                 内存紧张时可能卡顿或崩溃。可结束部分游戏或调小内存"
+            )
+        );
     }
 
     /// 估算装了加载器的实例要扫 mods 目录、写元数据缓存：记号比这一版新或读不懂时，指名实例与按主页选中的
@@ -437,10 +516,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let petalfall = petalfall_with(dir.path(), Some("fabric-1.20.1"));
         let game = petalfall.game_dir().to_path_buf();
-        let wd = working_dir(&petalfall, "fabric-1.20.1").await;
-        write_mod_jar(&wd.join("mods").join("sodium.jar"), "sodium");
+        let dirs = petalfall.resolved_dirs("fabric-1.20.1").await.unwrap();
+        write_mod_jar(&dirs.mods_dir.join("sodium.jar"), "sodium");
         // 关卡缺席时两种问法都会扫这个实例的 mods 目录，写出这份缓存。
-        let cache = InstanceDirs::in_working_dir(wd).metadata_cache;
+        let cache = dirs.metadata_cache;
         assert!(!cache.exists(), "{}", cache.display());
         let asks = [Some("fabric-1.20.1"), None];
 
@@ -531,5 +610,51 @@ mod tests {
         assert_eq!(advice.version_id, None);
         assert_eq!(advice.estimate.factors, vanilla);
         assert_eq!(disk_state(&game), before);
+    }
+
+    #[tokio::test]
+    async fn advice_reads_signed_pack_recommended_memory_when_modpack_json_absent() {
+        use crate::pack_signed::{BINDING_SCHEMA, SignedBinding, SignedMode, write_binding};
+
+        let dir = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_with(dir.path(), Some("fabric-1.20.1"));
+        let version = petalfall.instance_version("fabric-1.20.1").await.unwrap();
+        let binding = SignedBinding {
+            schema: BINDING_SCHEMA,
+            manifest_url: "https://pack.example.com/manifest.json".into(),
+            signer: "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3".into(),
+            epoch: 1,
+            next_key: None,
+            backup_keys: Vec::new(),
+            mode: SignedMode::Auto,
+            groups: Vec::new(),
+            known_groups: Vec::new(),
+            confirmed_hosts: vec!["pack.example.com".into()],
+            allow_lan: false,
+            paused: false,
+            applied: None,
+            recommended_memory_mb: Some(6144),
+            java_major: Some(21),
+            subscribed_at: 1_767_225_600,
+            checked_at_ms: None,
+        };
+        write_binding(&version.dir, &binding).await.unwrap();
+
+        let profile = petalfall.memory_profile(&version, &[]).await.unwrap();
+        assert_eq!(profile.modpack_recommended_mb, Some(6144));
+
+        let advice = petalfall
+            .memory_advice(Some("fabric-1.20.1"))
+            .await
+            .unwrap();
+        assert_eq!(advice.estimate.need_mb, 6144);
+        assert!(
+            advice
+                .estimate
+                .factors
+                .contains(&NeedFactor::Modpack { mb: 6144 }),
+            "{:?}",
+            advice.estimate.factors
+        );
     }
 }

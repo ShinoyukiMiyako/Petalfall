@@ -2,22 +2,40 @@
 // 代理服务器的主机与端口。
 // 纯函数，页面、流程、启动入口与状态层共用同一份。
 
-import { INSTANCE_NAME_ERROR, MODPACK_REIMPORT_COPY, OFFLINE_NAME_COPY } from "../copy/flows";
+import { INSTANCE_NAME_ERROR, INSTANCE_NAME_UNREADABLE, MODPACK_REIMPORT_COPY, OFFLINE_NAME_COPY } from "../copy/flows";
 import { checkProxyHost, normalizeProxyHost, PROXY_PORT_RANGE, type ProxyHostRule } from "../ipc/config";
-import { checkInstanceName, ILLEGAL_NAME_CHARS, INSTANCE_NAME_MAX_UNITS } from "../ipc/instances";
+import { checkInstanceName, ILLEGAL_NAME_CHARS, INSTANCE_NAME_MAX_UNITS, unreadableNameChar } from "../ipc/instances";
 import type { JavaInstallationDto } from "../ipc/java";
-import type { InstanceSummary, Settings } from "./adapt";
+import type { ExtraLoaderKind, InstanceSummary, Settings } from "./adapt";
 
 // ---------------------------------------------------------------- 实例名
 
 /**
- * 实例名校验，返回第一条不满足的中文错误；全部满足为 null。规则与后端落盘前的校验逐条一致（大小写不敏感的重名、
- * Windows 保留名、结尾的点与空格）。改名时 currentId 传实例自己的 id，只改大小写不算重名。
+ * 实例名校验，返回第一条不满足的错误；全部满足为 null。规则与后端落盘前的校验逐条一致（大小写不敏感的重名、
+ * Windows 保留名、结尾的点与空格、Java 读不了的字符）。改名时 currentId 传实例自己的 id，只改大小写不算重名；改名与复制时
+ * onJavaPath 传现有实例的 nameOnJavaPath，为 false 时 Java 读不了的字符不拦，由 instanceNameNote 提示。
  */
-export function instanceNameError(name: string, existingIds: readonly string[], currentId: string | null = null): string | null {
-  const rule = checkInstanceName(name, existingIds, currentId);
-  return rule === null ? null : INSTANCE_NAME_ERROR[rule];
+export function instanceNameError(name: string, existingIds: readonly string[], currentId: string | null = null, onJavaPath = true): string | null {
+  const rule = checkInstanceName(name, existingIds, currentId, onJavaPath);
+  if (rule === null) return null;
+  if (rule !== "unreadable") return INSTANCE_NAME_ERROR[rule];
+  const ch = unreadableNameChar(name);
+  if (ch === null) throw new Error(`「${name}」判为 Java 读不了，却没有读不了的字符`);
+  return INSTANCE_NAME_UNREADABLE.error(ch);
 }
+
+/**
+ * 改名与复制时，名字含 Java 读不了的字符却不拦（nameOnJavaPath 为 false）的提示，别的情形为 null。没隔离的现在能启动，开启版本
+ * 隔离后就启动不了；隔离读不出来的（已损坏、设置读不出）说不准，它们修好之后名字多半就在交给 Java 的路径上，不能说成现在没事。
+ */
+export function instanceNameNote(name: string, inst: Pick<InstanceSummary, "nameOnJavaPath" | "isolated">): string | null {
+  const ch = inst.nameOnJavaPath ? null : unreadableNameChar(name);
+  if (ch === null) return null;
+  return inst.isolated === null ? INSTANCE_NAME_UNREADABLE.unsure(ch) : INSTANCE_NAME_UNREADABLE.note(ch);
+}
+
+/** 后备名自己也是 Java 读不了的字时用它：中文界面配别的语言的系统，「整合包」整个用不了。 */
+const ASCII_FALLBACK_NAME = "Instance";
 
 /** 按 UTF-16 码元截到上限（与校验的计法一致），不切开代理对：放不下整个字就整个不要。 */
 function fitUnits(name: string, maxUnits: number): string {
@@ -32,7 +50,7 @@ function fitUnits(name: string, maxUnits: number): string {
 const trimEdges = (name: string): string => name.replace(/^[\s.]+/u, "").replace(/[\s.]+$/u, "");
 
 function cleanName(raw: string): string {
-  const replaced = [...raw].map((ch) => (ILLEGAL_NAME_CHARS.includes(ch) || /\p{Cc}/u.test(ch) ? " " : ch)).join("");
+  const replaced = [...raw].map((ch) => (ILLEGAL_NAME_CHARS.includes(ch) || /\p{Cc}/u.test(ch) || unreadableNameChar(ch) !== null ? " " : ch)).join("");
   let name = trimEdges(fitUnits(trimEdges(replaced.replace(/ {2,}/g, " ")), INSTANCE_NAME_MAX_UNITS));
   // 设备名（CON、NUL、COM1…）带扩展名时，在后面追加什么都还是保留名；点换成空格后不再带扩展名，追加序号就能避开
   if (checkInstanceName(name, []) === "reserved") name = trimEdges(name.replace(/\./g, " ").replace(/ {2,}/g, " "));
@@ -40,14 +58,14 @@ function cleanName(raw: string): string {
 }
 
 /**
- * 把外来的名称（整合包名等）整理成能直接提交的默认实例名。Windows 不允许的字符与控制字符换成空格、连续空格并成一个，
- * 去掉开头与结尾的点和空白，按长度上限截断；整理完什么都不剩时用 fallback。与现有实例不分大小写重名，或本身是 Windows
- * 保留的设备名时，依次追加「 2」「 3」…，追加之后仍不超过上限：截短的是名字本身，序号不截。
+ * 把外来的名称（整合包名等）整理成能直接提交的默认实例名。Windows 不允许的字符、控制字符与 Java 读不了的字符换成空格、
+ * 连续空格并成一个，去掉开头与结尾的点和空白，按长度上限截断；整理完什么都不剩时用 fallback。与现有实例不分大小写重名，
+ * 或本身是 Windows 保留的设备名时，依次追加「 2」「 3」…，追加之后仍不超过上限：截短的是名字本身，序号不截。
  */
 export function defaultInstanceName(raw: string, existingIds: readonly string[], fallback: string): string {
-  const cleaned = cleanName(raw);
-  const base = cleaned === "" ? cleanName(fallback) : cleaned;
-  if (base === "") throw new Error(`默认实例名的后备名「${fallback}」整理后是空的`);
+  const candidates = [raw, fallback, ...(unreadableNameChar(fallback) === null ? [] : [ASCII_FALLBACK_NAME])];
+  const base = candidates.map(cleanName).find((name) => name !== "");
+  if (base === undefined) throw new Error(`默认实例名的后备名「${fallback}」整理后是空的`);
   // 序号候选不会撞上别的规则，只可能与现有实例重名，所以最多试到现有实例数 + 1 个序号就一定有空位
   for (let n = 1; n <= existingIds.length + 2; n++) {
     const suffix = n === 1 ? "" : ` ${n}`;
@@ -97,15 +115,17 @@ export function validateOfflineName(name: string, existingNames: readonly string
 // ---------------------------------------------------------------- 崩溃一键尝试：内存
 
 const GB = 1024;
+/** 上限的对齐步长，与内存滑杆的步长一致。 */
+const MEMORY_CAP_STEP_MB = 512;
 /** 内存不足时往上加的量：在当前值上加 2 GB 再向上取整到整 GB。 */
 const MEMORY_STEP_UP_MB = 2048;
 /** 分配失败时往下调的量与下限。 */
 const MEMORY_STEP_DOWN_MB = 2048;
 const MEMORY_FLOOR_MB = 2048;
 
-/** 建议上限：物理内存的一半，向下取整到整 GB（与内存滑杆的 50% 警示线、推荐值封顶同一条线）。 */
+/** 调整上限：物理内存总量，向下取整到 512 MB（与内存滑杆的最大值、自动分配的封顶同一条线）。 */
 export function memoryCapMb(physicalMb: number): number {
-  return Math.floor(physicalMb / 2 / GB) * GB;
+  return Math.floor(physicalMb / MEMORY_CAP_STEP_MB) * MEMORY_CAP_STEP_MB;
 }
 
 export type MemoryTarget = { kind: "raise"; targetMb: number; capMb: number } | { kind: "at_cap"; capMb: number };
@@ -129,6 +149,39 @@ export function isHeapReserveFailure(matchedLine: string): boolean {
   return HEAP_RESERVE_FAILURE.test(matchedLine);
 }
 
+// ---------------------------------------------------------------- 崩溃一键尝试：加载器版本
+
+/**
+ * 「版本不符」命中行里要求加载器版本的写法，与后端 crash.rs 的 GAME_VERSION_MISMATCH 对应：Fabric Loader 的英文与中文说明、
+ * Quilt Loader 的说明、两者不翻译的原因行，以及 Forge 与 NeoForge 的依赖报错。
+ * forge、neoforge 的实际版本写 [MISSING] 是 Mod 做给另一种加载器的（NeoForge 上装了 Forge 的 Mod），换版本没用，不算；
+ * fml 不登记成 Mod，版本不够时也写 [MISSING]，照算。
+ */
+const LOADER_REQUIREMENT =
+  /\(fabricloader\), but only the wrong version|\(fabricloader\) 的 .*不对|of quilt_loader, which is missing|\{depends (?:fabricloader|quilt_loader) @|mod id: 'fml', requested by:|mod id: '(?:forge|neoforge)', requested by:(?!.*actual version: '\[missing\]')/i;
+/** Fabric Loader 把几条原因写在同一行里：其中有要求别的游戏版本的，只换加载器还是起不来。 */
+const GAME_REQUIREMENT = /\{depends minecraft @/i;
+/** Forge 与 NeoForge 的依赖报错里，要求的加载器版本下界与实际版本。 */
+const FORGE_VERSIONS = /mod id: '(forge|neoforge)', requested by: '[^']*', expected range: '[[(](\d+(?:\.\d+)*)[^']*', actual version: '(\d+(?:\.\d+)*)/i;
+
+/**
+ * 要求的加载器属于别的游戏版本。Forge 的主版本、NeoForge 的前两段跟着游戏版本走（Forge 47 对应 1.20.1，NeoForge 21.1 对应 1.21.1），
+ * 这几段不同时，当前游戏版本下没有满足要求的加载器可换。Mod 的游戏版本范围写得宽时，日志里只有加载器这一条要求。
+ */
+function wantsLoaderOfAnotherGame(matchedLine: string): boolean {
+  const match = FORGE_VERSIONS.exec(matchedLine);
+  if (match === null) return false;
+  const wanted = match[2].split(".");
+  const actual = match[3].split(".");
+  const segments = Math.min(match[1].toLowerCase() === "forge" ? 1 : 2, wanted.length, actual.length);
+  return wanted.slice(0, segments).some((part, i) => part !== actual[i]);
+}
+
+/** 命中行要求的是当前游戏版本的另一个加载器版本，而不是别的游戏版本。同一次报错里两种都有时，后端指到的是要求游戏版本的那一行。 */
+export function requiresLoaderVersion(matchedLine: string): boolean {
+  return LOADER_REQUIREMENT.test(matchedLine) && !GAME_REQUIREMENT.test(matchedLine) && !wantsLoaderOfAnotherGame(matchedLine);
+}
+
 // ---------------------------------------------------------------- 崩溃一键尝试：Java
 
 /** class file version 与 Java 主版本相差 44（52 是 Java 8，65 是 Java 21）。 */
@@ -148,7 +201,7 @@ export function javaMajorFromDetail(detail: string | null): number | null {
 // ---------------------------------------------------------------- 本机 Java 的自动挑选
 
 function compareJavaVersion(a: JavaInstallationDto["version"], b: JavaInstallationDto["version"]): number {
-  return a.major - b.major || a.minor - b.minor || a.security - b.security || a.build - b.build;
+  return a.major - b.major || a.minor - b.minor || a.security - b.security || a.patch - b.patch || a.build - b.build;
 }
 
 /** 运行时文件齐全。后端挑选先滤掉不完整的，前端推断「自动会选哪个、缺哪个主版本、托管的装没装」时同样跳过它们，两边才说得一致。 */
@@ -217,11 +270,27 @@ export function repairExit(inst: Pick<InstanceSummary, "status" | "incomplete" |
 // ---------------------------------------------------------------- 重新安装加载器
 
 /**
- * 这个实例的加载器能原样装回。OptiFine、LiteLoader 是外部安装器写进来的，装不了，叠在别的加载器上时重装也会把它们丢掉；
- * 占位项的目录还没落盘。与后端的判定是同一件事，读不出版本号这类只有盘上才看得出的情况由后端报不可补全。
+ * 这个实例的加载器能原样装回。LiteLoader 与叠在别的加载器上的 OptiFine 是外部安装器写进来的，装不了，重装也会把它们丢掉；
+ * 单独安装的 OptiFine 正式版装回同一版，预览版与读不出版本号的不在可安装的列表里。占位项的目录还没落盘。与后端的判定是同一件事，
+ * 读不出版本号这类只有盘上才看得出的情况由后端报不可补全。
  */
 export function canReinstallLoader(inst: Pick<InstanceSummary, "loader" | "extraLoaders" | "placeholder">): boolean {
-  return !inst.placeholder && inst.loader !== "vanilla" && inst.extraLoaders.length === 0;
+  if (inst.placeholder) return false;
+  if (inst.loader === "vanilla") {
+    if (inst.extraLoaders.length !== 1) return false;
+    const [only] = inst.extraLoaders;
+    // 版本形如 1.20.1_HD_U_I6；预览版是 1.20.1_HD_U_I7_pre1
+    return only.kind === "optifine" && only.version !== null && /^[^_]+_HD_U_[A-Za-z0-9.]+$/.test(only.version);
+  }
+  return inst.extraLoaders.length === 0;
+}
+
+/**
+ * 装着的 OptiFine 或 LiteLoader：升级游戏版本与安装加载器都装不回它们，后端预检按 external_loader 拦下，入口据此直接给出原因，
+ * 不必等预检。两个都装着时取版本 JSON 里先探出的那个，与后端同序；都没有为 null。
+ */
+export function externalLoader(inst: Pick<InstanceSummary, "extraLoaders">): ExtraLoaderKind | null {
+  return inst.extraLoaders.length === 0 ? null : inst.extraLoaders[0].kind;
 }
 
 /** 上次的安装或补全败在加载器自带的库上：补全补不回来，修复入口要明说是重新安装加载器。 */
@@ -302,4 +371,26 @@ export function checkProxyServer(hostText: string, portText: string): ProxyServe
     hostProblem,
     portProblem,
   };
+}
+
+// ---------------------------------------------------------------- 下载限速
+
+/** 设置页按 MB/s 填，与任务行的速度读数同一种 MB：1024 × 1024 字节。 */
+const MIB = 1024 * 1024;
+
+/** 下载速度上限的取值范围，MB/s。后端按换算后的字节/秒校验同一个范围。 */
+export const SPEED_LIMIT_MB = { min: 0.1, max: 1000 } as const;
+
+/** 存下的上限（字节/秒）在输入框里的写法：MB/s，最多两位小数，去掉末尾的零。 */
+export function speedLimitField(bytesPerSecond: number): string {
+  return String(Number((bytesPerSecond / MIB).toFixed(2)));
+}
+
+/** 输入框里的字换成字节/秒；不是十进制数或超出范围时为 null。 */
+export function parseSpeedLimit(text: string): number | null {
+  const trimmed = text.trim();
+  if (!/^(\d+(\.\d*)?|\.\d+)$/.test(trimmed)) return null;
+  const mb = Number(trimmed);
+  if (mb < SPEED_LIMIT_MB.min || mb > SPEED_LIMIT_MB.max) return null;
+  return Math.round(mb * MIB);
 }

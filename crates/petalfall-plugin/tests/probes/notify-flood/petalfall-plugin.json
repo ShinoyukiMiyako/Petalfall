@@ -1,0 +1,14 @@
+{
+  "manifest_version": 1,
+  "id": "org.example.probe.notify-flood",
+  "name": "通知轰炸探针",
+  "description": "执行命令时连发十条通知。",
+  "version": "1.0.0",
+  "api": 1,
+  "main": "main.js",
+  "license": "MIT",
+  "contributes": {
+    "commands": [{ "id": "flood", "title": "连发通知" }]
+  },
+  "permissions": [{ "kind": "notify", "reason": "测试通知限频" }]
+}

@@ -119,11 +119,16 @@ FunctionEnd
   DeleteRegKey HKCU "${PETALFALL_LEGACY_DIR_KEY}"
   ; 老发布者的键下还有别的东西就留着
   DeleteRegKey /ifempty HKCU "Software\petalfall"
+  ; 卸载程序从这个值取语言，读不到就先弹一个选语言的框。模板只在安装进度页结束时写它，引导程序的静默安装不经过
+  ; 那一页，所以在这里补上；每次都写，覆盖更新之后也跟上系统现在的显示语言。
+  ; $LANGUAGE 在 .onInit 之后已由 NSIS 换成安装包自带语言里对上的那一种。
+  WriteRegStr "${MUI_LANGDLL_REGISTRY_ROOT}" "${MUI_LANGDLL_REGISTRY_KEY}" "${MUI_LANGDLL_REGISTRY_VALUENAME}" $LANGUAGE
 !macroend
 
 ; 模板的删除数据复选框只清 WebView2 档案和注册表，账户凭据和配置都留在原地。
 ; 便携模式下数据根就是安装目录，这里面可能有用户自己的东西，所以只按名删启动器写的文件和目录，
 ; 绝不递归删根目录。游戏目录 .minecraft 不在名单里，用户的存档和模组留着。
+; sync-publisher 也不在名单里：里面是服主发布整合包用的签名私钥，没留备份的服主删掉它，玩家都要换新链接重新订阅。
 ; config.json 和 data-format.json 都没有，说明这里不是落樱的数据根，同名的 logs、cache 不是我们的，一个都不碰。
 ; 没走完首次向导就关掉时根下只有 data-format.json；只认 config.json 的话它会留下，以后装进这里的旧版本见了它就拒绝打开。
 !macro PETALFALL_DELETE_DATA ROOT
@@ -147,10 +152,18 @@ FunctionEnd
     RMDir /r "${ROOT}\logs"
     RMDir /r "${ROOT}\cache"
     RMDir /r "${ROOT}\runtime"
+    ; 托管 Java 换新版本时下载的暂存与换下来的旧版本
+    RMDir /r "${ROOT}\runtime-update"
     RMDir /r "${ROOT}\authlib-injector"
     RMDir /r "${ROOT}\templates"
     ; 移实例的日志，没收尾的移动也在里面
     RMDir /r "${ROOT}\moves"
+    ; 同时有几局时多出来的接回记录，读不懂改名留下的也在里面
+    RMDir /r "${ROOT}\running-games"
+    ; 插件登记表、插件包与插件的全局数据，读不懂改名留下的登记表也在里面
+    RMDir /r "${ROOT}\plugins"
+    ; 维护者吊销列表的缓存
+    RMDir /r "${ROOT}\revocations"
     Delete "${ROOT}\data-format.json"
     RMDir "${ROOT}"
   ${EndIf}

@@ -13,7 +13,7 @@ import { useLoadingGate } from "../../lib/loading-gate";
 import { useReflow } from "../../lib/reflow";
 import { useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
-import { errorRecord } from "../../state/errors";
+import { errorText } from "../../state/errors";
 import { useLauncherActions } from "../../state/launcher";
 import {
   EXPORT_EXTRAS,
@@ -135,7 +135,7 @@ export function ExportModpackModal({ inst, lockReason, savesReason, onClose }: E
   // 主按钮常驻：读取中、读取失败时带原因禁用，读到后原位变成可用；不在读到时才插进底栏，把「取消」挤开
   const submitReason = !confirming
     ? settled && preview.status === "error"
-      ? errorRecord(preview.error).message
+      ? errorText(preview.error)
       : EXPORT_COPY.reading
     : draft.name.trim() === ""
       ? EXPORT_COPY.needName
@@ -204,13 +204,14 @@ export function ExportModpackModal({ inst, lockReason, savesReason, onClose }: E
               <Callout
                 tone="danger"
                 announce
+                fullText
                 action={
                   <Button variant="ghost" size="sm" onClick={preview.reload}>
                     {EXPORT_COPY.retry}
                   </Button>
                 }
               >
-                {errorRecord(preview.error).message}
+                {errorText(preview.error)}
               </Callout>
             );
           }
@@ -269,7 +270,7 @@ function ExportForm({ preview, draft, savesReason, skipped, listOpen, onListOpen
           {EXPORT_EXTRAS.map((extra) => {
             const stat = statOf(preview, extra);
             const present = stat.files > 0;
-            const missing = extra === "options" ? EXPORT_COPY.missingOptions : EXPORT_COPY.missingFolder;
+            const missing = extra === "options" ? EXPORT_COPY.missingOptions : extra === "tacz" ? EXPORT_COPY.missingGunPacks : EXPORT_COPY.missingFolder;
             const held = extra === "saves" ? savesReason : undefined;
             const disabledReason = present ? held : missing;
             return (
@@ -280,7 +281,9 @@ function ExportForm({ preview, draft, savesReason, skipped, listOpen, onListOpen
                   label={EXPORT_COPY.extra[extra]}
                   disabledReason={disabledReason}
                 />
-                <span className={styles.extraStat}>{present ? EXPORT_COPY.fileStat(stat.files, stat.bytes) : EXPORT_COPY.none}</span>
+                <span className={styles.extraStat} data-disabled={disabledReason === undefined ? undefined : ""}>
+                  {present ? EXPORT_COPY.fileStat(stat.files, stat.bytes) : EXPORT_COPY.none}
+                </span>
                 {extra === "saves" && (
                   <span className={styles.extraHint} data-disabled={disabledReason === undefined ? undefined : ""}>
                     {EXPORT_COPY.savesHint}
@@ -324,6 +327,7 @@ function ExportForm({ preview, draft, savesReason, skipped, listOpen, onListOpen
         <div className={styles.block}>
           <Callout
             tone="warn"
+            fullText
             action={
               <Button variant="ghost" size="sm" aria-expanded={listOpen} onClick={() => onListOpen(!listOpen)}>
                 {listOpen ? EXPORT_COPY.hideList : EXPORT_COPY.showList}
@@ -345,7 +349,7 @@ function ExportForm({ preview, draft, savesReason, skipped, listOpen, onListOpen
           </Appear>
         </div>
       )}
-      <Appear>{skipped > 0 && <Callout key="skipped" tone="info">{EXPORT_COPY.skipped(skipped)}</Callout>}</Appear>
+      <Appear>{skipped > 0 && <Callout key="skipped" tone="info" fullText>{EXPORT_COPY.skipped(skipped)}</Callout>}</Appear>
     </div>
   );
 }

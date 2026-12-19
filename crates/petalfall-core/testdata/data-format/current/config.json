@@ -6,8 +6,10 @@
       "cover_background": "art",
       "mode": "day",
       "panorama": true,
+      "performance_mode": true,
       "petals": false,
-      "reduce_motion": true
+      "reduce_motion": true,
+      "ui_scale": "100"
     },
     "auto_download_java": false,
     "cache_directory": "D:/PetalfallCache",
@@ -16,6 +18,7 @@
     "download_concurrency": 32,
     "download_restricted_curseforge_files": true,
     "download_source": "auto",
+    "download_speed_limit": 2097152,
     "extra_game_directories": [
       {
         "name": "PCL2",
@@ -34,6 +37,7 @@
     "game_directory": "D:/Games/.minecraft",
     "isolation_policy": "disabled",
     "language": "zh-CN",
+    "limit_download_speed": true,
     "memory": {
       "auto": false,
       "max_mb": 6144,
@@ -89,6 +93,7 @@
       "version": 2
     },
     "version_list_source": "official_first",
+    "watch_downloads_for_curseforge_files": true,
     "world_backup": {
       "auto": false,
       "keep_per_world": 8,
@@ -102,8 +107,10 @@
       "cover_background": "texture",
       "mode": "night",
       "panorama": true,
+      "performance_mode": true,
       "petals": false,
-      "reduce_motion": true
+      "reduce_motion": true,
+      "ui_scale": "110"
     },
     "auto_download_java": false,
     "cache_directory": "D:/PetalfallCache",
@@ -112,6 +119,7 @@
     "download_concurrency": 32,
     "download_restricted_curseforge_files": true,
     "download_source": "official_first",
+    "download_speed_limit": 2097152,
     "extra_game_directories": [
       {
         "name": "PCL2",
@@ -130,6 +138,7 @@
     "game_directory": "D:/Games/.minecraft",
     "isolation_policy": "mod_loaders_only",
     "language": "en-US",
+    "limit_download_speed": true,
     "memory": {
       "auto": false,
       "max_mb": 6144,
@@ -185,6 +194,7 @@
       "version": 2
     },
     "version_list_source": "mirror_first",
+    "watch_downloads_for_curseforge_files": true,
     "world_backup": {
       "auto": false,
       "keep_per_world": 8,
@@ -198,8 +208,10 @@
       "cover_background": "art",
       "mode": "system",
       "panorama": true,
+      "performance_mode": true,
       "petals": false,
-      "reduce_motion": true
+      "reduce_motion": true,
+      "ui_scale": "125"
     },
     "auto_download_java": false,
     "cache_directory": "D:/PetalfallCache",
@@ -208,6 +220,7 @@
     "download_concurrency": 32,
     "download_restricted_curseforge_files": true,
     "download_source": "mirror_first",
+    "download_speed_limit": 2097152,
     "extra_game_directories": [
       {
         "name": "PCL2",
@@ -225,7 +238,8 @@
     },
     "game_directory": "D:/Games/.minecraft",
     "isolation_policy": "non_release_only",
-    "language": "zh-CN",
+    "language": "zh-TW",
+    "limit_download_speed": true,
     "memory": {
       "auto": false,
       "max_mb": 6144,
@@ -281,6 +295,7 @@
       "version": 2
     },
     "version_list_source": "auto",
+    "watch_downloads_for_curseforge_files": true,
     "world_backup": {
       "auto": false,
       "keep_per_world": 8,
@@ -294,8 +309,10 @@
       "cover_background": "texture",
       "mode": "day",
       "panorama": true,
+      "performance_mode": true,
       "petals": false,
-      "reduce_motion": true
+      "reduce_motion": true,
+      "ui_scale": "150"
     },
     "auto_download_java": false,
     "cache_directory": "D:/PetalfallCache",
@@ -304,6 +321,7 @@
     "download_concurrency": 32,
     "download_restricted_curseforge_files": true,
     "download_source": "auto",
+    "download_speed_limit": 2097152,
     "extra_game_directories": [
       {
         "name": "PCL2",
@@ -321,7 +339,8 @@
     },
     "game_directory": "D:/Games/.minecraft",
     "isolation_policy": "mod_loaders_and_non_release",
-    "language": "en-US",
+    "language": "zh-CN",
+    "limit_download_speed": true,
     "memory": {
       "auto": false,
       "max_mb": 6144,
@@ -377,6 +396,7 @@
       "version": 2
     },
     "version_list_source": "official_first",
+    "watch_downloads_for_curseforge_files": true,
     "world_backup": {
       "auto": false,
       "keep_per_world": 8,
@@ -390,8 +410,10 @@
       "cover_background": "art",
       "mode": "night",
       "panorama": true,
+      "performance_mode": true,
       "petals": false,
-      "reduce_motion": true
+      "reduce_motion": true,
+      "ui_scale": "100"
     },
     "auto_download_java": false,
     "cache_directory": "D:/PetalfallCache",
@@ -400,6 +422,7 @@
     "download_concurrency": 32,
     "download_restricted_curseforge_files": true,
     "download_source": "official_first",
+    "download_speed_limit": 2097152,
     "extra_game_directories": [
       {
         "name": "PCL2",
@@ -417,7 +440,8 @@
     },
     "game_directory": "D:/Games/.minecraft",
     "isolation_policy": "all",
-    "language": "zh-CN",
+    "language": "en-US",
+    "limit_download_speed": true,
     "memory": {
       "auto": false,
       "max_mb": 6144,
@@ -473,6 +497,7 @@
       "version": 2
     },
     "version_list_source": "mirror_first",
+    "watch_downloads_for_curseforge_files": true,
     "world_backup": {
       "auto": false,
       "keep_per_world": 8,

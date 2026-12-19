@@ -14,13 +14,20 @@ export const GAME_LOG_EVENT = "petalfall://game-log";
 /** 游戏退出后的自动备份做完。开着自动备份时每局都推（这局没进过存档时两个列表都空），关着时不推。 */
 export const WORLD_BACKUP_EVENT = "petalfall://world-backup";
 
-/** 已有游戏在加载或运行时 launchGame 的错误码，detail 为 BusyDetail。同一时间只运行一个游戏。 */
+/** 被会话表的准入规则挡住、或开机接回上次的游戏还没做完时 launchGame 的错误码，detail 为 BusyDetail。 */
 export const BUSY_ERROR_CODE = "busy";
 
+/**
+ * loading：另一局正在加载；working_dir：另一局占着同一个工作目录（同一游戏目录里两个不隔离的实例）；limit：到了同时运行的
+ * 局数上限（只在退回单开时出现）；reattaching：开机接回上次的游戏还没做完。
+ */
+export type BusyReason = "loading" | "working_dir" | "limit" | "reattaching";
+
 export interface BusyDetail {
-  /** 占用者的实例 id。 */
-  version_id: string;
-  phase: "loading" | "running";
+  reason: BusyReason;
+  /** 挡住它的那一局的实例 id；reattaching 时为 null。 */
+  version_id: string | null;
+  phase: "loading" | "running" | null;
 }
 
 /** 账户二选一：账户库里的账户，或临时离线角色名；另一项显式传 null。 */
@@ -34,7 +41,10 @@ export type LaunchAccountArgs = { accountUuid: string; offlineName: null } | { a
 export type QuickPlayArg = { kind: "singleplayer"; world_dir_name: string } | { kind: "multiplayer"; address: string };
 
 export type LaunchArgs = {
-  /** 只作取消句柄（cancelTask）：启动不进下载队列，阶段事件以它标明属于哪一次启动。 */
+  /**
+   * 取消句柄（cancelTask），同时是这一局的会话 id：启动不进下载队列，阶段、日志、退出与备份事件以它标明属于哪一局，
+   * stopGame 也凭它结束这一局。
+   */
   taskId: string;
   versionId: string;
   /**
@@ -42,6 +52,8 @@ export type LaunchArgs = {
    * 判据是后端自己记下的那次失败码，不信前端；放行一次即消耗那条记录。普通启动传 false。
    */
   offlineFallback: boolean;
+  /** 这一次不执行实例的启动前命令：它失败（pre_launch_failed）后玩家选「这次跳过」时为 true，其余传 false。 */
+  skipPreLaunch: boolean;
   /** 普通启动显式传 null：入口不能因为漏传而悄悄变成普通启动。 */
   quickPlay: QuickPlayArg | null;
 } & LaunchAccountArgs;
@@ -59,11 +71,19 @@ export const WORLD_NOT_FOUND_CODE = "world_not_found";
 /** 启动时发现版本 JSON 不在了（在启动器之外被删掉）。 */
 export const VERSION_NOT_INSTALLED_CODE = "version_not_installed";
 
+/**
+ * 启动前没能补全、先放过的资源文件让这一局变成什么样。glyphs：缺字形文件，中文显示为方块；language：缺当前语言的语言文件或
+ * 语言列表，界面变成英文；sound：缺声音总表，没有声音。
+ */
+export type AssetEffect = "glyphs" | "language" | "sound";
+
 /** 启动成功：游戏进程已经起来。 */
 export interface LaunchedDto {
   pid: number | null;
   /** 这一局以离线方式进单人（未经账户验证）。 */
   offline: boolean;
+  /** 没有波及整局的缺失时不带这个键；只少几段声音不算。 */
+  asset_effects?: AssetEffect[];
 }
 
 /** 降级启动被拒绝时 invalid_argument 的 detail.field。 */
@@ -140,12 +160,15 @@ export interface LogLineDto {
 }
 
 export interface GameLogEvent {
+  /** 这一局的会话 id：本次启动的 taskId，接回的为后端给的 reattach-<pid>-<created>。 */
+  session_id: string;
   version_id: string;
   /** 按发生顺序排列。 */
   lines: LogLineDto[];
 }
 
 export interface GameExitEvent {
+  session_id: string;
   version_id: string;
   exit_code: number | null;
   /** 退出码非 0、拿不到退出码或日志有崩溃标记，且不是玩家结束的。 */
@@ -162,6 +185,7 @@ export interface WorldBackupFailureDto {
 }
 
 export interface WorldBackupEvent {
+  session_id: string;
   instance_id: string;
   /** 备份成了的存档文件夹名。 */
   backed_up: string[];
@@ -211,6 +235,7 @@ export const launchGame = (args: LaunchArgs): Promise<LaunchedDto> =>
     versionId: args.versionId,
     accountUuid: args.accountUuid,
     offlineFallback: args.offlineFallback,
+    skipPreLaunch: args.skipPreLaunch,
     offlineName: args.offlineName,
     quickPlay: args.quickPlay,
   });
@@ -223,6 +248,8 @@ export interface RunningGameAccountDto {
 }
 
 export interface RunningGameInfoDto {
+  /** 这一局的会话 id：这个后端进程自己启动的是当时的 taskId，接回的为 reattach-<pid>-<created>。 */
+  session_id: string;
   version_id: string;
   pid: number | null;
   /** 这次启动开始（会话日志开始）的 Unix 毫秒。 */
@@ -236,7 +263,7 @@ export interface RunningGameInfoDto {
   account: RunningGameAccountDto;
 }
 
-/** 上次关闭前在跑的那局游戏的记录读不出来。 */
+/** 上次关闭前在跑的一局游戏的记录读不出来。 */
 export interface BrokenRecordDto {
   /** 读不出的记录原来的路径。 */
   path: string;
@@ -247,19 +274,20 @@ export interface BrokenRecordDto {
 }
 
 export interface RunningGameDto {
-  game: RunningGameInfoDto | null;
-  /** 只在整个后端进程里第一次调用时给出，之后恒为 null。 */
-  broken_record: BrokenRecordDto | null;
+  /** 此刻已经跑起来的各局，按开局先后；还在加载的不算。 */
+  games: RunningGameInfoDto[];
+  /** 开机时读不出的接回记录，只在整个后端进程里第一次调用时给出，之后恒为空。 */
+  broken_records: BrokenRecordDto[];
 }
 
 /**
- * 此刻已经跑起来的游戏：后端先等开机时的接回尝试做完再回答，正常启动的与接回的都算；还在加载阶段的不算，game 为 null。
+ * 此刻已经跑起来的各局：后端先等开机时的接回尝试做完再回答，正常启动的与接回的都算。
  * 前端会话只在内存里，开机与渲染进程重载后都靠它把运行态找回来。
  */
 export const runningGame = (): Promise<RunningGameDto> => invoke<RunningGameDto>("running_game");
 
-/** 结束运行中的游戏；结局经 GAME_EXIT_EVENT 推送。没有运行中的游戏时为空操作，加载中的启动用 cancelTask 取消。 */
-export const stopGame = (): Promise<void> => invoke<void>("stop_game");
+/** 结束一局；结局经 GAME_EXIT_EVENT 推送。查不到这个会话 id 时为空操作。加载中的启动用 cancelTask 取消。 */
+export const stopGame = (sessionId: string): Promise<void> => invoke<void>("stop_game", { sessionId });
 
 /** 当前游戏目录的游玩统计：记录按游戏目录分开，换了游戏目录结果随之不同。 */
 export const playStats = (range: PlayRangeArgs): Promise<PlayStatsDto> => invoke<PlayStatsDto>("play_stats", { range: { from: range.from, to: range.to } });

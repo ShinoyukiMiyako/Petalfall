@@ -1,0 +1,21 @@
+{
+  "type": "row",
+  "gap": "tight",
+  "align": "between",
+  "wrap": true,
+  "children": [
+    {
+      "type": "badge",
+      "key": "online",
+      "text": "在线",
+      "tone": "positive"
+    },
+    {
+      "type": "button",
+      "key": "refresh",
+      "label": "刷新",
+      "variant": "quiet",
+      "action": "refresh"
+    }
+  ]
+}

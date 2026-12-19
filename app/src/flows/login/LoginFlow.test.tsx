@@ -192,18 +192,34 @@ describe("暂无账户", () => {
     await flush();
     expect(title()).toBe(NO_ACCOUNT_COPY.title);
     const panel = dialog();
-    expect(panel?.dataset.size).toBe("sm");
+    expect(panel?.dataset.size).toBe("md");
     act(() => button(NO_ACCOUNT_COPY.addOffline).click());
     await flush();
     expect(launcher.state.login).toEqual({ kind: "offline", intent: { kind: "launch", instanceId: "生存", quickPlay: null } });
     expect(title()).toBe(OFFLINE_DIALOG_COPY.title);
-    // 不是旧弹窗退场、新弹窗入场：同一块面板形变到离线的尺寸，浮层根里始终只有一层遮罩
+    // 不是旧弹窗退场、新弹窗入场：同一块面板形变到离线的内容，浮层根里始终只有一层遮罩
     expect(dialog()).toBe(panel);
     expect(panel?.dataset.size).toBe("md");
     expect(document.querySelectorAll("[data-sk-modal-layer]")).toHaveLength(1);
     // 被点的按钮随旧内容消失，焦点交给新内容里带 data-autofocus 的输入框
     expect(document.activeElement).toBe(inputs()[0]);
     expect(inputs()[0].placeholder).toBe(OFFLINE_DIALOG_COPY.placeholder);
+  });
+
+  it("底栏左侧的外置登录：同一个弹窗换成外置登录，保留启动意图", async () => {
+    bootOverrides(ipc, { accounts: [], instances: [instanceDto("生存")] });
+    ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
+    await mount({ presence: true });
+    await act(async () => {
+      await launcher.actions.launch("生存");
+    });
+    await flush();
+    const panel = dialog();
+    act(() => button(NO_ACCOUNT_COPY.addAuthlib).click());
+    await flush();
+    expect(launcher.state.login).toEqual({ kind: "authlib", intent: { kind: "launch", instanceId: "生存", quickPlay: null }, prefill: null, dropped: null });
+    expect(title()).toBe(AUTHLIB_COPY.title);
+    expect(dialog()).toBe(panel);
   });
 
   it("构建里没有微软登录 client_id：添加微软账户置灰并挂上原因，点了不发起登录", async () => {
@@ -226,6 +242,39 @@ describe("暂无账户", () => {
     expect(callsOf(ipc, "microsoft_login")).toEqual([]);
     expect(title()).toBe(NO_ACCOUNT_COPY.title);
     expect(button(NO_ACCOUNT_COPY.addOffline).getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("断网：微软与外置登录带「联网后才能登录」置灰，主按钮与初始焦点让给离线账户，点了不换内容", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    bootOverrides(ipc, { accounts: [], instances: [instanceDto("生存")] });
+    ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
+    await mount();
+    await act(async () => {
+      await launcher.actions.launch("生存");
+    });
+    await flush();
+    expect(title()).toBe(NO_ACCOUNT_COPY.title);
+    const microsoft = button(NO_ACCOUNT_COPY.addMicrosoft);
+    const authlib = button(NO_ACCOUNT_COPY.addAuthlib);
+    const offline = button(NO_ACCOUNT_COPY.addOffline);
+    expect([microsoft.getAttribute("aria-disabled"), authlib.getAttribute("aria-disabled"), offline.getAttribute("aria-disabled")]).toEqual(["true", "true", null]);
+    expect([offline.dataset.variant, microsoft.dataset.variant]).toEqual(["primary", "secondary"]);
+    expect([offline.hasAttribute("data-autofocus"), microsoft.hasAttribute("data-autofocus")]).toEqual([true, false]);
+    const host = microsoft.closest("[data-tooltip-host]");
+    if (host === null) throw new Error("微软登录按钮外面没有提示宿主");
+    act(() => {
+      host.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(NO_ACCOUNT_COPY.needsNetwork);
+    act(() => microsoft.click());
+    act(() => authlib.click());
+    await flush();
+    expect(callsOf(ipc, "microsoft_login")).toEqual([]);
+    expect(launcher.state.login?.kind).toBe("no_account");
+    expect(title()).toBe(NO_ACCOUNT_COPY.title);
   });
 });
 
@@ -606,7 +655,7 @@ describe("微软设备码弹窗", () => {
   };
   const code = { user_code: "PF7Q-X2LM", verification_uri: "https://www.microsoft.com/link", expires_in: 900, interval: 5, message: "" };
 
-  it("拿到代码后逐格显示；「复制并打开网页」先复制代码再在浏览器里打开验证页", async () => {
+  it("拿到代码后逐格显示；「复制并打开网页」先复制代码，再打开带着代码的验证页", async () => {
     pendingLogin();
     await mount();
     act(() => void launcher.actions.startMicrosoftLogin());
@@ -619,7 +668,33 @@ describe("微软设备码弹窗", () => {
     act(() => button(MICROSOFT_LOGIN_COPY.copyAndOpen).click());
     await flush();
     expect(writeText).toHaveBeenCalledWith("PF7Q-X2LM");
+    expect(opened).toEqual(["https://www.microsoft.com/link?otc=PF7Q-X2LM"]);
+  });
+
+  // 代码失效时带代码的网址只有错误页，没有输入框：链接行的打开键给原网址，不复制、不带代码
+  it("链接行的打开键：打开不带代码的验证页", async () => {
+    pendingLogin();
+    await mount();
+    act(() => void launcher.actions.startMicrosoftLogin());
+    act(() => emit(DEVICE_CODE_EVENT, code));
+    await flush();
+    const open = dialog()?.querySelector<HTMLButtonElement>(`button[aria-label="${MICROSOFT_LOGIN_COPY.openPlain}"]`);
+    if (open === null || open === undefined) throw new Error("链接行里没有打开键");
+    act(() => open.click());
+    await flush();
     expect(opened).toEqual(["https://www.microsoft.com/link"]);
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it("验证页不是微软的 link 页时原样打开，不加参数", async () => {
+    pendingLogin();
+    await mount();
+    act(() => void launcher.actions.startMicrosoftLogin());
+    act(() => emit(DEVICE_CODE_EVENT, { ...code, verification_uri: "https://microsoft.com/devicelogin" }));
+    await flush();
+    act(() => button(MICROSOFT_LOGIN_COPY.copyAndOpen).click());
+    await flush();
+    expect(opened).toEqual(["https://microsoft.com/devicelogin"]);
   });
 
   // 退场中的面板处理函数停在关上那一刻：「复制并打开网页」没有自带判断，退场途中还按得到的话会再复制一次、再开一次网页
@@ -635,7 +710,7 @@ describe("微软设备码弹窗", () => {
     press("Enter");
     await flush();
     expect(writeText).toHaveBeenCalledTimes(1);
-    expect(opened).toEqual(["https://www.microsoft.com/link"]);
+    expect(opened).toEqual(["https://www.microsoft.com/link?otc=PF7Q-X2LM"]);
 
     await act(async () => {
       await launcher.actions.closeLogin();
@@ -648,7 +723,7 @@ describe("微软设备码弹窗", () => {
     press(" ");
     await flush();
     expect(writeText).toHaveBeenCalledTimes(1);
-    expect(opened).toEqual(["https://www.microsoft.com/link"]);
+    expect(opened).toEqual(["https://www.microsoft.com/link?otc=PF7Q-X2LM"]);
     expect(layer?.hasAttribute("inert")).toBe(true);
   });
 
@@ -687,6 +762,39 @@ describe("微软设备码弹窗", () => {
     expect(status()?.textContent).toContain(MICROSOFT_LOGIN_COPY.waiting);
     // 还是同一张面：没有整块换掉、没有退场中的旧内容
     expect(dialog()?.querySelector("[inert]")).toBeNull();
+  });
+
+  it("代码格下方常驻防骗提示：获取代码时就在，代码到了还是同一个节点；登录成功换成功区之后不再显示", async () => {
+    const login = deferred<AccountDto>();
+    ipc.overrides.set("microsoft_login", () => login.promise);
+    ipc.overrides.set("skin_info", () => null);
+    const sakura = accountDto({ uuid: "0f3c5a7e9b1d4f6a8c2e4a6b8d0f2a4c", name: "Sakura", account_type: "microsoft" });
+    await mount();
+    act(() => void launcher.actions.startMicrosoftLogin());
+    await flush();
+    const note = () => [...(dialog()?.querySelectorAll("p") ?? [])].find((p) => p.textContent === DEVICE_DIALOG_COPY.scamNote && live(p));
+    const first = note();
+    if (first === undefined) throw new Error("获取代码时没有防骗提示");
+    expect(first.closest("li")?.textContent).toContain(MICROSOFT_LOGIN_COPY.stepCode);
+
+    act(() => emit(DEVICE_CODE_EVENT, code));
+    await flush();
+    const cells = dialog()?.querySelector(`[aria-label="${DEVICE_DIALOG_COPY.codeLabel("PF7Q-X2LM")}"]`);
+    if (cells === null || cells === undefined) throw new Error("代码没有显示");
+    expect(note()).toBe(first);
+    // 排在代码格之后，同在第二步那一格里
+    expect(cells.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(cells.closest("li")).toBe(first.closest("li"));
+
+    bootOverrides(ipc, { accounts: [accountDto({ name: "Alex" }), sakura], current: sakura });
+    await act(async () => {
+      login.resolve(sakura);
+      await settle();
+    });
+    await flush();
+    expect(title()).toBe(DEVICE_DIALOG_COPY.doneTitle);
+    expect(note()).toBeUndefined();
+    expect(liveText()).not.toContain(DEVICE_DIALOG_COPY.scamNote);
   });
 
   it("复制失败就不打开网页，并报「复制失败」", async () => {
@@ -787,6 +895,25 @@ describe("微软设备码弹窗", () => {
     expect(opened).toEqual(["https://www.xbox.com/"]);
   });
 
+  it.each([
+    { code: "XstsChildAccount", button: "打开 Microsoft 家庭", url: "https://account.microsoft.com/family", others: ["关闭", "重试"] },
+    { code: "XstsAdultVerificationRequired", button: "打开 Xbox 官网", url: "https://aka.ms/XboxAgeVerification", others: ["关闭", "重试"] },
+    { code: "MinecraftProfileNotFound", button: "打开 Minecraft 官网", url: "https://www.minecraft.net/msaprofile/mygames/editprofile", others: ["关闭", "改用离线账户", "重试"] },
+  ])("要到网页上处理的失败 $code：「$button」打开对应网页，其余按钮照旧，弹窗不关", async ({ code, button: label, url, others }) => {
+    ipc.overrides.set("microsoft_login", () => {
+      throw new IpcError(code, "登录被拒绝");
+    });
+    await mount();
+    act(() => void launcher.actions.startMicrosoftLogin());
+    await flush();
+    const labels = buttons().map(labelOf);
+    for (const other of others) expect(labels).toContain(other);
+    act(() => button(label).click());
+    await flush();
+    expect(opened).toEqual([url]);
+    expect(dialog()).not.toBeNull();
+  });
+
   it("微软一侧服务故障：说明不是账户或网络的问题，「重试」重新发起登录", async () => {
     ipc.overrides.set("microsoft_login", () => {
       throw new IpcError("ServiceUnavailable", "微软登录服务暂时不可用（XSTS 授权：HTTP 503）", { step: "XSTS 授权", status: 503 });
@@ -848,7 +975,7 @@ describe("微软设备码弹窗", () => {
 
   it("构建里没有 client_id：说明是此版本未内置微软登录，只给「打开设置」，不给重试", async () => {
     ipc.overrides.set("microsoft_login", () => {
-      throw new IpcError("MsaClientIdMissing", "此版本未内置微软登录 client_id：在设置的「常规 · 高级」里填入，或者设环境变量 PETALFALL_MSA_CLIENT_ID");
+      throw new IpcError("MsaClientIdMissing", "此版本未内置微软登录 client_id。请在「设置 · 常规 · 高级」中填入，或设置环境变量 PETALFALL_MSA_CLIENT_ID");
     });
     await mount();
     act(() => void launcher.actions.startMicrosoftLogin());

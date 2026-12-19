@@ -179,3 +179,15 @@
   align-items: center;
   gap: var(--sk-space-6);
 }
+
+/* 插件命令打开网址前的确认框：完整网址单独成行，长网址在任意位置折行，不被弹窗截断 */
+.confirmUrl {
+  display: block;
+  margin-top: var(--sk-space-6);
+  color: var(--sk-text);
+  font-family: var(--sk-mono);
+  font-size: var(--sk-fs-mono);
+  line-height: var(--sk-lh-mono);
+  overflow-wrap: anywhere;
+  user-select: text;
+}

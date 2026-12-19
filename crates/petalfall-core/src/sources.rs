@@ -1,8 +1,9 @@
 //! 下载源计划：把三档策略落成具体的源顺序。
 //!
 //! 尽量官方 / 尽量镜像是静态顺序；自动档按门面上共享的测速结论排序，没有结论时取兜底顺序（镜像在前）。
-//! 测速只在下载 Mojang 产物的长任务入口做（[`Petalfall::prepare_sources`]），元数据与界面列表只读缓存：
-//! 新建实例页这类首屏若也等探针，网络不佳时每次打开都要多等一个探针超时。
+//! 测速只在下载 Mojang 产物的长任务入口做（[`Petalfall::prepare_sources`]），另有检查 Java 更新：它要与随后的
+//! 更新读同一个源的清单。其余元数据与界面列表只读缓存：新建实例页这类首屏若也等探针，网络不佳时每次打开都要多等
+//! 一个探针超时。
 //!
 //! 熔断沉底不在这里做：下载引擎对每个文件的候选地址都会按共享的源健康表重排，测速顺序与熔断自然叠加。
 
@@ -293,6 +294,56 @@ pub(crate) mod tests {
                 "{ttl:?}"
             );
         }
+    }
+
+    /// 改代理之后先前的测速结论作废，下一个任务按新线路重测；改之前开始的任务仍用它自己那份。官方只答得上头一轮，
+    /// 第二轮探不通，重测之后排在前面的就换成了镜像。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn changing_the_proxy_discards_the_measured_order() {
+        let official = MockServer::start().await;
+        let mirror = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(SAMPLE_PATH))
+            .respond_with(partial())
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&official)
+            .await;
+        mount_probe(&official, ResponseTemplate::new(503)).await;
+        mount_probe(&mirror, partial().set_delay(Duration::from_millis(300))).await;
+        let mut petalfall =
+            petalfall_between(&official, &mirror, DownloadSourcePolicy::Auto, LONG_TTL);
+        petalfall.prepare_sources().await.unwrap();
+        let official_first = vec![MirrorSource::Official, MirrorSource::BmclApi];
+        let mirror_first = vec![MirrorSource::BmclApi, MirrorSource::Official];
+        assert_eq!(
+            petalfall.source_order(DownloadSourcePolicy::Auto),
+            official_first
+        );
+        let running = petalfall.clone();
+
+        petalfall
+            .set_proxy(crate::config::ProxyMode::None, None, None)
+            .unwrap();
+
+        petalfall.prepare_sources().await.unwrap();
+        assert_eq!(
+            (probe_count(&official).await, probe_count(&mirror).await),
+            (2, 2)
+        );
+        assert_eq!(
+            petalfall.source_order(DownloadSourcePolicy::Auto),
+            mirror_first
+        );
+        running.prepare_sources().await.unwrap();
+        assert_eq!(
+            (probe_count(&official).await, probe_count(&mirror).await),
+            (2, 2)
+        );
+        assert_eq!(
+            running.source_order(DownloadSourcePolicy::Auto),
+            official_first
+        );
     }
 
     /// 实测镜像排在前面（官方探不通）、但它在共享健康表上已经熔断：下载这一个文件时镜像沉底，

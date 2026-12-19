@@ -214,6 +214,7 @@ const EXISTING_KINDS: readonly ExistingKind[] = ["upgrade", "same", "newer", "br
 const FAILURE_DETAIL: Readonly<Record<FailureCode, string>> = {
   dir_unwritable: "os error 5",
   disk_full: "os error 112",
+  exe_in_use: `E:\\${APP_NAME_EN}\\${APP_NAME_EN}.exe: Windows Explorer (process 4242)`,
   extract_failed: "os error 225",
   payload_exit: "2",
   verify_failed: "uninstall.exe missing",
@@ -287,7 +288,7 @@ function dataBlockOf(data: (typeof DATA)[number], root: string): DataBlock {
     case "newer_unnamed":
       return { problem: "too_new", path, recorded: 2, supported: 1, reason: null, writtenBy: null, writtenByChannel: null };
     case "unreadable":
-      return { problem: "unreadable", path, recorded: null, supported: 1, reason: "缺 data_format", writtenBy: null, writtenByChannel: null };
+      return { problem: "unreadable", path, recorded: null, supported: 1, reason: { kind: "no_number" }, writtenBy: null, writtenByChannel: null };
   }
 }
 

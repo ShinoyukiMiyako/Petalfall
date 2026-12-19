@@ -1,5 +1,5 @@
-// 发布流水线在编译之前读出各通道真正发布过的最高版本，据此做版本先后检查与数据格式号不倒退的检查；
-// 构建之后再核对安装包的载荷头。
+// 发布流水线在编译之前读出各通道真正发布过的最高版本，据此做版本先后检查与数据格式号不倒退的检查，
+// 并算出写进构建的出厂底线；构建之后再核对安装包的载荷头。
 // 某个通道「发布过某个版本」只采信用该通道公钥验得过签名的清单或 Release 附件，tag 名只用来定位：
 // 伪造的 tag、乱写的清单都抬不高也压不低结果，最多让构建失败。
 // 用法见 USAGE。失败时打 ::error:: 并以非零退出；给 shell 读的输出一行一条，字段用 tab 分隔。
@@ -17,10 +17,11 @@ export { compareVersions };
 const USAGE = [
   "用法：",
   "  release-heads.mjs read <仓库> <heads 文件>",
-  "  release-heads.mjs gate <dev|beta> <release|rehearsal> <本包版本> <heads 文件>",
-  "  release-heads.mjs data-format <dev|beta> <release|rehearsal> <heads 文件> <仓库>",
+  "  release-heads.mjs gate <dev|beta|stable> <release|rehearsal> <本包版本> <heads 文件>",
+  "  release-heads.mjs data-format <dev|beta|stable> <release|rehearsal> <heads 文件> <仓库>",
   "  release-heads.mjs payload <本包版本> <magic> <版本> <data_format> <caps>",
-  "仓库写成 owner/name。rehearsal 只给不在 beta 分支上的测试版演练用：版本先后与数据格式号的检查不过时只打 notice，",
+  "  release-heads.mjs floors <dev|beta|stable> <heads 文件>",
+  "仓库写成 owner/name。rehearsal 只给测试版、正式版在发布分支之外的演练用：版本先后与数据格式号的检查不过时只打 notice，",
   "读取出错照样失败；dev 没有演练。",
 ].join("\n");
 
@@ -62,10 +63,12 @@ const SHAPES = Object.freeze({
   beta: new RegExp(`^[1-9][0-9]*\\.${NUM}\\.${NUM}-beta\\.${NUM}$`),
   stable: new RegExp(`^[1-9][0-9]*\\.${NUM}\\.${NUM}$`),
 });
-// 本包版本只按通道的预发布标识认形状，主版本与补丁段交给基础号那一条去拒，报错才说得出为什么
+// 预览版、测试版的本包版本只按预发布标识认形状，主版本与补丁段交给基础号那一条去拒，报错才说得出为什么。
+// 正式版没有基础号那一条（补丁段可以不为 0），主版本为 0 的在这里就拒：read 不认这样的正式版，发出去也当没发过
 const PACKAGE_SHAPES = Object.freeze({
-  dev: new RegExp(`^(${CORE})-dev\\.${NUM}$`),
-  beta: new RegExp(`^(${CORE})-beta\\.${NUM}$`),
+  dev: { pattern: new RegExp(`^(${CORE})-dev\\.${NUM}$`), form: "X.Y.Z-dev.N" },
+  beta: { pattern: new RegExp(`^(${CORE})-beta\\.${NUM}$`), form: "X.Y.Z-beta.N" },
+  stable: { pattern: new RegExp(`^([1-9][0-9]*\\.${NUM}\\.${NUM})$`), form: "X.Y.Z（主版本至少为 1）" },
 });
 // 补丁段留给正式版补丁：dev 一旦用 X.Y.(Z+1) 当基础号，正式版补丁就会撞号
 const SHUTTLE_BASE = /^[1-9][0-9]*\.(?:0|[1-9][0-9]*)\.0$/;
@@ -337,8 +340,9 @@ function requireBase(base, failures) {
 }
 
 function packageBase(channel, version) {
-  const match = typeof version === "string" ? PACKAGE_SHAPES[channel].exec(version) : null;
-  if (match === null) throw new UsageError(`本包版本 ${JSON.stringify(version)} 不是${LABELS[channel]}的形状 X.Y.Z-${channel}.N`);
+  const { pattern, form } = PACKAGE_SHAPES[channel];
+  const match = typeof version === "string" ? pattern.exec(version) : null;
+  if (match === null) throw new UsageError(`本包版本 ${JSON.stringify(version)} 不是${LABELS[channel]}的形状 ${form}`);
   return match[1];
 }
 
@@ -392,6 +396,25 @@ export function betaGate(version, heads) {
   return { failures, notices };
 }
 
+// 正式版 X.Y.0 高于同一基础号的所有预览版：发它之前 dev 要先抬到下一个基础号、发过预览版，否则预览版落在正式版后面，
+// 之后的预览版也会一直被 devGate 挡住。补丁 X.Y.Z 走同一条。不和测试版比：补丁不经过测试版，而下一个基础号的测试版可能已经发出。
+export function stableGate(version, heads) {
+  packageBase("stable", version);
+  const failures = [];
+  const notices = [];
+  if (heads.dev === null) {
+    notices.push("预览版还没有验得过的发布，不比本包是否低于预览版");
+  } else if (compareVersions(version, heads.dev.version) >= 0) {
+    failures.push(`本包 ${version} 不低于${describeHead("dev", heads.dev)}：正式版必须低于预览版，先在 dev 上抬基础号、发出预览版`);
+  }
+  if (heads.stable !== null && compareVersions(version, heads.stable.version) <= 0) {
+    failures.push(`本包 ${version} 不高于${describeHead("stable", heads.stable)}：正式版客户端只装更新的版本`);
+  }
+  return { failures, notices };
+}
+
+const GATES = Object.freeze({ dev: devGate, beta: betaGate, stable: stableGate });
+
 export function parseDataFormat(text, what) {
   const values = text
     .split(/\r?\n/)
@@ -423,17 +446,17 @@ function ensureCommit(deps, commit) {
   runGit(deps, ["fetch", "--depth=1", "origin", commit]);
 }
 
-// 「本通道上一次发布的那个提交」里的号：dev 是滚动预发布 tag 所指的提交，beta 是 v<已发布的最高测试版>。
+// 「本通道上一次发布的那个提交」里的号：dev 是滚动预发布 tag 所指的提交，beta、stable 是 v<本通道已发布的最高版本>。
 // tag 不存在（别的运行正在重建预发布）或那个提交里还没有这个文件时跳过，返回 null。
 function previousDataFormat(deps, { channel, heads, remote }, notices) {
   let tag;
   if (channel === "dev") {
     tag = DEV_RELEASE_TAG;
-  } else if (heads.beta === null) {
-    notices.push("测试版还没有验得过的发布，不查数据格式号是否倒退");
+  } else if (heads[channel] === null) {
+    notices.push(`${LABELS[channel]}还没有验得过的发布，不查数据格式号是否倒退`);
     return null;
   } else {
-    tag = `v${heads.beta.version}`;
+    tag = `v${heads[channel].version}`;
   }
   const commit = remoteTagCommit(deps, remote, tag);
   if (commit === null) {
@@ -450,10 +473,10 @@ function previousDataFormat(deps, { channel, heads, remote }, notices) {
   return value;
 }
 
-// 测试版只能拿 dev 上已有的号：dev 第一父链上第一次把号改成 N 的提交必须是 HEAD 的祖先。
+// 测试版与正式版只能拿 dev 上已有的号：dev 第一父链上第一次把号改成 N 的提交必须是 HEAD 的祖先。
 // 把 dev 上的加号提交单独摘进 beta 时，beta 上的是摘出来的新提交，dev 上那个提交不在 HEAD 的历史里；
-// 经晋级合并带进来的号，那个提交随合并成为祖先。
-function ancestorFailure(deps, current) {
+// 经晋级合并带进来的号，那个提交随合并成为祖先。正式版同样：晋级 PR 没用合并提交合、或补丁里单独摘了加号的提交，都在这里挡下。
+function ancestorFailure(deps, channel, current) {
   const shallow = runGit(deps, ["rev-parse", "--is-shallow-repository"]).trim() === "true";
   runGit(deps, ["fetch", ...(shallow ? ["--unshallow"] : []), "origin", "+refs/heads/dev:refs/remotes/origin/dev"]);
   const commits = runGit(deps, ["log", "--first-parent", "--reverse", "--format=%H", "refs/remotes/origin/dev", "--", DATA_FORMAT_PATH])
@@ -461,7 +484,7 @@ function ancestorFailure(deps, current) {
     .filter((line) => line !== "");
   const introduced = commits.find((commit) => dataFormatAt(deps, commit) === current);
   if (introduced === undefined) {
-    return `dev 的第一父链上没有哪个提交把数据格式号改成 ${current}：测试版只能拿 dev 上已有的号`;
+    return `dev 的第一父链上没有哪个提交把数据格式号改成 ${current}：${LABELS[channel]}只能拿 dev 上已有的号`;
   }
   const check = deps.git(["merge-base", "--is-ancestor", introduced, "HEAD"]);
   if (check.status === 0) {
@@ -469,7 +492,7 @@ function ancestorFailure(deps, current) {
     return null;
   }
   if (check.status === 1) {
-    return `dev 上把数据格式号改成 ${current} 的提交 ${introduced} 不是 HEAD 的祖先：加号的提交只能随晋级合并进入测试版，不能单独摘进来`;
+    return `dev 上把数据格式号改成 ${current} 的提交 ${introduced} 不是 HEAD 的祖先：加号的提交只能随晋级合并进入${LABELS[channel]}，不能单独摘进来`;
   }
   throw new Error(`git merge-base --is-ancestor ${introduced} HEAD 以 ${check.status} 退出：${check.stderr.trim()}`);
 }
@@ -483,8 +506,8 @@ export function checkDataFormat({ channel, heads, remote }, deps) {
   if (previous !== null && current < previous) {
     failures.push(`本提交的数据格式号 ${current} 小于上一次发布的 ${previous}：号只能随加号的提交往上走，回退掉加号的提交会让旧数据被当成新格式读`);
   }
-  if (channel === "beta") {
-    const failure = ancestorFailure(deps, current);
+  if (channel !== "dev") {
+    const failure = ancestorFailure(deps, channel, current);
     if (failure !== null) failures.push(failure);
   }
   return { current, previous, failures, notices };
@@ -511,6 +534,16 @@ export function payloadFailures({ version, magic, headerVersion, dataFormat, cap
   return failures;
 }
 
+// 只带比本包慢的通道，由快到慢：预览版永远不是立即切换的目标；本包自己的通道构建时读到的是上一次发布，带上也用不上。
+// 启动器要求键集合恰好是这几个，对不上就整份当读不出、立即切换一律不可用，所以键与先后在这里定死。
+// 正式版没有更慢的通道，恒为 {}，照样要写进构建：官方构建缺这个变量编译不过。
+const SLOWER_CHANNELS = Object.freeze({ dev: Object.freeze(["beta", "stable"]), beta: Object.freeze(["stable"]), stable: Object.freeze([]) });
+
+// 出厂底线：一行不带空白的 JSON，值取 heads 里验过签的版本串，构建时还没发布的通道写 null
+export function formatFloors(channel, heads) {
+  return JSON.stringify(Object.fromEntries(SLOWER_CHANNELS[channel].map((slower) => [slower, heads[slower] === null ? null : heads[slower].version])));
+}
+
 // 工作流命令的数据里换行与 % 要转义，否则多行报错只剩第一行
 function annotate(kind, message) {
   return `::${kind}::${message.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A")}`;
@@ -525,14 +558,18 @@ function expectArgs(args, names) {
   if (empty.length > 0) throw new UsageError(`${empty.join("、")} 是空的`);
 }
 
+function requireChannel(channel) {
+  if (!CHANNEL_NAMES.includes(channel)) throw new UsageError(`通道只能是 ${CHANNEL_NAMES.join("、")}：${JSON.stringify(channel)}`);
+}
+
 function channelAndMode(channel, mode) {
-  if (channel !== "dev" && channel !== "beta") throw new UsageError(`通道只能是 dev 或 beta：${JSON.stringify(channel)}`);
+  requireChannel(channel);
   if (!MODES.includes(mode)) throw new UsageError(`模式只能是 ${MODES.join(" 或 ")}：${JSON.stringify(mode)}`);
   // dev 每次推送都发布，没有不发布的演练；把检查降成 notice 只会让违规的 dev 包发出去
   if (channel === "dev" && mode !== "release") throw new UsageError("dev 没有演练模式，只能传 release");
 }
 
-// 演练的测试版本来就不发布；dev 还停在旧基础号、还没有数据格式号的时候也要能演练，所以检查不过只记下来、不挡构建
+// 演练的包本来就不发布；dev 还停在旧基础号、还没有数据格式号的时候也要能演练，所以检查不过只记下来、不挡构建
 function conclude(deps, { failures, notices }, mode, passed) {
   for (const notice of notices) deps.err(annotate("notice", notice));
   if (failures.length === 0) {
@@ -567,15 +604,14 @@ async function dispatch([command, ...args], deps) {
       return 0;
     }
     case "gate": {
-      expectArgs(args, ["dev|beta", "release|rehearsal", "本包版本", "heads 文件"]);
+      expectArgs(args, ["dev|beta|stable", "release|rehearsal", "本包版本", "heads 文件"]);
       const [channel, mode, version, headsPath] = args;
       channelAndMode(channel, mode);
       const heads = parseHeads(readFileSync(headsPath, "utf8"));
-      const result = channel === "dev" ? devGate(version, heads) : betaGate(version, heads);
-      return conclude(deps, result, mode, `版本先后检查通过：${version}`);
+      return conclude(deps, GATES[channel](version, heads), mode, `版本先后检查通过：${version}`);
     }
     case "data-format": {
-      expectArgs(args, ["dev|beta", "release|rehearsal", "heads 文件", "仓库"]);
+      expectArgs(args, ["dev|beta|stable", "release|rehearsal", "heads 文件", "仓库"]);
       const [channel, mode, headsPath, repo] = args;
       channelAndMode(channel, mode);
       requireRepo(repo);
@@ -593,6 +629,15 @@ async function dispatch([command, ...args], deps) {
       const source = parseDataFormat(deps.dataFormatSource(), DATA_FORMAT_PATH);
       const failures = payloadFailures({ version, magic, headerVersion, dataFormat, caps }, source);
       return conclude(deps, { failures, notices: [] }, "release", `载荷头核对通过：${magic}\t${headerVersion}\t${dataFormat}\t${caps}`);
+    }
+    case "floors": {
+      expectArgs(args, ["dev|beta|stable", "heads 文件"]);
+      const [channel, headsPath] = args;
+      requireChannel(channel);
+      const heads = parseHeads(readFileSync(headsPath, "utf8"));
+      // 工作流用命令替换把整段标准输出当成底线写进构建，这里只能打这一行
+      deps.out(formatFloors(channel, heads));
+      return 0;
     }
     default:
       throw new UsageError(`不认识的子命令：${JSON.stringify(command)}`);

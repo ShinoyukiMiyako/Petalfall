@@ -8,7 +8,7 @@ import { HERO_COPY, OVERVIEW_COPY } from "../pages/instance/copy";
 import type { BaseConflictDto, MoveBlockerDto } from "../ipc/instances";
 import { GPU_COPY } from "../pages/settings/copy";
 import { TASKS_COPY } from "../pages/tasks/copy";
-import { ACTION_ERROR, CONFIRM_COPY, DELETE_INSTANCE_COPY, failureCopy, failureToastLabel, INSTALL_PHASE_LABEL, lockReason, microsoftLoginFailure, moveBlockerReason, sentence, TASK_TEXT, TASK_TOAST, taskFailureReason, taskPhaseText, taskStatusLabel, TOAST_COPY, withoutSettingsAction, type FailureContext } from "./flows";
+import { ACTION_ERROR, CONFIRM_COPY, DELETE_INSTANCE_COPY, failureCopy, failureToastLabel, INSTALL_PHASE_LABEL, LAUNCH_COPY, lockReason, microsoftLoginFailure, moveBlockerReason, sentence, TASK_TEXT, TASK_TOAST, taskFailureReason, taskPhaseText, taskStatusLabel, TOAST_COPY, withoutSettingsAction, type FailureContext } from "./flows";
 import { PEEK_COPY } from "./shell";
 
 /** 文案禁用词：语气词、客套、空泛的结果与按钮、归因措辞、占位说法、错别字与旧称，以及账户相关术语的禁用叫法。 */
@@ -85,6 +85,8 @@ const PARAMS: Readonly<Record<FailureCode, Record<string, string | number>>> = {
   loader_library_missing: { path: "D:/mc/libraries/forge-1.20.1-47.2.0-universal.jar" },
   path_unsupported: { char: "한", path: "D:/Games/versions/한글/한글.jar" },
   spawn_failed: { message: "CreateProcess error=2" },
+  natives_in_use: { instance: "生存", dir: "D:/mc/versions/1.21/1.21-natives" },
+  pre_launch_failed: { exit_code: 1 },
 };
 
 const ctx = (accountName: string): FailureContext => ({ accountName, accountKind: "microsoft", javaPinned: false });
@@ -105,6 +107,14 @@ describe("通知正文", () => {
   it("补全开始的通知与其他入队通知同一句式，句末不加句号", () => {
     expect(OVERVIEW_COPY.repairStartedBody).toBe("进度见下载任务");
     expect(TASK_TOAST.exportStarted("x").body).toBe(OVERVIEW_COPY.repairStartedBody);
+  });
+
+  it("升级完成：「Mod」只跟着第一项出现，更新失败的数单列，不写成停用数的一部分", () => {
+    const body = (migrated: number, disabled: number, failed: number) => TASK_TOAST.upgraded("生存", "1.21.1", migrated, disabled, failed).body;
+    expect(body(2, 2, 1)).toBe("已更新 2 个 Mod，已停用 2 个，1 个更新失败");
+    expect(body(0, 3, 0)).toBe("已停用 3 个 Mod");
+    expect(body(0, 0, 1)).toBe("1 个 Mod 更新失败");
+    expect(body(0, 0, 0)).toBe("Mod 无需改动");
   });
 });
 
@@ -136,33 +146,27 @@ describe("进行中的状态", () => {
 });
 
 describe("分步任务的步骤", () => {
-  const VANILLA = ["metadata", "libraries", "assets", "natives"] as const;
-  const FORGE = ["metadata", "libraries", "assets", "natives", "loader_queue", "java", "loader_installer", "loader_libraries", "loader_processors", "verify"] as const;
+  const VANILLA = ["metadata", "downloads", "template"] as const;
+  const FORGE = ["metadata", "downloads", "loader_queue", "loader_processors", "verify"] as const;
 
   it("横幅写整句，胶囊与任务行这类窄处写短的；首末两步与长表一样", () => {
-    expect(taskPhaseText({ plan: VANILLA, index: 2 }, "long")).toBe("第 3 步，共 4 步：下载资源文件");
-    expect(taskPhaseText({ plan: VANILLA, index: 2 }, "short")).toBe("下载资源文件 · 第 3/4 步");
-    expect(taskPhaseText({ plan: VANILLA, index: 0 }, "short")).toBe("获取版本信息 · 第 1/4 步");
-    expect(taskPhaseText({ plan: VANILLA, index: 3 }, "long")).toBe("第 4 步，共 4 步：解压本地库");
-    expect(taskPhaseText({ plan: FORGE, index: 9 }, "long")).toBe("第 10 步，共 10 步：校验游戏文件");
-    expect(taskPhaseText({ plan: FORGE, index: 5 }, "short")).toBe("准备 Java · 第 6/10 步");
-    // 等别的 Forge / NeoForge 安装时停在排队这一步，不停在准备 Java 上
-    expect(taskPhaseText({ plan: FORGE, index: 4 }, "long")).toBe("第 5 步，共 10 步：等待前一个 Forge / NeoForge 安装完成");
+    expect(taskPhaseText({ plan: VANILLA, index: 1 }, "long")).toBe("第 2 步，共 3 步：下载所需文件");
+    expect(taskPhaseText({ plan: VANILLA, index: 1 }, "short")).toBe("下载所需文件 · 第 2/3 步");
+    expect(taskPhaseText({ plan: VANILLA, index: 0 }, "short")).toBe("获取版本信息 · 第 1/3 步");
+    expect(taskPhaseText({ plan: VANILLA, index: 2 }, "long")).toBe("第 3 步，共 3 步：沿用默认设置");
+    expect(taskPhaseText({ plan: FORGE, index: 4 }, "long")).toBe("第 5 步，共 5 步：校验游戏文件");
+    expect(taskPhaseText({ plan: FORGE, index: 3 }, "short")).toBe("执行加载器安装器 · 第 4/5 步");
+    // 等别的 Forge / NeoForge 安装时停在排队这一步，不停在下载上
+    expect(taskPhaseText({ plan: FORGE, index: 2 }, "long")).toBe("第 3 步，共 5 步：等待前一个 Forge / NeoForge 安装完成");
   });
 
   it("下标越出步骤表是调用方的错，不写出一句缺了步骤名的话", () => {
-    expect(() => taskPhaseText({ plan: VANILLA, index: 4 }, "long")).toThrow("超出步骤表");
+    expect(() => taskPhaseText({ plan: VANILLA, index: 3 }, "long")).toThrow("超出步骤表");
     expect(() => taskPhaseText({ plan: VANILLA, index: -1 }, "short")).toThrow("超出步骤表");
   });
 
   it("各步的文案不含禁用词", () => {
     expect(bannedIn(Object.values(INSTALL_PHASE_LABEL))).toEqual([]);
-  });
-
-  it("整合包文件这一步也放入认领过的手动下载文件，全认领时不下载任何东西：步骤名不说下载", () => {
-    const PACK = ["modpack_read", "metadata", "libraries", "assets", "natives", "modpack_files", "modpack_overrides"] as const;
-    expect(taskPhaseText({ plan: PACK, index: 5 }, "long")).toBe("第 6 步，共 7 步：获取 Mod 与其他文件");
-    expect(INSTALL_PHASE_LABEL.modpack_files).not.toContain("下载");
   });
 });
 
@@ -276,7 +280,7 @@ describe("取消实例级任务的确认", () => {
     const copy = CONFIRM_COPY.cancelRepair(TASK_TEXT.repairTitle("生存"), "生存");
     expect(copy.title).toBe("取消「补全『生存』的游戏文件」？");
     expect(copy.body).toBe("「生存」的文件将保持不完整。之后可再次点击「修复实例」。");
-    expect(CONFIRM_COPY.cancelCreate(TASK_TEXT.createTitle("1.21.1", "vanilla", null), "周末生存").title).toBe("取消「安装 1.21.1」？");
+    expect(CONFIRM_COPY.cancelCreate(TASK_TEXT.createTitle("1.21.1", "vanilla", null, null), "周末生存").title).toBe("取消「安装 1.21.1」？");
     expect(CONFIRM_COPY.cancelCreate(TASK_TEXT.modpackTitle("RLCraft"), "RLCraft").title).toBe("取消「导入整合包 RLCraft」？");
   });
 });
@@ -386,9 +390,21 @@ describe("启动失败：账户验证暂时不可用", () => {
     expect(reason("running")).toBe("游戏正在运行，请先结束游戏");
     expect(reason("installing")).toBe("进行中");
     expect(reason("modifying")).toBe("正在改动此实例的 Mod、资源或设置，完成后才能重新安装加载器");
-    expect(reason("backing_up")).toBe("正在备份或恢复此实例的存档，完成后才能重新安装加载器");
+    expect(reason("backing_up")).toBe("正在处理此实例的存档，完成后才能重新安装加载器");
     expect(reason({ kind: "inherited", usedBy: "整合包" })).toBe("实例「整合包」正在使用它，结束后才能重新安装加载器");
     expect(reason({ kind: "base_busy", base: "1.21.1", activity: "running" })).toBe("它依赖的实例「1.21.1」正在运行，结束后才能重新安装加载器");
+  });
+
+  it("更新整合包的禁用原因：占用矩阵与补全一样，说的是这件事", () => {
+    const reason = (lock: Parameters<typeof lockReason>[0]) => lockReason(lock, "modpackUpdate");
+    expect(reason(null)).toBeUndefined();
+    expect(reason("running")).toBe("游戏正在运行，请先结束游戏");
+    expect(reason("installing")).toBe("进行中");
+    expect(reason("modifying")).toBe("正在改动此实例的 Mod、资源或设置，完成后才能更新整合包");
+    expect(reason("backing_up")).toBe("正在处理此实例的存档，完成后才能更新整合包");
+    expect(reason("moving")).toBe("实例正在移动到其他游戏目录，完成后才能更新整合包");
+    expect(reason({ kind: "inherited", usedBy: "整合包" })).toBe("实例「整合包」正在使用它，结束后才能更新整合包");
+    expect(reason({ kind: "base_busy", base: "1.21.1", activity: "running" })).toBe("它依赖的实例「1.21.1」正在运行，结束后才能更新整合包");
   });
 
   it("依赖的实例正忙：说清是哪个实例、在做什么；这把锁只挡补全类操作", () => {
@@ -401,6 +417,14 @@ describe("启动失败：账户验证暂时不可用", () => {
   it("以离线方式启动的通知：标题带实例名，正文说明只能玩单人", () => {
     expect(TOAST_COPY.offlineLaunched("周末生存")).toEqual({ title: "「周末生存」以离线方式启动", body: "本次游戏只能进入单人游戏，多人服务器与 Realms 不可用" });
     expect(TOAST_COPY.offlineLaunched("周末生存").body.length).toBeLessThanOrEqual(40);
+  });
+
+  it("资源文件没补全而波及整局的通知：写明会看到什么、什么时候再补", () => {
+    expect(TOAST_COPY.assetsMissingInGame("周末生存", ["glyphs", "language", "sound"])).toEqual({
+      title: "「周末生存」的部分资源文件未下载完",
+      body: "本次游戏可能中文显示为方块、界面变为英文、没有声音。下次启动前将再次补全",
+    });
+    expect(TOAST_COPY.assetsMissingInGame("周末生存", ["sound"]).body).toBe("本次游戏可能没有声音。下次启动前将再次补全");
   });
 
   it("新增与改动的文案不含禁用词", () => {
@@ -502,6 +526,65 @@ describe("启动失败：版本文件有问题", () => {
   });
 });
 
+describe("启动失败：同时运行的游戏", () => {
+  it("本地库正被另一局使用：点名在用的那一局，修复动作是重试；标题不超过 16 字", () => {
+    const copy = failureCopy("natives_in_use", PARAMS.natives_in_use, ctx("Steve"));
+    expect(copy).toEqual({
+      title: "本地库正被另一个游戏使用",
+      body: "「生存」正在运行，与此实例共用同一份本地库，此次启动需要更新其中的文件。请先结束「生存」再启动。",
+      fix: { kind: "retry", label: "重试" },
+      secondary: null,
+    });
+    expect(copy.title.length).toBeLessThanOrEqual(16);
+    expect(() => failureCopy("natives_in_use", { dir: "D:/mc" }, ctx("Steve"))).toThrow("缺少插值参数 instance");
+  });
+
+  it("下载失败：带 other_games 时正文末尾补一句文件可能被占用，不带时与原来相同", () => {
+    const plain = failureCopy("files_failed", PARAMS.files_failed, ctx("Steve"));
+    expect(plain.body).toBe("已在所有下载源上重试过。连接超时。");
+    const busy = failureCopy("files_failed", { ...PARAMS.files_failed, reason: "另一个程序正在使用此文件，进程无法访问。", other_games: 1 }, ctx("Steve"));
+    expect(busy.body).toBe("已在所有下载源上重试过。另一个程序正在使用此文件，进程无法访问。文件可能正被同时运行的游戏占用，请先结束其他游戏再重试。");
+    expect(busy.title).toBe(plain.title);
+  });
+});
+
+describe("多局同时运行的提示与确认", () => {
+  it("准入：加载中与工作目录相同各一句，点名挡路的那一局", () => {
+    expect(LAUNCH_COPY.admission({ kind: "loading", by: "生存" })).toBe("「生存」正在启动，完成后才能启动其他实例");
+    expect(LAUNCH_COPY.admission({ kind: "working_dir", by: "生存" })).toBe("「生存」正在运行，与此实例共用游戏目录。请为其中一个实例开启隔离后再同时运行");
+  });
+
+  it("基底在忙：与实例锁的说法同一句式", () => {
+    expect(LAUNCH_COPY.baseBusy("原版 1.21", "running")).toBe("它依赖的实例「原版 1.21」正在运行，结束后才能启动");
+    expect(LAUNCH_COPY.baseBusy("原版 1.21", "moving")).toBe("它依赖的实例「原版 1.21」正在移动到其他游戏目录，结束后才能启动");
+  });
+
+  it("同号确认：标题点名要启动的实例，正文点名正用着账户的那一局与账户名", () => {
+    expect(CONFIRM_COPY.sameAccount("创造", "生存", "Steve")).toEqual({
+      title: "用同一账户启动「创造」？",
+      body: "「生存」正在使用账户 Steve。两个游戏进入同一服务器时，后进入的将使先进入的断开连接。请勿让两个游戏同时加入服务器。好友看到的在线状态以最后加入的为准。",
+      confirmLabel: "启动",
+    });
+  });
+
+  it("关闭确认：一局时不写局数，多局写局数；零局是调用方的错", () => {
+    expect(CONFIRM_COPY.closeWithSessions(1)).toBe(`游戏将继续运行。游戏结束前重新打开${APP_NAME}可重新连接本次游戏，否则本次游戏的游玩时长与崩溃诊断将不会记录。`);
+    expect(CONFIRM_COPY.closeWithSessions(3)).toBe(`3 个游戏将继续运行。游戏结束前重新打开${APP_NAME}可重新连接这些游戏，否则它们的游玩时长与崩溃诊断将不会记录。`);
+    expect(() => CONFIRM_COPY.closeWithSessions(0)).toThrow("局数为 0");
+  });
+
+  it("新文案不含禁用词", () => {
+    const texts = [
+      LAUNCH_COPY.admission({ kind: "loading", by: "生存" }),
+      LAUNCH_COPY.admission({ kind: "working_dir", by: "生存" }),
+      LAUNCH_COPY.baseBusy("原版", "launching"),
+      ...Object.values(CONFIRM_COPY.sameAccount("创造", "生存", "Steve")),
+      CONFIRM_COPY.closeWithSessions(2),
+    ];
+    expect(bannedIn(texts)).toEqual([]);
+  });
+});
+
 describe("启动失败：路径含 Java 无法读取的字符", () => {
   it("点名字符与路径，告诉玩家怎么避开；标题不超过 16 字", () => {
     const copy = failureCopy("path_unsupported", { char: "한", path: "D:/Games/versions/한글/한글.jar" }, ctx("Steve"));
@@ -509,8 +592,26 @@ describe("启动失败：路径含 Java 无法读取的字符", () => {
     expect(copy.body).toContain("「한」");
     expect(copy.body).toContain("D:/Games/versions/한글/한글.jar");
     expect(copy.body).toContain("更改实例名称");
-    expect(copy.fix.kind).toBe("open_logs");
     expect(bannedIn([copy.title, copy.body])).toEqual([]);
+  });
+
+  const RENAME = { kind: "rename_instance", label: "重命名实例" };
+  const CHANGE_DIR = { kind: "change_game_dir", label: "更换游戏目录" };
+  const fixes = (path: string) => {
+    const { fix, secondary } = failureCopy("path_unsupported", { char: "한", path }, ctx("Steve"));
+    return [fix, secondary];
+  };
+
+  it("字符在实例名里时先给重命名实例，在游戏目录里时先给更换游戏目录，另一个放第二个按钮", () => {
+    expect(fixes("D:/Games/versions/한글/한글.jar")).toEqual([RENAME, CHANGE_DIR]);
+    expect(fixes("D:\\Games\\versions\\한글")).toEqual([RENAME, CHANGE_DIR]);
+    expect(fixes("D:\\한글\\.minecraft\\versions\\1.21\\1.21.jar")).toEqual([CHANGE_DIR, RENAME]);
+    // 两段都有：只改实例名消不掉，先换游戏目录
+    expect(fixes("D:\\한글\\versions\\한글\\한글.jar")).toEqual([CHANGE_DIR, RENAME]);
+  });
+
+  it("没有隔离的实例以游戏目录为工作目录，路径里没有 versions 那一段：给更换游戏目录", () => {
+    expect(fixes("D:\\한글\\.minecraft")).toEqual([CHANGE_DIR, RENAME]);
   });
 });
 
@@ -521,6 +622,7 @@ describe("微软登录失败：服务故障与应用未获批准", () => {
       body: "微软服务出现故障，并非账户或网络问题。请稍后重试。",
       primary: { kind: "retry", label: "重试" },
       secondary: null,
+      page: null,
       closeOnly: false,
     });
   });
@@ -538,6 +640,7 @@ describe("微软登录失败：服务故障与应用未获批准", () => {
       body: `${APP_NAME}使用的微软应用（client_id）尚未获准访问 Minecraft 服务，与账户或网络无关。可在「设置 · 常规 · 高级」中更换为已获批准的 client_id。`,
       primary: { kind: "open_client_id_settings", label: "打开设置" },
       secondary: { kind: "copy_error", label: "复制错误信息" },
+      page: null,
       closeOnly: false,
     });
     expect([copy.primary?.kind, copy.secondary?.kind]).not.toContain("retry");
@@ -550,6 +653,7 @@ describe("微软登录失败：服务故障与应用未获批准", () => {
       body: `此版本的${APP_NAME}未内置微软应用的 client_id，自行构建与 fork 的版本都是这样。如需登录，请在「设置 · 常规 · 高级」中填入自行注册并获准的 client_id。`,
       primary: { kind: "open_client_id_settings", label: "打开设置" },
       secondary: null,
+      page: null,
       closeOnly: false,
     });
   });
@@ -572,17 +676,19 @@ describe("微软登录失败：服务故障与应用未获批准", () => {
       body: "b。",
       primary: { kind: "retry", label: "重试" },
       secondary: { kind: "open_client_id_settings", label: "打开设置" },
+      page: null,
       closeOnly: false,
     });
-    expect(copy).toEqual({ title: "t", body: "b。请先完成向导，再到设置中填写或更换。", primary: { kind: "retry", label: "重试" }, secondary: null, closeOnly: false });
+    expect(copy).toEqual({ title: "t", body: "b。请先完成向导，再到设置中填写或更换。", primary: { kind: "retry", label: "重试" }, secondary: null, page: null, closeOnly: false });
   });
 
   it("新增的登录失败文案不含禁用词", () => {
-    const texts = (["ServiceUnavailable", "AppNotApproved", "MsaClientIdMissing"] as const).flatMap((code) => {
+    const codes = ["ServiceUnavailable", "AppNotApproved", "MsaClientIdMissing", "XstsChildAccount", "XstsAdultVerificationRequired", "MinecraftProfileNotFound"] as const;
+    const texts = codes.flatMap((code) => {
       const copy = microsoftLoginFailure(code, "x", undefined);
-      return [copy.title, copy.body, copy.primary === null ? null : copy.primary.label, copy.secondary === null ? null : copy.secondary.label];
+      return [copy.title, copy.body, copy.primary === null ? null : copy.primary.label, copy.secondary === null ? null : copy.secondary.label, copy.page === null ? null : copy.page.label];
     });
-    expect(texts).toHaveLength(12);
+    expect(texts).toHaveLength(30);
     expect(bannedIn(texts)).toEqual([]);
   });
 });

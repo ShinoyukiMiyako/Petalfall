@@ -84,3 +84,17 @@
     opacity: 0.8;
   }
 }
+
+/* 系统对比度主题：渐变背景会被去掉，填充改用系统强调色并退出强制配色，否则底色被改成和轨道一样的 Canvas。
+ * 轨道用 outline 画边界而不用 border：border 会把轨道撑高，填充的位置跟着变。 */
+@media (forced-colors: active) {
+  .bar {
+    outline: 1px solid CanvasText;
+  }
+
+  .fill,
+  .indeterminate {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+}

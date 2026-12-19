@@ -1,5 +1,6 @@
 //! 版本清单抓取与本地已安装版本发现。
 
+use petalfall_base::retry::RetryPolicy;
 use petalfall_install::VanillaInstaller;
 use petalfall_instance::{VersionScan, discover_versions};
 use petalfall_version::VersionManifest;
@@ -11,16 +12,25 @@ impl Petalfall {
     /// 抓取远端版本清单（version_manifest_v2）。按「版本列表源」的源计划在官方与镜像之间逐源回退；
     /// 只读测速缓存、不现测：新建实例页首屏走这里，不能被探针超时拖住。
     pub async fn list_manifest(&self) -> Result<VersionManifest> {
+        self.fetch_manifest_with(&self.http(), &self.retry_policy())
+            .await
+    }
+
+    /// 同 [`list_manifest`](Self::list_manifest)，客户端与重试策略由调用方给：只为定个版本号、取不到也有退路的地方
+    /// 用短超时、不重试的一套，离线时不必等几轮退避耗完。
+    pub(crate) async fn fetch_manifest_with(
+        &self,
+        http: &reqwest::Client,
+        policy: &RetryPolicy,
+    ) -> Result<VersionManifest> {
         let layout = self.layout();
         let pool = self.download_pool();
-        let policy = self.retry_policy();
-        let http = self.http();
         let cx = make_context(
-            &http,
+            http,
             &pool,
             &layout,
             self.runtime(),
-            &policy,
+            policy,
             self.cancel_token(),
         );
         let manifest = VanillaInstaller::new(cx)

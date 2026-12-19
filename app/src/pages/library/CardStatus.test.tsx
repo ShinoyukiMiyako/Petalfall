@@ -12,7 +12,7 @@ import { CORE_EVENT } from "../../ipc/tasks";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider } from "../../shell/shell";
 import { LauncherProvider, useLauncher, useLauncherSelector, type LauncherApi } from "../../state/launcher";
-import { findInstance } from "../../state/selectors";
+import { findInstance, sessionOf } from "../../state/selectors";
 import { render, stepFrames, stubMatchMedia, stubResizeObserver } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, deferred, emit, instanceDto, resetRecorder, settle } from "../../test/launcher";
@@ -42,7 +42,7 @@ beforeEach(() => {
   stubCanvas();
   stubMatchMedia(false);
   bootOverrides(ipc, {
-    instances: [instanceDto("生存"), instanceDto("坏掉的", { status: "broken", broken_reason: "缺少版本 JSON" }), instanceDto("装着的", { activity: "installing" })],
+    instances: [instanceDto("生存"), instanceDto("坏掉的", { status: "broken", broken_reason: { kind: "missing_json" } }), instanceDto("装着的", { activity: "installing" })],
   });
   ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
   // 启动与补全一直停在进行中：进度只由事件推进
@@ -100,7 +100,7 @@ describe("卡片底栏的进度文字", () => {
       void launcher.actions.launch("生存");
       await settle();
     });
-    const session = launcher.state.session;
+    const session = sessionOf(launcher.state, "生存");
     if (session === null) throw new Error("启动后应有会话");
     // 下载阶段，共 10 个文件，已完成 finished 个：进度 = 0.3 + 0.45 × finished / 10
     const emitDownload = (finished: number) =>
@@ -144,6 +144,102 @@ describe("卡片底栏的进度文字", () => {
     const seen = await sampleTexts(title, 40);
     expect(seen.at(-1)).toBe(LAUNCH_COPY.installingTitle("60%"));
     expect(seen.filter((t) => t !== LAUNCH_COPY.installingTitle("20%") && t !== LAUNCH_COPY.installingTitle("60%")).length).toBeGreaterThan(0);
+  });
+
+  describe("整合包的更新与回滚借安装中的占用，标题按任务换说法；导入与补全照旧", () => {
+    const PACK = { instanceId: "生存", packName: "Fabulously Optimized" };
+    const starts: [string, string, string, () => Promise<unknown>, (pct: string) => string][] = [
+      [
+        "更新",
+        "生存",
+        "update_modpack",
+        () =>
+          launcher.actions.updateModpack({
+            ...PACK,
+            fromVersion: "6.4.1",
+            target: { versionId: "fo-650", versionNumber: "6.5.0" },
+            planDigest: "digest-1",
+            confirmed: [],
+            choices: { restore_missing: [], keep_missing: [], adopt_pack: [] },
+          }),
+        LAUNCH_COPY.updatingTitle,
+      ],
+      ["回滚", "生存", "rollback_modpack", () => launcher.actions.rollbackModpack({ ...PACK, fromVersion: "6.5.0", toVersion: "6.4.1", backupId: "bk-641", allowUnlisted: false }), LAUNCH_COPY.rollingBackTitle],
+      ["继续完成中断的更新", "生存", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), LAUNCH_COPY.updatingTitle],
+      ["回到中断前的版本", "生存", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), LAUNCH_COPY.rollingBackTitle],
+      [
+        "中断的改用配置回到中断前",
+        "生存",
+        "finish_modpack_update",
+        () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "adopt", pendingFrom: "6.4.1", pendingTo: "6.4.1" }),
+        LAUNCH_COPY.restoringConfigTitle,
+      ],
+      [
+        "不知道中断的是哪种操作",
+        "生存",
+        "finish_modpack_update",
+        () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "unknown", pendingFrom: "6.4.1", pendingTo: "6.5.0" }),
+        LAUNCH_COPY.processingTitle,
+      ],
+      ["补全", "坏掉的", "repair_instance", () => launcher.actions.repairInstance("坏掉的"), LAUNCH_COPY.installingTitle],
+      [
+        "导入整合包",
+        "周末联机",
+        "install_modpack",
+        () =>
+          launcher.actions.installModpack({
+            source: { kind: "file", path: "D:/整合包/周末联机.mrpack" },
+            name: "周末联机",
+            cover: "grass",
+            packName: "周末联机",
+            packVersion: "1.0.0",
+            modCount: 12,
+            mcVersion: "1.21.1",
+            loader: "fabric",
+            loaderVersion: "0.16.10",
+            excludedOptional: [],
+          }),
+        LAUNCH_COPY.installingTitle,
+      ],
+    ];
+
+    it.each(starts)("%s：百分数照样跟进度条走", async (_name, id, command, start, title) => {
+      ipc.overrides.set(command, () => deferred<never>().promise);
+      await mount(id);
+      await act(async () => {
+        await start();
+        await settle();
+      });
+      const task = launcher.state.tasks.find((t) => t.instanceId === id);
+      if (task === undefined || task.status !== "running") throw new Error(`${command} 应在进行中`);
+      act(() => emit(CORE_EVENT, { kind: "download", task_id: `${task.id}#1`, total: 10, finished: 0, bytes: 40_000, total_bytes: 100_000, speed: 1_000 }));
+      await stepFrames(40);
+      expect(textIn("installing", `.${styles.ellipsis}`)).toBe(title("40%"));
+    });
+  });
+
+  it("安装面：下载暂停着写已暂停、进度条换成 warn 色调，与头像的环和启动胶囊一致；继续后换回安装中", async () => {
+    await mount("坏掉的");
+    await act(async () => {
+      void launcher.actions.repairInstance("坏掉的");
+      await settle();
+    });
+    const task = launcher.state.tasks.find((t) => t.instanceId === "坏掉的");
+    if (task === undefined) throw new Error("补全后应有任务");
+    act(() => emit(CORE_EVENT, { kind: "download", task_id: `${task.id}#1`, total: 10, finished: 0, bytes: 40_000, total_bytes: 100_000, speed: 1_000 }));
+    await stepFrames(40);
+    const shown = () => [textIn("installing", `.${styles.ellipsis}`), face("installing").querySelector('[role="progressbar"]')?.getAttribute("data-tone")];
+    expect(shown()).toEqual([LAUNCH_COPY.installingTitle("40%"), "info"]);
+    await act(async () => {
+      await launcher.actions.pauseTask(task.id);
+      await settle();
+    });
+    expect(shown()).toEqual([LAUNCH_COPY.pausedTitle("40%"), "warn"]);
+    await act(async () => {
+      await launcher.actions.resumeTask(task.id);
+      await settle();
+    });
+    expect(shown()).toEqual([LAUNCH_COPY.installingTitle("40%"), "info"]);
   });
 
   it("排队（后端在装、本次运行没有对应任务）：只写等待安装与排队中，没有百分数", async () => {

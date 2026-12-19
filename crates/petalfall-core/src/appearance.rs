@@ -1,4 +1,5 @@
-//! 外观偏好：明暗（日樱 / 夜樱 / 跟随系统）、强调色、花瓣、樱花林全景背景、实例卡面的默认背景与减少动画。
+//! 外观偏好：明暗（日樱 / 夜樱 / 跟随系统）、强调色、花瓣、樱花林全景背景、实例卡面的默认背景、
+//! 减少动画、性能模式与界面缩放。
 //!
 //! 偏好跟随本机而非账户，写在全局配置 `appearance` 段里随数据目录走：重装 WebView2、清浏览器
 //! 存储都不会丢。前端在首帧渲染前读它，把明暗与强调色写到根元素上，窗口显示时就是最终外观。
@@ -49,7 +50,49 @@ pub enum CoverStyle {
     Texture,
 }
 
+/// 界面缩放：WebView 的页面缩放比例。窗口的最小客户区按同一倍率放大（见外壳的 ui_scale 模块）。
+/// 序列化名是百分比的数字串，config.json 里也是这个写法；不认识的取值按字段退回默认（见 config 模块）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum UiScale {
+    #[default]
+    #[serde(rename = "100")]
+    P100,
+    #[serde(rename = "110")]
+    P110,
+    #[serde(rename = "125")]
+    P125,
+    #[serde(rename = "150")]
+    P150,
+}
+
+impl UiScale {
+    /// 全部档位，由小到大。
+    pub const ALL: [UiScale; 4] = [UiScale::P100, UiScale::P110, UiScale::P125, UiScale::P150];
+
+    /// 缩放倍率，100% 为 1.0。
+    pub fn factor(self) -> f64 {
+        match self {
+            UiScale::P100 => 1.0,
+            UiScale::P110 => 1.1,
+            UiScale::P125 => 1.25,
+            UiScale::P150 => 1.5,
+        }
+    }
+
+    /// 百分数，给报错文案用。
+    pub fn percent(self) -> u32 {
+        match self {
+            UiScale::P100 => 100,
+            UiScale::P110 => 110,
+            UiScale::P125 => 125,
+            UiScale::P150 => 150,
+        }
+    }
+}
+
 /// 完整的外观偏好。配置里缺的字段取默认值，便于以后增项时旧配置照常载入。
+///
+/// 新字段只追加在末尾：段写成数组形式时，前面几项的位置不能变。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Appearance {
@@ -63,8 +106,12 @@ pub struct Appearance {
     pub panorama: bool,
     /// 是否减少动画（与系统的减少动态效果设置取或）。
     pub reduce_motion: bool,
-    /// 实例卡面的默认背景。排在最后：段写成数组形式时，前面几项的位置不能变。
+    /// 实例卡面的默认背景。
     pub cover_background: CoverStyle,
+    /// 性能模式：减少动画，并关闭卡片与浮层的阴影和半透明。与 reduce_motion 各自独立保存。
+    pub performance_mode: bool,
+    /// 界面缩放。
+    pub ui_scale: UiScale,
 }
 
 impl Default for Appearance {
@@ -76,6 +123,8 @@ impl Default for Appearance {
             panorama: false,
             reduce_motion: false,
             cover_background: CoverStyle::Texture,
+            performance_mode: false,
+            ui_scale: UiScale::P100,
         }
     }
 }
@@ -92,6 +141,8 @@ pub struct AppearancePatch {
     pub panorama: Option<bool>,
     pub reduce_motion: Option<bool>,
     pub cover_background: Option<CoverStyle>,
+    pub performance_mode: Option<bool>,
+    pub ui_scale: Option<UiScale>,
 }
 
 impl Appearance {
@@ -115,6 +166,12 @@ impl Appearance {
         if let Some(reduce_motion) = patch.reduce_motion {
             self.reduce_motion = reduce_motion;
         }
+        if let Some(performance_mode) = patch.performance_mode {
+            self.performance_mode = performance_mode;
+        }
+        if let Some(ui_scale) = patch.ui_scale {
+            self.ui_scale = ui_scale;
+        }
     }
 }
 
@@ -131,6 +188,8 @@ mod tests {
         assert!(!a.panorama);
         assert_eq!(a.cover_background, CoverStyle::Texture);
         assert!(!a.reduce_motion);
+        assert!(!a.performance_mode);
+        assert_eq!(a.ui_scale, UiScale::P100);
     }
 
     #[test]
@@ -142,6 +201,8 @@ mod tests {
             panorama: true,
             reduce_motion: true,
             cover_background: CoverStyle::Art,
+            performance_mode: true,
+            ui_scale: UiScale::P125,
         };
         let json = serde_json::to_value(a).unwrap();
         assert_eq!(
@@ -152,7 +213,9 @@ mod tests {
                 "petals": false,
                 "panorama": true,
                 "cover_background": "art",
-                "reduce_motion": true
+                "reduce_motion": true,
+                "performance_mode": true,
+                "ui_scale": "125"
             })
         );
         let back: Appearance = serde_json::from_value(json).unwrap();
@@ -175,6 +238,9 @@ mod tests {
             r#"{"mode":"dark"}"#,
             r#"{"mode":""}"#,
             r#"{"cover_background":"tiles"}"#,
+            r#"{"ui_scale":"175"}"#,
+            r#"{"ui_scale":125}"#,
+            r#"{"ui_scale":"P125"}"#,
         ] {
             assert!(
                 serde_json::from_str::<Appearance>(bad).is_err(),
@@ -189,8 +255,14 @@ mod tests {
 
     #[test]
     fn patch_rejects_unknown_fields() {
-        let err = serde_json::from_str::<AppearancePatch>(r#"{"reduceMotion":true}"#);
-        assert!(err.is_err(), "驼峰键名不应被静默忽略");
+        for bad in [
+            r#"{"reduceMotion":true}"#,
+            r#"{"uiScale":"125"}"#,
+            r#"{"performanceMode":true}"#,
+        ] {
+            let err = serde_json::from_str::<AppearancePatch>(bad);
+            assert!(err.is_err(), "驼峰键名 {bad} 不应被静默忽略");
+        }
     }
 
     #[test]
@@ -224,6 +296,22 @@ mod tests {
             ..AppearancePatch::default()
         });
         assert!(!a.petals);
+
+        // 性能模式与界面缩放各自合并，不碰减少动画。
+        let patch: AppearancePatch =
+            serde_json::from_str(r#"{"ui_scale":"150","performance_mode":true}"#).unwrap();
+        a.apply(patch);
+        assert_eq!(a.ui_scale, UiScale::P150);
+        assert!(a.performance_mode);
+        assert!(a.reduce_motion);
+        assert_eq!(a.mode, AppearanceMode::Night);
+        assert_eq!(a.cover_background, CoverStyle::Art);
+        a.apply(AppearancePatch {
+            performance_mode: Some(false),
+            ..AppearancePatch::default()
+        });
+        assert!(!a.performance_mode);
+        assert_eq!(a.ui_scale, UiScale::P150);
     }
 
     /// 跟随系统写成 snake_case 的 `system`，读回不变；补丁里也认它，合进去只改明暗。

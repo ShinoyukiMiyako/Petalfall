@@ -7,14 +7,16 @@ import { instanceBusyFromError } from "../domain/instance-busy";
 import { INSTANCE_NAME_MAX_UNITS, deleteInstance, getInstanceSettings, listInstances, previewInstanceDeletion, renameInstance, repairInstance, revealInFolder, setInstanceSettings } from "./instances";
 import { resetMocks } from "./mock";
 import { clearMockEventListeners } from "./mock/events";
-import { acquireMockInstance } from "./mock/handlers/instances";
+import { acquireMockInstance, setMockVersionDirData } from "./mock/handlers/instances";
 import { reset as resetLaunchMock } from "./mock/handlers/launch";
-import { MOCK_DOWNLOADS_DIR, seedMockDownloads, setMockModpackPace } from "./mock/handlers/modpack";
+import { MOCK_DOWNLOADS_DIR, mockBundledJars, seedMockDownloads, setMockModpackPace } from "./mock/handlers/modpack";
 import { mockRevealedPaths } from "./mock/handlers/instances";
 import {
   EXPORT_EXTRAS,
   blockedFilesOf,
+  checkModpackUpdate,
   claimBlockedFiles,
+  claimBlockedFilesFromDownloads,
   downloadsFolder,
   exportModpack,
   installModpack,
@@ -22,6 +24,7 @@ import {
   previewModpackExport,
   summarizePlatformModpack,
   type BlockedFileDto,
+  type BundledJarDto,
   type ModpackExportOptions,
   type ModpackSource,
 } from "./modpack";
@@ -33,6 +36,13 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 
 const local: ModpackSource = { kind: "file", path: "D:/下载/我的整合包.mrpack" };
+/** 假后端夹具覆盖层里的 jar：client-overrides 的 mods/pack-tweaks.jar 盖掉 overrides 的 mods/Pack-Tweaks.jar。 */
+const MOCK_PACK_JARS: BundledJarDto[] = [
+  { path: "kubejs/libs/Script-Utils.JAR", size: 30_720, loaded: false },
+  { path: "mods/config-helper.jar", size: 48_128, loaded: true },
+  { path: "mods/legacy/old-helper.jar", size: 20_480, loaded: false },
+  { path: "mods/pack-tweaks.jar", size: 13_312, loaded: true },
+];
 const platform: ModpackSource = { kind: "platform", platform: "modrinth", project_id: "1KVo5zza", version_id: "v14" };
 
 beforeEach(() => {
@@ -59,6 +69,13 @@ describe("Tauri 里参数键与 Rust 形参一致", () => {
       ["claim_blocked_files", { folder: "D:\\dl", files: [file] }],
       ["downloads_folder", undefined],
     ]);
+  });
+
+  it("自动识别下载文件夹：只传 files，文件夹由后端自己取", async () => {
+    vi.mocked(tauriInvoke).mockResolvedValueOnce({ claimed: [], missing: [5] });
+    const file: BlockedFileDto = { project_id: 1, file_id: 5, file_name: "a.jar", web_url: "https://x/files/5", destination: "mods/a.jar", sha1: "ab", fingerprint: 0, size: 3 };
+    expect(await claimBlockedFilesFromDownloads([file])).toEqual({ claimed: [], missing: [5] });
+    expect(vi.mocked(tauriInvoke).mock.calls).toEqual([["claim_blocked_files_from_downloads", { files: [file] }]]);
   });
 
   it("导出：顶层键 camelCase，options 内部为 snake_case；在资源管理器里选中文件走后端命令，参数键为 path", async () => {
@@ -92,6 +109,12 @@ describe("Tauri 里参数键与 Rust 形参一致", () => {
       ["install_modpack", { taskId: "t-mp", gameDir: mockGameDir(), source: { kind: "platform", platform: "modrinth", project_id: "1KVo5zza", version_id: "v14" }, name: null, excludedOptional: ["mods/a.jar"] }],
     ]);
   });
+
+  it("新版本检查：以 versionId 调 check_modpack_update", async () => {
+    vi.mocked(tauriInvoke).mockResolvedValueOnce({ kind: "not_checked" });
+    await checkModpackUpdate("樱花整合包");
+    expect(vi.mocked(tauriInvoke).mock.calls).toEqual([["check_modpack_update", { versionId: "樱花整合包" }]]);
+  });
 });
 
 describe("整合包 mock", () => {
@@ -108,6 +131,7 @@ describe("整合包 mock", () => {
       remote_bytes: 96_468_992,
       override_files: 57,
       override_bytes: 364_233,
+      bundled_jars: MOCK_PACK_JARS,
     });
     // 同一个包的旧版本是另一份清单
     expect(await summarizePlatformModpack("modrinth", "1KVo5zza", "fo-5120")).toMatchObject({ version: "5.12.0", minecraft: "1.20.1", mod_files: 38 });
@@ -339,6 +363,30 @@ describe("整合包 mock：可选文件与需要手动下载的文件", () => {
     expect(zip.blocked_files).toEqual([]);
   });
 
+  it("随包自带的 jar：本地预览与平台摘要给出同一份清单，mods/ 直下的那几个与 Mod 清单里标「包内自带」的一一对应", async () => {
+    const mrpack = await previewModpack("D:\\Downloads\\生存.mrpack");
+    expect(mrpack.bundled_jars).toEqual(MOCK_PACK_JARS);
+    expect((await previewModpack("D:\\Downloads\\Pack.zip")).bundled_jars).toEqual(MOCK_PACK_JARS);
+    expect((await summarizePlatformModpack("curseforge", "396246", "5880001")).bundled_jars).toEqual(MOCK_PACK_JARS);
+    expect(mrpack.bundled_jars.filter((j) => j.loaded).map((j) => j.path)).toEqual(mrpack.mods.filter((m) => m.availability === "bundled").map((m) => m.path));
+  });
+
+  it("随包自带的 jar 与后端同一口径：任意深度、扩展名不分大小写，上层按落点不分大小写盖掉下层，只有 mods/ 直下的会加载", () => {
+    const jars = mockBundledJars([
+      { layer: "client-overrides/", path: "mods/A.jar", size: 4 },
+      { layer: "overrides/", path: "mods/a.jar", size: 1 },
+      { layer: "overrides/", path: "config/b.JAR", size: 2 },
+      { layer: "overrides/", path: "mods/sub/c.jar", size: 3 },
+      { layer: "overrides/", path: "README.md", size: 5 },
+      { layer: "overrides/", path: "mods/notes.txt", size: 6 },
+    ]);
+    expect(jars).toEqual([
+      { path: "config/b.JAR", size: 2, loaded: false },
+      { path: "mods/A.jar", size: 4, loaded: true },
+      { path: "mods/sub/c.jar", size: 3, loaded: false },
+    ]);
+  });
+
   it("带受限文件的包：两个文件进 blocked_files，Mod 清单里标 blocked；认领一个后只剩另一个，那一个标 claimed", async () => {
     const path = "D:\\Downloads\\Blocked-Pack.zip";
     const before = await previewModpack(path);
@@ -387,6 +435,43 @@ describe("整合包 mock：可选文件与需要手动下载的文件", () => {
     expect(await err(MOCK_DOWNLOADS_DIR, [FILE_A, { ...FILE_A, file_name: "other.jar" }])).toMatchObject({ code: "invalid_argument", message: "file_id 重复：5000001" });
     expect(await err(MOCK_DOWNLOADS_DIR, ["blocked-a.jar"])).toMatchObject({ code: "unknown" });
     expect(await downloadsFolder()).toBe(MOCK_DOWNLOADS_DIR);
+  });
+
+  it("自动识别下载文件夹：设置关着报 invalid_argument 且不认领；开着时下载文件夹里同名的被认领，来源是下载文件夹里的路径", async () => {
+    const files = (await previewModpack(BLOCKED.path)).blocked_files;
+    seedMockDownloads(["Blocked-A.jar"]);
+    expect(await claimBlockedFilesFromDownloads(files).catch((e: unknown) => e)).toMatchObject({
+      code: "invalid_argument",
+      message: "未开启 watch_downloads_for_curseforge_files",
+    });
+    // 关着时那一次没有认领：换到别的文件夹手动检查仍找不到
+    expect(await claimBlockedFiles("D:\\别处", files)).toEqual({ claimed: [], missing: [5000001, 5000002] });
+
+    await updateConfig({ watchDownloadsForCurseforgeFiles: true });
+    expect(await claimBlockedFilesFromDownloads(files)).toEqual({
+      claimed: [{ file_id: 5000001, source_path: `${MOCK_DOWNLOADS_DIR}\\blocked-a.jar` }],
+      missing: [5000002],
+    });
+    // 已认领的来源给暂存路径；下载文件夹里后来出现的另一个照常找到
+    seedMockDownloads(["blocked-b.jar"]);
+    expect(await claimBlockedFilesFromDownloads(files)).toEqual({
+      claimed: [
+        { file_id: 5000001, source_path: "D:\\Games\\Launcher\\cache\\modpacks\\claims\\curseforge-5000001\\blocked-a.jar" },
+        { file_id: 5000002, source_path: `${MOCK_DOWNLOADS_DIR}\\blocked-b.jar` },
+      ],
+      missing: [],
+    });
+  });
+
+  it("自动识别下载文件夹的参数校验：与手动认领同文，且先于开关判断", async () => {
+    const err = (files: unknown) => invoke("claim_blocked_files_from_downloads", { files }).catch((e: unknown) => e);
+    // 关着时入参不合法报的是入参错误
+    expect(await err([])).toMatchObject({ code: "invalid_argument", message: "files 不能为空" });
+    await updateConfig({ watchDownloadsForCurseforgeFiles: true });
+    expect(await err([])).toMatchObject({ code: "invalid_argument", message: "files 不能为空" });
+    expect(await err([{ ...FILE_A, file_name: "..\\x.jar" }])).toMatchObject({ code: "invalid_argument", message: "file_name 不是单个文件名：..\\x.jar" });
+    expect(await err([FILE_A, { ...FILE_A, file_name: "other.jar" }])).toMatchObject({ code: "invalid_argument", message: "file_id 重复：5000001" });
+    expect(await err(["blocked-a.jar"])).toMatchObject({ code: "unknown" });
   });
 
   it("导入带受限文件的包：还有没认领的就以 distribution_blocked 失败，清单只列没认领的；都认领后放入手动下载的文件并导入成功", async () => {
@@ -483,15 +568,17 @@ describe("整合包 mock：导入的步骤事件", () => {
   const FABULOUSLY: ModpackSource = { ...platform, version_id: "fo-641" };
   const RLCRAFT: ModpackSource = { kind: "platform", platform: "curseforge", project_id: "285109", version_id: "4612979" };
   const BLOCKED: ModpackSource = { kind: "file", path: "D:\\Downloads\\Blocked-Pack.zip" };
-  // 与后端 import_prelude_plan 同一份预排的表：读到包之前按没有加载器、远程文件与覆盖文件都有排
-  const PRELUDE_FILE = ["modpack_read", "metadata", "libraries", "assets", "natives", "modpack_files", "modpack_overrides"];
+  // 与后端 import_prelude_plan 同一份预排的表：读到包之前按没有加载器、有覆盖文件排
+  const PRELUDE_FILE = ["modpack_read", "downloads", "modpack_overrides"];
   const PRELUDE_PLATFORM = ["modpack_download", ...PRELUDE_FILE];
-  const VANILLA = ["metadata", "libraries", "assets", "natives"];
   // 种子配置里「新实例沿用默认设置」是开着的，确切的表以套默认设置收尾
-  const PACK_TAIL = ["modpack_files", "modpack_overrides", "template"];
-  const FABRIC_FILE = ["modpack_read", ...VANILLA, "loader_profile", "loader_libraries", ...PACK_TAIL];
+  const PACK_TAIL = ["modpack_overrides", "template"];
+  const FABRIC_FILE = ["modpack_read", "downloads", ...PACK_TAIL];
   const FABRIC_PLATFORM = ["modpack_download", ...FABRIC_FILE];
-  const FORGE_PLATFORM = ["modpack_download", "modpack_read", ...VANILLA, "loader_queue", "java", "loader_installer", "loader_libraries", "loader_processors", ...PACK_TAIL];
+  const FORGE_PLATFORM = ["modpack_download", "modpack_read", "downloads", "loader_queue", "loader_processors", ...PACK_TAIL];
+  // 游戏本体（版本 JSON 与客户端 2、库 40、资源 1200）加上加载器库 24；Forge 另有安装器 1
+  const FABRIC_RUNTIME = [2 + 40 + 1_200 + 24, 196_608 + 20_971_520 + 24_576_000 + 7_864_320];
+  const FORGE_RUNTIME = [FABRIC_RUNTIME[0] + 1, FABRIC_RUNTIME[1] + 6_291_456];
 
   async function run(taskId: string, source: ModpackSource, name: string | null): Promise<{ result: unknown; events: CoreEvent[] }> {
     const events: CoreEvent[] = [];
@@ -519,6 +606,15 @@ describe("整合包 mock：导入的步骤事件", () => {
 
   const snapshotCounts = (events: readonly CoreEvent[]) => downloadsByStep(events).map(([key, batch]) => [key, batch.length]);
   const batchSizes = (events: readonly CoreEvent[]) => downloadsByStep(events).flatMap(([, batch]) => (batch.length === 0 ? [] : [[batch[0].total, batch[0].total_bytes]]));
+  /** 记在某一步上的下载快照；没走到这一步就抛错。 */
+  function downloadsIn(events: readonly CoreEvent[], key: string): DownloadEvent[] {
+    const step = downloadsByStep(events).find(([k]) => k === key);
+    if (step === undefined) throw new Error(`没有走到 ${key}`);
+    return step[1];
+  }
+  /** 一批快照先后报过的总量（文件数与总字节），相邻相同的只记一次。 */
+  const totalsOf = (batch: readonly DownloadEvent[]) =>
+    batch.map((b) => [b.total, b.total_bytes]).filter((size, i, all) => i === 0 || size[0] !== all[i - 1][0] || size[1] !== all[i - 1][1]);
 
   /** 协议的规则：下标严格变大，已走过的步骤（上一条的第 0 步到它当时那一步）与上一条原样相同。 */
   function expectWalkRules(phases: readonly PhaseEvent[]): void {
@@ -541,14 +637,14 @@ describe("整合包 mock：导入的步骤事件", () => {
     expect(phases.map((p) => p.index)).toEqual(FABRIC_PLATFORM.map((_, i) => i));
     expect(walkedOf(events)).toEqual(FABRIC_PLATFORM);
     expectWalkRules(phases);
-    // 读包的阶段文字夹在读包与装原版两步之间，最后一条仍是导入完成
+    // 读包的阶段文字夹在读包与下载所需文件两步之间，最后一条仍是导入完成
     const read = events.findIndex((e) => e.kind === "stage" && e.message === "读取整合包 Fabulously Optimized：48 个远程文件，57 个覆盖文件");
     expect(read).toBeGreaterThan(events.indexOf(phases[1]));
     expect(read).toBeLessThan(events.indexOf(phases[2]));
     expect(events.at(-1)).toEqual({ task_id: "t-steps", kind: "stage", message: "整合包已导入为实例 Fabulously Optimized" });
   });
 
-  it("整合包自己那几步的阶段文字照后端：拿包先报下载整合包再推快照，放文件报下载几个整合包文件，解覆盖文件报解出几个", async () => {
+  it("整合包自己那几步的阶段文字照后端：拿包先报下载整合包再推快照，下载所需文件报下载几个整合包文件，解覆盖文件报解出几个", async () => {
     const { events } = await run("t-stages", FABULOUSLY, "阶段文字");
     /** 这一步里除下载快照以外的事件：它的步骤事件之后、下一条步骤事件之前。 */
     const stagesIn = (key: string) => {
@@ -561,7 +657,7 @@ describe("整合包 mock：导入的步骤事件", () => {
     // 阶段文字排在这一步的快照之前
     const download = events.findIndex((e) => e.kind === "stage" && e.message === "下载整合包 1KVo5zza-6.4.1.mrpack");
     expect(events.findIndex((e) => e.kind === "download")).toBeGreaterThan(download);
-    expect(stagesIn("modpack_files")).toEqual([{ task_id: "t-stages", kind: "stage", message: "下载 48 个整合包文件" }]);
+    expect(stagesIn("downloads")).toEqual([{ task_id: "t-stages", kind: "stage", message: "下载 48 个整合包文件" }]);
     expect(stagesIn("modpack_overrides")).toEqual([{ task_id: "t-stages", kind: "stage", message: "解压 57 个覆盖文件" }]);
   });
 
@@ -586,47 +682,40 @@ describe("整合包 mock：导入的步骤事件", () => {
     expect(derived.events.find((e) => e.kind === "stage")).toEqual({ task_id: "t-body-derived", kind: "stage", message: "下载整合包 285109-2.9.2.zip" });
   });
 
-  it("报下载的步骤各推一批 5 条快照、批与批的文件数和总字节都不同；读包、natives、取 profile、解覆盖文件、套默认设置只报步骤", async () => {
+  it("下载所需文件一步推一批合并的快照：同一个批次号，先只有整合包文件的总量，随后加上游戏本体与加载器的；读包、解覆盖文件、套默认设置只报步骤", async () => {
     const { events } = await run("t-batches", FABULOUSLY, "下载批次");
     expect(snapshotCounts(events)).toEqual([
       ["modpack_download", 5],
       ["modpack_read", 0],
-      ["metadata", 5],
-      ["libraries", 5],
-      ["assets", 5],
-      ["natives", 0],
-      ["loader_profile", 0],
-      ["loader_libraries", 5],
-      ["modpack_files", 5],
+      ["downloads", 30],
       ["modpack_overrides", 0],
       ["template", 0],
     ]);
-    // 整合包本体是目录里这个版本的文件大小，远程文件是清单里的 48 个
-    const sizes = batchSizes(events);
-    expect(sizes).toEqual([
-      [1, 2_412_544],
-      [2, 196_608],
-      [40, 20_971_520],
-      [1_200, 24_576_000],
-      [24, 7_864_320],
+    // 整合包本体是目录里这个版本的文件大小
+    expect(batchSizes(events)[0]).toEqual([1, 2_412_544]);
+    const batch = downloadsIn(events, "downloads");
+    // 下载过本体，合并的那一批是这次命令里的第二批
+    expect(new Set(batch.map((b) => b.batch))).toEqual(new Set([1]));
+    // 头 5 条只有清单里的 48 个远程文件，之后加上游戏本体与 Fabric 库，总量只变大一次
+    expect(totalsOf(batch)).toEqual([
       [48, 96_468_992],
+      [48 + FABRIC_RUNTIME[0], 96_468_992 + FABRIC_RUNTIME[1]],
     ]);
-    expect(new Set(sizes.map(([files]) => files)).size).toBe(sizes.length);
-    expect(new Set(sizes.map(([, bytes]) => bytes)).size).toBe(sizes.length);
-    for (const [key, batch] of downloadsByStep(events)) {
-      if (batch.length === 0) continue;
-      const [first] = batch;
-      // 第一条还没下完（前端不认一出现就下完的批次），字节只增不减，最后一条全部下完；整批的文件数与总字节不变
-      expect(first.finished, key).toBeLessThan(first.total);
-      expect(first.bytes, key).toBeGreaterThan(0);
-      const bytes = batch.map((b) => b.bytes);
-      expect(bytes, key).toEqual([...bytes].sort((a, b) => a - b));
-      expect(batch[batch.length - 1], key).toMatchObject({ finished: first.total, bytes: first.total_bytes, transferred: first.total_bytes });
-      expect(new Set(batch.map((b) => `${b.total}:${b.total_bytes}`)).size, key).toBe(1);
-    }
+    expect(batch.slice(0, 5).every((b) => b.total === 48)).toBe(true);
+    const [first] = batch;
+    const last = batch[batch.length - 1];
+    // 第一条还没下完（前端不认一出现就下完的批次），字节与文件数只增不减，最后一条才全部下完
+    expect(first.finished).toBeLessThan(first.total);
+    expect(first.bytes).toBeGreaterThan(0);
+    const bytes = batch.map((b) => b.bytes);
+    expect(bytes).toEqual([...bytes].sort((a, b) => a - b));
+    const finished = batch.map((b) => b.finished);
+    expect(finished).toEqual([...finished].sort((a, b) => a - b));
+    expect(batch.slice(0, -1).every((b) => b.finished < b.total)).toBe(true);
+    expect(last).toMatchObject({ finished: last.total, bytes: last.total_bytes, transferred: last.total_bytes });
   });
 
-  it("本地文件：没有下载整合包本体这一步，读包是第 0 步；Fabric 的确切表排进取 profile 与加载器库", async () => {
+  it("本地文件：没有下载整合包本体这一步，读包是第 0 步；Fabric 的确切表在下载所需文件之后没有加载器的步骤", async () => {
     const { events } = await run("t-local-steps", local, null);
     const phases = phasesOf(events);
     expect(phases[0]).toEqual({ task_id: "t-local-steps", kind: "phase", plan: PRELUDE_FILE, index: 0 });
@@ -634,10 +723,13 @@ describe("整合包 mock：导入的步骤事件", () => {
     expect(walkedOf(events)).toEqual(FABRIC_FILE);
     expect(phases.flatMap((p) => p.plan)).not.toContain("modpack_download");
     expectWalkRules(phases);
-    expect(batchSizes(events)[0]).toEqual([2, 196_608]);
+    // 没有下载本体，合并的那一批是第一批
+    const batch = downloadsIn(events, "downloads");
+    expect(new Set(batch.map((b) => b.batch))).toEqual(new Set([0]));
+    expect(totalsOf(batch)[0]).toEqual([48, 96_468_992]);
   });
 
-  it("Forge 整合包：确切的表在 natives 之后排进排队、Java、加载器安装器、加载器库与处理器，排队、Java 与处理器只报步骤", async () => {
+  it("Forge 整合包：确切的表在下载所需文件之后排进排队与处理器，这两步只报步骤；合并的那一批另有加载器安装器", async () => {
     const { result, events } = await run("t-forge", RLCRAFT, "硬核生存");
     expect(result).toMatchObject({ version_id: "硬核生存" });
     const phases = phasesOf(events);
@@ -648,30 +740,17 @@ describe("整合包 mock：导入的步骤事件", () => {
     expect(snapshotCounts(events)).toEqual([
       ["modpack_download", 5],
       ["modpack_read", 0],
-      ["metadata", 5],
-      ["libraries", 5],
-      ["assets", 5],
-      ["natives", 0],
+      ["downloads", 30],
       ["loader_queue", 0],
-      ["java", 0],
-      ["loader_installer", 5],
-      ["loader_libraries", 5],
       ["loader_processors", 0],
-      ["modpack_files", 5],
       ["modpack_overrides", 0],
       ["template", 0],
     ]);
-    const sizes = batchSizes(events);
-    expect(sizes).toEqual([
-      [1, 57_671_680],
-      [2, 196_608],
-      [40, 20_971_520],
-      [1_200, 24_576_000],
-      [1, 6_291_456],
-      [24, 7_864_320],
+    expect(batchSizes(events)[0]).toEqual([1, 57_671_680]);
+    expect(totalsOf(downloadsIn(events, "downloads"))).toEqual([
       [182, 524_288_000],
+      [182 + FORGE_RUNTIME[0], 524_288_000 + FORGE_RUNTIME[1]],
     ]);
-    expect(new Set(sizes.map(([files, bytes]) => `${files}:${bytes}`)).size).toBe(sizes.length);
   });
 
   it("关掉「新实例沿用默认设置」：确切的表没有套默认设置，以解覆盖文件收尾", async () => {
@@ -682,7 +761,7 @@ describe("整合包 mock：导入的步骤事件", () => {
     expect(phasesOf(events).at(-1)).toEqual({ task_id: "t-no-template", kind: "phase", plan: exact, index: exact.length - 1 });
   });
 
-  it("受限文件没认领完：读包时整体失败，只报过读包那一步；都认领后放入手动下载的文件与远程文件的下载都在 modpack_files 这一步里", async () => {
+  it("受限文件没认领完：读包时整体失败，只报过读包那一步；都认领后放入手动下载的文件与远程文件的下载都在下载所需文件这一步里", async () => {
     const first = await run("t-blocked-steps", BLOCKED, "受限包");
     const files = blockedFilesOf(first.result);
     if (files === null) throw new Error("应以 distribution_blocked 失败");
@@ -698,40 +777,40 @@ describe("整合包 mock：导入的步骤事件", () => {
     expect(second.result).toMatchObject({ version_id: "受限包" });
     expect(walkedOf(second.events)).toEqual(FABRIC_FILE);
     const at = (key: string) => second.events.findIndex((e) => e.kind === "phase" && e.plan[e.index] === key);
-    const filesStep = second.events.slice(at("modpack_files") + 1, at("modpack_overrides"));
-    // 认领到的 2 个文件是复制进来的，下载的那一批只有其余 46 个，总字节也扣掉它们
+    const filesStep = second.events.slice(at("downloads") + 1, at("modpack_overrides"));
+    // 认领到的 2 个文件是复制进来的，下载的那一批只有其余 46 个整合包文件，总字节也扣掉它们
     expect(filesStep.filter((e) => e.kind !== "download")).toEqual([
       { task_id: "t-blocked-steps-2", kind: "stage", message: "放入 2 个手动下载的文件" },
       { task_id: "t-blocked-steps-2", kind: "stage", message: "下载 46 个整合包文件" },
     ]);
-    expect(filesStep.filter((e): e is DownloadEvent => e.kind === "download").map((e) => [e.total, e.finished, e.total_bytes])).toEqual([
-      [46, 9, 96_466_944],
-      [46, 18, 96_466_944],
-      [46, 27, 96_466_944],
-      [46, 36, 96_466_944],
-      [46, 46, 96_466_944],
+    expect(totalsOf(filesStep.filter((e): e is DownloadEvent => e.kind === "download"))).toEqual([
+      [46, 96_466_944],
+      [46 + FABRIC_RUNTIME[0], 96_466_944 + FABRIC_RUNTIME[1]],
     ]);
     expect(second.events.filter((e) => e.kind === "stage" && e.message === "放入 2 个手动下载的文件")).toHaveLength(1);
   });
 
-  it("走到装资源那一步时取消：这一拍就以 cancelled 结束，之后不再报步骤与下载，不建实例，名字照常可用", async () => {
+  it("下载所需文件下到一半时取消：这一拍就以 cancelled 结束，之后不再报步骤与下载，不建实例，名字照常可用", async () => {
     const events: CoreEvent[] = [];
     const cancel: { pending: Promise<boolean> | null } = { pending: null };
     const off = await listen<CoreEvent>(CORE_EVENT, (e) => {
       events.push(e);
-      if (e.kind === "phase" && e.plan[e.index] === "assets") cancel.pending = cancelTask("t-mid");
+      // 游戏本体与加载器的文件已经加进这一批之后才取消
+      if (e.kind === "download" && e.total > 48 && cancel.pending === null) cancel.pending = cancelTask("t-mid");
     });
     const error = await installModpack("t-mid", mockGameDir(), local, "半途", []).catch((e: unknown) => e);
     off();
     expect(error).toMatchObject({ code: "cancelled" });
     expect(await cancel.pending).toBe(true);
-    expect(walkedOf(events)).toEqual(["modpack_read", "metadata", "libraries", "assets"]);
-    expect(events.at(-1)).toEqual({ task_id: "t-mid", kind: "phase", plan: FABRIC_FILE, index: 3 });
+    expect(walkedOf(events)).toEqual(["modpack_read", "downloads"]);
+    const last = events.at(-1);
+    expect(last).toMatchObject({ task_id: "t-mid", kind: "download", total: 48 + FABRIC_RUNTIME[0] });
+    expect(events.filter((e) => e.kind === "download" && e.total > 48)).toHaveLength(1);
     expect((await listInstances()).map((i) => i.id)).not.toContain("半途");
     expect((await installModpack("t-after-mid", mockGameDir(), local, "半途", [])).version_id).toBe("半途");
   });
 
-  it("节奏：默认的快节奏在假时钟上也走得完、步数最多的 Forge 平台包不超过原来的 60 ms；预览节奏下报下载的一步走 1.5 秒、别的步骤 0.6 秒，整次 14.7 秒", async () => {
+  it("节奏：默认的快节奏在假时钟上也走得完、步数最多的 Forge 平台包不超过原来的 60 ms；预览节奏下下载本体 1.5 秒、下载所需文件 9 秒、别的步骤 0.6 秒，整次 13.5 秒", async () => {
     // 先在真实计时器下走一趟桥：假后端经动态 import 载入，假时钟推不动那段 I/O
     await listInstances();
     vi.useFakeTimers();
@@ -760,20 +839,13 @@ describe("整合包 mock：导入的步骤事件", () => {
       expect(marks.slice(0, -1).map(([key, at], i) => [key, marks[i + 1][1] - at])).toEqual([
         ["modpack_download", 1500],
         ["modpack_read", 600],
-        ["metadata", 1500],
-        ["libraries", 1500],
-        ["assets", 1500],
-        ["natives", 600],
+        ["downloads", 9000],
         ["loader_queue", 600],
-        ["java", 600],
-        ["loader_installer", 1500],
-        ["loader_libraries", 1500],
         ["loader_processors", 600],
-        ["modpack_files", 1500],
         ["modpack_overrides", 600],
         ["template", 600],
       ]);
-      expect(marks[marks.length - 1]).toEqual(["done", begin + 14_700]);
+      expect(marks[marks.length - 1]).toEqual(["done", begin + 13_500]);
     } finally {
       setMockModpackPace("fast");
     }
@@ -826,8 +898,11 @@ describe("导出整合包 mock", () => {
       ["config", 37, true],
       ["defaultconfigs", 0, false],
       ["kubejs", 0, false],
+      ["scripts", 0, false],
+      ["datapacks", 0, false],
       ["resourcepacks", 2, true],
       ["shaderpacks", 1, true],
+      ["tacz", 0, false],
       ["options", 1, true],
       // 这个实例没有存档：0 个文件，不勾
       ["saves", 0, false],
@@ -873,13 +948,13 @@ describe("导出整合包 mock", () => {
 
   it("参数非法时报 invalid_argument，detail 给出 field 与 rule，不登记任务也不占实例", async () => {
     const cases: [Partial<ModpackExportOptions>, Record<string, unknown>][] = [
-      [{ name: "   " }, { field: "name", rule: "empty" }],
-      [{ name: "樱".repeat(65) }, { field: "name", rule: "too_long" }],
-      [{ name: "a\tb" }, { field: "name", rule: "control_char" }],
+      [{ name: "   " }, { field: "pack_name", rule: "empty" }],
+      [{ name: "樱".repeat(65) }, { field: "pack_name", rule: "too_long", max: 64 }],
+      [{ name: "a\tb" }, { field: "pack_name", rule: "control_char" }],
       [{ version: "" }, { field: "version", rule: "empty" }],
-      [{ version: "1".repeat(33) }, { field: "version", rule: "too_long" }],
+      [{ version: "1".repeat(33) }, { field: "version", rule: "too_long", max: 32 }],
       [{ version: "1.0\u0007x" }, { field: "version", rule: "control_char" }],
-      [{ summary: "简".repeat(257) }, { field: "summary", rule: "too_long" }],
+      [{ summary: "简".repeat(257) }, { field: "summary", rule: "too_long", max: 256 }],
       [{ extras: ["config", "mods"] as never }, { field: "extras", rule: "unknown", value: "mods" }],
       [{ destination: "分享\\包.mrpack" }, { field: "destination", rule: "relative" }],
       [{ destination: "D:\\分享\\包.zip" }, { field: "destination", rule: "extension" }],
@@ -941,10 +1016,11 @@ describe("导出整合包 mock", () => {
   });
 
   it("共用存档：另一个不隔离的实例在备份或恢复时带存档的报 instance_busy，指向那个实例，不登记任务、不留占用；自己隔离时不挡", async () => {
-    // 1.21.1 是原版正式版，跟随全局时不隔离；关掉 Fabric 实例的隔离后两者共用 .minecraft/saves
+    // 1.21.1 是原版正式版，跟随全局时不隔离；Fabric 实例的 Mod 放在共用的 .minecraft 里时，关掉隔离后两者共用 .minecraft/saves
     const OTHER = "1.21.1";
     const withSaves: ModpackExportOptions = { ...base, extras: ["config", "saves"] };
     const settings = await getInstanceSettings(FABRIC);
+    setMockVersionDirData(FABRIC, false);
     await setInstanceSettings(FABRIC, { ...settings, isolation: "disabled" });
     const backingUp = acquireMockInstance(OTHER, "backing_up");
     expect(await errorOf(exportModpack("t-shared", mockGameDir(), FABRIC, withSaves))).toMatchObject({ code: "instance_busy", detail: { id: OTHER, activity: "backing_up" } });
@@ -1123,9 +1199,10 @@ describe("导出整合包 mock", () => {
     expect(mockRevealedPaths).toEqual([]);
     await exportModpack("t-reveal", mockGameDir(), FABRIC, base);
     await revealInFolder(DEST);
-    await revealInFolder("D:/Games/.minecraft/.petalfall/backups/instances/樱花生存");
-    expect(mockRevealedPaths).toEqual([DEST, "D:/Games/.minecraft/.petalfall/backups/instances/樱花生存"]);
-    expect(await errorOf(revealInFolder("D:/Games/.minecraft/.petalfall/backups/../config.json"))).toMatchObject({ detail: { reason: "not_launcher_output" } });
+    // 备份区在当前游戏目录 D:\Games\Launcher\.minecraft 下，分隔符写成哪种都认
+    await revealInFolder("D:/Games/Launcher/.minecraft/.petalfall/backups/instances/樱花生存");
+    expect(mockRevealedPaths).toEqual([DEST, "D:/Games/Launcher/.minecraft/.petalfall/backups/instances/樱花生存"]);
+    expect(await errorOf(revealInFolder("D:/Games/Launcher/.minecraft/.petalfall/backups/../config.json"))).toMatchObject({ detail: { reason: "not_launcher_output" } });
     expect(await errorOf(revealInFolder("分享/测试包.mrpack"))).toMatchObject({ code: "invalid_argument", detail: { field: "path", reason: "relative" } });
     resetMocks();
     expect(mockRevealedPaths).toEqual([]);
