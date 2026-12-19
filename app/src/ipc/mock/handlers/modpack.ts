@@ -47,7 +47,7 @@ import { DISTRIBUTION_BLOCKED, EXPORT_EXTRAS, parseBlockedFiles } from "../../mo
 import { findMockSource, type MockPackManifest } from "../catalog";
 import type { MockArgs, MockHandlers } from "../types";
 import { ensureMockGameDir, MOCK_DATA_DIR, mockDownloadRestrictedCurseforgeFiles, mockNewInstanceTemplate, mockWatchDownloadsForCurseforgeFiles, tauriArgError } from "./config";
-import { MOCK_GAME_DIR, argReader, emitCoreEvent, parsePlatform, runMockTask } from "./discover";
+import { argReader, emitCoreEvent, mockVersionDir, parsePlatform, runMockTask } from "./discover";
 import { acquireMockInstance, acquireMockInstanceWithBases, addMockInstance, ensureMockSavesSettledForReading, handlers as instanceHandlers, markMockSavesRead, recordMockExport, mockInstanceFacts, mockInstanceIds, mockInstanceModpack, mockInstanceWorlds, mockNameProblem, MOCK_INSTALL_STEPS, MOCK_STEP_MS, phase, type MockInstanceHold } from "./instances";
 import { checkMockModpackUpdate, recordMockModpackImport } from "./modpack-sync";
 import { DISABLED_SUFFIX, ledgerKey, mockInstance, mockModsDir, placeMockPackMods } from "./mods";
@@ -648,7 +648,7 @@ function installModpack(args: MockArgs): Promise<ModpackInstallOutcomeDto> {
     emitCoreEvent({ task_id: taskId, kind: "stage", message: `整合包已导入为实例 ${name}` });
     return {
       version_id: name,
-      version_dir: `${MOCK_GAME_DIR}/versions/${name}`,
+      version_dir: mockVersionDir(name),
       modpack: {
         schema: 1,
         format: pack.format,
@@ -856,7 +856,7 @@ function planExport(id: string): ModpackExportPreviewDto {
   const disabled: ExportBundledModDto[] = [];
   const byPath = [...mods.files].sort((a, b) => (a.file_name < b.file_name ? -1 : a.file_name > b.file_name ? 1 : 0));
   for (const file of byPath) {
-    const path = `${dir}/${file.file_name}`;
+    const path = `${dir}\\${file.file_name}`;
     // 只认 *.jar 与 *.jar.disabled：.old 备份与别的文件不进包
     if (file.file_name.endsWith(`.jar${DISABLED_SUFFIX}`)) {
       disabled.push({ file_name: file.file_name, path, size: file.size, reason: "disabled" });

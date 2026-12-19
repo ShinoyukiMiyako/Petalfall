@@ -25,12 +25,21 @@ import { CORE_EVENT, type CoreEvent } from "../../tasks";
 import { findMockSource, findMockVersion, mockProjects, newestFirst, sourceVersions, sourcesGameVersions, sourcesLoaders, type MockProject, type MockSource } from "../catalog";
 import { emitMockEvent } from "../events";
 import type { MockArgs, MockHandlers, MockPersist } from "../types";
-import { ensureMockGameDir } from "./config";
-import { acquireMockInstance, ensureMockGameClosed, ensureMockSavesFreeForWriting, markMockSavesWritten, mockInstanceWorlds, mockPackContent, mockSelectedPacks, recordMockPack } from "./instances";
+import { ensureMockGameDir, mockGameDir } from "./config";
+import { acquireMockInstance, ensureMockGameClosed, ensureMockSavesFreeForWriting, markMockSavesWritten, mockInstanceWorlds, mockIsolated, mockPackContent, mockSelectedPacks, recordMockPack } from "./instances";
 import { beginMockTask, endMockTask, isMockTaskCancelled, untilMockTaskResumed } from "./tasks";
 
-/** 假游戏目录；只用来拼返回给界面的路径。 */
-export const MOCK_GAME_DIR = "D:/Games/.minecraft";
+function gameRoot(): string {
+  return mockGameDir().replaceAll("/", "\\").replace(/\\+$/, "");
+}
+
+export function mockVersionDir(id: string): string {
+  return `${gameRoot()}\\versions\\${id}`;
+}
+
+export function mockContentDir(id: string): string {
+  return mockIsolated(id) ? mockVersionDir(id) : gameRoot();
+}
 
 const MAX_SEARCH_LIMIT = 50;
 const PLATFORMS: readonly PlatformId[] = ["modrinth", "curseforge"];
@@ -513,10 +522,10 @@ function installResource(args: MockArgs): Promise<ResourceInstallOutcomeDto> {
     // 数据包装进存档，实例内容里没有它的列表
     if (resourceType !== "data_pack") recordMockPack(versionId, resourceType, file_name, file_size, replaced);
     recordPackFile(versionId, { type: resourceType, world, file_name, size: file_size }, replaced);
-    const dir = world === null ? RESOURCE_DIRS[resourceType] : `saves/${world}/${RESOURCE_DIRS[resourceType]}`;
+    const dir = world === null ? RESOURCE_DIRS[resourceType] : `saves\\${world}\\${RESOURCE_DIRS[resourceType]}`;
     return {
       file_name,
-      path: `${MOCK_GAME_DIR}/versions/${versionId}/${dir}/${file_name}`,
+      path: `${mockContentDir(versionId)}\\${dir}\\${file_name}`,
       platform,
       resource_type: resourceType,
       world,

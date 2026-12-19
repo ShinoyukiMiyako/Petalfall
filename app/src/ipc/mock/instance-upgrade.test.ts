@@ -253,7 +253,7 @@ describe("升级", () => {
       failed: [
         {
           file_name: "handmade-1.0.jar",
-          reason: "文件 IO 失败: C:/Games/.minecraft/versions/1.20.1-Fabric/mods/handmade-1.0.jar：handmade-1.0.jar 没有平台来源记录，无法自动更新。请先检查更新以识别此文件",
+          reason: "文件 IO 失败: D:\\Games\\Launcher\\.minecraft\\versions\\1.20.1-Fabric\\mods\\handmade-1.0.jar：handmade-1.0.jar 没有平台来源记录，无法自动更新。请先检查更新以识别此文件",
         },
       ],
     });

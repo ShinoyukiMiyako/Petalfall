@@ -2,13 +2,15 @@
 // 浏览器预览里点开任何一张卡都不会撞上 404。
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockGameDir } from "./handlers/config";
+import { setGameDirectory } from "../config";
+import { rollback } from "../history";
 import { installMod, installResource, projectDetail, searchResources, type PlatformId, type SearchArgs } from "../discover";
 import { deleteInstance, listInstances, renameInstance } from "../instances";
 import { installModpack, summarizePlatformModpack } from "../modpack";
-import { listMods, matchInstances, modVersionList, planInstall, type ModLoader } from "../mods";
+import { listMods, matchInstances, modVersionList, planInstall, setModEnabled, type ModLoader } from "../mods";
 import { mockInvoke, resetMocks } from "./index";
 import { clearMockEventListeners } from "./events";
-import { addMockInstance } from "./handlers/instances";
+import { addMockInstance, setMockIsolation } from "./handlers/instances";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
@@ -170,7 +172,7 @@ describe("工程目录：搜得到就打得开、装得上", () => {
       ["fapi-0115", "AANobbMI", false],
     ]);
     const outcome = await installMod("t-iris", mockGameDir(), "1.21.1-Fabric", "modrinth", "YL57xq9U", "iris-181");
-    expect(outcome).toEqual({ file_name: "YL57xq9U-1.8.1.jar", path: "C:/Games/.minecraft/versions/1.21.1-Fabric/mods/YL57xq9U-1.8.1.jar", platform: "modrinth", skipped: [], kept: [] });
+    expect(outcome).toEqual({ file_name: "YL57xq9U-1.8.1.jar", path: "D:\\Games\\Launcher\\.minecraft\\versions\\1.21.1-Fabric\\mods\\YL57xq9U-1.8.1.jar", platform: "modrinth", skipped: [], kept: [] });
     const mods = await listMods("1.21.1-Fabric");
     expect(mods.map((m) => [m.file_name, m.source?.project_id, m.source?.dependency_of])).toEqual([
       ["AANobbMI-0.6.5.jar", "AANobbMI", "YL57xq9U"],
@@ -193,9 +195,9 @@ describe("工程目录：搜得到就打得开、装得上", () => {
     };
     const base = { versionId: "1.21.1-Fabric", world: null };
     const rp = await installResource({ gameDir: mockGameDir(), ...base, taskId: "t-rp", resourceType: "resource_pack", platform: "modrinth", projectId: "faithful-32x", fileVersionId: await pick("modrinth", "faithful-32x", "resource_pack", "1.21.1-Fabric") });
-    expect(rp.path).toBe("D:/Games/.minecraft/versions/1.21.1-Fabric/resourcepacks/faithful-32x-1.21.1-r2.zip");
+    expect(rp.path).toBe("D:\\Games\\Launcher\\.minecraft\\versions\\1.21.1-Fabric\\resourcepacks\\faithful-32x-1.21.1-r2.zip");
     const sh = await installResource({ gameDir: mockGameDir(), ...base, taskId: "t-sh", resourceType: "shader", platform: "curseforge", projectId: "627557", fileVersionId: await pick("curseforge", "627557", "shader", "1.21.1-Fabric") });
-    expect(sh.path).toBe("D:/Games/.minecraft/versions/1.21.1-Fabric/shaderpacks/627557-r5.3.zip");
+    expect(sh.path).toBe("D:\\Games\\Launcher\\.minecraft\\versions\\1.21.1-Fabric\\shaderpacks\\627557-r5.3.zip");
     const dp = await installResource({
       gameDir: mockGameDir(),
       ...base,
@@ -206,7 +208,23 @@ describe("工程目录：搜得到就打得开、装得上", () => {
       projectId: "8oi3bsk5",
       fileVersionId: await pick("modrinth", "8oi3bsk5", "data_pack", "1.21.1-Fabric"),
     });
-    expect(dp.path).toBe("D:/Games/.minecraft/versions/1.21.1-Fabric/saves/生存/datapacks/8oi3bsk5-2.5.4.zip");
+    expect(dp.path).toBe("D:\\Games\\Launcher\\.minecraft\\versions\\1.21.1-Fabric\\saves\\生存\\datapacks\\8oi3bsk5-2.5.4.zip");
+  });
+
+  it("切换游戏目录后，不隔离的实例共用资源和 Mod 目录，变更历史仍在版本目录里", async () => {
+    await setGameDirectory("D:/HMCL/.minecraft/");
+    const id = "共用目录";
+    addMockInstance(id, "1.21.1", { kind: "fabric", version: "0.16.10" }, null);
+    setMockIsolation(id, "disabled");
+    const pack = await installResource({ gameDir: mockGameDir(), versionId: id, world: null, taskId: "t-pack", resourceType: "resource_pack", platform: "modrinth", projectId: "faithful-32x", fileVersionId: "f32-1211" });
+    expect(pack.path).toBe("D:\\HMCL\\.minecraft\\resourcepacks\\faithful-32x-1.21.1-r2.zip");
+    const mod = await installMod("t-mod", mockGameDir(), id, "modrinth", "YL57xq9U", "iris-181");
+    expect(mod.path).toBe("D:\\HMCL\\.minecraft\\mods\\YL57xq9U-1.8.1.jar");
+    expect(await setModEnabled(id, mod.file_name, false)).toBe("D:\\HMCL\\.minecraft\\mods\\YL57xq9U-1.8.1.jar.disabled");
+    await expect(rollback(id, "missing")).rejects.toMatchObject({
+      code: "io",
+      message: "文件 IO 失败: D:\\HMCL\\.minecraft\\versions\\共用目录\\.petalfall\\history.json",
+    });
   });
 
   it("装进去的资源包、光影、数据包在落位矩阵里认作已装：数据包带上存档，指定版本时也认得出装着的别的版本", async () => {
@@ -249,6 +267,7 @@ describe("工程目录：搜得到就打得开、装得上", () => {
   });
 
   it("每个平台整合包的最新版本都能读摘要并导入；导入的实例带整合包来源，mods/ 里是清单里的 Mod", async () => {
+    await setGameDirectory("D:\\HMCL\\.minecraft");
     const { hits } = await searchResources({ ...ALL, resourceTypes: ["modpack"] });
     expect(hits.map((h) => h.title)).toEqual(["Fabulously Optimized", "Better MC", "RLCraft"]);
     let n = 0;
@@ -260,7 +279,8 @@ describe("工程目录：搜得到就打得开、装得上", () => {
         expect(summary.minecraft).toBe(latest.game_versions[0]);
         n++;
         const name = `导入 ${n}`;
-        await installModpack(`t-mp-${n}`, mockGameDir(), { kind: "platform", platform: s.platform, project_id: s.project_id, version_id: latest.version_id }, name, []);
+        const outcome = await installModpack(`t-mp-${n}`, mockGameDir(), { kind: "platform", platform: s.platform, project_id: s.project_id, version_id: latest.version_id }, name, []);
+        expect(outcome.version_dir).toBe(`D:\\HMCL\\.minecraft\\versions\\${name}`);
         const instance = (await listInstances()).find((i) => i.id === name);
         expect(instance?.modpack).toEqual({ platform: s.platform, project_id: s.project_id, version_id: latest.version_id, name: hit.title, version: latest.version_number });
         expect(instance?.mc_version).toBe(summary.minecraft);

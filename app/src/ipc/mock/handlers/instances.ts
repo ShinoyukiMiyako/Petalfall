@@ -2307,6 +2307,7 @@ async function backupWorld(args: MockArgs): Promise<BackupResultDto> {
   return worldTask(taskId, id, false, async () => {
     const instance = requireInstance(id);
     const found = requireWorld(instance, world);
+    ensureBackupIndexReadable(backupScope(id), world);
     stage(taskId, `正在打包「${world}」`);
     await fakePack(taskId, packedSize(found));
     return recordManualBackup(instance, found);
@@ -2367,10 +2368,18 @@ function sourceArg(args: MockArgs): WorldSourceDto | null {
 
 /**
  * 换掉清单无法解析的备份目录，每项是来源名下的一个存档；给空表即一个都没有。与后端一致：找回时这些存档不列出，备份目录记进
- * unreadable；列这个存档的备份时报 json_file_invalid。
+ * unreadable；直接读写这个存档的备份清单时报 json_file_invalid。
  */
 export function setMockUnreadableBackupIndexes(entries: readonly { source: WorldSourceDto; world: string }[]): void {
   unreadableIndexes = entries.map(({ source, world }) => ({ scope: source.scope === "shared" ? SHARED_BACKUPS : source.id, world }));
+}
+
+function backupIndexUnreadable(scope: string, world: string): boolean {
+  return unreadableIndexes.some((u) => u.scope === scope && u.world === world);
+}
+
+function ensureBackupIndexReadable(scope: string, world: string): void {
+  if (backupIndexUnreadable(scope, world)) throw backupIndexInvalid(scopeDir(scope, world));
 }
 
 /** 与后端 read_backup_index 读到解析不了的清单时同形：码 json_file_invalid，detail.path 是备份目录下的清单文件。 */
@@ -2389,7 +2398,7 @@ function recoverableWorlds(id: string): RecoverableWorldsDto {
   const worlds: RecoverableWorldDto[] = [];
   for (const [scope, book] of Object.entries(backups)) {
     for (const [world, list] of Object.entries(book)) {
-      if (unreadableIndexes.some((u) => u.scope === scope && u.world === world)) continue;
+      if (backupIndexUnreadable(scope, world)) continue;
       const missing = scope.toLowerCase() === own;
       if (list.length === 0 || (missing && instance.content.worlds.some((w) => w.dir_name === world))) continue;
       const sorted = [...list].sort((a, b) => b.created_at - a.created_at);
@@ -2418,6 +2427,7 @@ function recoverWorld(taskId: string, id: string, source: WorldSourceDto, world:
     const release = source.scope === "instance" && source.id.toLowerCase() !== id.toLowerCase() ? acquire(source.id, "modifying") : null;
     try {
       const instance = requireInstance(id);
+      ensureBackupIndexReadable(scope, world);
       const entry = scopedBackups(scope, world).find((b) => b.file === file);
       if (entry === undefined) throw backupNotFound(source.scope === "shared" ? id : source.id, world, file);
       phase(taskId, RESTORE_PLAN, "restore_verify");
@@ -2458,6 +2468,7 @@ async function restoreWorldBackup(args: MockArgs): Promise<RestoreResultDto> {
   if (source !== null) return recoverWorld(taskId, id, source, world, file);
   return worldTask(taskId, id, true, async () => {
     const instance = requireInstance(id);
+    ensureBackupIndexReadable(backupScope(id), world);
     const entry = worldBackups(id, world).find((b) => b.file === file);
     if (entry === undefined) throw backupNotFound(id, world, file);
     phase(taskId, RESTORE_PLAN, "restore_verify");
@@ -2976,8 +2987,7 @@ export const handlers: MockHandlers = {
     const world = worldArg(args);
     const instance = requireInstance(id);
     const dir = backupDir(instance, world);
-    const scope = backupScope(id);
-    if (unreadableIndexes.some((u) => u.scope === scope && u.world === world)) throw backupIndexInvalid(dir.dir);
+    ensureBackupIndexReadable(backupScope(id), world);
     // 存档文件夹已经不在时照常列出它留下的备份，与后端一致
     const list = [...worldBackups(id, world)].sort((a, b) => b.created_at - a.created_at);
     return { world, ...dir, backups: list, total_bytes: list.reduce((sum, b) => sum + b.size_bytes, 0) };
@@ -2987,14 +2997,14 @@ export const handlers: MockHandlers = {
 
   restore_world_backup: restoreWorldBackup,
 
-  // 不占实例：删一份备份只动备份目录，游戏运行中照常可以删
+  // 删一份备份只动备份目录，游戏运行中照常可以删
   delete_world_backup: (args) => {
     const id = str(args, "id");
     const world = worldArg(args);
     const file = str(args, "file");
     // 与后端同序：先校验入参，再占住实例（改名、删除、新建、补全进行中报 instance_busy；与运行中的游戏、备份兼容）
     return withMockInstance(id, "modifying", () => {
-      requireInstance(id);
+      ensureBackupIndexReadable(backupScope(id), world);
       const list = worldBackups(id, world);
       if (!list.some((b) => b.file === file)) throw backupNotFound(id, world, file);
       setWorldBackups(

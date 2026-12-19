@@ -13,7 +13,7 @@ import {
   type SignedStatusDto,
   type SignerDto,
 } from "../../pack-signed";
-import type { MockArgs, MockHandlers } from "../types";
+import type { MockArgs, MockHandlers, MockPersist } from "../types";
 import { tauriArgError } from "./config";
 import { argReader } from "./discover";
 import { mockInstanceIds, setMockInstanceSignedPack } from "./instances";
@@ -49,10 +49,31 @@ export function mockSignedPlanDigest(serial: number): string {
 }
 
 /** 按实例名（小写）存放的签名档状态。 */
-const statuses = new Map<string, SignedStatusDto>();
+let statuses = new Map<string, SignedStatusDto>();
 
 /** 按实例名（小写）存放的已应用的可选组，从第一次改选起记；后端拿账本与清单比，这里没有账本。 */
-const appliedGroups = new Map<string, readonly string[]>();
+let appliedGroups = new Map<string, readonly string[]>();
+
+// 订阅时已经是最新版，卡片上不显示说明；回到上一版再恢复更新时仍要读到这份清单。
+let seenNotes = new Map<string, string>();
+
+/** 订阅时由就地同步账本传入最新清单的说明。 */
+export function recordMockSignedNotes(id: string, notes: string | null): void {
+  const key = id.toLowerCase();
+  if (notes === null) seenNotes.delete(key);
+  else seenNotes.set(key, notes);
+}
+
+function hasNewerRelease(status: SignedStatusDto): boolean {
+  return status.seen_serial !== null && (status.applied_serial === null || status.seen_serial > status.applied_serial);
+}
+
+function storeStatus(key: string, status: SignedStatusDto): SignedStatusDto {
+  const showNotes = !status.paused && (status.state === "update_available" || status.state === "moved") && hasNewerRelease(status);
+  const updated = { ...status, update_notes: showNotes ? seenNotes.get(key) ?? null : null };
+  statuses.set(key, updated);
+  return updated;
+}
 
 /** 构造一份完整的默认签名档状态，供测试与陈列页按字段覆写。 */
 export function makeMockSignedStatus(overrides: Partial<SignedStatusDto> = {}): SignedStatusDto {
@@ -80,9 +101,13 @@ export function setMockSignedStatus(id: string, status: SignedStatusDto | null):
   appliedGroups.delete(key);
   if (status === null) {
     statuses.delete(key);
+    seenNotes.delete(key);
     return;
   }
-  statuses.set(key, structuredClone(status));
+  const previous = statuses.get(key);
+  const sameRelease = previous !== undefined && previous.signer.key === status.signer.key && previous.epoch === status.epoch && previous.seen_serial === status.seen_serial;
+  if (!sameRelease || status.update_notes !== null) recordMockSignedNotes(id, status.update_notes);
+  storeStatus(key, structuredClone(status));
 }
 
 /** 供同层 mock handler（如 pack-gate）读取实例的签名档状态。 */
@@ -123,9 +148,8 @@ export function settleMockSignedApply(id: string, serial: number, kind: "update"
     manifest_url: update && current.state === "moved" ? MOCK_SIGNED_MOVED_TO : current.manifest_url,
     paused: !update,
     applied_serial: serial,
-    update_notes: null,
   };
-  statuses.set(key, { ...next, state: settledState(current.state, next) });
+  storeStatus(key, { ...next, state: settledState(current.state, next) });
 }
 
 /**
@@ -136,14 +160,36 @@ function settledState(before: SignedState, next: SignedStatusDto): SignedState {
   if (before === "signer_revoked" || before === "retired" || before === "expired") return before;
   if (before === "moved" && next.paused) return before;
   if (next.paused) return "paused";
-  if (next.seen_serial !== null && next.applied_serial !== null && next.seen_serial > next.applied_serial) return "update_available";
+  if (hasNewerRelease(next)) return "update_available";
   return "ok";
 }
 
 export function reset(): void {
   statuses.clear();
   appliedGroups.clear();
+  seenNotes.clear();
 }
+
+interface SignedCardSnapshot {
+  statuses: [string, SignedStatusDto][];
+  appliedGroups: [string, readonly string[]][];
+  seenNotes: [string, string][];
+}
+
+export const persist: MockPersist = {
+  version: 1,
+  snapshot: (): SignedCardSnapshot => ({
+    statuses: [...statuses],
+    appliedGroups: [...appliedGroups],
+    seenNotes: [...seenNotes],
+  }),
+  restore: (data) => {
+    const saved = data as SignedCardSnapshot;
+    statuses = new Map(saved.statuses);
+    appliedGroups = new Map(saved.appliedGroups);
+    seenNotes = new Map(saved.seenNotes);
+  },
+};
 
 function readMode(args: MockArgs): SignedMode {
   const mode = argReader("set_signed_mode", args).string("mode");
@@ -170,8 +216,7 @@ function requireStatus(id: string): SignedStatusDto {
 /** 解除暂停后的状态：卡上写着暂停的改成有无新版本，停服、过期这些优先级更高的状态不变。 */
 function unpaused(current: SignedStatusDto): SignedStatusDto {
   if (!current.paused) return current;
-  const hasNewer = current.seen_serial !== null && (current.applied_serial === null || current.seen_serial > current.applied_serial);
-  return { ...current, paused: false, state: current.state !== "paused" ? current.state : hasNewer ? "update_available" : "ok" };
+  return { ...current, paused: false, state: current.state !== "paused" ? current.state : hasNewerRelease(current) ? "update_available" : "ok" };
 }
 
 function getSignedStatus(args: MockArgs): SignedStatusDto | null {
@@ -183,15 +228,13 @@ function setSignedMode(args: MockArgs): SignedStatusDto {
   const id = argReader("set_signed_mode", args).string("id");
   const mode = readMode(args);
   const current = requireStatus(id);
-  const updated: SignedStatusDto = { ...(mode === "auto" ? unpaused(current) : current), mode };
-  statuses.set(id.toLowerCase(), updated);
+  const updated = storeStatus(id.toLowerCase(), { ...(mode === "auto" ? unpaused(current) : current), mode });
   return structuredClone(updated);
 }
 
 function resumeSignedUpdates(args: MockArgs): SignedStatusDto {
   const id = argReader("resume_signed_updates", args).string("id");
-  const updated = unpaused(requireStatus(id));
-  statuses.set(id.toLowerCase(), updated);
+  const updated = storeStatus(id.toLowerCase(), unpaused(requireStatus(id)));
   return structuredClone(updated);
 }
 
@@ -223,7 +266,7 @@ function unsubscribeSigned(args: MockArgs): null {
   const id = argReader("unsubscribe_signed", args).string("id");
   readBool("unsubscribe_signed", args, "disablePackMods");
   requireStatus(id);
-  statuses.delete(id.toLowerCase());
+  setMockSignedStatus(id, null);
   const existing = mockInstanceIds().find((name) => name.toLowerCase() === id.toLowerCase());
   if (existing !== undefined) {
     setMockInstanceSignedPack(existing, false);

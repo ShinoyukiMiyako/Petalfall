@@ -40,6 +40,7 @@ import type {
   PlanModDto,
 } from "../../modpack-sync";
 import type { ReleaseChannel } from "../../mods";
+import { PACK_REVOKED } from "../../pack-gate";
 import type { SignedStatusDto } from "../../pack-signed";
 import { byCodeUnit } from "../catalog";
 import { findMockSyncVersion, FO_PROJECT_ID, mockStableHex, mockSyncVersions, type MockSyncFile, type MockSyncVersion } from "../modpack-sync-fixtures";
@@ -62,7 +63,7 @@ import {
 } from "./instances";
 import { fakeBatch, fakeGroupedBatch, idleStep, loaderTail, paceTick, paceWait, runtimeFiles, walkIdle } from "./modpack";
 import { DISABLED_SUFFIX, ledgerKey, mockInstance, replaceMockPackMods } from "./mods";
-import { mockSignedPlanDigest, mockSignedStatus, mockSignedVersionId, parseMockSignedVersionId, settleMockSignedApply } from "./pack-signed-card";
+import { mockSignedPlanDigest, mockSignedStatus, mockSignedVersionId, parseMockSignedVersionId, recordMockSignedNotes, settleMockSignedApply } from "./pack-signed-card";
 
 /** 与后端的大下载阈值一致（1 GiB）。 */
 const LARGE_DOWNLOAD_BYTES = 1 << 30;
@@ -924,7 +925,7 @@ function checkedPlan(id: string, versionId: string, choices: PlanChoicesDto, sal
 }
 
 function pendingError(id: string, pending: PendingApply): IpcError {
-  return new IpcError("modpack_sync_pending", `实例 ${id} 上次的整合包更新没有完成，请在实例页的整合包卡上继续完成，或回到中断前的版本`, {
+  return new IpcError("modpack_sync_pending", `实例 ${id} 上次的整合包操作没有完成，请在实例页的整合包卡上继续完成，或回到中断前的版本`, {
     id,
     to_version: pending.to.version_id,
   });
@@ -1556,6 +1557,12 @@ function parseAllowUnlisted(raw: unknown): boolean {
   return raw;
 }
 
+function ensureSignerNotRevoked(id: string): void {
+  if (mockSignedStatus(id)?.state === "signer_revoked") {
+    throw new IpcError(PACK_REVOKED, `实例 ${id} 关联的整合包签名密钥已被吊销`, { id, scope: "signer" });
+  }
+}
+
 function rollbackModpack(args: MockArgs): Promise<ModpackSyncOutcomeDto> {
   const read = argReader("rollback_modpack", args);
   const taskId = read.string("taskId");
@@ -1572,6 +1579,7 @@ function rollbackModpack(args: MockArgs): Promise<ModpackSyncOutcomeDto> {
     hold = acquireMockInstanceWithBases(id, "installing", basesFor(id, backup === null ? [] : [backup.side.runtime.minecraft]));
     if (state.pending !== null) throw pendingError(id, state.pending);
     if (backup === null || backup.backup_id !== backupId) throw new IpcError("modpack_sync_no_backup", "没有可以回到的上一版");
+    ensureSignerNotRevoked(id);
     // 勾了「仍然回到此版本」就不再向平台核对，离线也能回去；签名整合包没有平台可核对，与后端一样不核对
     if (modpack !== null && !allowUnlisted) {
       if (unreachableFor("versions")) throw unreachable();
@@ -1609,6 +1617,7 @@ function finishModpackUpdate(args: MockArgs): Promise<ModpackSyncOutcomeDto> {
     const ends = pending === null ? [] : [pending.before.side.runtime.minecraft, pending.after.side.runtime.minecraft];
     hold = acquireMockInstanceWithBases(id, "installing", basesFor(id, ends));
     if (pending === null) throw new IpcError("modpack_sync_nothing_pending", `实例 ${id} 没有未完成的更新`, { id });
+    if (mode === "complete") ensureSignerNotRevoked(id);
     // 日志从一开始就在：全程不看取消
     const steps: InstallPhase[] = ["modpack_sync_resume"];
     phase(taskId, steps, "modpack_sync_resume");
@@ -1655,8 +1664,7 @@ function adoptModpackFiles(args: MockArgs): Promise<ModpackSyncOutcomeDto> {
   let hold: MockChainHold | null = null;
   return runMockTask(taskId, async () => {
     requireReady(id);
-    const modpack = modpackOf(id);
-    const state = ensureState(id, modpack);
+    const state = ensurePackState(id);
     hold = acquireMockInstanceWithBases(id, "installing", basesFor(id, []));
     if (state.pending !== null) throw pendingError(id, state.pending);
     const keys = lowerSet(paths);
@@ -1666,6 +1674,7 @@ function adoptModpackFiles(args: MockArgs): Promise<ModpackSyncOutcomeDto> {
     }
     const ledger = state.ledger;
     if (ledger === null) throw new Error("可改用的配置不为空时整合包记录一定在");
+    const current = appliedVersion(id, state);
     const entries = ledger.entries.filter((e) => keys.has(e.path.toLowerCase()));
     const bytes = sumSizes(entries);
     const steps: InstallPhase[] = ["modpack_sync_adopt", "modpack_sync_apply"];
@@ -1679,7 +1688,6 @@ function adoptModpackFiles(args: MockArgs): Promise<ModpackSyncOutcomeDto> {
     const backupId = nextId("adopt-player");
     const target = rollbackTarget(state);
     if (target !== null) state.player = [{ backup_id: backupId, pack_backup_id: target.backup_id, bytes, created_at: now }, ...state.player];
-    const current = requireCurrent(modpack);
     const runtime = runtimeOf(id);
     const entry: ModpackHistoryEntryDto = {
       id: nextId("adopt"),
@@ -1727,7 +1735,7 @@ function clearBackups(args: MockArgs): ModpackBackupUsageDto {
   if (!(BACKUP_CLEARS as readonly string[]).includes(which)) throw invalidArgument("which", which, `无法识别的备份类别 ${which}`);
   return withMockInstance(id, "modifying", () => {
     requireReady(id);
-    const state = ensureState(id, modpackOf(id));
+    const state = ensurePackState(id);
     // 应用日志的移出位置就在备份区里，清掉就撤不回去了
     if (state.pending !== null) throw pendingError(id, state.pending);
     if (which !== "player") state.backups = [];
@@ -1797,8 +1805,7 @@ export interface MockModpackSeed {
 /** 直接改一个实例的就地更新状态（包括构造中断在替换阶段的未完成状态）。实例要已经装好、带整合包记录。 */
 export function seedMockModpackState(id: string, seed: MockModpackSeed): void {
   requireReady(id);
-  const modpack = modpackOf(id);
-  const state = ensureState(id, modpack);
+  const state = ensurePackState(id);
   if (seed.level !== undefined) state.level = seed.level;
   if (seed.delay24h !== undefined) state.delay_24h = seed.delay24h;
   if (seed.paused !== undefined) state.paused = seed.paused;
@@ -1822,7 +1829,7 @@ export function seedMockModpackState(id: string, seed: MockModpackSeed): void {
   }
   if (seed.pending !== undefined) {
     if (state.pending !== null) throw new Error(`mock 实例 ${id} 已有未完成的整合包操作`);
-    const { projectId } = requirePlatform(id);
+    const { modpack, projectId } = requirePlatform(id);
     const target = findSyncVersionFor(projectId, seed.pending.to);
     if (target === undefined) throw new Error(`夹具里没有版本 ${seed.pending.to}`);
     const plan = buildPlan(id, state, modpack, target, NO_CHOICES, "");
@@ -1846,6 +1853,7 @@ export function seedMockSignedSync(id: string, seed: { current: MockSignedReleas
   const replaced = differing(ledgerIndex(previousLedger), ledgerIndex(state.ledger)).map(([, e]) => e);
   state.backups = [{ backup_id: seed.backupId, version: previous.version, bytes: sumSizes(replaced), created_at: seed.backedUpAt, side }];
   state.signed = { current: current.version, seen: current };
+  recordMockSignedNotes(id, current.notes);
   states.set(keyOf(id), state);
 }
 
