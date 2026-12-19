@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { act, StrictMode, useLayoutEffect, useRef, useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
+import { OverlayProvider, OverlayRoot } from "../shell/overlay";
 import { render, type Rendered } from "../test/dom";
 import { FocusReturnPoint } from "./focus-return";
+import { Modal } from "./Modal";
 
 let view: Rendered | undefined;
 
@@ -104,9 +106,39 @@ describe("焦点归还", () => {
     expect(document.activeElement).toBe(byText("查看这些文件"));
   });
 
+  it.each([
+    { name: "还给触发按钮", moveFocus: false },
+    { name: "保留主动移到别处的焦点", moveFocus: true },
+  ])("直接卸载开着的 Modal：$name", async ({ moveFocus }) => {
+    function Host({ show }: { show: boolean }) {
+      return (
+        <OverlayProvider>
+          <button>打开弹窗</button>
+          <button>其他操作</button>
+          {show && <Modal open title="详情" onClose={() => undefined} motionMode="fade" />}
+          <OverlayRoot />
+        </OverlayProvider>
+      );
+    }
+
+    view = render(<Host show={false} />);
+    const opener = byText("打开弹窗");
+    const other = byText("其他操作");
+    act(() => opener.focus());
+    view.rerender(<Host show />);
+    expect(document.activeElement?.getAttribute("role")).toBe("dialog");
+
+    view.rerender(<Host show={false} />);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    if (moveFocus) act(() => other.focus());
+    await Promise.resolve();
+
+    expect(document.activeElement).toBe(moveFocus ? other : opener);
+  });
+
   // 开发构建的 StrictMode 在新挂载后把 effect 拆掉再重跑。拆的那一步当作关闭去归还的话，焦点先跳回打开前的元素，
   // 再被浮层抢回来；叠着焦点圈定时会被拉到头部的「关闭」，重跑时又把它记成打开前的焦点
-  it("StrictMode 重跑 effect 不算关闭：焦点不离开浮层；真正卸载时照常还给打开前的元素", () => {
+  it("StrictMode 重跑 effect 不算关闭：焦点不离开浮层；真正卸载时照常还给打开前的元素", async () => {
     const handles: { open?: () => void; close?: () => void } = {};
     function Panel() {
       const ref = useRef<HTMLButtonElement>(null);
@@ -140,9 +172,11 @@ describe("焦点归还", () => {
     const record = (event: FocusEvent) => focused.push((event.target as HTMLElement).textContent ?? "");
     document.addEventListener("focusin", record);
     act(() => handles.open?.());
+    await Promise.resolve();
     const list = byText("清单");
     const whileOpen = document.activeElement;
     act(() => handles.close?.());
+    await Promise.resolve();
     document.removeEventListener("focusin", record);
     expect(whileOpen).toBe(list);
     expect(focused).toEqual(["清单", "查看全部"]);
