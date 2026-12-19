@@ -110,10 +110,11 @@ export function entry(projectId: string, overrides: Partial<SearchEntry> = {}): 
     date_modified: "2026-10-01T00:00:00Z",
     page_url: null,
     sources: [],
+    zh_name: null,
     ...overrides,
   };
 }
 
 export function result(hits: SearchEntry[], overrides: Partial<SearchResultDto> = {}): SearchResultDto {
-  return { hits, total: hits.length, errors: [], skipped: [], next_cursor: null, ...overrides };
+  return { hits, total: hits.length, errors: [], skipped: [], next_cursor: null, zh_query: null, ...overrides };
 }

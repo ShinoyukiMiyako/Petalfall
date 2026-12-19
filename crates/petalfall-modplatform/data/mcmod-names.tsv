@@ -1,0 +1,3248 @@
+# 中文名对照表，由 .github/scripts/mod-names.mjs 生成，不要手改。
+# 来源：MC 百科（https://www.mcmod.cn），模组条目 https://www.mcmod.cn/class/<条目号>.html，整合包条目 https://www.mcmod.cn/modpack/<条目号>.html
+# 许可说明见数据目录的说明文件。
+# 生成时间：2026-12-19T05:54:12Z
+# 条数：模组 3241，整合包 0
+# 脚本版本：1.0.0
+# 列：kind	mcmod_id	cf	mr	zh	en	abbr
+m	2	industrial-craft	industrial-craft	工业时代2	Industrial Craft 2	IC2
+m	3		redpower2-core	红石力量2	RedPower2	RP2
+m	4	buildcraft	buildcraft	建筑	BuildCraft	BC
+m	5	forestry	forestry	林业	Forestry	FR
+m	6	railcraft		铁路	Railcraft	RC
+m	9		ee2	等价交换2	Equivalent Exchange 2	EE2
+m	11	touhou-item-mod		辉夜姬的五难题	五つの難題MOD+ ~ Touhou Items	
+m	12	secretroomsmod		密室	SecretRoomsMod	SR
+m	13	the-camping-mod		野营	The Camping Mod	
+m	14	usefulfood		有用的食物	UsefulFood	UF
+m	15	powerconverters-portablejims-fork		能源转换	PowerConverters	PC
+m	18	modular-forcefield-system		模块化力场系统	Modular Forcefield System	MFFS
+m	19	minechem		化学	MineChem	CH
+m	20	iron-chests	iron-chests	更多箱子	Iron Chests	
+m	21	balkons-weaponmod		更多武器	Balkon's WeaponMod	BWM
+m	22	advanced-machines	advanced-machines-uuum	高级机械	AdvancedMachines	
+m	23	advanced-solar-panels		高级太阳能	Advanced Solar Panels	ASP
+m	24	nuclear-control-2		核电控制2	Nuclear Control 2	IC2NC
+m	26	better-dungeons		更好的地牢／寻找巧克力	Better Dungeons / Chocolate Quest	
+m	27	flans-mod-5-5-2		Flan 的枪械	Flan's Mod	
+m	31	ee3		等价交换3	Equivalent Exchange 3	EE3
+m	32	minefactory-reloaded		我的工厂2	MineFactoryReloaded 2	MFR2
+m	34	render-player-api		玩家渲染API	Render Player API	
+m	35	player-api		玩家API	Player API	
+m	41	not-enough-items-1-8	nei	NEI物品管理器	Not Enough Items	NEI
+m	45	custom-npcs		自定义NPC	Custom NPCs	
+m	46	millenaire		千年村庄	Millénaire	
+m	47	clay-soldiers-mod		粘土士兵	Clay Soldiers Mod	
+m	48	mo-creatures		更多生物	Mo' Creatures	MOC
+m	50	extrabiomesxl		更多生态群系	ExtraBiomesXL	EBXL
+m	55	tale-of-kingdoms		王国	Tale Of Kingdoms	
+m	59	tfcraft	terrafirmacraft	群峦传说	TerraFirmaCraft	TFC
+m	61	the-twilight-forest		暮色森林	The Twilight Forest	TF
+m	62	binnies-mods		更多蜜蜂	Extra Bees	EB
+m	63	portal-gun		传送枪	Portal Gun	
+m	64	simpleores	simpleores	简单矿石	SimpleOres	
+m	65	smart-moving		灵活动作	Smart Moving	
+m	66	easycrafting		轻松合成	Easy Crafting	
+m	67	thermal-expansion		热力膨胀3	Thermal Expansion 3	TE3
+m	71	computercraft	computercraft	电脑	Computer Craft	CC
+m	73	inventory-tweaks		R键整理	Inventory Tweaks	
+m	75	minecraft-minions		召唤奴仆	Minecraft Minions	
+m	76	ender-storage	ender-storage	末影存储	Ender Storage	
+m	80	forge-nbtedit-for-1-7-10		内置NBT编辑器	In-Game NBTEdit	IGN
+m	81	extra-utilities		更多实用设备	Extra Utilities	ExU
+m	85	rotarycraft		旋转工艺	RotaryCraft	RoC
+m	87	applied-energistics-1	ae1	应用能源	Applied Energistics 1	AE
+m	93		btwce	比狼好	Better Than Wolves	BTW
+m	94	aether	aether	天境	The Aether	AE
+m	95		miscperipherals	电脑外设	MiscPeripherals	
+m	97	assassincraft-assassins-creed-mod		刺客信条	AssassinCraft	
+m	99	custom-recipes		自定义合成表	Custom Recipes	
+m	100	minecraft-comes-alive-mca		虚拟人生／凡家物语	Minecraft Comes Alive	MCA
+m	101	tinkers-construct	tinkers-construct	匠魂	Tinkers' Construct	TiC
+m	105	translocators-1-8	translocators	转运器	Translocators	
+m	106	craftguide		G键合成表	CraftGuide	
+m	108	biomes-o-plenty	biomes-o-plenty	超多生物群系	Biomes O' Plenty	BOP
+m	111	enhanced-portals-3		增强传送门3	Enhanced Portals 3	
+m	112	compact-solars		压缩太阳能阵列	CompactSolars / Compact Solar Arrays	
+m	113	bibliocraft		收藏馆	BiblioCraft	
+m	114	natura		自然	Natura	
+m	115	atomic-science		原子科学	Atomic Science	AS
+m	117	atum		阿图姆：沙漠之旅／亚图姆：金沙之旅	Atum 2: Return to the Sands	ATUM2
+m	118	blockphysics_by_id_miner		方块物理学	BlockPhysics	
+m	120	grimoire-of-gaia	grimoire-of-gaia	盖亚魔典2	GRIMOIRE OF GAIA 2	GOG2
+m	121	remain-in-motion		运动红石机构	Remain in Motion	
+m	123	openperipheralcore		开放式电脑外设	OpenPeripheral	
+m	124	modular-powersuits	modularpowersuits	模块化动力套装	Modular Powersuits	MPS
+m	129		immibis-microblocks	Immibis的小方块	Immibis's Microblocks	
+m	132		redlogic	红石逻辑	RedLogic	
+m	133	powercraft-2		能量工厂	Power Craft	PC
+m	134	obsidiplates		黑曜石压力板	ObsidiPlates	
+m	135		infinitubes	终极管道	InfiniTubes	
+m	136	flatsigns		平置牌子	FlatSigns	
+m	137	switches		按钮开关	Switches	
+m	138	artifice		工匠的手艺	Artifice	
+m	140	archimedes-ships		阿基米德之舟	Archimedes' Ships	
+m	141	cubebots		立方体机器人	CubeBots	CB
+m	142	truss-mod		桁架	Truss Mod	
+m	143	mutant-creatures-mod		突变生物	Mutant Creatures	
+m	145	logistics-pipes	logistics-pipes	物流管道	Logistics Pipes	LP
+m	148	magic-bees		魔法蜜蜂	Magic Bees	MB
+m	149	carpenters-blocks		木匠方块	Carpenter's Blocks	
+m	150	mystcraft	mystcraft	神秘岛	Mystcraft	
+m	154	minesweeper-mod		扫雷	Minesweeper	
+m	155	minechess		国际象棋	MineChess	
+m	159		factorization	工厂化／因式分解	Factorization	FZ
+m	164	project-red-base		红石计划	ProjectRed	PR
+m	166	dimensionaldoors	dimensionaldoors	次元门	Dimensional Doors	
+m	167	chickenchunks	chicken-chunks	区块载入器	ChickenChunks	
+m	168	dlt2		动态蓄水槽	Dynamic Liquid Tanks	DLT
+m	170	webdisplays-remasterd		内置网页浏览器	WebDisplays	WD
+m	171	morph		变身	Morph	
+m	174	extracells2		更多存储单元2	Extra Cells 2	EC2
+m	177	billund-223258		乐高	Billund	
+m	178	alchemyplusplus		炼金++	AlchemyPlusPlus	
+m	179	better-bows		更好弓箭系统	Better Archery	
+m	180	mumblelink		Mumble语音链接	Mumblelink	
+m	181	ender-io	enderio	末影接口	Ender IO	EIO
+m	183	simcraft-minecraft		模拟人生	Simcraft	SC
+m	185	electrodynamics	electrodynamics	电动力学	Electrodynamics	
+m	187	mekanism	mekanism	通用机械	Mekanism	Mek
+m	190	magic-crusade-rpg-mod		魔法远征：魔法十字军	Magic Crusade	
+m	191	invasions		入侵	Invasion	
+m	192	mb-battlegear-2		挖矿与砍杀：双持与战备 2	Mine & Blade: Battlegear 2	
+m	194	galacticraft-legacy	galacticraft-legacy	星系	GalactiCraft	GC
+m	195	classic-dungeon-pack-mod		地牢拓展	DungeonPack	
+m	198	journeymap	journeymap	旅行地图	JourneyMap	JM
+m	201	underground-biomes		科学地质	Underground Biomes	UB
+m	202	fpsplus-lagfixes		FPS优化	FPS Plus	
+m	203	ars-magica-2		魔法艺术2	Ars Magica 2	AM2
+m	204	thaumcraft		神秘时代4	Thaumcraft 4	TC4
+m	205	highlands		高地	Highlands	
+m	206	doggy-talents		小狗天才	Doggy Talents	DT
+m	207	plasmacraft		电浆工艺	PlasmaCraft	PC
+m	208	more-health-enhanced		更多生命	More Health ENHANCED	
+m	209	fossils	fossils-and-archeology-revival	考古与化石	Fossils and Archeology Revival	F/A
+m	210	glenns-gases		格林的气体	Glenn's Gases	
+m	211	the-lord-of-the-rings-mod-legacy		魔戒：传承	The Lord of the Rings Mod: Legacy	LotR
+m	212	thaumic-tinkerer		神秘工匠	Thaumic Tinkerer	TT
+m	214	metallurgy		冶金3	MetallurgyIII	
+m	217	chococraft	chococraft	陆行鸟	ChocoCraft	
+m	218	pams-harvestcraft	pams-harvestcraft	潘马斯农场	Pam's HarvestCraft	PHC
+m	219	blood-magic	blood-magic	血魔法	Blood Magic	BM
+m	222	openblocks		开放式方块	OpenBlocks	OB
+m	227	randomcraft-v0-1-0		随机工艺	RandomCraft	
+m	228	dragon-mounts	dragon-mounts	龙骑士 ／ 龙坐骑	Dragon Mounts	DM
+m	229	animal-bikes		动物坐骑	Animal Bikes	AB
+m	232	electro-magic-tools		电力魔法工具	Electro-Magic Tools	EMT
+m	233	forbidden-magic		禁忌魔法	Forbidden Magic	FM
+m	234	mobtalker2		怪物交谈2	MobTalker 2	
+m	235	icbm-2		洲际导弹 2	ICBM 2	
+m	236	thaumic-infusion		神秘注魔	Thaumic Infusion	TI
+m	237	thaumic-exploration		神秘探险	Thaumic Exploration	TX
+m	238	deconstruction-table		解构工作台	Deconstruction Table	
+m	241	kcs-growable-ores	kcs-growable-ores	可生长矿石	Kc's Growable Ores / B0bGary's Growable Ores	BGO
+m	246	waila		高亮信息拓展	What am I looking at	Waila
+m	247	chaoscraft-2		混沌工艺	ChaosCraft	CC
+m	248	scenter-mod		矿物追踪	Scenter	
+m	249	otaku-craft-mod		御宅工艺	Otaku Craft	OtC
+m	250	ex-nihilo		无中生有	Ex Nihilo	ExN
+m	251	reactorcraft		反应堆工艺	ReactorCraft	ReC
+m	252	bctools		BC扩展：更多工具	Buildcraft Tools	
+m	253	additional-buildcraft-objects		更多管道	Additional Buildcraft Objects	ABO
+m	254	foundry		金属工坊	Foundry	
+m	255	gravitation-suite		重力装甲	Gravitation Suite	
+m	256	redstone-arsenal	redstone-arsenal	红石兵工厂	Redstone Arsenal	RSA
+m	257	big-reactors		大型反应堆	Big Reactors	BR
+m	259	endertanks	endertanks	末影水槽	Ender Tanks	
+m	260	applied-energistics-2	ae2	应用能源2	Applied Energistics 2	AE2
+m	261	hopper-ducts		漏斗管道	Hopper Ducts	
+m	262	autofish		自动钓鱼	Autofish	
+m	263	mrcrayfish-furniture-mod		MrCrayfish 的家具	MrCrayfish's Furniture Mod	CFM
+m	264	wireless-redstone-cbe		无线红石	Wireless Redstone	WR-CBE
+m	267	per-fabrica-ad-astra-geologica		自合成至星辰：真实地理	Per Fabrica Ad Astra: Geologica	PFAA
+m	269	redstone-furnace		红石炉	Redstone Furnace	
+m	270	pneumaticcraft	pneumaticcraft-repressurized	气动工艺	PneumaticCraft: Repressurized	PnC
+m	272	thirst-mod		饮水	Thirst Mod	
+m	273	tubes		管道	Tubes!	
+m	274	pchan3-steamship-steamboat-pirates		飞艇与汽船	SteamShip - SteamBoat and Pirates	PChan3
+m	276	betterfarming		农业增强	Better Farming	
+m	278	lots-of-food		更多食物	Lots of Food	
+m	281	aquaculture	aquaculture	水产业2 ／ 水产品2	Aquaculture 2	
+m	282	project-bench		高级工作台	Project Bench	
+m	284	apples-plus		更多苹果	Apples+	
+m	286	qcraft		量子物理	QCraft	QC
+m	288	mad-science		疯狂科学	Mad Science	
+m	290	enviromine		更多生存要素	EnviroMine	
+m	292	the-erebus		混沌之地	The Erebus	
+m	294	lucky-block		幸运方块	Lucky Block	LB
+m	295	dynamic-lights		动态光源	Dynamic Lights	DL
+m	296	yarr-cute-mob-models-remake-abandoned	cute-mob-models	怪物娘化	Yarr Cute Mob Models - Remake	
+m	297	monster-hunter-frontier-craft		怪物猎人边境工艺	Monster Hunter Frontier Craft	MHFC
+m	298	zombie-awareness	zombie-awareness	僵尸意识	Zombie Awareness	ZA
+m	299	remote-io		远程接口	Remote IO	RIO
+m	300	electrical-age		电力时代	Electrical Age	ELN
+m	303	minor-alchemy		小型炼金术	Minor Alchemy	MA
+m	309	mcicraft		MCI工艺	MCI Craft	
+m	312	engineers-toolbox		工程师工具箱	Engineer's Toolbox	
+m	313	e-tools-redstone-powered-tools		电子工具：红石供电工具	E-Tools: Redstone Powered Tools	
+m	315	modular-systems		模块化系统	Modular Systems	
+m	317	traincraft		火车工业	Traincraft	TC
+m	318	hydraulicraft		液压工艺	Hydraulicraft	HC
+m	319	utilities3		流体能量	Utilities³	
+m	324	school-mod-forge-1-14		学校	School Mod	
+m	325	witchery		巫术	Witchery	
+m	326	growthcraft-community-edition		生长工艺	GrowthCraft / Growthcraft Community Edition	GrC
+m	327	gregtech-5-unofficial		格雷科技5	GregTech 5	GT5
+m	329	mantle	mantle	地幔	Mantle	
+m	330	customoregen		自定义矿物生成	Custom Ore Generation	COG
+m	331	littlemaidmobx		女仆	LittleMaidMob	LMM
+m	332	botania	botania	植物魔法	Botania	BOT
+m	333	alternate-terrain-generation		交替性地形生成	Alternate Terrain Generation	ATG
+m	334	gendustry		基因工业	Gendustry	
+m	339	betterfonts		更好的字体	BetterFonts	
+m	340	zelda-sword-skills		塞尔达剑技	ZELDA SWORD SKILLS	ZSS
+m	342	minemenu		我的菜单	MineMenu	
+m	343	symcalc		对称度运算仪	Symcalc	
+m	346	jabba		更好的储物桶	Just Another Better Barrel Attempt	JABBA
+m	347	mcheli-minecraft-helicopter-mod		MC直升机	MC Helicopter Mod	MCheli
+m	350	steves-carts-2		史蒂夫矿车2	Steve's Carts 2	SC2
+m	351	mariculture		海洋物语	Mariculture	
+m	352	evilcraft	evilcraft	邪恶工艺	EvilCraft	EC
+m	353	projecte		等价交换重制版	ProjectE	PE
+m	354	falling-meteors-mod		陨石	Falling Meteors	
+m	360	glacia-dimension		冰河时代	Glacia	
+m	361	water-power		水力科技	Water Power	WP
+m	362	realtrainmod		真实火车	RealTrainMod	RTM
+m	363	applemilktea2		苹果奶茶2	AppleMilkTea2	AMT2
+m	364	ihouse		我的房屋	iHouse	
+m	365	flaxbeards-steam-power	flaxbeards-steam-power	FSP蒸汽动力	Flaxbeard's Steam Power	FSP
+m	366	slashblade		拔刀剑	SlashBlade	
+m	367	steves-factory-manager		史蒂夫工厂管理	Steve's Factory Manager	SFM
+m	370	thaumcraftgates		奥法管道	ThaumcraftGates	
+m	371	thaumcraft-recipes		神秘合成	Thaumcraft Recipes	
+m	372	player-heads-forge		玩家死亡掉头	Player Heads	
+m	373	notenoughkeys		更好的按键控制	Not Enough Keys	NEK
+m	375	pet-bats		宠物蝙蝠	Pet Bats	
+m	377	crafting-pillar-mod		合成柱	Crafting Pillar Mod	CPM
+m	378	ultratech		次元科技	UltraTech	UT
+m	379		advanced-repulsion-systems	高级排斥系统	Advanced Repulsion Systems	ARS
+m	380	atomicstrykers-infernal-mobs		稀有精英怪	AtomicStryker's Infernal Mobs	
+m	381	applecore		苹果核	AppleCore	
+m	385	thaumic-energistics		神秘能源	Thaumic Energistics	
+m	387	chisel		凿子	Chisel	
+m	388	nuclearcraft-mod	nuclearcraft	核电工艺	NuclearCraft	NC
+m	389	opencomputers	opencomputers	开放式电脑	Open Computers	OC
+m	390	elemental-stones		元素之石	Elemental Stones	ES
+m	392	waila-nbt		万用高亮显示	Waila NBT	
+m	393	thaumcraft-node-tracker		神秘节点追踪	Thaumcraft Node Tracker	
+m	394	geochests		箱载世界	Geochests	
+m	395	parachutemod		降落伞	Parachute	
+m	396	gem-buffs-infinite-potion-effects		宝石效果／增益宝石	Gem Buffs	GB
+m	397	rftools	rftools	RF工具箱	RFTools	
+m	398	atomicstrykers-magic-yarn		AtomicStryker的魔法线	AtomicStryker's Magic Yarn	
+m	400	teds-old-world-gen-mod		怀旧地形	Old World Gen	OWG
+m	401	advent-of-ascension-nevermine		虚无世界2	Nevermine 2: Advent of Ascension	AoA2
+m	402	academycraft	academycraft	超能力／学园都市	AcademyCraft	AC
+m	404	the-spice-of-life		生活调味料	The Spice of Life	SOL
+m	407	automagy		自动化魔法	Automagy	
+m	408	storage-drawers	storagedrawers	储物抽屉	Storage Drawers	
+m	409	wintercraft-gruntpie224		冬天的世界	Wintercraft	
+m	412	shincollecraft		深海舰队收藏	ShinColle	
+m	414	unicode-font-fixer		通用字体修复 ／ Unicode 字体修复	Unicode Font Fixer	UFF
+m	415	lanteacraft		星际之门	LanteaCraft	
+m	416	matteroverdrive-17-edition		超能物质	Matter Overdrive	MO
+m	417	tainted-magic		污秽魔法	Tainted Magic	TM
+m	419	treecapitator		砍树	Treecapitator	
+m	420	insta-house		即时建造	Insta House	
+m	421	multi-page-chest		多页箱子	Multi-Page Chest	MPC
+m	423	draconic-evolution	draconic-evolution	龙之进化／龙之研究	Draconic Evolution	DE
+m	424	more-planets-gc-addon	more-planets	更多行星	More Planets	
+m	425	thermal-foundation	thermal-foundation	热力基本	Thermal Foundation	TF
+m	428	ding	ding	界面进入提醒	Ding	
+m	429	ender-utilities	ender-utilities	末影设备	Ender Utilities	
+m	430	magical-crops		魔法作物	Magical Crops	
+m	431	headcrumbs		更多头颅	Headcrumbs	
+m	432	ex-astris		星辉生万物	Ex Astris	EA
+m	433	xelitez-frostcraft		冰冻工艺	FrostCraft	
+m	434	hardcore-ender-expansion	hardcore-ender-expansion	极限末地生存	Hardcore Ender Expansion	HEE
+m	435	more-fun-quicksand-mod		更多流沙	More Fun Quicksand Mod	MFQM
+m	436	fastcraft		快速工艺	FastCraft	
+m	439	sao-ui		刀剑神域UI	Sword Art Online UI / SAO UI	SAOUI
+m	440	extratic		匠魂扩展	Extra TiC	
+m	441	dimensional-pockets		四次元口袋	DimensionalPockets	DP
+m	442	joint-block-1-7-10		机器方块	JointBlock	
+m	443	security-craft	security-craft	安全工艺	Security Craft	SC
+m	444	buildcraft-additions		建筑扩充	Buildcraft Additions	
+m	445	bedrockium-mod		基岩工艺	Bedrockium Mod	BE
+m	447	thaumic-horizons	thaumic-horizons	神秘视界	Thaumic Horizons	TH
+m	449	lootbags		战利品	Loot Bags	LB
+m	450	compact-lava-generator		高级地热发电机	Compact Lava Generator	CLG
+m	451	project-zulu		祖鲁	Project Zulu	PZ
+m	453	chinacraft		华夏文明	ChinaCraft	CC
+m	456	betterbeginnings-mod		更好的开局	Better Beginnings	BB
+m	457	utility-mobs		工具怪物	Utility Mobs	
+m	458	hunger-overhaul		饥饿改革	Hunger Overhaul	HO
+m	459	jei	jei	JEI物品管理器	Just Enough Items	JEI
+m	461	magneticraft		磁场工艺	MagnetiCraft	MAGC
+m	462	chromaticraft		缤纷纪元	ChromatiCraft	ChC
+m	463	immersive-engineering	immersiveengineering	沉浸工程	Immersive Engineering	IE
+m	464	armourers-workshop	armourers-workshop	时装工坊	Armourer's Workshop	
+m	465	plants-to-ores		植物矿石	Plants To Ores	
+m	466	slash		命令强化	Slash	
+m	467	et-futurum		把未来带回现实	Et Futurum	
+m	468	cooking-for-blockheads	cooking-for-blockheads	傻瓜烹饪／懒人厨房	Cooking for Blockheads	
+m	471	good-nights-sleep		夜眠梦境／晚安的梦境	Good Night's Sleep	GNS
+m	473	baubles		饰品栏	Baubles	
+m	474	more-swords-mod	more-swords-mod	更多剑	MoreSwords	
+m	475	thaumic-bases		神秘基础学	Thaumic Bases	TB
+m	476	essentialcraft-3		源质魔法3	EssentialCraft 3	EC3
+m	478	hardcore-questing-mode	hqm	困难任务	Hardcore Questing Mode	HQM
+m	479	unidict	unidict	矿辞统一	UniDict	UD
+m	480	thermal-dynamics	thermal-dynamics	热动力学	Thermal Dynamics	TD
+m	481	zoology		动物学	Zoology	
+m	482	plant-mega-pack-reupload		植物世界	Plant Mega Pack	PMP
+m	483	thaumic-revelations		神秘启示录	Thaumic Revelations	
+m	485	warp-book		传送书	Warp Book	WB
+m	486	ex-compressum	ex-compressum	压缩工具	Ex Compressum	
+m	487	simply-jetpacks		简易喷气背包	Simply Jetpacks	SJ
+m	488	blood-arsenal		血液兵工厂	Blood Arsenal	
+m	489	sim-u-kraft-old		模拟城市	Sim-U-Kraft	
+m	490	superheroes-unlimited		超级英雄无限	Superheroes Unlimited	SU
+m	491	oceancraft-mod		海洋世界	Oceancraft	
+m	494	witching-gadgets		巫师宝具	Witching Gadgets	WG
+m	496	buildcraft-compat	buildcraft-compat	建筑兼容	Buildcraft Compat	
+m	497	extrabotany		额外植物学	ExtraBotany	EXBOT
+m	498	botania-unofficial		植物魔法非官方版	Botania Unoffical	
+m	499	angry-pixel-the-betweenlands-mod		交错次元	The Betweenlands	TBL
+m	500	real-first-person-render		真实的第一人称视角	Real First Person 2	
+m	503	custom-stuff-3		自定义物品3	Custom Stuff 3	CS3
+m	504	lockdown		地图生成锁定	Lockdown	
+m	505	avaritia		无尽贪婪	Avaritia	
+m	506	minecraft-flight-simulator	immersive-vehicles-official-content-pack	飞行模拟	Minecraft Flight Simulator	MFS
+m	507	essential-thaumaturgy		源质神秘学	Essential Thaumaturgy	
+m	508	abyssalcraft		深渊国度	AbyssalCraft	AC
+m	509	calculator		运算工艺	Calculator	CC
+m	511	warpdrive		曲率驱动	WarpDrive	WD
+m	512	futurepack	futurepack	飞向未来	Futurepack Mod	FP
+m	513	hbms-nuclear-tech-mod	ntm	HBM的核科技	HBM's Nuclear Tech Mod	NTM/HBM
+m	514	agricraft	agricraft	农业工艺	AgriCraft	AC
+m	515	arcane-engineering		奥法工程学	Arcane Engineering	
+m	518	minetweaker-recipemaker		可视化合成表编辑器	MineTweaker RecipeMaker	MTRM
+m	519	thaumic-dyes		神秘染料	Thaumic Dyes	
+m	520	gadomancy		魔像秘经	Gadomancy	
+m	521	inventory-pets		背包宠物	Inventory Pets	
+m	522	levels		装备等级	Levels	
+m	524	orespawn		矿石菌种	OreSpawn	OS
+m	525	reliquary-reincarnations	reliquary-reincarnations	圣遗物	Reliquary Reincarnations (Reliquary) / Xeno's Reliquary	
+m	526	mo-bends	mobends	更多弯曲	Mo' Bends	
+m	527	quark	quark	夸克	Quark	
+m	529	official-divinerpg	divinerpg	神圣RPG	DivineRPG	DRPG
+m	530	harvest-festival		丰收物语	Harvest Festival	HF
+m	531	tough-as-nails	tough-as-nails	意志坚定	Tough As Nails	TAN
+m	532	non-update		不再有更新	Non Update	NU
+m	533	clayium		粘土工业	Clayium	
+m	534	better-storage		更好的储存	Better Storage	
+m	535	davincis-vessels		达芬奇之舟 ／ 达芬奇的船	Davincis Vessels	
+m	536	bspkrscore		bspkrs核心	bspkrsCore	
+m	537	techguns		科技枪	Techguns	TG
+m	538	iron-backpacks		特殊背包	Iron Backpacks	
+m	539	openmodularturrets		开放式炮台	OpenModularTurrets	OMT
+m	540	technomancy		量子魔法	Technomancy	
+m	541	quantumflux		量子通量	QuantumFlux	QF
+m	542	blocksniffer		方块探测	Block Sniffer	
+m	544	electricraft		电力工艺	ElectriCraft	EC
+m	545	candycraft		糖果世界	CandyCraft	
+m	547	minefantasy2		我的幻想2	MineFantasy2	MF2
+m	549	rails-of-war		铁路战争	Rails of War	RoW
+m	550	actually-additions	actually-additions	实用拓展	Actually Additions	AA
+m	551	galaxy-space-addon-for-galacticraft	galaxy-space	星空	Galaxy Space	GS
+m	552	latiao-craft		辣条工艺	Latiao Craft	LTC
+m	554	meteorcraft		陨石工艺	MeteorCraft	
+m	555	iguanas-tinker-tweaks		匠魂增强	Iguanas Tinker Tweaks	
+m	556	arrow-cam		箭矢视角	Arrow Cam Mod	ACM
+m	557	tea-the-story		茶风·纪事	Tea the Story	TS
+m	558	techreborn	techreborn	科技复兴	Tech Reborn	TR
+m	559	infusinbrewing		注魔酿造	Infusion Brewing	IB
+m	560	jurassicraft		侏罗纪时代	JurassiCraft	JC
+m	561	eternal-singularity		永恒奇点	Eternal Singularity	ES
+m	563	codechicken-core-1-8	codechicken-core	鸡块核心	CodeChickenCore	CCC
+m	565	aobd-singularities		AOBD的奇点	AOBD Singularities	
+m	566	universal-singularities		通用奇点	Universal Singularities	US
+m	567	academy-monster		超能力怪物	Academy Monster	AM
+m	568	sonar-core		声呐核心	Sonar Core	
+m	569	armorstatushud		耐久信息显示	ArmorStatusHUD	
+m	583	environmental-tech	environmental-tech	环境科技	Environmental Tech	ET
+m	585	magic-cookies		魔法饼干	Magic Cookies	
+m	586	thaumic-potatoes		神秘土豆	Thaumic Potatoes	
+m	587	torcherino	torcherino	加速火把	Torcherino	
+m	589	veinminer		连锁采矿／矿脉矿工	Vein Miner	
+m	593	mine-mine-no-mi	mine-mine-no-mi	恶魔果实	Mine Mine no Mi	
+m	594	advanced-rocketry		高级火箭	Advanced Rocketry	AR
+m	595	vics-modern-warfare-mod		维克的现代战争	Vic's Modern Warfare Mod	VMW
+m	596	chance-cubes	chance-cubes	机会方块	Chance Cubes	
+m	598	endercore	endercore	末影核心	EnderCore	
+m	600	cofh-core	cofh-core	CoFH核心	CoFH Core	
+m	601	statuseffecthud		状态信息显示	StatusEffectHUD	
+m	603	redstonic		红石电子	Redstonic	
+m	605	ye-gamol-chattels		伊加墨的财产	Ye Gamol Chattels	YGC
+m	607	wolf-armor-and-storage		狼铠	Wolf Armor and Storage	
+m	608	better-records		更好的播放器	Better Records	
+m	609	worldedit	worldedit	创世神	WorldEdit	WE
+m	617	openmodslib		开放式模组库	OpenModsLib	OML
+m	618	embers		余烬	Embers	
+m	619	neat	neat	极简血量显示	Neat	
+m	620	mob-properties		怪物属性	Mob Properties	MP
+m	621	ganys-surface		Gany的世界	Gany's Surface	
+m	623	ezstorage		EZ存储	EZStorage	EZ
+m	628	the-titans-mod		泰坦生物	The Titans	
+m	630	stimmedcow-nomorerecipeconflict		合成冲突消除	NoMoreRecipeConflict	
+m	631	tinker-i-o		工匠接口	Tinker I/O	
+m	632	woot		生物工厂	Woot	
+m	635	realistic-terrain-generation		真实地形生成	Realistic Terrain Generation	RTG
+m	636	mob-rebirth	mob-rebirth	怪物重生	Mob Rebirth	
+m	637	diseasecraft		疾病	Disease Craft	
+m	638	zombie-infection		僵尸感染	Zombie Infection	ZI
+m	639	astral-sorcery		星辉魔法	Astral Sorcery	AS
+m	640	neotech		全新科技	NeoTech	NT
+m	641	apocalypse-mod		启示录	Apocalypse	
+m	645	botania-garden-of-glass	gardenofglass	水晶花园	Garden of Glass	GoG
+m	646		tubestuff	RP增强	Tube Stuff	
+m	647	tiny-progressions		微型自动化	Tiny Progressions	
+m	648	thaumic-additions	thaumic-additions	神秘领域	Thaumic Additions: Reconstructed	
+m	649	baubles-stuff		更多首饰	Baubles Stuff	BS
+m	650	thaumaturgical-knowledge		神秘奥义	Thaumaturgical Knowledge	TK
+m	651	advanced-thaumaturgy-2		高等神秘学	Advanced Thaumaturgy	AT
+m	653	atomicstrykers-battle-towers		战斗高塔	AtomicStryker's Battle Towers	
+m	654	reborncore	reborncore	重生核心	Reborn Core	
+m	655	steves-carts-reborn	steves-carts-reborn	史蒂夫矿车：重生	Steve's Carts Reborn	SCR
+m	656	refined-relocation		简单分类	Refined Relocation	
+m	658	dangerrpg		危险RPG	Danger RPG	
+m	659	malisisdoors		更多门	MalisisDoors	MD
+m	661	jaffa-foods-a-harvestcraft-addon		更多有趣的食物	Just Another Fun Food Addon	JAFFA
+m	662	thermal-smeltery		热力冶炼厂	Thermal Smeltery	
+m	667	mixed-magic		混合魔法	Mixed Magic	
+m	671	real-time-chat-translation-mod		实时聊天翻译	Real Time Chat Translation Mod	RTCT
+m	673	practical-logistics-2		实用物流监控2	Practical Logistics 2	PL2
+m	674	energyadditions		高级能源	EnergyAdditions	
+m	675	advanced-generators	advanced-generators	高级发电机	Advanced Generators	ADVG
+m	678	pressure-pipes		压力管道	Pressure Pipes	PP
+m	679	onlinepictureframe		在线相框显示	OnlinePictureFrame	
+m	680	super-circuit-maker		超级电路	Super Circuit Maker	SCM
+m	682	minecolonies	minecolonies	模拟殖民地	MineColonies	
+m	686	aroma1997s-dimensional-world		Aroma1997的维度世界	Aroma1997's Dimensional World	
+m	687	project-73926		超级合成框架	Super Crafting Frame	SCF
+m	688	akashic-tome	akashic-tome	阿卡什宝典	Akashic Tome	
+m	689	morph-o-tool	morph-o-tool	变形工具	Morph-o-Tool	
+m	690	decocraft	decocraft	装饰工艺	Decocraft	
+m	691	refined-storage	refined-storage	精致存储	Refined Storage	RS
+m	692	deep-resonance	deep-resonance	深度共振	Deep Resonance	
+m	696	clockwork-phase		时之沙	Clockwork Phase	
+m	699	roots		根源魔法	Roots	
+m	700	guide-api	guide-api-legacy	指南	Guide-API	
+m	702	genetics-reborn		基因重生	Genetics Reborn	
+m	704	router-reborn		路由重生	Router Reborn	
+m	707	vanilla-magic		原生魔法	Vanilla Magic	
+m	708	taoism		御灵	Taoism	
+m	709	essentialcraft-4-unofficial		源质魔法4非官方版	EssentialCraft 4 Unofficial	
+m	710	celestial-craft		天体	Celestial Craft	
+m	711	lost-thaumaturgy		失落神秘	Pengu's Lost Thaumaturgy	
+m	712	compact-machines		更多空间 ／ 压缩空间	Compact Machines	CM
+m	714	ex-nihilo-omnia		无中生有-世间万物	Ex Nihilo Omnia	
+m	715	last-sword-you-will-ever-need-mo	the-last-sword-you-will-ever-need-mod	最终之剑	The Last Sword You Will Ever Need Mod	
+m	716	the-last-sword-you-will-ever-need-reboot	the-last-sword-you-will-ever-need-reboot	最终之剑：重生	The Last Sword You Will Ever Need Reboot	
+m	718	ftb-library-legacy-forge		FTB Library (旧版)	FTB Library (Forge) (Legacy)	FTBL
+m	721	thaumic-potatoes-2		神秘土豆2	Thaumic Potatoes 2	TP2
+m	722	extraplanets	extraplanets	额外行星	Extra Planets	EP
+m	724	xtracraft-mod		X工艺	XtraCraft Mod	XC
+m	726	formivore-generators-walled-city-great-wall-ca		城墙城市生成	Cellular Automata Generator/Great Wall Mod/Walled City Generator	
+m	727	icbm	icbm	洲际导弹经典版	ICBM - Classic	
+m	729	blocklings		方块酱	Blocklings	
+m	733	magia-naturalis	magia-naturalis	自然魔法	Magia Naturalis	
+m	734	sbm-wooden-shears		木剪刀	Wooden Shears	
+m	736	schools-of-magic		魔法学院	Schools of Magic	
+m	737	aether-aspects		天境要素扫描	Aether Aspects	
+m	738	arcane-arteries		奥法献祭学	Arcane Arteries	
+m	740	one-click-crafting		一键合成	One click crafting	OCC
+m	741	essential-thaumaturgy-unofficial		源质神秘学 (非官方版)	Essential Thaumaturgy Unofficial	
+m	742	wireless-crafting-terminal		无线合成终端	Wireless Crafting Terminal	WCT
+m	743	waila-plugins		Waila 插件	Waila Plugins	WP
+m	744	appleskin	appleskin	苹果皮	AppleSkin	AS
+m	745	tcbotaniaexoflame		奥术投射	TCBotaniaExoflame	TCBE
+m	746	thaumic-equivalence		奥法置换	Thaumic Equivalence	
+m	747	thaumcraft-research-helper		神秘研究小助手	Thaumcraft Research Helper	
+m	748	thaumic-upholstry		神秘装饰	Thaumic Upholstry	
+m	749	thaumic-expansion		神秘膨胀	Thaumic Expansion	
+m	750	nodal-mechanics		节点力学	Nodal Mechanics	NM
+m	751	transmute-liquids-addon-for-thaumcraft-4		液体嬗变	Transmute Liquids	
+m	752	thaumores		奥能矿物	ThaumOres	TO
+m	753	notenoughthaumcrafttabs		无限神秘标签页	Not Enough Thaumcraft Tabs	NETCT
+m	754	natures-compass	natures-compass	自然罗盘／生物群系指南针	Nature's Compass	
+m	755	warp-theory		神秘扭曲学	Warp Theory	
+m	756	hammer-lib	hammer-lib	锤子核心	Hammer Core/Hammer Lib	
+m	758	thermal-casting		热力铸造室	Thermal Casting	
+m	759	thermal-smeltery-redux		热力冶炼厂重置版	Thermal Smeltery Redux	
+m	761	industrial-expansion-te-addon		工业扩充 (TE附属)	Industrial Expansion [TE Addon]	
+m	765	quantum-pack		量子工具包	Quantum Pack	
+m	766	netherores		下界矿石	NetherOres	
+m	767	tesla		特斯拉	TESLA	TESLA
+m	768	vanillafoodpantry-mod		食品储藏室	VanillaFoodPantry Mod	VFP
+m	769	the-elysium		极乐世界	The Elysium	
+m	770	ice-and-fire-dragons	ice-and-fire-dragons	冰火传说	Ice and Fire	IAF
+m	773	useful-nullifiers		实用销毁器	Useful Nullifiers	
+m	776	wireless-crafting-grid		无线合成网络	Wireless Crafting Grid	WCG
+m	779	torchmaster	torchmaster	火炬大师	Torchmaster	
+m	781	sleeping-bag		睡袋	Sleeping Bag	
+m	782	the-one-probe	the-one-probe	检测器	The One Probe	TOP
+m	784	simply-jetpacks-2		简易喷气背包2	Simply Jetpacks 2	SJ2
+m	785	snad	snad	子沙	Snad	
+m	787	solar-flux-reborn	solar-flux-reborn	日光通量：重制版	Solar Flux Reborn	SFR
+m	788	simple-void-world		简单虚空世界	Simple Void World	SVW
+m	791	scannable	scannable	扫描器	Scannable	
+m	792	rebornstorage	rebornstorage	存储重置	Reborn Storage	
+m	793	quantumstorage		量子存储	QuantumStorage	
+m	797	open-glider		滑翔翼	Open Glider	
+m	803	flux-networks		通量网络	Flux Networks	FN
+m	804	flat-colored-blocks-forge		平滑色块	Flat Colored Blocks	FCB
+m	805	jei-bees		JEI 蜜蜂	JEI Bees	
+m	806	chisels-bits		雕凿工艺	Chisels & Bits	C&B
+m	807	architecturecraft		建筑师工艺	Architecture Craft	
+m	808	chameleon	texel-chameleon	变色龙	Chameleon	
+m	811	netherportalfix	netherportalfix	下界传送门修正	NetherPortalFix	
+m	812	rftools-dimensions	rftools-dimensions	RF工具：维度	RFTools Dimensions	
+m	813	signals		信号	Signals	
+m	814	extreme-reactors	extreme-reactors	极限反应堆	Extreme Reactors	ER
+m	815	environmental-lunartech	environmental-lunar-tech	ET：月光发电	Environmental Lunar Tech	
+m	816	angel-ring-to-bauble		可装备的天使指环	Angel Ring To Bauble	
+m	817	mob-grinding-utils		刷怪塔实用设备	Mob Grinding Utils	
+m	818	rftools-control	rftools-control	RF工具：控制	RFTools Control	
+m	819	immersive-petroleum	immersivepetroleum	沉浸原油	Immersive Petroleum	
+m	820	more-shearables		更多的剪刀用途	More Shearables	
+m	829	teletoro		远程传送	TeleToro	
+m	831	re-zero-kara-hajimeru-isekai-seikatsu		RE:从零开始的异世界	Re: Zero kara hajimeru isekai seikatsu	Re0
+m	833	thaumcraft-inventory-scanning		神秘时代物品栏扫描	Thaumcraft Inventory Scanning	TCIS
+m	834	cyclic	cyclic	循环	Cyclic	
+m	836	redstoneplusplus		红石++	Redstone++	
+m	837	ctm		连接纹理	ConnectedTexturesMod	CTM
+m	838	simulated-nights		夜晚模拟	Simulated Nights	
+m	839	ftb-utilities-forge		FTB 实用工具	FTB Utilities	FTBU
+m	840	just-enough-characters	justenoughcharacters	通用拼音搜索	Just Enough Characters	JECh
+m	844	ancient-warfare-2		古代战争2	Ancient Warfare2	AW2
+m	845	integrated-dynamics	integrated-dynamics	动态联合／集成动力	Integrated Dynamics	ID
+m	847	jingames-dragon-block-c		龙珠C	Dragon Block C	DBC
+m	848	tan-campfire-spit		意志坚定-篝火烤架	TAN Campfire Spit	
+m	849	super-solar-panels		超级太阳能发电机	Super Solar Panels	SSP
+m	851	geomastery		征服大地	Geomastery	
+m	854	lightningcraft		雷电工艺	LightningCraft	LC
+m	857	wall-jump		飞檐走壁	Wall Jump	
+m	858	condensed-block-mod-reborn		凝结成块	Condensed Block Mod Reborn	
+m	860	weather-storms-tornadoes	weather-storms-tornadoes	局部气候&风暴	Weather, Storms & Tornadoes	
+m	862	survivalist		生存主义	Survivalist	
+m	863	mystic-divination		秘契占星术	Mystic Divination	
+m	867	ender-io-zoo	enderio-zoo	末影动物园	Ender IO Zoo/Ender Zoo	
+m	868	simple-usage-log		简易日志	Simple Usage Log	SUL
+m	870	auto-paths		自动路径	Auto Paths	
+m	872	shared-resource-packs		共享资源包	Shared Resource Packs	SRP
+m	873	i-know-what-im-doing	i-know-what-im-doing	我知道我在干什么	I Know What I'm Doing	IKWID
+m	874	leather-works		皮革加工厂	Leather Works	
+m	875	cyberware		机械改造	Cyberware	
+m	876	thermal-cultivation	thermal-cultivation	热力农业	Thermal Cultivation	
+m	877	better-builders-wands		更好的建筑之杖	Better Builder's Wands	
+m	879	chickens		更多鸡	Chickens	
+m	880	tragicmc2		悲惨世界2	TragicMC 2	TMC2
+m	883	customskinloader	customskinloader	万用皮肤补丁	CustomSkinLoader	CSL
+m	884	saltymod		盐	SaltyMod	
+m	885	immersive-tech	mct-immersive-technology	沉浸科技	Immersive Technology	
+m	888	compatlayer	compatlayer	版本兼容	CompatLayer	
+m	889	wopper		木制漏斗	Wopper	
+m	890	gorgecore		食用强化	GorgeCore	
+m	891	chineseworkshop		中式工坊	Chinese Workshop	CW
+m	892	modular-routers	modular-routers	模块化路由器	Modular Routers	
+m	893	darkcore		暗黑核心	Darkcore	
+m	894	tardis-mod		时间和空间的相对维度	TARDIS MOD	
+m	898	gokistats		天赋技能树	GokiStats	
+m	900	tropicraft	tropicraft	热带世界	Tropicraft	
+m	903	sumsang		亖圼	Sumsang	
+m	905	creepypasta-1-0-0		蠕动意面	CreepyPasta	
+m	906	grue		格鲁	Grue	
+m	908	googlyeyes		金鱼眼	GooglyEyes	
+m	909	lycanites-mobs	lycanites-mobs	恐怖生物	Lycanites Mobs	LM
+m	910	back-to-eco		生态回归	Back to Eco	
+m	911	world-of-warcraft		魔兽世界	World Of Warcraft	
+m	912	the-witcher-adventure		猎魔人	The Witcher Adventure	
+m	913	fancy-battleaxes	fancy-battleaxes	华丽战斧	Fancy Battleaxes	
+m	914	zora-no-densha		Zora的电车	Zora no Densha	ZnD
+m	915	roguelike-dungeons	roguelikedungeons	冒险地牢	Roguelike Dungeons	
+m	916	first-aid	firstaid	急救／医疗护理	First Aid	
+m	917	bonfires	bonfires	篝火	Bonfires	
+m	918	immersive-craft	immersive-craft	沉浸工艺	Immersive Craft	
+m	921	hostile-mobs-and-girls		敌对生物和女孩们	Hostile Mobs and Girls	HMaG
+m	922	better-hud		更好的HUD	Better HUD	
+m	923	custom-stuff-4		自定义物品4	Custom Stuff 4	CS4
+m	924	powered-thingies		特斯拉科技	Tesla Powered Thingies	TPT
+m	928	wizards-of-lua		Lua魔导师	Wizards of Lua	WoL
+m	929	mystical-agriculture	mystical-agriculture	神秘农业	Mystical Agriculture	
+m	930	vampirism-become-a-vampire	vampirism	吸血鬼／血族传说	Vampirism	
+m	931	plants-vs-zombies-mod		植物大战僵尸	Plants VS Zombies	PVZ
+m	932	itemphysic	itemphysic	物品物理掉落	ItemPhysic	
+m	934	improved-extraction		矿物获取改进	Improved Extraction	
+m	935	ecology-mod		生态	Ecology Mod	
+m	936	cakeisalie-mod		蛋糕是个谎言	CakeIsALie	
+m	937	ex-nihilo-adscensio		无中生有：Adscensio	Ex Nihilo Adscensio	
+m	940	random-things		随意作品	Random Things	RT
+m	942	netherex	netherex	下界拓展	NetherEX	NEX
+m	943	engender-mod	engender-mod	召唤师	The Engender Mod	
+m	944	better-questing		更好的任务	Better Questing	BQ
+m	949	totemic	fenns_totemic	图腾	Totemic	
+m	950	grimoire-of-alice		爱丽丝的魔法书	Grimoire of Alice	GoA
+m	951	journey-to-gensokyo		幻想乡之旅	Journey to Gensokyo	JTG
+m	952	danmakucore		弹幕核心	DanmakuCore	
+m	953	angel-of-vengeance		复仇天使	Angel of Vengeance	AoV
+m	955	ex-nihilo-creatio		无中生有：创世	Ex Nihilo: Creatio	ExNC
+m	957	colossal-chests	colossal-chests	巨型箱子	Colossal Chests	
+m	958	auto-pickup		自动拾取	Auto Pickup	
+m	959	all-u-want		背包编辑器	All-U-Want	AUW
+m	960	potion-core		药水核心	Potion Core	
+m	962	blue-power		蓝石力量	Blue Power	
+m	963	redstone-armory		红石军械库	Redstone Armory	RArm
+m	966	the-last-smith	the-last-smith	最后的太刀匠人	The Last Smith	TLS
+m	967	mineamp		我的音乐	MineAmp	
+m	971	meecreeps	meecreeps	使命必达先生	MeeCreeps	
+m	972	streams		溪流	Streams	
+m	974	blockcraftery		方块工匠	Blockcraftery	
+m	975	bedrockores	bedrockores	基岩矿簇	Bedrock Ores	
+m	976	chat-bubbles		聊天泡泡	Chat Bubbles	
+m	977	refined-storage-addons	refined-storage-addons	精致存储附属	Refined Storage Addons	
+m	978	foamfix-optimization-mod	foamfix	泡沫修复	FoamFix	
+m	979	industrial-foregoing	industrial-foregoing	工业先锋	Industrial Foregoing	IF
+m	980	expanded-armory		扩展装备	Expanded Armory	EA
+m	981	voxelmap		体素地图	VoxelMap	VM
+m	984	mowzies-mobs	mowzies-mobs	Mowzie的生物	Mowzie's Mobs	MMobs
+m	987	starcraft-mod-scmc		星际争霸2	StarCraft II in MineCraft	SCMC
+m	989	grappling-hook-mod	grappling-hook-mod	抓钩	Grappling Hook Mod	
+m	992	yoyos		悠悠球	Yoyos	
+m	995	reforged	reforged	重铸	Reforged	
+m	996	cavern		洞穴	Cavern	
+m	998	iron-tanks		更多储罐	Iron Tanks	
+m	999	colorutility		颜色代码	ColorUtility	
+m	1000	digimobs		数码宝贝	Digimobs	DM
+m	1001	storage-boats-mod		存储船	Storage Boat Mod	
+m	1002	mo-withers		更多凋灵	Mo' Withers	
+m	1003	jingames-naruto-c		火影忍者C	Naruto C	
+m	1004	the-autologin-mod-for-authme-server		自动登录	AutoLogin	
+m	1005	roost		鸡窝	Roost	
+m	1006	croparia	croparia	矿石作物／魔种之咏	Croparia	
+m	1007	simple-corn		简单玉米	Simple Corn	
+m	1009	tinkers-steelworks		匠魂炼钢厂	Tinkers' Steelworks	TiS
+m	1010	unicode-font-extension		Unicode 字体扩展	Unicode Font Extension	UFEX
+m	1011	placeable-items		可放置物品	Placeable Items	
+m	1012	compendium		工匠防御	Compendium / Tinkers' Defense	
+m	1013	sg-craft		格雷的星门	Greg's SG Craft	GSGC
+m	1014	damage-indicators-mod		伤害显示	Damage Indicators	
+m	1015	torohealth-damage-indicators		ToroHealth 伤害显示	ToroHealth Damage Indicators	
+m	1019	wither-skeleton-tweaks	wither-skeleton-tweaks	凋灵骷髅调整	Wither Skeleton Tweaks	
+m	1020	heat-and-climate		热量与气候	Heat And Climate	HaC
+m	1021	customthings		自定义物品	CustomThings	
+m	1022	exgregilo		格雷矿筛	ExGregilo	
+m	1026	chinjufumod		镇守府	ChinjufuMod +JapaneseBlock	
+m	1028	immersive-railroading	immersive-railroading	沉浸铁路	Immersive Railroading	IR
+m	1029	foodcraft-reloaded		食物工艺重置版	FoodCraft Reloaded	FCR
+m	1030	custom-main-menu		自定义主菜单	Custom Main Menu	CMM
+m	1035	my-little-mob-grinder		小怪物粉碎机	My Little Mob Grinder	
+m	1036	resource-loader		资源加载	Resource Loader	RL
+m	1037	no-sleeping-allowed		禁止睡觉	No Sleeping Allowed	
+m	1038	playersdropheads		玩家掉落头颅	PlayersDropHeads	
+m	1040	toxicrain		有毒的雨	ToxicRain	
+m	1043	cannibalism		割肉小刀／同类相食	Cannibalism	
+m	1044	quick-consume		快速消耗	Quick Consume	
+m	1045	planting-dirt-for-saplings	auto-planter	自动植树机	Auto Planter / Planting dirt for saplings	
+m	1047	custom-crosshair-mod	custom-crosshair-mod	自定义准星	Custom Crosshair Mod	CCM
+m	1048	better-blink		更好的传送	Better Blink	
+m	1049	biobomb		生物炸弹	BioBomb	
+m	1050	ender-hopper		末影漏斗	Ender Hopper	
+m	1051	mine-souls		黑魂战斗	Mine Souls	MS
+m	1054	familiar-fauna		熟悉的动物	Familiar Fauna	
+m	1056	tinkers-tool-leveling		匠魂工具升级	Tinkers' Tool Leveling	
+m	1058	ingame-info-xml		游戏信息显示XML版	InGame Info XML	IGI
+m	1060	lovelyrobot		萌化机器人	LovelyRobot	
+m	1061	tameable-arachne		萌化女妖	Tameable Arachne	
+m	1064	spin-to-win		旋转剑技	Spin to Win	
+m	1065	soft-blocks		柔软方块	Soft Blocks	
+m	1066	heartblock		生命方块	HeartBlock	
+m	1067	spawncontroller		自定义怪物生成	SpawnController	
+m	1068	wearable-backpacks	wearablebackpacks	可穿戴背包	Wearable Backpacks	
+m	1069	heart-drop		生命汲取	Heart Drop	
+m	1070	omlib		开放式炮台库	OMLib	
+m	1071	dynamictrees	dynamictrees	动态的树 ／ 有活力的树	Dynamic Trees	DT
+m	1072	merry-christmas		圣诞箱子	Merry Christmas!	
+m	1073	cloud-control		可控制的云	Cloud Control	
+m	1074	zombie-ore		矿石僵尸	Zombie Ore	
+m	1075	meanmobs		残忍怪物	MeanMobs	
+m	1078	rough-tweaks		难度调整	Rough Tweaks	
+m	1080	the-disenchanter-mod		祛魔台	The Disenchanter	
+m	1081	carry-on	carry-on	搬运	Carry On	
+m	1082	better-than-llamas	better-than-llamas	更好看的羊驼	Better Than Llamas	
+m	1083	dynamic-surroundings	dynamicsurroundingsfabric	动态环境／动态环绕	Dynamic Surroundings	DS
+m	1084	alfheim	alfheim	亚尔夫海姆	Alfheim	
+m	1085	mob-battle-mod	mob-battle-mod	生物大乱斗	Mob Battle Mod	
+m	1086	smooth-font		平滑字体	Smooth Font	SF
+m	1089	betteroffhand		更好的副手	BetterOffhand	
+m	1090	entity-spring		实体弹簧	Entity Spring	
+m	1094	dye-it-yourself		自动染色	Dye It Yourself	
+m	1095	piston-expansion		活塞拓展	Piston Expansion	
+m	1096	underwater-rails		水下铁轨	Underwater Rails	
+m	1098	particlelib		粒子库	ParticleLib	
+m	1099	star-miner		星际矿工	Starminer	
+m	1101	jglrxavpoks-uncrafting-table		jglrxavpok的拆解台	jglrxavpok's Uncrafting Table	
+m	1102	rustic	rustic	乡村	Rustic	
+m	1104	bonsai-trees		盆栽	Bonsai Trees	
+m	1107	misty-world	misty-world	朦胧世界	Misty World	MW
+m	1110	beta-kathairis		卡塞瑞斯	Kathairis / Kether	
+m	1111	manametal	manametal	魔法金属	ManaMetalMod	M3
+m	1112	avaritiaddons		无尽收容 ／ 更多空间箱子	Avaritiaddons	
+m	1114	immersive-cables		沉浸线缆	Immersive Cables	
+m	1116	better-title-screen	bettertitlescreen	更好的标题页	Better Title Screen	BTS
+m	1117	sound-filters		声音滤波器	Sound Filters	
+m	1118	lambda-craft		半条命	LambdaCraft	λC
+m	1120	super-sound-muffler		超级消音器	Super Sound Muffler	
+m	1121	armorplus	armorplus	装备扩充	ArmorPlus	
+m	1122	inspirations	inspirations	灵感	Inspirations	
+m	1123	tree-growing-simulator		跳舞树成长	Tree Growing Simulator	TGS
+m	1126	thermal-innovation	thermal-innovation	热力革新	Thermal Innovation	TI
+m	1127	bewitchment-legacy	bewitchment	巫师之路	Bewitchment	
+m	1128	better-foliage		更好的树叶	Better Foliage	BF
+m	1129	creative-plus		创造+	Creative Plus	
+m	1130	just-a-few-fish		只是一些鱼	Just a Few Fish	JAFF
+m	1132	serene-seasons	serene-seasons	静谧四季／季节	Serene Seasons	
+m	1133	realm-of-the-dragons-rotd		龙之领域	Realm Of The Dragons	ROTD
+m	1134	rockhounding-mod-core		地质探秘／岩石狩猎	RockHounding	RH
+m	1135	fancy-block-particles		梦幻方块效果	Fancy Block Particles	FBP
+m	1136	thaumic-katana		神秘之日本刀	Thaumic Katana	
+m	1137	aether-ii	aether-ii	天境二	The Aether II	
+m	1138	visibleraygenerator		永久光发电机	VisibleRay Generator	
+m	1139	mmmmmmmmmmmm	mmmmmmmmmmmm	试验假人	MmmMmmMmmMmm / Target Dummy	
+m	1140	aromabackup		存档备份	AromaBackup	
+m	1143	the-eight-fabled-blades		八大传说之刃	The Eight Fabled Blades	
+m	1145	useful-interior		有用的内饰	Useful Interior	
+m	1146	taiga-tinkers-alloying-addon		匠魂合金附加	Tinkers Alloying Addon	TAIGA
+m	1147	version-checker		模组更新检测	Version Checker	
+m	1148	planar-artifice		镜面艺术: 传承	Planar Artifice: Continuation	PA
+m	1151	slashblade-in-tfc		古刀传	Slash Blade in TFC	SITFC
+m	1152	mlp-mythical-creatures-updated-to-1-7-10		神话生物	Mythical Creatures	MLP
+m	1153	metamorph		变形	Metamorph	
+m	1154	reactioncraft-3-rebirth		世界反应3：重置	Reactioncraft 3: Rebirth	
+m	1155	pewter		魔法匠魂	Pewter	
+m	1156	redstone-repository-revolved		红石军械库重制版	Redstone Repository Revolved	RRR
+m	1157	spawncommands-spawn-commands-teleport		传送指令	Spawn Commands Teleport	
+m	1158	server-properties-for-lan	server-properties-for-lan	简单联机	Server.Properties for LAN	
+m	1160	jaopcaadditions		JAOPCA附属	JAOPCAAdditions	
+m	1162	mouse-tweaks	mouse-tweaks	鼠标手势	Mouse Tweaks	
+m	1163	jargca		JAOPCA神秘农业附属	Just A Resource Generation Compatibility Attempt	JARGCA
+m	1164	sky-resources		空岛资源2	Sky Resources 2	SR2
+m	1165	hexxit-gear		Hexxit 装备	Hexxit Gear	
+m	1167	magic-clover		幸运四叶草	Magic Clover	
+m	1168	inventory-crafting-grid	inventory-crafting-grid	背包工作台	Inventory Crafting Grid	
+m	1169	kleeslabs	kleeslabs	更好地破坏半砖	KleeSlabs	
+m	1171	gregtechce		格雷科技社区版	GregTech Community Edition	GTCE
+m	1172	blur	blur-plus	界面背景模糊	Blur	
+m	1173	fast-leaf-decay		树叶快速腐烂	Fast Leaf Decay	
+m	1174	enable-cheats		开启作弊模式	Enable Cheats	
+m	1175	findit		找到它	Findit!	
+m	1176	wearable-blocks		可穿戴的方块	Wearable Blocks	
+m	1179	swissarmyknife		瑞士军刀	SwissArmyKnife	SAK
+m	1180	ender-io-addons		末影接口拓展	Ender IO Addons	
+m	1181	historicized-medicine		历史化医学	Historicized Medicine	
+m	1182	infinity-item-editor	infinity-item-editor	无尽物品编辑器	Infinity Item Editor	IIE
+m	1183	extra-rails		更多功能铁轨	Extra Rails	
+m	1186	minecraft-transport-simulator	immersive-vehicles	沉浸载具	Immersive Vehicles	IV/MTS
+m	1187	chest-transporter		搬箱器	Chest Transporter	
+m	1188	i18nupdatemod	i18nupdatemod	自动汉化更新	I18nUpdateMod	i18n
+m	1189	realistic-item-drops		真实物品掉落	Realistic Item Drops	
+m	1190	pixelmon	pixelmon	像素宝可梦 重铸	Pixelmon Reforged	
+m	1191	controlling	controlling	键位冲突显示	Controlling	
+m	1194	simpleleather		腐肉烧皮革	SimpleLeather	
+m	1195	sync		克隆	Sync	
+m	1196	chiseled-me		超级变变变	Chiseled Me	
+m	1197	progressive-automation-early-miner		进阶自动化	Progressive Automation	
+m	1198	matmos		真实环境音效	MAtmos	
+m	1199	ye-olde-tanks		水箱	Ye Olde Tanks	
+m	1200	improving-minecraft		改善的世界	Improving Minecraft	IPMC
+m	1201	wawla	wawla	Wawla高亮显示	What Are We Looking At	Wawla
+m	1202	lightarea		点亮区域	LightArea	
+m	1203		replaymod	录像回放	Replay Mod	
+m	1204	stellar-sky		群星璀璨	Stellar Sky	
+m	1205	stellar-api		恒星API	Stellar API	
+m	1206	nei-addons		NEI扩充	NEI Addons	
+m	1208	hunting-dimension	hunting-dimension	狩猎维度	Hunting Dimension	
+m	1209	runes-of-wizardry		符文魔法	Runes-of-Wizardry	
+m	1211	coffee-workshop		咖啡工坊	Coffee Workshop	
+m	1212	in-game-account-switcher	in-game-account-switcher	游戏内账号切换	In-Game Account Switcher	IAS
+m	1213	consecration	consecration	圣化	Consecration	
+m	1214	ignitehud	ignite-hud	燃点HUD	Ignite HUD	
+m	1215	mrcrayfishs-gun-mod		MrCrayfish的枪	MrCrayfish's Gun Mod	CGM
+m	1216	bloodmoon		血月	Bloodmoon	BM
+m	1218	runic-dungeons		符文地牢	Runic Dungeon	
+m	1219	poop		屎	Poop Mod	
+m	1220	slurp		啜饮	Slurp	
+m	1221	tough-expansion		意志坚定：热力附属	Tough Expansion	
+m	1222	mystical-agradditions	mystical-agradditions	神秘农业扩展	Mystical Agradditions	
+m	1223	vanillafix	vanillafix	原版修复	VanillaFix	VF
+m	1224	just-enough-harvestcraft		更多潘马斯配方查询	Just Enough HarvestCraft	JEHC
+m	1226	uncomplication		IC2exp还原	Uncomplication	
+m	1227	the-wings-of-alfheim-1-7-10		亚尔夫海姆之翼	The Wings of Alfheim	
+m	1231	libraryex		MineEx 通用库	LibraryEx	LibEx
+m	1232	industrial-wires		工业线缆	Industrial Wires	IW
+m	1234	waitingtime		加载页面游戏	WaitingTime	
+m	1235	dragontech		龙之科技／龙鳞实验版	DragonTech / Dragon Scales EX / DragonScales	
+m	1237	gravityfalls-mod		怪诞小镇	Gravity Falls	GF
+m	1238	tfcbotania		TFC植物魔法	TFCBotania	
+m	1239	no-recipe-guide		没有合成指南	No Recipe Guide	
+m	1240	takumi-craft		爬行者世界／苦力怕世界	Takumi Craft	
+m	1241	the-mists-of-riov		神秘世界	The Mists of RioV Mod	RioV
+m	1243	nsr-no-respawn-screen		无重生屏幕	No Respawn Screen	NRS
+m	1244	more-bees		蜜蜂拓展	More Bees	
+m	1246	tpalette-forge		调色板	TPalette	
+m	1248	career-bees		职业蜜蜂	Career Bees	
+m	1250	level-up		升级！重置	Level Up!Reloaded	
+m	1251	level-up-legacy		升级！前版	Level Up!Legacy	
+m	1252	moar-boats		模块化船	Moar Boats	
+m	1253	numina	numina	模块化动力装甲前置	Numina	
+m	1254	tinkers-complement	tinkers-complement	匠魂补充	Tinkers' Complement	
+m	1255	everlastingabilities	everlasting-abilities	永恒能力	Everlasting Abilities	
+m	1256	abyssalcraft-heads		深渊国度头颅	AbyssalCraft Heads	
+m	1257	overlord	overlord	不死者之王	Overlord	
+m	1258	multifarm-crops		多功能农场兼容	Multifarm Crops	
+m	1259	forestry-fermenter-addon		更多生物质	Forestry Fermenter Addon	
+m	1260	dakimakura-mod		抱枕	Dakimakura Mod	
+m	1263	crop-eating-animals		动物自动喂食	Crop-Eating Animals	
+m	1264	refraction		折射	Refraction	
+m	1266	librarianlib	librarianlib	图书馆	LibrarianLib	
+m	1267	creeper-confetti	creeper-confetti	烟花苦力怕 ／ 烟火苦力怕	Creeper Confetti	
+m	1268	funnels		液体漏斗	Funnels	
+m	1269		adventofascension	虚无世界3	Advent of Ascension 3	AoA3
+m	1270	toroquest		托罗探索	Toro Quest	TQ
+m	1274	primitive-mobs		远古生物 ／ 原始生物	Primitive Mobs	
+m	1276	simpleharvest		简单收获	Simple Harvest	
+m	1277	mrcrayfishs-device-mod		MrCrayfish 的设备	MrCrayfish's Device Mod	CDM
+m	1278	block-armor		方块盔甲	Block Armor	
+m	1279	stockpile		储物桶	Stockpile	
+m	1281	candy-world		糖果世界	Candy World	CW
+m	1284	instantunify		瞬间统一	InstantUnify	
+m	1286	mobdrops		更多掉落	MobDrops	
+m	1287	states		城邦	States	
+m	1288	modular-machinery		模块化机械	Modular Machinery	MM
+m	1289	compositegear		复合齿轮／复合装甲	Composite Gear	
+m	1291	cuisine		料理工艺	Cuisine	
+m	1292	world-control		世界控制	World Control	
+m	1294	tree-chopper		砍树	Tree Chopper	TCH
+m	1295	the-lost-cities	the-lost-cities	失落的城市	The Lost Cities	
+m	1299	simple-underground-biomes		简单地下生物群系	Simple Underground Biomes	
+m	1300	zen-foundry		禅：金属工坊	Zen: Foundry	
+m	1304	animationapi		动画API	AnimationAPI	
+m	1305	realbench		更好的工作台	RealBench	RB
+m	1306	primalcore		原始核心	PrimalCore	
+m	1307	primal-tech		原始科技	Primal Tech	
+m	1308	antique-atlas	antique-atlas	古式地图	Antique Atlas	
+m	1309	hmgdollsfrontline		少女前线	Girls' Frontline / ドールズフロントライン / HMGDollsFrontLine	GF
+m	1311	overloaded		超限存储	Overloaded	
+m	1312	power-tools		现代工具	Power Tools	
+m	1314	enchanting-plus	enchanting-plus	高级附魔台	Enchanting Plus	EP
+m	1315	stick-of-death		死亡之棍	The Stick Of Death	
+m	1316	godweapons		神的武器	Gods' Weapons	
+m	1317	sekwah41s-naruto-mod		sekwah41的火影忍者	sekwah41's Naruto Mod	
+m	1318	constructs-armory	constructs-armory	匠魂盔甲	Construct's Armory	ConArm
+m	1320	undertale-mod		传说之下	Undertale Mod	UTM
+m	1321	globe		水晶球	Globe	
+m	1322	super-stick-sword		超级木棍剑	Super Stick sword	
+m	1323	mekanism-generators	mekanism-generators	通用机械发电机	Mekanism Generators	MekG
+m	1324	spider-queen		蜘蛛女王	Spider Queen	SQ
+m	1325	baublelicious		美妙饰品	Baublelicious	
+m	1327	shields-plus		更多盾牌	Shields Plus	SP
+m	1329	culinary-construct	culinary-construct	自定义三明治	Culinary Construct	
+m	1330	armoreablemobs		怪物装备自定义	ArmoreableMobs	
+m	1336	pollution-of-the-realms		环境污染／领域的污染	Pollution of the Realms	
+m	1339	waystones	waystones	传送石碑／指路石	Waystones	
+m	1340	thaumic-calculations		神秘计算器	Thaumic Calculations	
+m	1341	pams-weee-flowers		潘马斯花园	Pam's Weee! Flowers	
+m	1344	paragliders	paragliders	滑翔伞	Paragliders	
+m	1345	ender-io-endergy	enderio-endergy	末影接口：管道拓展	Ender IO - Endergy	
+m	1347	ambience-music-mod		环境音乐	Ambience	
+m	1348	almost-enough-items		AEI物品管理器	Almost Enough Items	AEI
+m	1350	gravestone-mod	gravestone-mod	墓碑	GraveStone	
+m	1352	horse-power		马力	Horse Power	HP
+m	1354	tesla-core-lib		特斯拉核心	Tesla Core Lib	TCL
+m	1355	voidscape		虚空工艺	Voidscape/VoidCraft	VC
+m	1356	stygian-end-biome-expansion		末地：生物群系扩展	Stygian End: Biome Expansion	
+m	1357	wooden-furnace		木制熔炉	Wooden Furnace	
+m	1358	moreplates		更多金属板	More Plates	
+m	1360	game-stages	game-stages	游戏阶段	Game Stages	GS
+m	1362	silents-gems	silents-gems	寂静宝石	Silent's Gems	
+m	1364	silents-gems-tic-support		寂静宝石：匠魂支持	Silent's Gems: TiC Support	
+m	1367	silents-gems-extra-parts		寂静宝石：额外部件	Silent's Gems: Extra Parts	
+m	1368	fun-ores		趣味矿石	Fun Ores	
+m	1369	solar-furnaces		简易太阳能	Simple Solar Panels	
+m	1370	vanilladeathchest	vanilladeathchest	原版死亡箱子	Vanilla Death Chest	
+m	1371	arachnophobia		蜘蛛恐惧症	Arachnophobia	
+m	1372	abyssalcraft-integration		深渊国度联动	AbyssalCraft Integration	
+m	1373	prefab	prefab	预制建筑	Prefab	
+m	1376	no-nv-flash	no-nv-flash	无夜视闪烁	No Night Vision Flashing	
+m	1377	arcade-mod		街机	Arcade Mod	
+m	1379	building-gadgets		建筑小帮手	Building Gadgets	
+m	1380	dooglamoo-worlds		Dooglamoo的世界	Dooglamoo Worlds	
+m	1381	scp-lockdown	scp-lockdown	SCP基金会：封锁	SCP: Lockdown	SCPL
+m	1382	middle-earth-thaumaturgy		中土神秘学	Middle-Earth Thaumaturgy	METT
+m	1383	structpro-mod-fast-schematic-spawning-system		自然神殿	Structpro	
+m	1384	betterfps		更好的FPS	BetterFPS	
+m	1386	reap-mod	reap-mod	收获	Reap	
+m	1387	geolosys	geolosys	地质矿脉	Geolosys	
+m	1388	patchouli	patchouli	帕秋莉手册	Patchouli	
+m	1391	ranged-pumps	ranged-pumps	范围泵	Ranged Pumps	
+m	1392	bagginses		背包	Bagginses	
+m	1393	ic2-classic	ic2classic	工业时代2经典版	IC2 Classic	IC2C
+m	1397	open-terrain-generator		开放式地形生成器	Open Terrain Generator	OTG
+m	1399	noshelter		无庇护所	NoShelter	
+m	1400	epic-siege-mod		史诗攻城	Epic Siege	
+m	1401	furnace-overhaul		熔炉改革	Furnace Overhaul	
+m	1403	architecturecraft-tridev	architecture-craft	建筑师工艺重置版	ArchitectureCraft - TridentMC Version	
+m	1404	ore-farm		矿石农场	Ore Farm	
+m	1406	sound-physics-legacy		物理声效	Sound Physics	
+m	1408	simple-flight		简单的飞行	Simple Flight	
+m	1409	factory-tech		工厂科技	FactoryTech	
+m	1416	traverse-reforged	traverse-legacy	遍历	Traverse	
+m	1417	winter-wonder-land		霏雪寄语之地	Winter Wonder Land	WWL
+m	1418	road-stuff	road-stuff	道路	Road Stuff	RS
+m	1420	real-filing-cabinet		仿真档案柜	Real Filing Cabinet	
+m	1421	hycrafthds-wtf-ic2-addon		WTF 工业拓展	WTF Ic2 Addon	
+m	1423	ftb-quests-forge		FTB 任务	FTB Quests	FTBQ
+m	1424	texfix	texfix	材质修复	TexFix	
+m	1425	mapmakers-gadgets		地图作者小帮手	Mapmaker's Gadgets	MG
+m	1426	travellers-gear		旅者之器	Traveller's Gear	
+m	1427	ceramics	ceramics	陶瓷器	Ceramics	
+m	1428	sjap	sjap	拔刀剑日系附属包	SlashBlade Japanese Addon Pack	SJAP
+m	1430	planet-progression		星球研究	Planet Progression	
+m	1432	decimation-zombie-apocalypse		僵尸启示录	Decimation	DECI
+m	1433	rift-mod-list	rift-mod-list	Rift 模组列表	Rift Mod List	
+m	1437	advanced-chimneys		高级烟囱	Advanced Chimneys	
+m	1438	regeneration		神秘博士 - 再生	Doctor Who - Regeneration	
+m	1440	make-zoom-zoom		更快的加载	MakeZoomZoom	MZZ
+m	1441	minecraft-virtual-machines		Minecraft虚拟机	Minecraft Virtual Machines	MCVM
+m	1442	cavern2		洞穴 II	Cavern II	
+m	1443	notenoughids		增加ID上限	NotEnoughIDs	NEID
+m	1444	avaritia-recipe-generator		可视化无尽配方编辑器	Avaritia Recipe Generator	ARG
+m	1445	trapcraft		陷阱	Trapcraft	
+m	1446	mod-name-tooltip		模组名称显示	Mod Name Tooltip	
+m	1447	gpick-2		进化之镐2	GPickaxe 2	GPick2
+m	1450	integrated-tunnels	integrated-tunnels	集成管道	Integrated Tunnels	
+m	1451	unmending		经验不修补	Unmending	
+m	1452	the-creeping-nether	creeping-nether	蔓延的下界	The Creeping Nether	
+m	1453	random-psideas		Psi随想	Random PSIdeas	
+m	1454	expetrum		真实世界	ExPetrum	EXP
+m	1455	equivalent-energistics		等价能源学	Equivalent Energistics / Equivalent Energistics (LTS)	
+m	1457	repose		自动上坡	Repose	
+m	1458	botanic-additions		植物学拓展	Botanic Additions	BA
+m	1460	veggieway-fabric		素食之道	The Veggie Way	
+m	1461	gargoyles-mod		石像鬼	Gargoyles	
+m	1462	hydrophobia		恐水症	Hydrophobia	
+m	1463	dimensional-edibles		维度食物	Dimensional Edibles	
+m	1464	passable-leaves		叶间穿行	Passable Leaves	
+m	1465	swingthroughgrass		穿草攻击	SwingThroughGrass	
+m	1466	steves-bizarre-adventure		史蒂夫的奇妙冒险	Steve's Bizarre Adventure	
+m	1467	animania		动物谷：基础	Animania Base	
+m	1471	rarmor		功能装甲	Rarmor	
+m	1472	immersive-io		沉浸接口	Immersive IO	
+m	1473	tickratechanger		运算变速	TickrateChanger	
+m	1474	botania-needs-these-things		植物魔法需要它！	Botania Needs These Things!	
+m	1477	tick-dynamic		动态Tick	Tick-Dynamic	
+m	1478	surge	surge	潮涌	Surge	
+m	1480	ai-improvements	ai-improvements	AI改进	AI Improvements	
+m	1481	projectex		等价交换升级	FTB Project EX/ExtendedExchange	
+m	1483	xaeros-world-map	xaeros-world-map	Xaero的世界地图	Xaero's World Map	XWM
+m	1485	fastfurnace	fastfurnace	熔炉性能优化	FastFurnace	
+m	1486	fastworkbench	fastworkbench	工作台性能优化	FastWorkbench	
+m	1487	unbreaken		工具保护	UnbreakEn	FS
+m	1488	bitcoin		比特币	Bitcoin	
+m	1490	roots-classic		根源魔法经典版	Roots Classic	
+m	1491	embers-rekindled	embers	余烬复刻版	Embers Rekindled	
+m	1492	vending-machines-revamped		自动贩卖机	Vending Machines Revamped	
+m	1493	thaumic-alchemy		神秘炼金学	Thaumic Alchemy	
+m	1495	move-plus		移动方式增强	Move Plus	
+m	1496	future-minecraft		未来的版本	FutureVersions	FV
+m	1498	from-the-ground-up		白手起家	From The Ground Up	FTGU
+m	1499	clumps	clumps	经验机制改革	Clumps	
+m	1500	dynamic-surroundings-huds		动态环境：信息显示	Dynamic Surroundings: HUDs	
+m	1501	crafting-tweaks	crafting-tweaks	合成辅助	Crafting Tweaks	
+m	1503	sparks-hammers		重锤火花	Sparks Hammers	
+m	1504	deadly-monsters		致命怪物	Deadly Monsters	
+m	1505	vanillaautomation		原版自动化	VanillaAutomation	VA
+m	1506	tickprofiler		Tick分析器	TickProfiler	
+m	1507	vanilla-immersion		立体工具方块	Vanilla Immersion	VI
+m	1508	earthworks		土方工程	Earthworks	
+m	1509	terraqueous	terraqueous	地灵云心／海树山花	Terraqueous	
+m	1510	initial-inventory	initial-inventory	自定义初始物品	Initial Inventory	
+m	1512	water-strainer		滤水器	Water Strainer	
+m	1513	tinkers-skyblock		匠魂空岛	Tinkers' Skyblock	
+m	1514	diet-hoppers		漏斗碰撞箱修复	Diet Hoppers	
+m	1515	xl-food-mod		超多食物	XL Food Mod	
+m	1516	soot		烟尘	Soot	
+m	1517	hp-spells		哈利·波特：法术	Harry Potter Spells	HP Spells
+m	1518	recurrent-complex		自然建筑生成	Recurrent Complex	ReC
+m	1519	capabilityproxy	capability-proxy	功能代理	CapabilityProxy	
+m	1522	transprot		运输	Transprot	
+m	1524	better-questing-standard-expansion		更好的任务-基础扩展	Better Questing - Standard Expansion	
+m	1525	exchangers		方块交换器	Exchangers	
+m	1526	flexible-tools		灵活的工具	Flexible Tools	
+m	1527	dimensional-control		维度控制	Dimensional Control	
+m	1528	valkyrien-skies	valkyrien-skies	瓦尔基里天空	Valkyrien Skies	VS
+m	1529	item-scroller	item-scroller	物品滚轮	Item Scroller	
+m	1530	better-advancements	better-advancements	更好的进度	Better Advancements	
+m	1532	progressive-bosses	progressive-bosses	进化的 BOSS	Progressive Bosses	
+m	1534	rc-roads		真实公路	RC Roads	
+m	1535	emoticons		动作表情	Emoticons	
+m	1536	simple-diving-gear		简单的潜水装备	Simple Diving Gear	
+m	1538	ironman		钢铁侠	IronMan	
+m	1539	chunk-animator	chunkanimator	区块加载动画	Chunk Animator	CA
+m	1542	fisks-superheroes-2	fiskheroes	菲斯克的超级英雄	Fisk's Superheroes	
+m	1544	aiot-botania	aiot-botania	植物魔法全能工具	AIOT Botania	
+m	1545	botania-tweaks		植物魔法调整	Botania Tweaks	
+m	1547	natures-aura	natures-aura	自然灵气	Nature's Aura	
+m	1550	ic2-nei-crop-plugin		IC2育种模拟器／杂交模拟器	IC2 Crop-Breeding Plugin	
+m	1551	better-storage-too		更好的储存2	Better Storage Too	
+m	1552	manaita-plus		更好的砧板	Manaita Plus	MP
+m	1553	bartworks		巴特的作品	bartworks	
+m	1555	placeable-motor		可放置马达	Placeable Motor	PM
+m	1557	simple-login		简单登录	Simple Login	
+m	1558	grim-pack		Grim的Mod整合	Grim Pack	
+m	1559	artisan-worktables		工匠之作／工匠工作台	Artisan Worktables	AW
+m	1561	creeper-awareness		爬行者意识	Creeper Awareness	
+m	1563	blue-skies	blue-skies	蔚蓝浩空	Blue Skies	
+m	1564	project-vibrant-journeys	project-vibrant-journeys	活力之旅	Project: Vibrant Journeys	
+m	1565	bed-bugs		修复卡床	Bed Bugs	
+m	1566	biometweaker		生物群系修改器	BiomeTweaker	
+m	1567	actuallycomputers		实用电脑	ActuallyComputers	
+m	1568	fence-overhaul		斜栅栏	Fence Overhaul	
+m	1569	zombie-players		僵尸玩家	Zombie Players	ZP
+m	1570	exotic-birds		珍奇鸟类	Exotic Birds	
+m	1572	biometweakercore		生物群系修改器扩展	BiomeTweakerCore	
+m	1575	blockdispenser		发射器放置方块	BlockDispenser	
+m	1576	redstone-paste		爬墙红石／粘性红石	Redstone Paste	
+m	1577	dynamic-trees-traverse-compat		动态的树：遍历附属	Dynamic Trees - Traverse Compat	
+m	1579	betternether	betternether	更好的下界	BetterNether	
+m	1580	time-machine-mod		时光机	Time Machine	
+m	1582	upsizer-mod		更大的堆叠数量	Upsizer Mod	
+m	1583	fence-jumper		越过栅栏	Fence Jumper	
+m	1584	enchantments-exchanger		便携附魔替换台	Enchantments Exchanger	
+m	1586	treasure-bags		宝藏袋	Treasure Bags	
+m	1587	stevecraft-by-owenpsteve2		史蒂夫工艺	SteveCraft	
+m	1588	hunger-games		饥饿游戏	The Hunger Games	
+m	1589	tfctech-addon		群峦工业	TFCTech Addon	TFCA
+m	1591	organic-creepers		苦力怕蕨	Organic Creepers	
+m	1595	industrial-renewal	industrial-renewal	工业复兴	Industrial Renewal	
+m	1596	draconicadditions		龙之进化拓展	Draconic Additions	
+m	1598	hated-mobs		令人讨厌的生物	Hated Mobs	
+m	1600	mekanica		通用机械：DZ版	Mekanica	
+m	1601	littletiles	littletiles	LT小方块	LittleTiles	LT
+m	1602	extended-crafting	extended-crafting	合成拓展	Extended Crafting	
+m	1603	prodigy-tech		奇才妙械	Prodigy Tech	PT
+m	1605	item-filters	item-filters	物品过滤器	Item Filters	
+m	1608	future-mc	future-mc	未来的MC	Future MC	FMC
+m	1609	rope-bridge		索桥	Rope Bridge	
+m	1610	sbm-oil-ore		油矿石	Oil Ore	
+m	1611	redstone-minus-redstone		红石减红石	Redstone Minus Redstone	
+m	1612	more-furnaces		更多熔炉	More Furnaces	
+m	1613	integrated-crafting		集成合成学	Integrated Crafting	
+m	1614	integrated-terminals	integrated-terminals	集成终端	Integrated Terminals	
+m	1615	mekanism-tools	mekanism-tools	通用机械工具	Mekanism Tools	MekT
+m	1616	roboticparts		机械改造1.12+	Robotic Parts	
+m	1618	oh-the-biomes-youll-go	biomesyougo	你将去的生物群系	Oh The Biomes You'll Go	BYG
+m	1619	vertically-stacked-dimensions		垂直堆叠的世界	Vertically Stacked Dimensions	
+m	1622	automated-redstone		自动化红石	Automated Redstone	
+m	1623	thuts-elevators		Thutmose的电梯	Thut's Elevators	
+m	1625	sky-orchards		天空果园	Sky Orchards	
+m	1627	wireless-utilities		无线设备	Wireless Utilities	
+m	1629	tinkers-slashblade		刀锻冶匠魂	Tinker's SlashBlade	
+m	1630	audio-death		死亡音效	Audio Death	
+m	1631	deep-mob-learning		深度怪物学习	Deep Mob Learning	
+m	1633	tofucraftreload	tofucraftreload	豆腐工艺重制版	TofuCraftReload	
+m	1634	electroblobs-wizardry		巫术学	Electroblob's Wizardry	EBWizardry
+m	1635	moarsigns		更多告示牌	MoarSigns	
+m	1636	kamen-rider-craft	kamen-rider-craft	假面骑士工艺	Kamen Rider Craft	KRC
+m	1637	avaritia-io		无尽贪婪：接口	Avaritia IO	
+m	1638	dense-neutron-collectors		致密中子态素收集器	Dense Neutron Collectors	
+m	1640	mobultion		进化怪物	mobultion	
+m	1642	project-intelligence		PI文档	Project Intelligence	PI
+m	1644	resource-pack-organizer	resource-pack-organizer	资源包管理器	Resource Pack Organizer	
+m	1645	morcant-ore		莫桑矿石	Morcant Ore	
+m	1646	force-void-world		强制虚空世界	Force Void World	FVW
+m	1647	i-am-very-smart-forge		我很聪明	I Am Very Smart	
+m	1648	far-from-home		背井离乡	Far From Home	FFH
+m	1651	oxygen-core		氧气核心	Oxygen Core	
+m	1652	lead-villagers		带领村民	Lead Villagers	
+m	1653	delta-hard-mode		Delta 困难模式	Delta Hard Mode	
+m	1655	food-ores		食物矿石	Food Ores	
+m	1656	sit	bl4cks-sit	席地而坐	Sit	
+m	1660	cplpibalds-tweaks		CplPibald的微调	CplPibald's Tweaks	
+m	1661	ore-biome		矿石生态群系	Ore Biome	
+m	1662	farm-adventure		农场冒险	Farm Adventure	FA
+m	1663	the-shadow-world		暗影世界	Shadow World	
+m	1664	project-306141		加帕里公园	JapariCraftMod	
+m	1666	musiccraft-mod		音乐工艺	MusicCraft mod	
+m	1667	hardcore-darkness		真实的黑夜	Hardcore Darkness	HD
+m	1668	cola-craft		可乐工艺	Cola Craft	
+m	1670	backstab		背刺	Backstab	
+m	1671	dynamic-stealth		动态潜行	Dynamic Stealth	
+m	1674	roughly-enough-items	rei	REI物品管理器	Roughly Enough Items	REI
+m	1675	modmenu	modmenu	模组菜单	Mod Menu	
+m	1679	mouse-wheelie	mouse-wheelie	急速滚轮	Mouse Wheelie	
+m	1680	mrcrayfishs-vehicle-mod		MrCrayfish的载具	MrCrayfish's Vehicle Mod	CVM
+m	1682	aliensvspredator		异形大战铁血战士	AliensVsPredator	AVP
+m	1685	birds-nests		鸟巢	Birds Nests	BN
+m	1687	refined-machinery		精致机械	Refined Machinery	RM
+m	1689	magicalsculpture		魔法雕像	MagicalSculpture	MaS
+m	1690	ash-another-simple-hud		另一个简单的HUD	Another Simple HUD	ASH
+m	1691	custom-selection-box-port		自定义选择框	Custom Selection Box	CSB
+m	1693	not-enough-wands	not-enough-wands	更多魔杖	Not Enough Wands	
+m	1694	deep-mob-learning-blood-magic-addon		深度怪物知识-血魔法插件	Deep Mob Learning - Blood Magic Addon	
+m	1695	informed-load		更多加载信息	Informed Load	
+m	1696	huajiage-infinite-galaxy		滑稽纪元II:无尽星河	Huaji Age II:Infinite Galaxy	
+m	1698	cqrepoured	chocolate-quest-repoured	寻找巧克力重铸版	Chocolate Quest Repoured	CQR
+m	1699	fabricproxy	fabricproxy	Fabric 群组支持	FabricProxy	
+m	1700	ex-sartagine		锅具	Ex Sartagine	
+m	1701	xaeros-minimap	xaeros-minimap	Xaero的小地图	Xaero's Minimap	XMM
+m	1702	everlastingabilities-potioncore		永恒能力-药水核心	EverlastingAbilities-PotionCore	
+m	1704	the-emerald-haven		翡翠天堂	The Emerald Haven	TEH
+m	1706	simple-grinder	simplegrinder	简易研磨机	Simple Grinder	
+m	1707	redstone-gauges-and-switches		红石测量与开关	Gauges and Switches	
+m	1708	apotheosis	apotheosis	神化	Apotheosis	
+m	1709	lighting-wand	lighting-wand	照明魔杖	Lighting Wand	
+m	1710	terrarium	terrarium	地球	Terrarium	
+m	1712	howling-moon		狼人	Howling Moon	
+m	1713	hostile-worlds-invasions		敌对世界-入侵	Hostile Worlds - Invasions	HW-INV
+m	1714	simple-storage-network	simple-storage-network	简单存储	Simple Storage Network	SSN
+m	1717	minecoprocessors		微处理器	Minecoprocessors	
+m	1720	mekanismores		通用机械矿石	MekanismOres	
+m	1721	pyrotech		火种科技	Pyrotech	PT
+m	1722	rats	rats	老鼠	Rats	
+m	1723	serversync		服务器同步	ServerSync	SS
+m	1725	auxilium-equivalence		等价交换辅助	Auxilium Equivalence / Auxilium	
+m	1726	bionisation-4	bionisation-4	细菌病毒	Bionisation	
+m	1727	tiny-mob-farm		迷你刷怪场	Tiny Mob Farm	
+m	1732	travelers-backpack	travelersbackpack	旅行者背包	Traveler's Backpack	
+m	1733	gregtech-classic		格雷科技经典版	GregTech Classic	GTC
+m	1735	combo-armors		组合装甲	IC2ComboArmors	IC2CA
+m	1737	nonausea		没有反胃	NoNausea	NN
+m	1738	communism-mod		苏维埃工坊	Communism Mod	
+m	1744	the-hospital-mod		医院 Mod	The Hospital Mod	THM
+m	1745	more-charcoal		更多木炭	More Charcoal	
+m	1748	better-animations-collection	better-animations-collection	更好的动物动作	Better Animations Collection	BAC
+m	1750	quality-tools		工具品质	Quality Tools	
+m	1751	toolscombine		工具组合	Tools Combine	
+m	1752	pollutant-pump		污染泵	Pollutant Pump	
+m	1753	infinite-pollution-filter		无限污染过滤器	Infinite Pollution Filter	
+m	1755	fastflyblockbreaking		飞行速破	FastFlyBlockBreaking	
+m	1757	planttech-2		植物科技2	PlantTech 2	PT2
+m	1758	toast-control	toast-control	消息框控制	Toast Control	
+m	1760	cocoa-magic		可可工艺	Cocoa Magic	
+m	1761	betterportals		更好的传送门	Better Portals	
+m	1762	classic-combat	classic-combat	经典战斗	Classic Combat	
+m	1764	less-lag		较少的滞后	Less Lag	
+m	1765	goodbye-grass		没有草丛	Grassta la Vista	
+m	1766	phosphor	phosphor	磷	Phosphor	
+m	1767	clay-bucket		粘土桶	Clay Bucket	
+m	1768	extra-anvils		更多铁砧 ／ 更多砧	Extra Anvils	
+m	1769	glassential		精致玻璃	Glassential	
+m	1770	tinkers-addons	tinkers-addons	匠魂拓展	Tinkers' Addons	
+m	1771	barrels-drums-storage-more		桶，圆桶，存储 & 更多	Barrels, Drums, Storage & More	BDSM
+m	1772	wings		翅膀	Wings	
+m	1773	up-and-down-and-all-around		颠倒世界	Up And Down And All Around	
+m	1774	lost-souls	lost-souls	失落的灵魂	Lost Souls	
+m	1775	intelligent-energistics		智能能源	Intelligent Energistics	
+m	1776	ender-compass		末影指南针	Ender Compass	
+m	1778	thaumic-gadgets		神秘宝具	Thaumic Gadgets	TG
+m	1779	multi-mine		多人开采	Multi Mine	
+m	1780	extra-foam-for-liteloader	extra-foam-for-liteloader	Liteloader 修复	Extra Foam For LiteLoader	EFFLL
+m	1781	embersified		余烬能量转换	Embersified	
+m	1783	thaumic-grid		神秘网络	Thaumic Grid	
+m	1784	back-tools		工具后置 ／ 后背工具展示	Back Tools	
+m	1785	mapwriter-2		地图作者2	Mapwriter 2	MW2
+m	1786	dartcraft-reloaded		达特工艺重置版	Dartcraft Reloaded	DR
+m	1790	dm2		龙骑士2	Dragon Mounts 2	DM2
+m	1792	loot-capacitor-tooltips		电容信息显示	Loot Capacitor Tooltips	
+m	1793	classic-bars		经典状态条	Classic Bars	
+m	1795	overground-ores		地表矿石	Overground Ores	
+m	1796	touhou-little-maid	touhou-little-maid	车万女仆	Touhou Little Maid	TLM
+m	1799	lazy-ae2		懒人AE2	Lazy AE2	LAE
+m	1803	infinity-gauntlet-mod		无限手套	Infinity Gauntlet	
+m	1804	mighty-ender-chicken		强大的末影鸡	Mighty Ender Chicken	
+m	1805	malisisadvert		广告牌	MalisisAdvert	MA
+m	1806	ido		移动	Idō	
+m	1807	bat-happy-mod		蝙蝠快乐MOD	Bat Happy Mod	
+m	1808	viescraft-airships		维斯工艺-飞艇！	ViesCraft - Airships!	
+m	1809	the-ultimate-dimension		究极次元	The Ultimate Dimension	TUD
+m	1810	advanced-mortars		更好的研钵	Advanced Mortars	
+m	1815	fps-reducer	fps-reducer	FPS减速器	FPS Reducer	
+m	1816	freelook	freelook-og	自由视角	FreeLook	
+m	1817	spacecraftx	spacecraftx-reloaded	航天高科X	SpaceCraftX	
+m	1819	bamboo-everything	bamboo-everything	竹子制品	Bamboo Everything	
+m	1820	nofog	no_fog	没有雾	NoFog	
+m	1821	essentia-brazier		源质火盆	Essentia Brazier	
+m	1822	antipotionmod-1-12-2		无药水效果	AntiPotionMod	APM
+m	1823	quark-oddities	quark-oddities	夸克-奇思妙想	Quark Oddities	
+m	1824	fast-food		快餐	Fast Food	
+m	1825	more-carrots		更多的萝卜	More Carrots	
+m	1826	d-maneuver-gear	3d_maneuver_gear	3D立体机动装置	3D Maneuver Gear	
+m	1827	weapon-craftery		武器工匠	Weapon Craftery	
+m	1828	bobos-supermarket		Bobo的超市	Bobo's supermarket	
+m	1829	even-more-apples		更多的苹果	More Apples	
+m	1830	lucky-beans		幸运豆	Lucky Beans	
+m	1835	yummy		美味	Yummy	
+m	1836	spice-of-life-carrot-edition		生活调味料：胡萝卜版	Spice of Life: Carrot Edition	
+m	1838	rs-requestify		精致存储：请求者	Refined Storage: Requestify	RSR
+m	1839	pizzacraft	pizzacraft	披萨工艺	PizzaCraft	
+m	1840	super-factory-manager	super-factory-manager	超级工厂管理器	Super Factory Manager	SFM
+m	1841	sakura		樱	Sakura	
+m	1842	sips		更多液体容器	Sips	
+m	1843	gregs-construct		格雷与匠魂	Greg's Construct	GTCon
+m	1844	ultra-awesome-tools-mod		超级工具	Super Tools / Ultra Awesome Tools Mod	STM
+m	1846	locks		锁	Locks	
+m	1847	special-mobs		特殊怪物	Special Mobs	
+m	1858	extra-golems		更多傀儡	Extra Golems	
+m	1859	craftablecreativemodifier		可合成的创造模式强化头颅	CraftableCreativeModifier	CCM
+m	1860	ruins-structure-spawning-system		遗迹	Ruins	
+m	1861	armory-expansion		匠魂盔甲扩展	Armory Expansion	
+m	1862	wg-block-replacer		方块生成替换器	WorldGen Block Replacer	
+m	1865	structurize		结构化	Structurize	
+m	1867	improvable-skills	improvable-skills	技能进阶	Improvable Skills 3	
+m	1869	bounding-box-outline-reloaded	bbor	自然生成建筑结构显示	Bounding Box Outline Reloaded	BBOR
+m	1871	colorful-hearts	colorful-hearts	更美观的血条	Health Overlay / Colorful Hearts	
+m	1872	auto-feeder-helmet		自动进食头盔	Auto Feeder Helmet	
+m	1874	simple-farming		简单农业	Simple Farming	
+m	1876	lockyz-extra-dimensions-mod	ledm	更多维度世界	Lockyz Extra Dimensions Mod	LEDM
+m	1878	dtphc		动态的树：潘马斯附属	Dynamic Trees - Pam's Harvestcraft Compat	
+m	1879	largefluidtank	large-fluid-tank	大型储罐	Large Fluid Tank	LFT
+m	1880	tumbleweed	tumbleweed	风滚草	Tumbleweed	
+m	1882	thermallogistics		热力物流学	Thermal Logistics	
+m	1885	dynamic-sword-skills		动态剑技	Dynamic Sword Skills	DSS
+m	1886	magical-instruments		魔法乐器	Magical Instruments	
+m	1887	enderspawn		末影龙再生成	EnderSpawn	
+m	1889	scootys-scp-lockdown-extras		SCP重型收容区扩展	SCP: Lockdown Heavy Containment Zone Expansion	
+m	1890	modern-glass-doors		时尚玻璃门	Modern Glass Doors	
+m	1891	lemonlib		柠檬库	LemonLib	
+m	1892	statues-rechiseled		雕像：重置	Statues: Rechiseled	
+m	1893	trashslot	trashslot	垃圾槽	TrashSlot	
+m	1894	player-plates-forge		更多压力板	Player Plates	
+m	1895	just-sleep		我就睡个觉	Just Sleep	
+m	1897	click-machine		自动连点器	Click Machine	
+m	1898	mystical-adaptations		更好的神秘农业	Mystical Adaptations	
+m	1899	reinforcedtools		强化工具	ReinforcedTools	
+m	1901	more-dogs		更多狗狗	More Dogs	
+m	1902	snow-variants		更好的雪	Snow Variants	
+m	1903	searchable-chests		箱子搜索栏	Searchable Chests	
+m	1905	mc-paint	mcpaint	涂鸦	MC Paint	
+m	1906	goprone		匍匐前进	GoProne	
+m	1907	ceiling-torch	ceiling-torch	倒置火把	Ceiling Torch	
+m	1908	air-hop	air-hop	多段跳	Air Hop	AH
+m	1909	better-combat-mod		更好的战斗	Better Combat Mod	
+m	1910	ftb-money		FTB 交易	FTB Money	FTBM
+m	1911	restricted-portals	restricted-portals	传送门限制	Restricted Portals	
+m	1913	ingameconfigmanager		游戏内配置器	InGameConfigManager	IGCM
+m	1914	playerrevive	playerrevive	玩家救援	PlayerRevive	
+m	1915	farlands		边境之地	FarLands	
+m	1916	inworldcrafting		世界合成	InWorldCrafting	IWC
+m	1917	food-editor		食物编辑器	Food Editor	
+m	1918	custom-starter-gear		自定义初始装备	Custom Starter Gear	CSG
+m	1919	ct-tinycoal		CT 小型煤炭	CT TinyCoal	
+m	1921	crafttweaker-editor		CraftTweaker 编辑器	CraftTweaker Editor	CrTE
+m	1922	unforgiving-void	unforgiving-void	不那么仁慈的虚空	Unforgiving Void	
+m	1924	riteclicker-mod		小石子	RiteClicker Mod	
+m	1926	forgiving-void	forgiving-void	仁慈的虚空	Forgiving Void	
+m	1927	bread-craft		面包工艺	Bread Craft	BrC
+m	1928	alchemistry		炼金化学	Alchemistry	
+m	1929	damage-control		伤害控制	Damage Control	
+m	1930	prestige		成就点	Prestige	
+m	1933	energy-converters		能量桥接器	Energy Converters	
+m	1934	signpost	signpost	路标	Signpost	
+m	1935	diagonal-panes		对角线玻璃板	Diagonal Panes	
+m	1938	exp-ore-block-mod		经验矿石	Exp Ore Mod	
+m	1939	more-glowstone		更多荧石	More Glowstone	
+m	1942	instantlava		无限岩浆	InstantLava	
+m	1945	enchantment-descriptions	enchantment-descriptions	附魔描述	Enchantment Descriptions	
+m	1946	streak		残影	Streak	
+m	1947	dttc		动态的树：神秘时代附属	Dynamic Trees - Thaumcraft Compat	
+m	1948	dtbop	dynamic-trees-biomes-o-plenty	动态的树：超多生物群系附属	Dynamic Trees - Biomes O' Plenty Compat	
+m	1949	dynamic-trees-compatibility-for-climatic-biomes		动态的树：气候生态群系附属	Dynamic Trees Compatibility for Climatic Biomes	
+m	1950	capability-adapter		ME功能适配器	ME Capability Adapter	MECA
+m	1951	tf2-stuff-mod		军团要塞2	TF2 stuff mod	
+m	1952	mob-control-wands		怪物控制魔杖	Mob Control Wands	
+m	1955	ore-excavation	ore-excavation	矿石挖掘	Ore Excavation	OE
+m	1956	stone-chests		石箱子	Stone Chests	
+m	1957	kjlib		KJ库	KJLib	
+m	1958	iron-chest-minecarts		更多箱子矿车	Iron Chest Minecarts	ICM
+m	1959	nether-chest		下界箱子	Nether Chest	
+m	1960	mob-kill-messages		击杀信息通知	Mob Kill Messages	
+m	1962	betterdispenser		能喂食的发射器	BetterDispenser	
+m	1963	shulkerboxdisplay		潜影盒显示器	ShulkerBoxDisplay	
+m	1964	mycommands		我的命令	MyCommands	
+m	1970	tea-and-biscuits		茶和饼干	Tea And Biscuits	TAB
+m	1971	controllable		手柄控制	Controllable	
+m	1972	genetic-animals	genetic-animals	遗传动物	Genetic Animals	
+m	1973	stone-chest	stone-chest	石头箱子	Stone Chest	
+m	1974	iron-shulker-boxes	iron-shulker-boxes	更多潜影盒	Iron Shulker Boxes	
+m	1975	mob-dismemberment		怪物肢解	Mob Dismemberment	
+m	1976	zoo-wild-animals-rebuild		野生动物园：重制版	Zoo & Wild Animals Rebuilt	ZAWA
+m	1978	customdrones		自定义无人机	CustomDrones	
+m	1979	call-to-battle-2-authentic-world-war-2-experience		战争召唤2	Call To Battle 2	CtB2
+m	1981	yungs-better-caves	yungs-better-caves	YUNG 的洞穴优化	YUNG's Better Caves	
+m	1982	resynth		神农科技	Resynth	
+m	1983	flatworld		开山棒	Flat World	
+m	1984	pymtech		皮姆科技	PymTech	
+m	1985	corail-tombstone		Corail 的墓碑	Corail's Tombstone	
+m	1988	arcane-archives		奥术档案馆	Arcane Archives	AA
+m	1989	divineweapon		神兵	DivineWeapon	DW
+m	1990	camera-obscura		朝花夕拾	Camera Obscura	
+m	1991	animales		动物扩充	Animales	TFA
+m	1992	armor-underwear-mod		盔甲内衬	Armor Underwear Mod	
+m	1993	assisted-progression		进度小助手	Assisted Progression	
+m	1994	more-buckets	more-buckets	更多桶	More Buckets	
+m	1995	laggoggles		延迟监视	LagGoggles	
+m	1996	the-weirding-gadget		古怪装置	The Weirding Gadget	
+m	1997	energysynergy		能源协同	EnergySynergy	ES
+m	1998	mine-and-slash-reloaded	mine-and-slash	挖矿与砍杀	Mine and Slash	MS
+m	2000	monster-swarm		怪物云集	Monster Swarm	
+m	2007	openeye		错误报告器	OpenEye	OE
+m	2008	let-sleeping-dogs-lie	let-sleeping-dogs-lie	嘘，别吵醒狗狗	Let Sleeping Dogs Lie	
+m	2009	bspkrscore-updated		bspkrs核心更新版	bspkrsCore Updated	
+m	2010	super-ores		超级矿石	Super Ores	
+m	2011	gravelminer	gravelminer	沙砾终结者	GravelMiner	
+m	2012	client-tweaks	client-tweaks	客户端微调	Client Tweaks	
+m	2013	single-use-crafting-table-mod		一次性工作台	Single-Use Crafting Table Mod	OTC
+m	2014	get-back-to-home		回家	Get Back to Home	
+m	2015	expanded-equivalence	expanded-equivalence	等价扩展	Expanded Equivalence	
+m	2017	scp-craft-decline		SCPCraft - 下降	SCPCraft - Decline	
+m	2020	underwater-biome		深海生态	Underwater Biome	
+m	2021	create	create	机械动力	Create	
+m	2022	super-tnt-port	super-tnt-mod	超级 TNT	Super TNT Mod	
+m	2024	energeticsheep	energetic-sheep	脉冲羊	EnergeticSheep	
+m	2025	ensorcellation	ensorcellation	万象	Ensorcellation	
+m	2026	inventory-sorter		物品分拣	Inventory Sorter	
+m	2027	speedster-heroes		闪电侠	Speedster Heroes	
+m	2030	village-spawn-point	village-spawn-point	村庄出生点	Village Spawn Point	
+m	2031	spawnercraft		刷怪笼合成	SpawnerCraft	
+m	2032	openfm		开放电台	OpenFM	
+m	2034	modular-diversity		模块化多样性	Modular Diversity	
+m	2035	botanic-bonsai		植物魔法盆栽	Botanic Bonsai	
+m	2036	modular-magic		模块化魔法	Modular Magic	
+m	2038	schools-of-magic-mod		魔法王国 ／ 魔法学校	Magic Kingdoms Mod / Schools of Magic Mod	MK/SOM
+m	2039	zollern-galaxy		卓伦星系	Zollern Galaxy	ZG
+m	2040	macaws-bridges	macaws-bridges	Macaw的桥梁	Macaw's Bridges	
+m	2042	trample-stopper		防止踩踏	Trample Stopper	
+m	2043	macaws-roofs	macaws-roofs	Macaw 的屋顶	Macaw's Roofs	
+m	2044	shadows-of-greg		格雷之影	Shadows of Greg	SOG
+m	2048	worleys-caves		沃利的洞穴	Worley's Caves	
+m	2049	additional-structures	additional-structures	失落废墟	Additional Structures/Rex's Additional Structures	AS
+m	2054	enhancedvisuals	enhancedvisuals	增强视觉效果 ／ 拓展视觉效果	EnhancedVisuals	
+m	2055	potion-fingers-redux		药剂环／药水指环	Potion Rings	
+m	2056	balloon-sheep		气球羊	Balloon Sheep	
+m	2057	farming-for-blockheads	farming-for-blockheads	农场贸易	Farming for Blockheads	
+m	2058	oreexcavation-integration		矿物开凿	Ore Excavation Integration	
+m	2059	engineers-workshop		工程师工作站	Engineers Workshop	
+m	2060	the_legend_of_the_brave		勇者传说	The Legend of The Brave	
+m	2062	fart-generator		屁能发电机	Fart Energy Generator	
+m	2063	ex-nihilo-fabrico		无中生有：Fabrico	Ex Nihilo Fabrico	
+m	2064	holoinventory		物品显示／物品清单	HoloInventory	
+m	2065	reactor-stuff		反应堆材料	Reactor Stuff	
+m	2066	traitors-better-swampland-mod		更好的沼泽	Traitor's Better Swamplands Mod	
+m	2067	soviet-abandoned-lab-mod	soviet-era	苏维埃风格装饰	Soviet Era	SL
+m	2070	village-names	village-names	村庄名字	Village Names	VN
+m	2072	alternating-flux		交变磁通	Alternating Flux	AF
+m	2073	projectextended		等价交换扩展	ProjectExtended	
+m	2074	tfc-metallum		群峦合金	TFC：Metallum	TFCM
+m	2076	mutant-beasts		突变生物重置版	Mutant Beasts	
+m	2077	jei-integration	jei-integration	JEI扩展	JEI Integration	
+m	2078	funny-fruit		滑稽果	FunnyFruit	
+m	2079	life-tech		生命工艺	Life Tech	LT
+m	2080	exponential-power		指数能源	Exponential Power	
+m	2081	girl-armor-mod		女式盔甲	V-Girl Armor Mod	
+m	2083	nomadic-tents		游牧帐篷	Nomadic Tents	NT
+m	2084	zetta-industries		泽它重工	Zetta Industries	ZI
+m	2086	by-the-gods		神迹	By The Gods	BTG
+m	2087	bee-angry-est		愤怒的蜜蜂	Bee Angry-est	
+m	2088	titanium	titanium	钛	Titanium	
+m	2090	carrots-lib		胡萝卜库	Carrots Library	
+m	2091	no-hostiles-around-campfire	no-hostiles-around-campfire	围火无怪	No Hostiles Around Campfire	
+m	2092	healing-campfire	healing-campfire	治愈营火	Healing Campfire	
+m	2094	jetif		物品丢入流体	Just Enough Throwing In Fluids	JETIF
+m	2095	rftools-base	rftools-base	RF工具：基础	RFTools Base	
+m	2096	flopper	flopper	流体漏斗	Flopper	
+m	2097	exhausted-stamina		竭力攻击	Exhausted Stamina	
+m	2098	staminaplus		耐力值	StaminaPlus	
+m	2099	enhanced-armaments		增强装备	Enhanced Armaments	
+m	2100	spatialcompat		空间兼容	SpatialCompat	
+m	2102	no-recipe-book		没有配方书	No Recipe Book	
+m	2104	terrafirmacraft		群峦传说：次世代	TerraFirmaCraft: The Next Generation	TFC:TNG
+m	2105	redstone-control		红石控制	Redstone Control	
+m	2106	snow-real-magic	snow-real-magic	雪！真实的魔法！	Snow! Real Magic!	
+m	2107	comforts	comforts	舒适用品	Comforts	
+m	2108	plasmacannon		等离子炮	PlasmaCannon	
+m	2109	plasmaengines		等离子引擎	PlasmaEngines	
+m	2111	emerging-technology-hydroponics		新兴技术	Emerging Technology	
+m	2114	twilightopia-phantasy		暮托邦之梦	Twilightopia	TTP
+m	2115	engineers-decor		工程师的装饰	Engineer's Decor	
+m	2116	engineers-tools		工程师的工具	Engineer's Tools	
+m	2117	wrd	wesleys-roguelike-dungeons	Wesley的冒险地牢	Wesley's Roguelike Dungeons	WRD
+m	2118	xp-tome	xp-tome	经验之书	Xp Tome	
+m	2120	tinkers-things		匠魂扩增	Tinkers' Things	TITHS
+m	2121	just-enough-buttons		更多的按钮	Just Enough Buttons	JEB
+m	2122	clock-hud		时间显示器	Clock HUD	
+m	2123	tektopia		桃花源记／特克托皮亚	TekTopia	TTP
+m	2127	ftb-backups-forge		FTB备份	FTB Backups	
+m	2128	cyclopstek		独眼巨人	CyclopsTek	
+m	2130	champions	champions	冠军／强敌	Champions	
+m	2131	danger-lies-ahead		前路危机	Danger Lies Ahead	
+m	2133	defiled-lands		污秽之地	Defiled Lands	
+m	2134	arcanum		奥秘	Arcanum	
+m	2135	random-enchants		随机附魔	Random Enchants	
+m	2136	much-more-spiders-v2		更多种类的蜘蛛	Much More Spiders	
+m	2138	no-tree-punching	no-tree-punching	无树可撸	No Tree Punching	NTP
+m	2139	harvest-festival-legacy	harvest-festival-legacy	丰收物语移植版	Harvest Festival Legacy	HFL
+m	2140	friendlymobs		友好的怪物	FriendlyMobs	
+m	2141	simplecore-api	simplecore-api	简单前置	SimpleCore API / SimpleCoreLib	
+m	2142	topography		地形	Topography	
+m	2143	jei-villagers		JEI村民交易查看	JEI Villagers	
+m	2145	igauntlet		灭霸手套	IGauntlet	
+m	2148	the-midnight	the-midnight	午夜	The Midnight	
+m	2149	moolands		奶牛世界	Moolands	
+m	2150	egg-craft		蛋工艺	Egg Craft	
+m	2152	poke-lucky		宝可梦幸运方块	PokeLucky	
+m	2153	usefultnt		更有用的TNT	UsefulTNT	
+m	2155	crow-flight		乌鸦坐飞机	Crow Flight	
+m	2156	findme	findme	东寻西觅	FindMe	
+m	2157	minecraft-transit-railway	minecraft-transit-railway	我的世界铁路	Minecraft Transit Railway	MTR
+m	2158	random-loot-mod	randomloot	随机战利品	Random Loot Mod	
+m	2160	tinkers-aether		天境工匠	Tinkers Aether	TA
+m	2161	mine-and-slash-auto-compatibility		挖矿与砍杀自动兼容	Mine and Slash Auto Compatibility	M&S Auto
+m	2162	metallurgy-core		冶金核心	MetallurgyCore	
+m	2164	betterachievements		更好的成就	Better Achievements	
+m	2165	extra-bows		更多的弓	Extra Bows	
+m	2166	forgotten-relics		失落遗物学	Forgotten Relics	
+m	2167	ore-core	ore-core	矿石核心	Ore Core	
+m	2168	ordinary-coins		普通硬币	Ordinary Coins	
+m	2169	peanut-mod		花生！	Peanuts!	
+m	2172	betterbedrockgen		更好的基岩	Better Bedrock Gen	BBG
+m	2177	effortless-building	effortless-building	轻松建造	Effortless Building	
+m	2180	ic2c-extras		工业时代2经典版拓展	IC2C Extras	
+m	2181	advanced-solars-classic		高级太阳能经典版	Advanced Solars Classic	
+m	2182	power-chisels		能量凿子	Power Chisels	
+m	2184	homing-exp-orbs		经验球归航	Homing Exp Orbs	
+m	2185	enchantmentglint		自定义附魔光效	Jabelar's Truly Magical Enchantment Glints	
+m	2186	floricraft		花卉工艺	Floricraft	FC
+m	2188	glibys-physics		Gliby的物理	Gliby's Physics	
+m	2189	electro-magic-tools-ic2-classic		电子神秘工具	Electro-Thaumic Tools - IC2 Classic	
+m	2190	forceasciifont		强制ASCII字体	ForceASCIIFont	
+m	2191	skewers		烤串	Skewers	
+m	2192	get-in-the-bucket-mod	get-in-the-bucket-mod	进入水桶	Get In The Bucket Mod	GITBM
+m	2193	fertilization	fertilization	施肥	Fertilization	
+m	2194	additional-banners	additional-banners	更多旗帜	Additional Banners	
+m	2196	the-elven-forest		精灵森林	The Elven Forest	EF
+m	2197	the-beneath		深渊世界	The Beneath	
+m	2198	not-enough-characters		NEI 拼音搜索	Not Enough Characters	
+m	2201	terrafirmacraftplus		群峦传说 +	Terrafirmacraft +	TFC+
+m	2202	quick-consume-2		快速摄入2	Quick Consume 2	
+m	2206	dense-ores		致密矿石	Dense Ores	
+m	2208	cavecontrol		洞穴控制	Cave Control	
+m	2209	expandedredstone		红石扩展	Expanded Redstone	
+m	2210	legacycraft		传统工艺	LegacyCraft	
+m	2217	more-electric-tools		更多电力装置	More Electric Tools	METS
+m	2218	wireless-fluid-terminal		无线流体终端	AE2 Wireless Fluid Terminal	WFT
+m	2219	wireless-interface-terminal		无线接口终端	AE2 Wireless Interface Terminal	WIT
+m	2220	wireless-pattern-terminal		无线样板终端	Wireless Pattern Terminal	WPT
+m	2221	better-questing-rf-expansion		更好的任务-RF拓展	Better Questing - RF Expansion	
+m	2223	more-cauldrons		更多炼药锅	More Cauldrons	
+m	2226	forbidden-arcanus	forbidden-arcanus	禁忌与奥秘	Forbidden and Arcanus	FAA/F&A
+m	2227	mysticalmechanics		奇械学	Mystical Mechanics API	
+m	2228	backpacked		背包	Backpacked	
+m	2229	starsh		星舰	StarShip	
+m	2233	screenshot-browser		内置截图管理器	Screenshot Browser	
+m	2236	curio-of-undying	charm-of-undying	不死图腾插槽 ／ 不死图腾槽位	Curio of Undying / Trinket of Undying / Charm of Undying	
+m	2237	explorercraft-worldexpansion		探险者	Explorercraft	
+m	2239	enigmatic-legacy	enigmatic-legacy	神秘遗物	Enigmatic Legacy	
+m	2240	end-reborn	endorium	末地：重生	Endorium	ER
+m	2242	ezstorage-2		EZ存储2	EZStorage 2	EZ2
+m	2243	more-chickens		更多鸡扩展	More Chickens	
+m	2244	eoa-fa		魔戒：第一纪元	Eras of Arda: The First Age Legacy submod	LOTR:FA
+m	2246	rubybyimxiaoanag		红宝石	Ruby	
+m	2247	jojo-hamon-era	jojo-hamon-era	JoJo: 波纹时代	JoJo: Hamon Era	
+m	2250	the-legend-era		传说纪元	The Legend Era	LE
+m	2251	level-up-hp-forge		生命提升	Level Up HP	
+m	2253	randompatches-forge	randompatches	随意修复	RandomPatches	
+m	2254	ships-mod		船	Ships Mod	
+m	2255	tfc-metric		公制重量转换	TFC Metric	
+m	2259	tfc-additions		群峦附加	TFC-Additions	
+m	2261	litematica	litematica	投影	Litematica	
+m	2262	telepastries	telepastries	传送蛋糕	TelePastries	
+m	2263	heroesexpansion		超级英雄拓展	HeroesExpansion	HE
+m	2264	attributefix	attributefix	属性修复	AttributeFix	
+m	2265	dynamic-transport		动态运输	Dynamic Transport	
+m	2266	tool-builder		铸器师	Tool Builder	
+m	2267	bountifulbaubles		丰富的饰品	Bountiful Baubles	
+m	2269	manacraft		魔能工艺	ManaCraft	
+m	2274	forge-backpacks		更多背包	Backpacks	
+m	2278	rainbow-oak-trees		彩虹橡树	Rainbow Oak Trees	
+m	2279	spawntabletweaker		生成调整	SpawnTableTweaker	STT
+m	2280	large-ore-deposits		大型矿床	Large Ore Deposits	LOD
+m	2281	gregtech6-unofficial		格雷科技6非官方版	GregTech 6 Unofficial	GT6U
+m	2282	mahou-tsukai	mahou-tsukai	魔法使	Mahou Tsukai	MT
+m	2285	baubley-heart-canisters	baubley-heart-canisters	心之容器	Baubley Heart Canisters	BHC
+m	2286	jaopcasingularities	jaopcasingularities	JAOPCA奇点	JAOPCA Singularities	
+m	2292	lithium	lithium	锂	Lithium	
+m	2293	left-2-mine		求生之路	Left 2 Mine	L2M
+m	2296	uppers		倒置漏斗	Uppers	
+m	2297	spartan-weaponry	spartan-weaponry	斯巴达的武器	Spartan Weaponry	SW
+m	2300	incorporeal		幻想多媒体	Incorporeal	
+m	2303	mysterious-mountain-lib	mmlib	妖怪之山通用库	MysteriousMountainLib	MMLib
+m	2305	rediscovered	rediscovered	特性重现	Rediscovered	
+m	2308	baubles-reborn		饰品栏重置版	Baubles Reborn	
+m	2309	pams-brewcraft		潘马斯酿造工艺	Pam's Brewcraft	
+m	2310	dirtcraft		泥土工艺	DirtCraft	
+m	2311	minihud	minihud	迷你HUD	MiniHUD	MH
+m	2312	potato-craft		土豆工艺	Potato Craft	
+m	2318	simply-light		更好的灯	Simply Light	
+m	2319	lightning-bolt-mod		雷电攻击	Lightning Bolt Mod	
+m	2320	spartan-and-fire		斯巴达之冰与火	Spartan and Fire	
+m	2324	more-flowers		更多功能花	More Flowers	
+m	2328	lollipop		棒棒糖	Lollipop	
+m	2329	enemyz		敌意显示	Enemyz	
+m	2330	thaumic-restoration		神秘复辟	Thaumic Restoration	
+m	2333	primal-boat		原始船舶	Primal Boat	
+m	2335	thaumic-augmentation		神秘进阶	Thaumic Augmentation	TA
+m	2336	lost-magic		失落的魔法	Lost Magic	
+m	2338	thaumic-wonders		神秘奇境	Thaumic Wonders	TWOND
+m	2341	multiverse-pouch		多元宇宙袋	Multiverse Pouch	
+m	2343	electroblobs-wizardry-twilight-forest-spell-pack		巫术学：暮色森林法术包	Electroblob's Wizardry: Twilight Forest Spell Pack	
+m	2345	fishs-undead-rising		Fish的不死崛起／Fish的亡灵崛起	Fish's Undead Rising	
+m	2348	too-realistic-inventory		真实背包	Realistic Inventory	
+m	2349	mob-farm		生物农场	Mob Farm	
+m	2350	acceleratorcraft		加速器工艺	AcceleratorCraft	AC
+m	2352	utility-worlds		实用世界	Utility Worlds	UW
+m	2353	goblin-traders		哥布林商人	Goblin Traders	
+m	2354	divine-favor		神的恩惠	Divine Favor	
+m	2355	volumetric-flask		量瓶	Volumetric Flask	
+m	2356	loot-bag-mod		战利品包	Loot Bag Mod	
+m	2358	minecraft-dungeons-mod		我的世界地下城	Minecraft Dungeons Mod	MCD
+m	2360	seasonal-bees		季节性蜜蜂	Seasonal Bees	
+m	2361	carpet	carpet	地毯	Carpet	
+m	2362	handmadegunsmodex		自定义枪械	HandmadeGuns	HMG
+m	2363	equivalent-additions	equivalent-additions	等价拓展	Equivalent Additions	
+m	2366	natural-pledge		自然誓约	Natural Pledge	
+m	2367	more-berries	more-berries	更多浆果	More Berries	
+m	2369	time-stages		阶段时间	Time Stages	
+m	2372	pams-harvestcraft-2-food-core		潘马斯农场2	Pam's HarvestCraft 2	PHC2
+m	2373	easy-retrogen		简易重生成	Easy Retrogen	
+m	2374	extraplayerrenderer	extraplayerrenderer	额外玩家渲染	Extra Player Renderer	EPR
+m	2378	tinkersurvival	tinkersurvival	匠魂生存	Tinkers' Survival	
+m	2379	portablecraft		便携物品	PortableCraft	
+m	2381	better-than-bunnies	better-than-bunnies	给兔子戴上礼帽	Better Than Bunnies	
+m	2382	arcane-essentials		奥术精要	Arcane Essentials	
+m	2383	the-aurorian	the-aurorian	极光幽境	The Aurorian	TA
+m	2384	egg-auto-hatch		鸡蛋自动孵化	Egg Auto Hatch	
+m	2385	performant		性能优化	Performant	
+m	2386	tube-transport-system		管道传输系统	Tube Transport System	TTS
+m	2389	extra-spells-electroblobs-wizardry		额外咒语	Extra Spells	
+m	2390	ancient-spellcraft		古代咒法	Ancient Spellcraft	
+m	2392	interstellar-exoplanets	interstellar-exoplanets	星际：系外行星	Interstellar: Exoplanets	Exo
+m	2394	extra-disks	extra-disks	更多磁盘	Extra Disks	ExD
+m	2396	magic-seeds-for-electroblobs-wizardry		巫术学魔法种子	Magic seeds for Electroblobs Wizardry	
+m	2397	extra-alchemy	extraalchemy	扩展炼药	Extra Alchemy	
+m	2398	beyond-the-veil		帷幕彼端	Beyond The Veil	BTV
+m	2399	maple-syrup		枫糖	Maple Syrup	
+m	2400	blood-particles		血液粒子效果	Blood Particles	
+m	2404	old-combat-system		旧版战斗系统	Old Combat System	
+m	2406	hypnotics		安眠药	hypnotics	ZT
+m	2407	villager-market		村民市场	Villager Market	
+m	2409	linear		线性放置	Linear	
+m	2410	immersive-portals-for-forge	immersiveportals	沉浸式传送门	Immersive Portals	ImmPtl
+m	2412	autumnity	autumnity	秋原	Autumnity	
+m	2414	chunk-in-a-globe		球内区块	Chunk In A Globe	
+m	2415	dragon-mounts-legacy	dragon-mounts-legacy	龙骑士：传承	Dragon Mounts: Legacy	DML
+m	2416	fruit-trees	fruitful-fun	妙趣果园	Fruitful Fun	
+m	2417	journey-into-the-light-mod	jitl	光明之旅·神之本质	Journey Into the Light · Essence of the Gods	JITL
+m	2418	kitchen-mod		厨房	The Kitchen Mod	
+m	2419	more-dungeons		更多地牢	More Dungeons	
+m	2421	idealland		理想境	Idealland	IDL
+m	2427	arcanecraft		奥法工艺	ArcaneCraft	
+m	2429	beebetteratbees		育蜂指南	BeeBetterAtBees	
+m	2430	inverted-enchantments		负魔书	InvertedEnchantments	
+m	2432	diy_title		自定义名称前后缀	diy_title	PPM
+m	2433	tooltweaks		禁用原版工具	ToolTweaks	
+m	2434	atop		超多生物群系护甲	Armor for Biomes O' Plenty	ATOP
+m	2435	tinkers-forging		工匠锻造	Tinker's Forging	
+m	2436	gravity-gun		重力枪	Gravity Gun	
+m	2437	mekanism-additions	mekanism-additions	通用机械附加	Mekanism Additions	MekA
+m	2438	signpicture		告示牌图片	Sign Picture	
+m	2439	vampirism-integrations	vampirism-integrations	吸血鬼联动	Vampirism Integrations	
+m	2441	not-enough-crashes	notenoughcrashes	崩溃优化	Not Enough Crashes	NEC
+m	2442	crash-to-main-menu		崩溃返回主菜单	Crash To Main Menu	
+m	2445	better-questing-quest-book	better-questing-quest-book	更好的任务-任务书	Better Questing - Quest Book	
+m	2446	engineers-doors		工程师的门	Engineer's Doors	
+m	2447	tps-generator		TPS发电机	TPS Generator	
+m	2448	better-drowning	better-drowning	更好的溺水	Better Drowning	
+m	2454	modern-ui	modern-ui	现代化 UI	Modern UI	MUI
+m	2456	medieval-madness		中世纪的疯狂	Medieval Madness	
+m	2470	endergetic	endergetic	末地拓展	The Endergetic Expansion	
+m	2473	dungeon-tactics		地牢战术	Dungeon Tactics	
+m	2474	villagers-nose		村民的鼻子	Villager's Nose	
+m	2475	dungeons2		自定义地牢 2	Dungeons 2	
+m	2476	lang_tool		加长工具	lang_tool	LT
+m	2481	aether-lost-content	aether-lost-content	天境：遗失之物	Aether: Lost Content Addon	
+m	2483	nuclearcraft-overhauled	nuclearcraft-overhauled	核电工艺：重制版	NuclearCraft: Overhauled	NCO
+m	2484	nei-lotr		魔戒NEI插件	NEI LotR	
+m	2486	adventure-backpack		探索者背包	Adventure Backpack	
+m	2488	supertic		匠魂药水效果	SuperTiC	
+m	2489	the-bumblezone-forge	the-bumblezone	蜜蜂领域／黄蜂领域	The Bumblezone	
+m	2491	middle-earth-industry		中洲工业	Middle-Earth Industry	MEI
+m	2493	after-the-drizzle		细雨田园	After the Drizzle	AtD
+m	2494	cmdcam	cmdcam	CMD 指令摄影机	CMDCam	
+m	2495	climate-control-geographicraft	geographicraft	气候控制 ／ 地理世界	Climate Control / Geographicraft	CC/GC
+m	2497	cosmetic-armor-reworked		时装盔甲重置版	Cosmetic Armor Reworked	CAR
+m	2500	potion-of-bees	potion-of-bees	蜂群药水	Potion of Bees	
+m	2501	wyrmroost	wyrmroost	猛龙之居	Wyrmroost	WR
+m	2502	productivebees	productivebees	资源蜜蜂	Productive Bees	
+m	2505	songs-of-war-mod		战争之歌	Songs of War	SoW
+m	2507	squidcraft	squidcraft	鱿鱼工艺	SquidCraft	
+m	2508	clothesline		晾衣绳	ClothesLine	
+m	2511	omnitranslation		万能翻译	OmniTranslation	OT
+m	2512	the-egg-came-first		先有蛋	The Egg Came First	
+m	2513	nuclearcraft-helper		核电助手	NuclearCraft Helper	
+m	2515	tinkersmiddleearth		中洲匠魂	Tinker's Middleearth	
+m	2517	snowy-leaves		霜花叶	Snowy Leaves	
+m	2519	tesseract	tesseract	超立方体	Tesseract	
+m	2520	carrier-bees		物流蜜蜂	Carrier Bees	
+m	2521	tinkers-reforged	tinkers-reforged	工匠再锻	Tinkers Reforged	
+m	2522	mystical-world		魔幻世界	Mystical World	
+m	2523	recipes-for-all		配方书全解锁	Recipes for All	RFA
+m	2525	the-lord-of-the-rings-mod-renewed		魔戒：复兴	The Lord of the Rings Mod: Renewed	
+m	2527	animal-crops	animal-crops	动物作物	Animal Crops	
+m	2529	furenikusroads	furenikus-roads	Fureniku的路	Fureniku's Roads	
+m	2530	patchouli-quests		帕秋莉任务手册	Patchouli Quests	
+m	2531	extraacademy		学园附属	ExtraAcademy	EXAC
+m	2533	time-overhaul		时间改革	Time Overhaul	TO
+m	2534	steamweapon		梗多武器	StemWeapon	
+m	2537	gregtech-chill-edition		格雷科技轻松版	GregTech: Chill Edition	
+m	2538	custom-player-model-cpm		自定义玩家模型	Custom Player Model	CPM
+m	2540	so-many-enchantments	so-many-enchantments	更多附魔	So Many Enchantments	SME
+m	2543	hxcenchants		多样化附魔	HxCEnchants	
+m	2544	better-dropped-items		更好的掉落物	Better Dropped Items	
+m	2547	gobber-fabric		戈伯2	Gobber2	
+m	2548	gobber		戈伯	Gobber	
+m	2549	iblis		恶魔	Iblis	
+m	2551	the-king-of-the-villagers		村民之王	The King of the Villagers	
+m	2554	pick-pocketer		扒手	Pick Pocketer	
+m	2558	tragicmc3		悲惨世界3	TragicMC 3	TMC3
+m	2560	not-enough-rtgs		更多RTG	Not Enough RTGs	
+m	2561	qmd		量子块动力学	Quantum Minecraft Dynamics	QMD
+m	2563	fission-based-neutron-collector		裂变能中子素收集器	Fission Based Neutron Collector	FBNC
+m	2564	trinity		三位一体	Trinity	
+m	2565	macaws-windows	macaws-windows	Macaw 的窗户	Macaw's Windows	
+m	2566	music-player		音乐播放器	Music Player	
+m	2569	angrysun		炙热太阳	AngrySun	
+m	2570	its-not-long-enough		与现实相同的昼夜交替	It's Not Long Enough	INLE
+m	2571	sunscreen-gel		防晒霜	Sunscreen Gel	
+m	2572	muya1-7-10		姆亚核心	MuyaCore	
+m	2573	macaws-furniture	macaws-furniture	Macaw 的家具 ／ 麦考的家具	Macaw's Furniture	
+m	2574	macaws-doors	macaws-doors	Macaw 的门 ／ 麦考的门	Macaw's Doors	
+m	2577	not-enough-pets	not-enough-pets	更多宠物	Not Enough Pets	NEP
+m	2579	torchslabs-mod		更好的火把放置	Torch Slabs Mod	
+m	2583	everyone-poops-dung-fertilizer		肥料	Everyone Poops - Dung Fertilizer	
+m	2586	inventory-overlay		背包显示	Inventory Overlay	
+m	2588	iridium-source		铱矿产	Iridium Source	
+m	2589	frogcraft-rebirth		青蛙化工:重生	FrogCraft: Rebirth	FC
+m	2590	coaxium-mod-1-12-2-ic2-addon		科亚烯	Coaxium Mod	
+m	2591	energy-control		能源控制	Energy Control	EC
+m	2596	ender-mail	ender-mail	末影邮递	Ender Mail	
+m	2597	more-overlays		更多叠加层	More Overlays	
+m	2598	stefinus-3d-guns-mod		3D枪械	New Stefinus Guns	S3DGM
+m	2601	lang_magic		言灵	lang_magic	YL
+m	2602	noexpensive	noexpensive	不昂贵	NoExpensive	NE
+m	2603	rough-mobs-revamped		粗暴的怪物重置版	Rough Mobs Revamped	RMR
+m	2604	fullbright		充满光明	Fullbright	
+m	2605	backpacks		背包！	Backpacks!	
+m	2607	living-enchantment		生命附魔	Living Enchantment	
+m	2608	karat-garden		克拉的花园	Karat Garden	
+m	2611	shulkerboxtooltip	shulkerboxtooltip	潜影盒提示框	Shulker Box Tooltip	
+m	2613	crafting-dead-official		行尸走肉	Crafting Dead	CrD
+m	2618	more-gems-fabric		更多宝石	More Gems	
+m	2621	combined-potions		组合药水	Combined Potions	
+m	2629	sandbag		沙袋	Sandbag	
+m	2631	garbage-energy		废品能源炉	Garbage Energy	
+m	2633	megaloot		超级战利品	MegaLoot	
+m	2635	mad-villagers		疯狂的村民	Mad Villagers	
+m	2636	logical-drops		逻辑工艺	Logical Craft / Logical Drops	LC
+m	2638	water-source		水源	Water Source	WS
+m	2640	hungteens-plants-vs-zombies-mod	pangteens-plants-vs-zombies	HungTeen的植物大战僵尸	HungTeen's Plants vs Zombies Mod	HTPVZ
+m	2641	pams-desertcraft		潘马斯沙漠工艺	Pam's DesertCraft	
+m	2642	pams-bonecraft		潘马斯骨头工艺	Pam's BoneCraft	
+m	2643	thermal-singularities		热力奇点	Thermal Singularities	TS
+m	2645	terraria-craft	terrariacraft	泰拉瑞亚世界	TerrariaCraft	TC
+m	2646	colytra	colytra	鞘翅胸甲	Colytra	
+m	2647	insects		昆虫	Insects	
+m	2648	sound-reloader		声音重载	Sound Reloader	
+m	2649	tool-belt		工具皮带	Tool Belt	
+m	2650	argentina-food-mod		阿根廷的食物	Argentina Food Mod	
+m	2651	pet-names	pet-names	宠物名字	Pet Names	
+m	2653	giselbaers-durability-viewer	durabilityviewer	耐久指示器	Durability Viewer	
+m	2654	more-cookies		更多饼干	More Cookies	
+m	2655	apple-carrot		苹果胡萝卜	Apple Carrot	
+m	2657	bountiful	bountiful	赏金	Bountiful	
+m	2658	betterenchantments		更好的附魔	BetterEnchantment	
+m	2659	purified-flesh-mod	purified-flesh-mod	纯净的腐肉	Purified Flesh Mod	
+m	2660	gotminecraftmod	gotminecraftmod	权力的游戏	Game of Thrones Mod	GOT
+m	2661	nosleep		禁止睡觉	No Sleep	
+m	2662	minersadvantage		矿工的优势	MinersAdvantage	
+m	2664	simple-backpack-fabric		简单背包	Simple Backpack	
+m	2666	gas-conduits		气体导管	Gas Conduits	
+m	2668	more-discs-mod		更多唱片	More discs mod	
+m	2671	craftable-nametag		可合成的命名牌	Craftable Nametag	
+m	2672	dyeable-flower-pots		染色花盆	More Flower Pots / Dyeable Flower Pots	
+m	2673	graffiti		涂鸦	Graffiti	
+m	2677	wool-plates		羊毛压力板	Wool Plates	
+m	2678	more-berry-uses		更多浆果用途	More Berry Uses	
+m	2679	elemental-blades		元素之刃	Elemental Blades / Elementium	
+m	2680	beyond-earth	beyond-earth	飞越地球	Beyond Earth/Space-BossTools	
+m	2681	simple-planes	simple-planes	简单飞机	Simple Planes	
+m	2682	world-tooltips		掉落物信息显示	World Tooltips	
+m	2683	extra-arcane-knowledge-electroblobs-wizardry		额外巫术知识	Extra Arcane Knowledge	
+m	2684	bacteriums	bacteriums	细菌重置版	Bacteriums	
+m	2685	pillagers		掠夺者	Pillagers	
+m	2686	guard-villagers	guard-villagers	警卫村民	Guard Villagers	
+m	2687	simple-machinery		简单机器	Simple Machinery	
+m	2689	bridge-maker	bridge-maker	桥梁制造者	Bridge Maker	
+m	2692	never-break		损坏防护	Never Break	
+m	2695	immersive-metal		沉浸金属	Immersive Metal	
+m	2697	drink-mod		饮料模组	Drink Mod	
+m	2698	more-zombie-villagers	more-zombie-villagers	更多僵尸村民	More Zombie Villagers	
+m	2699	naturally-charged-creepers	naturally-charged-creepers	自然生成闪电苦力怕	Naturally Charged Creepers	
+m	2700	skinport		皮肤移植	SkinPort	
+m	2701	dynamic-surroundings-soundcontrol		动态环境：音效控制	Dynamic Surroundings: SoundControl	
+m	2704	aegis-weapon-system-mod		宙斯盾作战系统-战舰模组	Aegis Weapon System -Warship's Mod	ASM
+m	2705	advanced-hook-launchers		高级钩爪发射器	Advanced Hook Launchers	
+m	2707	fantasyunderworld		江湖行	fantasyunderworld	
+m	2709	a-riot-of-colour-craft		五彩斑斓工艺	a riot of colour craft	
+m	2710	crop-dusting		排气施肥	Crop Dusting	
+m	2711	dynamic-surroundings-mobeffects		动态环境：生物效果	Dynamic Surroundings: MobEffects	
+m	2712	dynamic-surroundings-environs		动态环境：周边环境	Dynamic Surroundings: Environs	
+m	2713	recipe-stages	recipe-stages	配方阶段	Recipe Stages	
+m	2714	attack-on-minecraft	wingsoffreedom	自由之翼	Wings of Freedom	
+m	2715	cavern-miner		洞穴：矿工	Cavern: Miner	
+m	2716	vanilla-tools		原版工具+	Vanilla Plus Tools	
+m	2721	fullscreen-windowed-borderless-for-minecraft		窗口化全屏	Fullscreen Windowed (Borderless) for Minecraft	FW
+m	2722	nocurse		不诅咒	NoCurse	
+m	2724	qing_gong		轻功	qing_gong	qg
+m	2725	remnants		腐败	Remnants	
+m	2728	dynamic-dynamos		能源炉动画	Dynamic Dynamos	
+m	2731	replanting-crops	replanting-crops	补种农作物	Replanting Crops	
+m	2732	complex-crops		复杂作物	Complex Crops	
+m	2733	screenshot-to-clipboard	screenshot-to-clipboard	截图到剪贴板	Screenshot to Clipboard	
+m	2734	hide-armor		隐藏盔甲	Hide Armor	
+m	2737	pocket-apocalypse-mod		便携式天灾	Pocket Apocalypse Mod	
+m	2738	compass		指南针	compass	
+m	2739	tinkers-evolution	tinkers-evolution	匠魂进化	Tinkers' Evolution	TConEvo
+m	2740	tinkers-exporter		匠魂数据导出器	Tinkers Exporter	
+m	2741	farlanders	the-farlanders	更多末影人	The Farlanders	
+m	2742	vials		瓶瓶罐罐	Vials	
+m	2743	advanced-lightsabers		高级光剑	Advanced Lightsabers	AL
+m	2744	fall_attack		下落击杀	fall_attack	FA
+m	2745	swimsuit		泳装	swimsuit	YZ
+m	2748	immersive-energy		沉浸能源	Immersive Energy	
+m	2749	crimson-moon		绯红之月	Crimson Moon	
+m	2751	identity		化身	Identity	
+m	2752	industrial-revolution	industrial-revolution	工业革命	Industrial Revolution	IR
+m	2753	art-of-alchemy		炼金艺术	Art of Alchemy	
+m	2754	lan-server-properties	lan-server-properties	自定义局域网联机	Lan Server Properties	LSP
+m	2756	immersive-intelligence	immersive-intelligence	沉浸智能	Immersive Intelligence	II
+m	2758	wool-buttons	wool-buttons	羊毛按钮	Wool Buttons	
+m	2759	total-tinkers		统合匠艺	Total Tinkers	
+m	2761	thaumic-wands		神秘法杖	Thaumic Wands	
+m	2762	japanese-food-mod		日式料理	Japanese Food Mod	
+m	2763	pandoras-creatures		潘多拉生物	Pandoras Creatures	
+m	2764	status-tags		名称标签状态栏	Status Tags	
+m	2765	just-enough-dimensions	just-enough-dimensions	维度配置	Just Enough Dimensions	JED
+m	2766	multishot	multishot	延时摄影	Multishot	
+m	2767	tweakers-construct		匠魂调整	Tweakers Construct	
+m	2772	aoa-infobundle		虚无世界信息包	AoA InfoBundle	AoAIB
+m	2773	mana-and-artifice	mana-and-artifice	魔法艺术3：巧工魔艺	Mana and Artifice	MA3/MNA
+m	2776	slab-helper		半砖小帮手	Slab Helper	
+m	2777	no-jumping-allowed		禁止跳跃	No Jumping Allowed	
+m	2778	swan-boats		天鹅船	Swan Boats	
+m	2779	primal-winter	primal-winter	原始寒冬	Primal Winter	
+m	2780	better-burning	better-burning	更好的燃烧机制	Better Burning	
+m	2781	compact-void-miners		紧凑型虚空采矿机	Compact Void Miners	CVM
+m	2783	mekanism-fluxified		“通量”机械	Mekanism Fluxified	
+m	2784	stepup		平滑自动上坡	StepUp	SU
+m	2785	sodium	sodium	钠	Sodium	
+m	2788	yungs-better-mineshafts-forge	yungs-better-mineshafts	YUNG 的矿井优化	YUNG's Better Mineshafts	
+m	2789	terrible-chest		可怕的箱子／可怖箱子	Terrible Chest	
+m	2790	spartan-shields	spartan-shields	斯巴达之盾	Spartan Shields	
+m	2791	silent-gear	silent-gear	寂静装备	Silent Gear	SGear
+m	2793	simple-smeltery-accelerator		匠魂冶炼炉加速器	Simple Smeltery Accelerator	
+m	2795	natural-absorption		伤害吸收天赋	Natural Absorption	
+m	2796	unique-enchantments		独特的附魔	Unique Enchantments	
+m	2797	tombstone-revived		墓碑：复生	Tombstone: Revived	
+m	2798	travelers-backpack-integrations		旅行者背包集成	Traveler's Backpack Integrations	
+m	2800	compressedblock		压缩方块	Compressed Block	
+m	2801	wildnature		狂野自然	Wild Nature	WN
+m	2803	terrafirmathings		群峦作品	Terra Firma Things	
+m	2804	mechanization-datapack	mechanization	机械工厂	Mechanization	MECH
+m	2805	simpledifficulty		坚定意志	SimpleDifficulty	
+m	2807	tfctech-unofficial		群峦工业非官方版	TFCTech Unofficial	
+m	2808		ee1	等价交换	Equivalent Exchange	EE
+m	2809	invmove	invmove	边拿边走	InvMove	
+m	2810	autofish-for-forge		自动钓鱼Forge版	AutoFish for Everyone	
+m	2811	industrial-upgrade	industrialupgrade	工业升级	Industrial Upgrade	IU
+m	2813	datapackrecipemaker		数据包配方助手	Datapack Recipe Maker	DPRM
+m	2817	magic-circle		阵法	Magic Circle	
+m	2820	farmers-delight	farmers-delight	农夫乐事	Farmer's Delight	FD
+m	2821	artifacts	artifacts	奇异饰品	Artifacts	
+m	2823	dynamictreestfc	dynamictreestfc	动态的树：群峦传说附属	Dynamic Trees TFC	
+m	2825	dynamic-trees-the-twilight-forest		动态的树：暮色森林附属	Dynamic Trees-The Twilight Forest	
+m	2826	drp-global-datapack	globalpacks	全局数据包	Global Packs / Global Data & Resourcepacks	
+m	2832	astromine-fabric		天体矿工	Astromine	
+m	2833	rustic-thaumaturgy		神秘乡村	Rustic Thaumaturgy	RT
+m	2835	thallium		铊	Thallium	
+m	2838	unsuspicious-stew	unsuspicious-stew	炖菜解谜／炖菜效果显示	Unsuspicious Stew	
+m	2840	imblockerfabric	imblocker	输入法冲突修复	IMBlockerFabric	
+m	2842	survival-utilities		生存工具	Survival Utilities	
+m	2844	portal-blocks-2-0		传送门方块	Portal Blocks	
+m	2846	mechanized-steam-power		机械化蒸汽动力	Mechanized Steam Power	
+m	2847	moreswordonline		动漫神域	SwordCraftOnline	
+m	2848	camera-mod	camera-mod	照相机	Camera Mod	
+m	2849	heartdrops		生命汲取	Heart Drops	
+m	2852	campanion-forge	campanion	野营物品	Campanion	
+m	2853	wolves-with-armor		狼铠	Wolves With Armor	
+m	2854	get-exp-for-everything		万物皆可获得经验	Get exp for everything	
+m	2855	jei-enchantment-info		JEI 附魔信息	JEI Enchantment Info	
+m	2856	project-red-core	project-red-core	红石计划：核心	Project Red - Core	
+m	2857	project-red-fabrication	project-red-fabrication	红石计划：制作	Project Red - Fabrication	
+m	2858	project-red-integration	project-red-integration	红石计划：集成	Project Red - Integration	
+m	2859	project-red-illumination	project-red-illumination	红石计划：照明	Project Red - Illumination	
+m	2860	project-red-exploration	project-red-exploration	红石计划：探索	Project Red - Exploration	
+m	2861	project-red-compat		红石计划：兼容性	Project Red - Compat	
+m	2862	canvas-renderer	canvas	Canvas 渲染器	Canvas Renderer	
+m	2864	coolfood		冷饮	CoolFood	
+m	2865	infinitevillagertrading	infinitevillagertrading	无限村民交易	InfiniteVillagerTrading	
+m	2866	infinite-trading	infinite-trading	无限交易	Infinite Trading	
+m	2867	better-loading-screen	custom-loading-screen	自定义加载画面	Custom Loading Screen	
+m	2868	extended-lights-mod		灯具拓展	Extended Lights	
+m	2869	more-swords-legacy	more-swords-legacy	更多剑：传承	More Swords Legacy	
+m	2870	the-undergarden	the-undergarden	深暗之园	The Undergarden	TUG
+m	2871	allure		诱惑	Allure	
+m	2873	glibys-voice-chat-reloaded		Gliby的语音聊天重置版	Gliby's Voice Chat Reloaded	
+m	2874	greater-eye-of-ender-fabric		高级末影之眼	Greater Eye of Ender	
+m	2875	project-red-expansion	project-red-expansion	红石计划：扩展 ／ 红石计划：机械	Project Red - Expansion / Project Red - Mechanical	
+m	2876	neon-craft-mod		霓虹灯艺	Neon Craft Mod	NC
+m	2878	enderite-mod-for-forge	enderite-mod	末影合金	Enderite Mod	
+m	2879	dynamic-trees-industrial-craft-2		动态的树：工业2附属	Dynamic Trees - Industrial Craft 2	
+m	2880	dynamic-trees-tinkers-construct		动态的树：匠魂附属	Dynamic Trees - Tinker's Construct	
+m	2881	ex-nihilo-sequentia	exnihilosequentia	无中生有：传承	Ex Nihilo: Sequentia	
+m	2882	toms-storage	toms-storage	汤姆的简易存储	Tom's Simple Storage Mod	
+m	2883	fishing-real	fishing-real	更真实的钓鱼	Fishing Real	
+m	2886	ugraded-netherite	upgraded-netherite	下界合金增强	Upgraded Netherite	
+m	2888	inventory-profiles		一键背包整理	Inventory Profiles	
+m	2892	towers-of-the-wild		旷野之塔	Towers Of The Wild	
+m	2893	sausagecore		香肠核心	SausageCore	
+m	2894	shadowlands	shadowlands	暗影之地	Shadowlands	
+m	2895	polymorph	polymorph	多态合成	Polymorph	
+m	2899	custom-ports		自定义局域网端口	Custom LAN Ports	
+m	2900	decorative-blocks	decorative-blocks	装饰方块	Decorative Blocks	
+m	2902	colored-lux		彩色照明	Colored Lux	Lux
+m	2904	right-click-clear		右键文本清除	Right Click Clear	
+m	2907	drcyanos-lootable-bodies		可拾取尸体	DrCyano's Lootable Bodies	
+m	2909	pams-harvestcraft-2-crops	pams-harvestcraft-2-crops	潘马斯农场2 - 作物	Pam's HarvestCraft 2 - Crops	
+m	2910	base-metals		基础金属	Base Metals	
+m	2913	just-poop-mod		屎!	Poop Mod!	
+m	2914	costumes		服装	Costumes	
+m	2916	upgrade-aquatic	upgrade-aquatic	碧海新生	Upgrade Aquatic	
+m	2918	macaws-trapdoors	macaws-trapdoors	Macaw 的活板门 ／ 麦考的活板门	Macaw's Trapdoors	
+m	2921	better-beacon-effect		更好的信标效果	Better Beacon Effect	
+m	2922	netherite-horse-armor	netherite_horse_armor	下界合金马铠	Netherite Horse Armor	
+m	2928	heaven-earth-ring		乾坤戒指	Heaven Earth Ring	HER
+m	2930	pams-harvestcraft-2-food-extended	pams-harvestcraft-2-food-extended	潘马斯农场2 - 食物拓展	Pam's HarvestCraft 2 - Food Extended	PHC2FE
+m	2931	pams-harvestcraft-2-trees	pams-harvestcraft-2-trees	潘马斯农场2 - 果树	Pam's HarvestCraft 2 - Trees	PHC2T
+m	2934	modern-metals		现代金属	Modern Metals	
+m	2939	aportingcore		移植核心	APortingCore	
+m	2941	sweet-potato		烤地瓜	Sweet Potato Mod	SPM
+m	2942	redstone-lantern		红石灯笼	Redstone Lantern	
+m	2943	culinaire	culinaire	烹饪	Culinaire	
+m	2947	ambientsounds	ambientsounds	自然音效	AmbientSounds	AS
+m	2948	ordinary-firearms		普通枪械2	Ordinary Firearms 2	OFMS2
+m	2949	territory		领地	MineTerritory	
+m	2950	better-ping-display	better-ping-display	更好的延迟显示	Better Ping Display	BP
+m	2952	survival-tweaks		生存微调	Survival Tweaks	
+m	2953	melon-slabs	melon-slabs	西瓜台阶	Melon Slabs	
+m	2954	lambdynamiclights	lambdynamiclights	Lambd的动态光源	LambDynamicLights	LDL
+m	2955	realistic-torches	realistic-torches	真实火把	Realistic Torches	
+m	2957	durability-viewer		耐久显示器	Durability Viewer	
+m	2961	ground-item-highlighting		地面物品高光显示	Ground Item Highlighting	
+m	2963	real-survivor	realsurvivor	幸存者	RealSurvivor	
+m	2964	armor-toughness-bar		盔甲韧性显示	Armor Toughness Bar	
+m	2967	dual-hotbar-1-12-2		双重快捷栏1.12.2	Dual Hotbars 1.12.2	
+m	2968	cha-s	cha-s	可合成的马铠和鞍	Craftable Horse Armour & Saddle	CHA&S
+m	2969	dual-hotbar		双重快捷栏	Dual Hotbars	
+m	2973	betteranimalsplus		更多动物	Better Animals Plus	BA+
+m	2974	packagedauto	packagedauto	封包合成	PackagedAuto	PAuto
+m	2975	packagedexcrafting	packagedexcrafting	封包合成拓展	PackagedExCrafting	PExC
+m	2977	compactstorage	compact-storage	紧凑存储	CompactStorage	
+m	2978	useful-backpacks	useful-backpacks	实用背包	Useful Backpacks	
+m	2979	conquest-reforged	conquest-reforged	征服者	Conquest Reforged	
+m	2987	edit-sign	editsign	编辑告示牌	Edit Sign	
+m	2989	dynamic-view		动态视距	Dynamic View	
+m	2991	instrumental-mobs	instrumental-mobs	乐器怪物	Instrumental Mobs	
+m	2993	spacering		储物戒	SpaceRing	
+m	2999	storage-tech		存储技术 ／ 存储科技	Storage Tech	
+m	3000	thaumic-periphery		神秘外饰	Thaumic Periphery	
+m	3001	embellishcraft	embellishcraft	装饰工艺	EmbellishCraft	
+m	3002	open-loader	open-loader	开放式加载	Open Loader	
+m	3003	deep-mob-learning-refabricated	deep-mob-learning-refabricated	深度怪物学习：重制版	Deep Mob Learning: Refabricated	
+m	3004	ftb-ultimine-forge		连锁破坏	FTB Ultimine	
+m	3007	corpse	corpse	遗体	Corpse	
+m	3008	ring-of-the-miner-fabric		矿工戒指	Ring of the Miner	
+m	3009	instant-bubble-studio		瞬息气泡工坊	Instant Bubble Studio	
+m	3017	crock-pot		烹饪锅	Crock Pot	
+m	3027	iron-furnaces	iron-furnaces	更多熔炉	Iron Furnaces	
+m	3029	lenient-creepers	lenient-creepers	仁慈的苦力怕	Lenient Creepers	
+m	3030	treasure2		寻宝记2	Treasure2!	
+m	3031		autoreconnector-fabric	自动断线重连	AutoReconnector-Fabric	
+m	3034	the-conjurer	the-conjurer	魔术师	The Conjurer	
+m	3035	ganys-nether		Gany的下界	Gany's Nether	
+m	3036	ganys-end		Gany的末地	Gany's End	
+m	3037	epic-fight-mod	epic-fight	史诗战斗	Epic Fight	EF
+m	3038	attack-missed		攻击闪避	Attack Missed	AM
+m	3039	lava-monsters	lava-monsters	熔岩怪	Lava Monsters	
+m	3041	riddle-chests		谜题箱	Riddle Chests	
+m	3043	totem-plus		图腾增强	Totem Plus	
+m	3044	blockmeterfabric	blockmeter	方块计量表	Block Meter Fabric	
+m	3046	fluid-drawers		储液抽屉	Fluid Drawers	
+m	3047	creepypastacraft-reborn		蠕动意面重置版	CreepyPastaCraft Reborn	
+m	3048	itemzoom		物品缩放	ItemZoom	
+m	3049	light-overlay	light-overlay	亮度覆盖	Light Overlay	
+m	3051	regex-filters		正则表达式过滤器	Regex Filters	
+m	3053	fluidsystem	fluidsystem	流体系统	FluidSystem	
+m	3054	falling-tree	fallingtree	伐树	FallingTree	
+m	3055	untranslated-items		物品名称双语同屏	Untranslated Items	UTI
+m	3056	particle-culling	particle-culling	粒子渲染机制优化	Particle Culling	
+m	3058	entity-culling	entity-culling	实体渲染机制优化	Entity Culling	
+m	3059	hammerandvil		锻造锤与锤锻台	HammerAndVil	H&V
+m	3061	simply-backpacks		简易背包	Simply Backpacks	
+m	3063	better-placement		更好的放置	Better Placement	
+m	3064	fat-cat		大资本家	Fat Cat	
+m	3065	waystones2waypoints		传送石碑路径点	Waystones2Waypoints	W2W
+m	3066	beta-days	beta-days	B测往昔	Beta Days	
+m	3067	trajectory-preview		弹道预览	Trajectory Preview	
+m	3068	xp-spawner-control		刷怪笼经验控制	Xp Spawner Control	
+m	3069	mob-spawner-control		刷怪箱控制与修改	Mob Spawner Control	
+m	3070	refined-pipes		精致管道	Refined Pipes	
+m	3071	singularities		奇点	Singularities	
+m	3072	better-spawner-control	better-spawner-control	更好的刷怪笼控制	Better Spawner Control	
+m	3073	crying-ghasts	crying-ghasts	哭泣的恶魂	Crying Ghasts	CG
+m	3074	dynamic-fps	dynamic-fps	动态 FPS	Dynamic FPS	
+m	3075	compact-ores		致密矿石	Compact Ores	
+m	3077	fabric-disable-custom-worlds-advice	dcwa	禁用自定义世界警告	Disable Custom Worlds Advice	DCWA
+m	3078	leaf-decay		树叶速腐Fabric版	Leaf Decay	
+m	3079	fast-furnace-for-fabric		熔炉性能优化 Fabric 版	Fast Furnace for Fabric	
+m	3080	diggus-maximus	diggus-maximus	连锁挖掘	Diggus Maximus	
+m	3081	super-sentai-craft	super-sentai-craft	超级战队工艺	Super Sentai Craft	SSC
+m	3082	wildly-eat		狼吞虎咽	Wildly Eat	
+m	3083	gotta-climb-fast		快速爬梯	Gotta Climb Fast!	
+m	3084	can-i-mine-this-block	can-i-mine-this-block	我 能 挖 它 吗？	cAn i MiNe thIS bLOCk?	cimtb
+m	3085	rotten-creatures	rottencreatures	腐烂生物	Rotten Creatures	
+m	3086	fairy-lights		圣诞彩灯	Fairy Lights	
+m	3093	compacter	compacter	压缩者	Compacter	
+m	3096	framed-compacting-drawers		镶框压缩抽屉	Framed Compacting Drawers	FCD
+m	3100	shurlin		仙灵	Shurlin	XL
+m	3101	mob-amputation		怪物截肢	Mob Amputation	
+m	3104	more-totems-of-undying	more-totems-of-undying	更多的不死图腾	More Totems Of Undying	
+m	3106	tesslocator		超立方转运器	Tesslocator	
+m	3107	iblis-headshots		爆头击杀	Iblis Headshots	
+m	3109	sky-bonsais		天空盆栽	Sky Bonsais	
+m	3111	origins	origins	起源	Origins (Fabric)	
+m	3117	extra-origins	extra-origins	起源扩展	Extra Origins	
+m	3119	miner-golems		矿工傀儡	Miner Golems	
+m	3120	bakadanmaku	bakadanmaku	直播弹幕模组	BakaDanmaku	
+m	3121	online-card		网络卡片	Online Card	
+m	3122	felling		连锁砍树	Felling	
+m	3123	extra-player-render		额外玩家渲染	Extra Player Renderer	
+m	3125	coloredlanterns		多彩灯笼	ColoredLanterns	
+m	3126	ae2-fluid-crafting		AE2流体合成套件	AE2 Fluid Crafting	ae2fc
+m	3127	cardinal-energy		能量基本	Cardinal Energy	
+m	3128	travel-anchors	travel-anchors	旅行锚	Travel Anchors	
+m	3131	overloaded-armor-bar	overloaded-armor-bar	护甲显示上限突破	Overloaded Armor Bar	
+m	3133	glass-pipe		玻璃管道	Glass Pipe	
+m	3134	origins-classes	origins-classes	起源：职业	Origins: Classes	
+m	3135	plonk	plonk	世界内物品放置	Plonk	
+m	3137	potionsmaster		魔药大师	Potions Master	
+m	3138	tinkered-hegemony	tinkered-hegemony	匠器主导	Tinkered Hegemony	
+m	3139	better-impaling	better-impaling	更好的穿刺附魔	Better Impaling	
+m	3141	botanical-machinery	botanical-machinery	植物机械	Botanical Machinery	
+m	3142	demagnetize		消磁	Demagnetize	
+m	3147	cinderscapes	cinderscapes	余烬奇景	Cinderscapes	
+m	3149	tfctinkers		群峦与匠魂	TFC Tinkers	
+m	3152	dynamic-trees-traverse		动态的树：遍历附属	Dynamic Trees - Traverse	
+m	3155	ice-ice-baby		冰术师	Ice Ice Baby	
+m	3157	bilingualname		物品名称双语显示	BilingualName	
+m	3158	chlorine		氯	Chlorine	
+m	3160	bedrock-miner	bedrock-miner	基岩矿工	Bedrock Miner	
+m	3161	reasonable-realism		合理的现实主义	Reasonable Realism	
+m	3162	passable-foliage	passable-foliage	叶间穿行	Passable Foliage	
+m	3163	betterend	betterend	更好的末地	BetterEnd	
+m	3164	armor-chroma		盔甲颜色显示	Armor Chroma	
+m	3165	interactions		自定义交互事件	Interactions	
+m	3166	lods-of-emone		很多钱	Lods of Emone	
+m	3168	fluid-physics-forge		流体物理	Fluid Physics	
+m	3170	runorama		全景截图背景	Runorama	
+m	3171	item-stages	item-stages	物品阶段	Item Stages	
+m	3173	cazfps-the-dead-sea		死亡之海	CAZfps The Dead Sea	
+m	3174	pouch-of-unknown		未知之袋	Pouch of Unknown	
+m	3179	ftb-teams-forge		FTB 团队	FTB Teams	
+m	3180	waveaway		挥挥手	WaveAway	
+m	3181	no-advancements		移除进度机制	No Advancements	
+m	3182	tfc_rocksplus		群峦岩石	TFC Rocksplus	
+m	3185	crossroads-mc	crossroads	交错道途	Crossroads	CR
+m	3186	config-checker	modpack-configuration-checker	整合包配置检测	Modpack Configuration Checker	
+m	3188	armor-curve		盔甲曲线修改	Armor Curve	
+m	3189	ambience-extras		环境音乐：附加	Ambience - Extras	
+m	3191	extracpus		更多CPU	Extra CPUs	
+m	3194	underground-city-engineering	underground-city-engineering	地下城市工程	Underground City Engineering	UCE
+m	3201	ftb-chunks-forge		FTB 区块	FTB Chunks	FTBC
+m	3203	silveroak-outpost		银橡前哨	Silveroak Outpost	
+m	3208	atmospheric	atmospheric	悠然一派	Atmospheric	
+m	3209	monospace-font		等宽字体	Monospace Font	
+m	3211	mana-liquidizer	mana-liquidizer	魔力液化器	Mana Liquidizer	
+m	3212	neapolitan	neapolitan	那不勒斯风味	Neapolitan	
+m	3214	tinkers-modifier-modifier		匠魂强化修改	Tinkers' Modifier Modifier	TMM
+m	3215	randomtweaks		随意微调	RandomTweaks	
+m	3217	strawgolem-reborn	straw-golem	稻草傀儡重制版	Straw Golem Reborn	
+m	3218	rare-ice	rare-ice	冰中有宝	Rare Ice	
+m	3220	the-magic-mirror	the-magic-mirror	魔镜	The Magic Mirror	
+m	3222	boatload	boatload	额外船只	Boatload / Extra Boats	
+m	3223	outvoted	outvoted	落选生物	Outvoted	
+m	3225	attribute		属性修复 - Fabric版	Attribute Fix {FABRIC}	
+m	3226	packmodemenu		PackMode 菜单	PackModeMenu	
+m	3227	simple-gamemodes		游戏模式短指令	Simple Gamemodes	
+m	3228	uniq		流体统一／物品统一	UniQ	
+m	3230	harder-ores		更难的矿物处理	Harder Ores	
+m	3233	memory-cleaner-mod		内存自动清理	Memory Cleaner Mod	
+m	3234	ore-flowers		矿物花卉	Ore Flowers	
+m	3235	aqua-creepers		水下苦力怕	Aqua Creepers!	
+m	3236	extrastorage	extrastorage	更多存储	ExtraStorage	
+m	3237	thermal-locomotion	thermal-locomotion	热力运输	Thermal Locomotion	
+m	3240	notes	notes	笔记	Notes	
+m	3241	stare-till-they-grow		盯到它们熟为止！	Stare Till They Grow!	
+m	3242	vm-computers		虚拟电脑	VM Computers	
+m	3243	inventory-free		无物品栏	Inventory-Free	
+m	3245	randompatches-integration		随意修复集成	RandomPatches Integration	
+m	3246	bubble-column-elevator-backport		1.13水域机制	1.13 Bubble Columns for 1.12	
+m	3247	basic-nether-ores	basic-nether-ores	基础下界矿石	Basic Nether Ores	BNO
+m	3248	nuclearcraft-reactor-builder		核电工艺反应堆建造机	NuclearCraft Reactor Builder	NCRB
+m	3249		pams-harvestcraft-2-food-core	潘马斯农场2 - 食物核心	Pam's HarvestCraft 2 - Food Core	
+m	3252	nodami		伤害免疫机制移除	No Damage Immunity	NoDamI
+m	3253	astrological-sorcery	astrological-sorcery	星占魔法	Astrological Sorcery	
+m	3255	golden-hopper		金漏斗	Golden Hopper	
+m	3256	wizardry-golems		巫术傀儡	Wizardry Golems	
+m	3259	devtech		GTCEu-CrT开发套件	Devtech	
+m	3265	jurassic-world-reborn-mod	jurassic-reborn	侏罗纪重生	Jurassic Reborn	JR
+m	3268	enchanting-with-thaumcraft		神秘附魔学	Enchanting With Thaumcraft	
+m	3269	crimson-revelations		血腥启示	Crimson Revelation	
+m	3272	covers-everywhere		万用覆盖板	Covers Everywhere	
+m	3273	mo-villages		更多村庄	Mo' Villages	
+m	3275	loading-screens		自定义加载画面	Loading Screens	
+m	3276	ofms-crisis-ridden		OFMS:危机重重	OFMS:crisis-ridden	OFCR
+m	3278	ore-control		矿物控制	Ore Control	
+m	3279	twitch-chat-integration		Twitch信息显示	Twitch Chat Integration	TCI
+m	3282	avaritia-lite		无尽贪婪精简版	Avaritia Lite	
+m	3285	console-experience		原主机版界面特性	Console Experience	
+m	3288	mite-reborn		MITE：重生	MITE:Reborn	
+m	3289	detailed-technology		细节科技	Detailed Technology	DT
+m	3290	oreberries		矿莓	Oreberries	
+m	3294	art-of-alchemy-memoriam		炼金艺术：纪念版	Art of Alchemy: Memoriam	
+m	3295	blockphysics		方块物理	BlockPhysics	
+m	3297	charging-gadgets		充电设备	Charging Gadgets	CG
+m	3298	integration-foregoing		工业先锋集成附属	Integration Foregoing	
+m	3299	enderfuge		末影熔炉	Enderfuge	
+m	3301	universal-mod-core	universal-mod-core	通用模组核心	Universal Mod Core	UMC
+m	3302	suspended-server		挂起服务器	Suspended Server	
+m	3303	starlight-forge	starlight-forge	星光	Starlight	
+m	3304	research-table		研究台	Research Table	
+m	3305	shoulder-surfing-reloaded	shoulder-surfing-reloaded	越肩视角重制	Shoulder Surfing Reloaded	
+m	3306	aqua-acrobatics		水游技艺	Aqua Acrobatics	
+m	3307	silents-mechanisms		寂静机械	Silent Mechanisms	SM
+m	3308	project-potman		背锅人计划	ProjectPotman	
+m	3309	nbt-crafting	nbt-crafting	数据包 NBT 合并	Nbt Crafting	
+m	3311	ogdragon		OG龙+	OGDragon+	
+m	3313	journeymapstages		旅行地图阶段控制	JourneyMapStages	
+m	3314	textile-backup	textile_backup	Textile 备份	Textile Backup	
+m	3316	mob-drops		自定义生物战利品	Mob Drops Your Way	
+m	3318	alexs-mobs	alexs-mobs	Alex 的生物	Alex's Mobs	AM
+m	3319	all-stackable	all-stackable	可堆叠物品自定义	All Stackable	
+m	3320	thermal-mj		热力MJ支持	Thermal MJ	
+m	3322	time-speed-mod		Minecraft地球自转／真实昼夜循环	Вращение Земли Майнкрафтская (Accurate day/night-cycles Mod)	ВЗМ
+m	3325	carpet-extra	carpet-extra	Carpet 拓展	Carpet Extra	
+m	3328	double-slabs	double-slabs	双重台阶	Double Slabs	
+m	3329	tools-and-armor-bop		超多生物群系：旧工具和装甲	Tools And Armor - BOP	
+m	3330	centralized-materials		集中材料	Centralized Materials	
+m	3331	server-sided-chunk-loader		服务器端区块加载器	Server Sided Chunk Loader	
+m	3332	fluid-cows		流体牛	Fluid cows	
+m	3334	gameinfo		游戏信息	GameInfo	
+m	3335	arcaea		Arcaea韵律源点	Arcaea	
+m	3336	advanced-tfc-tech		进阶群峦科技	Advanced TFC Tech	ATT
+m	3337	enriched	enriched	原版增强	Enriched/Vanilla Enhanced	
+m	3340	simple-generators	simple-generators	简易发电机	Simple Generators	
+m	3341	tfc-bonsai		群峦盆栽	TFC Bonsai	
+m	3342	tfc-drying-rack		群峦晾干架	TFC Drying Rack	
+m	3344	illuminations-legacy		流明	Illuminations Legacy / Lumen	
+m	3345	openblocks-elevator	elevatormod	开放式电梯	OpenBlocks Elevator / ElevatorMod	
+m	3346	crafttweaker-integration		CrT集成	CraftTweaker Integration	CTIG
+m	3348	spiders-2-0		蜘蛛行为增强	Spiders 2.0	
+m	3350	hammer-metals		锤子材料	Hammer Metals	
+m	3351	bunch-of-biomes		生物群系扩充	Bunch Of Biomes!	
+m	3353	better-slimes		更好的史莱姆	Better Slimes	
+m	3354	windowlogging		玻璃板贴合	Windowlogging	
+m	3355	the-time-stop-mod		时间静止	The Time Stop Mod	
+m	3357	vanilla-hammers	vanilla-hammers	原版材质锤	Vanilla Hammers	
+m	3358	imblocker	imblocker-original	输入法冲突修复	IMBlocker	IMB
+m	3360	tfc-aged-drinks		群峦陈酿	TFC Aged Drinks	
+m	3362	youtubers-lucky-blocks		YouTuber的幸运方块	Youtuber's Lucky Blocks	
+m	3363	wandering-trapper		流浪猎人	Wandering Trapper	
+m	3369	endremastered	endrem	末地：创世	End Remastered	ER
+m	3371	unique-crops		独特作物	Unique Crops	UC
+m	3374	assembly-line-machines		装配线	Assembly Line Machines	ALM
+m	3377	hooked	hooked	抓钩	Hooked	
+m	3386	statues	statues	雕像	Statues	
+m	3387	advanced-mining-dimension	advanced-mining-dimension	先进的采矿维度	Advanced Mining Dimension	
+m	3388	time-travel-mod		时间旅行	Time Travel Mod	
+m	3389	backslotaddon	backslotaddon	背用武器拓展	BackSlotAddon	
+m	3392	gt6-ore-helper		GT6 矿石助手	GT6 Ore Helper	
+m	3393	applied-integrations		应用集成	Applied Integrations	AI
+m	3395	inventory-hud-forge	inventoryhudplus	物品栏HUD+	Inventory HUD+	
+m	3399	krypton	krypton	氪	Krypton	
+m	3402	bon-appetit-forge		祝您好胃口	Bon Appetit	
+m	3403	gugu-utils	gugu-utils	咕咕工具	GuGu Utils	
+m	3404	scuba-gear	scuba-gear	潜水装备	Scuba Gear	
+m	3405	avatar-mod-2-out-of-the-iceberg		降世神通：突破冰山	Avatar Mod 2: Out of the Iceberg	
+m	3406		hydrogen	氢	Hydrogen	
+m	3407	lazydfu	lazydfu	DFU载入优化	LazyDFU	
+m	3409	ridable-ender-pearls		可骑乘末影珍珠	Ridable Ender Pearls	
+m	3410	gildedarmor	gildedarmor	镀金盔甲	GildedArmor	
+m	3411	deadly-book		致命书本	Deadly Book	
+m	3412	speedy-hoppers		极速漏斗	Speedy Hoppers	
+m	3413	indium	indium	铟	Indium	
+m	3416	go-fish		一起钓鱼吧！	Go Fish	
+m	3417	more-player-models		更多玩家模型	More Player Models	MPM
+m	3419	miners-helmet	miners-helmet	矿工头盔	Miner's Helmet	
+m	3420	lightweight-blood-mechanics		轻量级流血机制	Lightweight Blood Mechanics	LBM
+m	3422	smooth-boot	smoothboot-fabric	流畅加载	Smooth Boot	
+m	3424	netherite-plus-mod	netherite-plus-mod	下界合金拓展	Netherite Plus Mod	
+m	3425	chunkpregenerator		区块预生成器	Chunk-Pregenerator	
+m	3426	antighost	antighost	幽灵方块同步修复	AntiGhost	
+m	3428	backslot	backslot	背用武器	BackSlot	
+m	3431	spartan-weaponry-arcana		斯巴达奥法	Spartan Weaponry Arcana	
+m	3433	greek-fantasy		希腊幻想	Greek Fantasy	
+m	3437	createaddition	createaddition	机械动力：创想附加	Create Crafts & Additions	CC&A
+m	3439	dragon-egg-replicator		龙蛋复制器	Dragon Egg Replicator	
+m	3440	assassins-creed-blocklegend		刺客信条：方块传奇	Assassin's Creed Blocklegend	ACBL
+m	3441	elemental-ingots-ei		元素锭	Elemental Ingots	EI
+m	3442	solargeneration	solargeneration	太阳能发电机	Solar Generation	
+m	3447	liquid-enchanting		药水附魔	Liquid Enchanting	
+m	3448	shutup-experimental-settings		禁用实验性设置警告	Shutup Experimental Settings!	
+m	3451	police-mod		警察	Police Mod	
+m	3452	enhanced-celestials	enhanced-celestials	月亮事件	Enhanced Celestials	
+m	3453	resourceful-bees	resourceful-bees	缤纷蜜蜂	Resourceful Bees	
+m	3454	held-item-info	held-item-info	手持物品信息	Held Item Info	
+m	3455	cleancut	cleancut	干净利落	CleanCut	
+m	3457	global-gamerules	global-gamerules	全局游戏规则	Global GameRules	
+m	3460	physics-mod	physicsmod	真实物理	Physics Mod	
+m	3462	dregora		德雷戈拉	Dregora	
+m	3465	spice-of-life-potato-edition		生活调味料：马铃薯版	Spice of Life: Potato Edition	
+m	3466	easiervillagertrading	easiervillagertrading	简单村民交易	EasierVillagerTrading	
+m	3467	wwta	wwta	聊天栏时间显示	When Was That Again	wwta
+m	3468	ars-nouveau	ars-nouveau	新生魔艺	Ars Nouveau	
+m	3469	eidolon		幻梦	Eidolon	
+m	3470	rats-ratlantis		老鼠：鼠西洲	Rats: Ratlantis	
+m	3472	modern-industrialization	modern-industrialization	现代工业化	Modern Industrialization	MI
+m	3473	chunk-pregenerator-fabric	fabricquilt-chunk-pregenerator	区块预生成器 (Fabric)	Fabric Chunk Pregenerator	
+m	3476	better-animal-models		更真实的动物	Better Animal Models	
+m	3477		mine-little-pony	我的小马驹	Mine Little Pony	MineLP
+m	3479	druidcraft		德鲁伊工艺	Druidcraft	
+m	3481	savage-and-ravage	savage-and-ravage	残暴与掠夺	Savage & Ravage	
+m	3482	jade	jade	玉	Jade	
+m	3483	somnia	somnia	梦醒时分	Somnia Awoken	
+m	3485	mo-structures-forge	mo-structures	更多自然生成结构	Mo' Structures	
+m	3486	wallpapercraft-a-fresh-roll		墙纸创造	Wallpapercraft - A Fresh Roll	
+m	3491	botany-trees	botany-trees	植树盆栽	Botany Trees	
+m	3493	survive	survive	生存要素	Survive	
+m	3494	wallpapercraft-a-fresh-roll-stairs		墙纸创造：楼梯	Wallpapercraft - A Fresh Roll (Stairs!)	
+m	3495	wallpapercraft-a-fresh-roll-slabs		墙纸创造：台阶	Wallpapercraft - A Fresh Roll (Slabs!)	
+m	3496	wallpapercraft-a-fresh-roll-walls		墙纸创造：围墙	Wallpapercraft - A Fresh Roll (Walls!)	
+m	3498	assembly-lines	assembly-lines	装配线	Assembly Lines	
+m	3499	botany-pots	botany-pots	植物盆栽	Botany Pots	
+m	3500	callable-horses		召之马来	Callable Horses	
+m	3503	slight-gui-modifications	slight-gui-modifications	界面微调	'Slight' Gui Modifications	
+m	3504	elemental-craft	elemental-craft	元素工艺	Elemental Craft	
+m	3505	just-another-rotten-flesh-to-leather-mod	jrftl	腐肉换皮革	Just Another Rotten Flesh to Leather Mod	JRFTL
+m	3507	emotecraft	emotecraft	表情工艺	Emotecraft	
+m	3509	hats		帽子	Hats	
+m	3510	smoother-bedrock		平滑基岩层	Smoother Bedrock	SB
+m	3511	c2me	c2me-fabric	C^2M 引擎	C^2M-Engine / Concurrent Chunk Management Engine	C2ME
+m	3513	nuclear-science	nuclear-science	核科学	Nuclear Science	
+m	3514	glaretorch		强光火把	Glare Torch	
+m	3515	mrcrayfishs-jumping-castle-mod		MrCrayfish的充气城堡	MrCrayfish's Jumping Castle	
+m	3519	wearables		可穿戴设备	Wearables	
+m	3520		advancedfurnace	先进熔炉	Advanced Furnace	
+m	3522	better-weather		更好的天气	Better Weather	BW
+m	3523	ultimate-car-mod	ultimate-car-mod	终极汽车	Ultimate Car Mod	
+m	3524	craft-time		耗时合成	Craft Takes Time	CTT
+m	3525	betterf3	betterf3	更好的F3	BetterF3	
+m	3527	the-abyss-chapter-ii		深渊：第二章	The Abyss: Chapter II / The Abyss II - The Other Side	TATOS
+m	3531	rftools-power	rftools-power	RF工具：能量	RFTools Power	
+m	3535	beenfo	beenfo	蜂巢信息	Beenfo	
+m	3538	quitconfirm		退出前确认	QuitConfirm	
+m	3540	clickthrough	clickthrough	穿牌开箱	ClickThrough	
+m	3541	dynamic-sound-filters	dynamic-sound-filters	动态声音滤波器	Dynamic Sound Filters	
+m	3545	construction-wand	construction-wand	建筑手杖	Construction Wand	
+m	3551	better-sodium-video-settings-button	better-sodium-video-settings-button	更好的钠视频设置按钮	Better Sodium Video Settings Button	BSVSB
+m	3553	artisan-worktables-1-16		工匠之作2 ／ 工匠工作台2	Artisan Worktables 2 / Artisan Worktables 1.16	AW2
+m	3555	supplementaries	supplementaries	锦致装饰	Supplementaries	
+m	3562	elemental-creepers-og	elemental-creepers	元素爬行者	Elemental Creepers	
+m	3564	infernal-expansion	infernal-expansion	地狱扩展	Infernal Expansion	IE
+m	3567	configurable-mob-potion-effects	configurable-mob-potion-effects	怪物药水效果自定义	Configurable Mob Potion Effects	CMPE
+m	3569	netherite-nuggets-fabric	netherite-nuggets	下界合金粒	Netherite Nuggets	
+m	3572	advanced-electric-tools		高级电动工具	Advanced Electric Tools	
+m	3577	simple-drawers		简单的抽屉	Simple Drawers	
+m	3581	chickensshed	chickensshed	鸡棚重置版	ChickensShed	
+m	3583	expanded-storage	expanded-storage	扩展存储	Expanded Storage	ES
+m	3589	lost-trinkets		遗失饰物	Lost Trinkets	
+m	3591	environmental	environmental	自然环境	Environmental	
+m	3595	hole-filler-mod	hole-filler-mod	洞口填充器	Hole Filler	
+m	3597	simply-tea	simply-tea	简单的茶！	Simply Tea!	ST
+m	3599	diet	diet	均衡饮食	Diet	
+m	3600	brazilian-fields		巴西风情	Brazilian Fields	
+m	3601	ae2-extras		AE2 附加	AE2 Extras	
+m	3602	animalium		动物	Animalium	
+m	3603	mob-origins	moborigins	生物起源	Mob Origins	
+m	3604	better-default-biomes		更好的默认生物群系	Better Default Biomes	
+m	3605	kaimyentity		KAI我的实体	KAIMyEntity	
+m	3606	tablechair		桌椅	TableChair	
+m	3607	when-dungeons-arise	when-dungeons-arise	地牢浮现之时	When Dungeons Arise	WDA
+m	3608	animal-feeding-trough	animal_feeding_trough	动物喂养槽	Animal Feeding Trough	
+m	3612	dwarf-miner-totem		矮人矿工	Dwarf Miner Totem	
+m	3613	yungs-better-portals		YUNG 的传送门机制重构	YUNG's Better Portals	
+m	3614	german-road-signs-mod		德国交通标志	German Road Signs Mod	
+m	3615	iguana-in-a-blanket	iguana	真实调整	Iguana in a Blanket	
+m	3616	anthill-inside	anthillinside	蚂蚁物流	Anthill Inside	
+m	3618	uncrafting-grinder		分解磨床	Uncrafting Grinder	
+m	3623	jousting	jousting	马术	Jousting	
+m	3625	scape-and-run-parasites	scapeandrunparasites	逃逸：寄生体	Scape and Run: Parasites	SRP
+m	3626	just-enough-drags		更多JEI拖拽	Just Enough Drags	JEDrag
+m	3627	exnihilo-automation		无中生有：自动化	Exnihilo: Automation	
+m	3628	world-handler-command-gui		世界管理器：图形交互	World Handler - Command GUI	
+m	3629	entityculling	entityculling	实体渲染机制优化	Entity Culling	
+m	3631	tea-kettle		茶壶	Tea Kettle	
+m	3632	enhanced-block-entities	ebe	方块实体优化	Enhanced Block Entities	EBE
+m	3634	dungeons-gear		地下城装备	Dungeons Gear	
+m	3635	integrated-nbt		NBT 联合	Integrated NBT	
+m	3644	mythicbotany	mythicbotany	神话植物学	MythicBotany	
+m	3645	improved-mobs	improved-mobs	怪物增强	Improved Mobs	
+m	3646	limitless		无上限附魔	Limitless	
+m	3647	vpn-blocker		禁用VPN	VPN Blocker	
+m	3650	randomportals		随意传送门	RandomPortals	
+m	3651	configured		配置界面	Configured	
+m	3653	jellyfishing	jellyfishing	抓水母	Jellyfishing	
+m	3655	pro-placer	pro-placer	放置专家	Pro Placer	PPlacer
+m	3657	farmers-tea		农夫的茶	Farmer's Tea	
+m	3660	anvil-fix	anvil-fix	铁砧修复	Anvil Fix	
+m	3662	wool-temples	wool-temples	羊毛神殿	Wool Temples	
+m	3663	exp-bottling		经验装瓶	EXP Bottling	
+m	3665	gt-remastered		格雷科技重制版	GT: Remastered	GTR
+m	3666	tips	tips	提示	Tips	
+m	3668	advancement-book		进度之书	Advancement Book	
+m	3669	drawers-tooltip	drawers-tooltip	抽屉提示	Drawers Tooltip	
+m	3670	paradise-lost	paradise-lost	天境：重生	Paradise Lost	
+m	3672		gregfood	格雷的食物	GregFood	GF
+m	3673	more-jellyfish	more-jellyfish	更多水母	More Jellyfish	
+m	3677	arrp	arrp	高级运行时资源包	Advanced Runtime Resource Packs	ARRP
+m	3681	image-world-generator		图片地图转换器	Image World Generator	
+m	3682	inductive-logistics		集成物流	Inductive Logistics	
+m	3689	morevanillatools	morevanillatools	更多原版工具	MoreVanillaTools	MVT
+m	3692	ultimate-plane-mod	ultimate-plane-mod	终极飞机	Ultimate Plane Mod	
+m	3693	simple-voice-chat	simple-voice-chat	简单的语音聊天	Simple Voice Chat	SVC
+m	3695	ewewukeks-musket-mod	musket-mod	ewewukek 的火枪模组	ewewukek's Musket mod	
+m	3698		dimthread	世界多线程化	DimensionalThreading	
+m	3699	chambers		处理仓	Chambers	
+m	3701	sodium-extra	sodium-extra	钠 · 扩展	Sodium Extra	
+m	3702	grind-enchantments	grind-enchantments	砂轮增强	Grind Enchantments	
+m	3703	voice-chat		语音聊天	Voice Chat	
+m	3712	applied-energistics-2-wireless-terminals	applied-energistics-2-wireless-terminals	AE2无线终端	Applied Energistics 2 Wireless Terminals	AE2WT
+m	3714	sleeping-bags	sleeping-bags	睡袋	Sleeping Bags	
+m	3716		secureexplosion	爆炸保护	SecureExplosion	
+m	3717	random-title		随机标题	Random Title	
+m	3719		invsync	背包同步	InvSync	
+m	3720	jea	jea	JEI进度	Just Enough Advancements	JEA
+m	3721	et-futurum-requiem	etfuturum	把未来带回现实	Et Futurum Requiem	EFR
+m	3722	better-op		更好的 OP	Better Op	
+m	3724	crimson-compass		绯红指南针	Crimson Compass	
+m	3728	upgraded-ender-chests	upgraded-ender-chests	高级末影箱	Upgraded Ender Chests	UEC
+m	3730	versioner		整合包版本工具	Versioner	
+m	3734		immersivecursedness	沉浸传送门服务端版	Immersive Cursedness	
+m	3736	crimson-xp-charm		经验护符	Crimson XP Charm	
+m	3739	sophisticated-backpacks	sophisticated-backpacks	精妙背包	Sophisticated Backpacks	SBP
+m	3742	gregtech-intergalactical		泛银河系格雷科技	GregTech Intergalactical	GTI
+m	3743	catalogue		模组目录	Catalogue	
+m	3753	chest-cavity	chest-cavity	胸腔	Chest Cavity	
+m	3754	extended-note-block		音符盒扩展	Extended Noteblocks	NNE
+m	3755	hbms-nuclear-tech-mod-reloaded		HBM的核科技重制版	Hbm's Nuclear Tech Mod Reloaded	HBMR
+m	3756	loading-timer	loading-timer	加载时长显示	Loading Timer	
+m	3759	witherite	witherite	凋灵合金	Witherite	
+m	18501		rensumo_enchanted_books_addition	Rensumo 的附魔书附加包	Rensumo Enchanted Books Addition	REBA
+m	18506	obsidian-boat		黑曜石船	Obsidian Boat	
+m	18509	create-fluid-stuffs		机械动力：流体附加	Create:Fluid Stuffs	
+m	18518	tinkers-advanced	tinkers-advanced	前沿匠艺系列	Tinkers' Advanced	TiAc
+m	18520	quick-stack-to-nearby-chests	quickstack	快速堆叠	QuickStack / Quick Stack To Nearby Chests	
+m	18522		kallfix	卡了 OK	KAllFix	KAF
+m	18525	thaumic-meme		神秘吐槽	Thaumic Meme	TM
+m	18526	starlightxae		星光xAE2修复	StarlightxAE	
+m	18531	epicfight-resurrection		史诗战斗-重生	EpicFight : Resurrection	EFR
+m	18536	elainasbroom		伊蕾娜的扫帚	Elaina's Broom	
+m	18541	better-sugar-cane		更好的甘蔗	Better Sugar Cane	
+m	18562		no-more-serverconfig	不再有服务器配置	NoMoreServerconfig	NMSC
+m	18567		bettershields	更好的盾牌	BetterShields	
+m	18570	ytgld-better-beacon	better-ytgld-orb-beacon	亚特格拉德的信标	Ytgld : Better Beacon	
+m	18574	crafting-table-on-a-stick		手持工作台	Crafting Table on a Stick	
+m	18580	create-cold-sweat	create-cold-sweat	机械动力：冷汗	Create: Cold Sweat	
+m	18585	creative-sandbox		创造沙盒	Creative Sandbox	
+m	18586	signboard-preview	signboard-preview	告示牌预览	SignBoard Preview	SBP
+m	18591		chihayaannos-steel-sheet	MyGO!!!!!：千早爱音的前置装甲方案	Chihaya Anno's steel sheet	
+m	18592	moremekasuitmodules		更多 MekaSuit 模块	MoreMekaSuitModules	
+m	18602	immersive-slumber	immersive-slumber	沉浸睡眠	ImmersivelySleep	IS
+m	18603	bountifulbaubles-reforked	bountifulbaublesreforked	丰富的饰品：重铸	BountifulBaubles:Reforked	
+m	18604		anvil-uses	铁砧使用次数显示	Anvil Uses	
+m	18605		lucidity-mod	我的视界	Lucidity	
+m	18606		mekanismmoremodules	通用机械：更多单元	Mekanism: More Modules	MMM
+m	18615	comparties-reborn		组队兼容：重生	Comparties Reborn	
+m	18616	tape-stop	tape-stop	停碟	Tape Stop	
+m	18624	expanded-armory-legacy	expanded-armory-legacy	扩展装备：传承	Expanded Armory: Legacy	
+m	18629	create-cyber-goggles	create-cyber-goggles	机械动力：赛博护目镜	Create: Cyber Goggles	CCG
+m	18630	mekanism-elements		通用机械：元素	Mekanism Elements	
+m	18634		simple_no_survival	蓟县生存	Simple ? Survival	
+m	18637	auto-pillar-generator	auto-pillar-generator	一键柱子生成	Auto Pillar Generator	APG
+m	18641	vics-modern-warfare-patched		维克的现代战争 (修复版)	Vic's Modern Warfare (Patched)	
+m	18645	xkballs-auto-translate	xkballs-auto-translate	xkball的自动汉化	xkball's Auto Translate	
+m	18646		playtimestatistics	玩家在线时间统计	PlayTimeStatistics	
+m	18650	confluence	confluence	汇流来世	Confluence: Otherworld	
+m	18651	confluence-crafting	confluence-crafting	汇流工坊	Confluence Crafting	CCft
+m	18654	data-packs-helper		数据包助手	Data Packs Helper	
+m	18655		gokiskills	技能专精	GokiSkills	
+m	18657	tconstructjs		有头脑的工匠	TConstructJs	
+m	18658	maid-storage-manager	maid-storage-manager	女仆仓管	Maid Storage Manager	
+m	18659		mystias_izakaya	夜雀食堂	Mystia's Izakaya	
+m	18660	lush-scented-paradise		芬芳茶园	Lush Scented Paradise	LSP
+m	18671	experience-ore		经验矿石	Experience Ore	
+m	18674	better-leveling-respawn		更好的升级：重铸	Better Leveling: Reforge	BLR
+m	18675	drive-by-wire	drive-by-wire	线缆控制	Drive-By-Wire	
+m	18676	spirit-of-fight	spirit-of-fight	战魂	Spirit of Fight	SOF
+m	18679	ranged-damage-limit		远域挡招／远程伤害保护	Ranged Damage Limit	
+m	18680	magichem		魔法炼金	MagiChem	
+m	18688		totem-cooldown	图腾冷却	Totem Cooldown	
+m	18690	astatine		砹	Astatine	
+m	18692	marblegates-exotic-enchantment-reborn	marblegates-exotic-enchantment-flowing-agony-reborn	白门的奇异附魔：苦痛长河：重生	MarbleGate's Exotic Enchantment: Flowing Agony: Reborn	
+m	18695		spawn-eggs	刷怪蛋	Spawn Eggs	
+m	18703		mineshock-cybernightmare	网络奇兵	MineSHOCK: CyberNightmare	SSMC
+m	18705	archaeological-research-exploration	archaeological_research_exploration	考古研究：探寻	Archaeological Research：Exploration	ARRE
+m	18707	create-big-cannons-advanced-technologies	create-big-cannons-advanced-technologies	机械动力火炮：先进技术	Create Big Cannons: Advanced Technologies	CBCAT
+m	18710	hearth-and-harvest	hearth-and-harvest	暖灶丰年	Hearth and Harvest	
+m	18711	atp-miner	atp-miner	ATP高能连锁	ATP miner	ATPM
+m	18714	wjys		无尽药水	WJYS	
+m	18715	schematicpreview	schematicpreview	原理图预览	SchematicPreview	
+m	18717		collect-emerald	聚灵石	Collect Emerald	CE
+m	18718	sakura-tinker	sakura-tinker	魂樱工匠	Sakura Tinker	
+m	18720	heart-crystal		心之水晶	Heart Crystal	
+m	18722	letyourfriendeating		让你的朋友吃！	Let Your Friend Eating!	
+m	18730	map-making-tools		地图制作工具	Map Making Tools	
+m	18740	alchemy-kingdom		炼金王国	Alchemy Kingdom	AK
+m	18741	tcondiadema		匠魂领域	TconDiadema	
+m	18751	archers-helicopter	archers-helicopter	阿辰的直升机	Archer's Helicopter	acheli
+m	18765		section-31	简单监控	Section 31	
+m	18770	immersive-machinery	immersive-machinery	沉浸式机械	Immersive Machinery	
+m	18773	cbc-modern-warfare	cbcmodernwarfare	机械动力火炮：现代战争	CBC: Modern Warfare	CBCMW
+m	18775	villager-license		村民证件	Villager License	
+m	18778	sound-physics-fabric		物理声效 Fabric 版	Sound Physics Fabric	
+m	18787	the-ender-scrolls-skyrimcraft-the-revival	the-ender-scrolls-skyrimcraft	末影卷轴 - 天际工艺	The Ender Scrolls - Skyrimcraft	
+m	18789	scape-and-run-parasites-mutant-beasts		逃逸：寄染突变体	Scape and Run: Parasites Mutant Beasts	SRPMB
+m	18797	cs2-box		CS2箱子	CS2 Box	
+m	18800	tea-aroma	tea-aroma	茶香	Tea Aroma	
+m	18807	foodstats	foodstats	食物增强	foodstats	
+m	18809	sorted-enchantments	sorted-enchantments	排序附魔	Sorted Enchantments	
+m	18810	assassins-creed-parkour-mod		刺客信条跑酷	Assassin's Creed Parkour Mod	
+m	18813	better-minoshroomtaur		Better 米诺菇	Better Minoshroomtaur	
+m	18814	moobloom		哞菇与哞花	Mooblooms and Mooshrooms	
+m	18815	mooblooms-and-mooshrooms-bop-edition		哞菇与哞花BoP版	Mooblooms and Mooshrooms (BoP Edition)	
+m	18817	dooglamoo-jr-archaeology		Dooglamoo 的考古学	Dooglamoo Jr. Archaeology	
+m	18819	voiceless-survival	voiceless-survival	寂静求生	Voiceless Survival	
+m	18822	prism-plan		棱镜计划	Prism Plan	PP
+m	18828	lazy-display-system	lazy_display_system	懒人展示	Lazy Display System	LDS
+m	18830	create-abyss-catalysis	createabysscatalysis	机械动力：深渊催化	Create: AbyssCatalysis	CnAC
+m	18832		worlddownloaderlegacy	世界下载器旧版 Forge	WorldDownloaderLegacy	
+m	18836	render-control		渲染控制	Render Control	
+m	18839	see-the-rarities-str		查看稀有度	See The Rarities	STR
+m	18841		game-of-reborn	复活赛	Game of Reborn	
+m	18842	rough-blade		无锋道	Rough Blade	RB
+m	18844		appledog	苹狗	Appledog	
+m	18845	superb-warfare	superb-warfare	卓越前线	Superb Warfare	SBW
+m	18846	vampire-golem	vampire-golem	吸血傀儡	Vampire Golem	
+m	18847	aetherworks-extended-life	aetherworks-unofficial-extended-life	天华之作非官方延续版	Aetherworks Unofficial Extended Life	
+m	18853	nff-girls-grimoire-of-gaia-extension		NFF: Girls - 盖亚魔典扩展	NFF: Girls - Grimoire of Gaia Extension	
+m	18854	replicore	replicore	复制核心	RepliCore	ReC
+m	18857		jgfe	我踏马吃吃吃！	Just Go Fxxking Eat	JGFE
+m	18858	better-experience	better-experience-of-confluence	更好的体验	Better Experience	BE
+m	18860	thdilos-fox-origin	thdilos-fox-origin	ThDilos的狐狸起源	ThDilos Fox Origin	
+m	18861	narutofix	narutofix	火影修复	NarutoFix	
+m	18862	sbr-i-need-more-enchantment	slashblade-resharped-i-need-more-enchantment	重锋：施魔更哥	SlashBlade Resharped: I need more Enchantment!!!	
+m	18863	configurable-health		可配置的生命值	Configurable Health	
+m	18868	thdilos-fox-origin-expanded	thdilos-fox-origin-expanded	ThDilos的狐狸起源拓展	ThDilos Fox Origin Expanded	
+m	18875	curioenchantment		饰品附魔	CurioEnchantment	
+m	18882	etlib		淬火煉刀通用库	Emberthral	ET
+m	18885		heartcanister	心之容器	Heart Canisters	
+m	18886	gunswithoutroses-expansions	gunswithoutrosesexpansion-s	枪炮“没”瑰：扩展	Guns Without Roses : Expansions	GWRE
+m	18888	create-backpack-pixel		机素背包	Create: Backpack Pixel	
+m	18893	ultramarine-rekindled		群青：重明	Ultramarine Rekindled	
+m	18915	ftb-team-bases		FTB 团队基地	FTB Team Bases	
+m	18920	assorted-armaments	assorted-armaments	百般武艺	Assorted Armaments	
+m	18924	slashblade-twin-attack		拔刀剑：连携攻击	SlashBlade Twin Attack	STA
+m	18930	ye-gamol-chattels-reborn	ye-gamol-chattels-reborn	伊加墨的财产：重生	Ye Gamol Chattels Reborn	
+m	18933	mme	my-more-enchantments	我的更多附魔	My More Enchantments	MME
+m	18934		some-little-enchant	一些小附魔	Some Little Enchant	SLE
+m	18935	minepulse	minepulse	一脉相挖	Mine Pulse	
+m	18938	trinkets-and-baubles-reforked	trinkets-and-baubles-reforked	饰品与小玩意：重铸	Trinkets and Baubles Reforked	
+m	18939		mace_expand	绵阳的重锤拓展	SunSheep's MaceExpand	SME
+m	18940	retrofuturemc-lush-cave		复古未来 繁茂洞穴	RetroFutureMC Lush Cave	
+m	18942	cbcms	cbc-more-shells	机械动力火炮：武器拓展	CBC Military Supplement	CBCMS
+m	18944	create-factory-logistics	create_factory_logistics	机械动力：流体物流	Create Factory Logistics	
+m	18957	centered-item-frames	centered-item-frames	物品展示框居中	Centered Item Frames	
+m	18959		simple-magnet	简单磁铁	Simple Magnet	
+m	18966	ezstorage-new	ezstorage	简易存储	Simple Storage	
+m	18967		tmwin	问君何所需	TellMeWhatINeed	TMWIN
+m	18971	surpass	surpass	超限	Surpass	
+m	18972	fallingalchemy		坠落炼金	FallingAlchemy	
+m	18978	mmmmmmmmmmmmpatch		试验假人补丁	MmmMmmMmmMmmPatch	
+m	18981	more-murphy-pumpkins		更多南瓜	morepumpkins	MP
+m	18987	randomly-tp		随意传送	Freely/Randomly TP	
+m	18996	better-fletching-table	better-fletching-table	更好的制箭台	Better Fletching Table	BFT
+m	18998		lightspeed-boat	光速船	Lightspeed Boat	
+m	19002	keybind-bundles	keybind-bundles	按键轮盘	KeyBind Bundles	
+m	19019		neomtr	纸板箱特色我的世界铁路	NeoMTR	
+m	19020		contigency-contract-lite	轻量合约	Contigency Contract Lite	
+m	19023	client-flight-mod		客户端飞行	Client Flight Mod	
+m	19026	smartcursor		智能指针	SmartCursor	
+m	19027	wither-spawn-animation	wither-spawn-animation	凋灵生成动画	Wither Spawn Animation	
+m	19035	kill-counter-kill-streak-announcer-mob-death		连杀计数	Kill Counter	
+m	19037	keybinding-hider	keybinding-hider	按键绑定隐藏器	KeyBinding Hider	
+m	19043	inhrtburys-gilding		Inhrtbury 的镀金	Inhrtbury's gilding	
+m	19044		tree-miner	矿树节	Tree Miner	TM
+m	19045	beyond-dimensions	beyonddimensions	超越维度	Beyond Dimensions	
+m	19046	throughput-quest		ME吞吐量检测任务	Throughput Quest	
+m	19048	lord-of-the-rings-qualities-of-middle-earth		魔戒：中洲特质	Lord of the Rings: Qualities of Middle-Earth	QoME
+m	19049	lord-of-the-rings-qualities-of-middle-earth-1-7-10		魔戒-中洲特质：传承	Lord of the Rings – Qualities of Middle-earth: Legacy	
+m	19054	goety-cataclysm	goety-cataclysm	诡厄灾变	Goety Cataclysm	
+m	19055	cave-delight	cave-delight	洞穴乐事	Cave Delight	
+m	19058	timeless-ivy-reborn	timeless-ivy-reborn	永恒常春藤：重生	Timeless Ivy:Reborn	
+m	19060	wetland-whimsy	wetland-whimsy	奇湿妙想	Wetland Whimsy	
+m	19063		deputy-placement-switch	求你别放了	NoG8Put / Deputy placement switch	
+m	19065	dirt-tools-and-armor	dirt-tools-and-armor	泥土工具与盔甲	Dirt Tools and Armor	
+m	19066	thaumic-rings-of-power		神秘众戒	Thaumic Rings Of Power	TROP
+m	19067	lotr-valkyrien-compat		魔戒：瓦尔基里兼容	Lotr+Valkyrien Compat	
+m	19072	screenshot-with-coords	screenshot-with-coords	带标截图	Screenshot with Coords	SWC
+m	19077	goety-gotta-summon-em-all		诡法的混沌拓展	Goety: gotta summon em all!	
+m	19081		sand-and-gravel-are-forbidden-to-fall	禁止下落	Sand and gravel are forbidden to fall	NF
+m	19082	tinkers-tool-leveling-2	tinkers-tool-leveling-2	匠魂工具升级2	Tinkers Tool Leveling 2	
+m	19083	remodifier-reborn		你别造了！！！	Remodifier Reborn	
+m	19084	exporbrecall	exporbrecall	经验球召回	ExpOrbRecall	
+m	19085	functional-economy	functionaleconomy	功能性钱币	FunctionalEconomy	FE
+m	19086	ranckors-rings-of-power		Ranckor的力量之戒	Ranckor's Rings of Power	
+m	19087	lotr-improvements-lite		魔戒改进：轻量版	LOTR Improvements Lite	
+m	19091	carpets-core	carpets-core	地毯核心	Carpets Core	
+m	19095	styled-boss-bar-api	styled-boss-bar-api	自定义Boss栏	Styled Boss Bar API	
+m	19098	immersive-armor-hud	immersive-armor-hud	沉浸式盔甲 HUD	Immersive Armor HUD	
+m	19102	vampirism-tinker		血族工匠	VampirismTinker	
+m	19104	essentia-pipes	essentia-pipes	源质管道	Essentia Pipes	
+m	19113	ephemeral-wither-skulls	ephemeral-wither-skulls	消逝的凋灵之首	Ephemeral Wither Skulls	
+m	19114	fox-friend	fox-friend	狐友	Fox Friend	
+m	19121		mcmod-more-food-enchantment	更多的附魔食物	More Food Enchantment	
+m	19122	mapletree		枫树	Mapletree	
+m	19123	drink-it-refoxed		喝！重生	Drink It! Refoxed	
+m	19130	magic-from-the-east	magic-from-the-east	东方秘术	Magic From The East	
+m	19143	refined-storage-emi-integration	refined-storage-emi-integration	精致存储 - EMI 集成	Refined Storage - EMI Integration	
+m	19144	refined-storage-rei-integration	refined-storage-rei-integration	精致存储 - REI 集成	Refined Storage - REI Integration	
+m	19145	refined-storage-jei-integration	refined-storage-jei-integration	精致存储 - JEI 集成	Refined Storage - JEI Integration	
+m	19146	refined-storage-mekanism-integration	refined-storage-mekanism-integration	精致存储 - 通用机械集成	Refined Storage - Mekanism Integration	
+m	19160	easters-delight	easters-delight	复活节乐事	Easter's Delight	
+m	19164	better-carryon-maid		更好的女仆搬运	Better Carryon Maid	
+m	19165	tensura-no-game-no-life	tensurano-game-no-life	转生：游戏人生	Tensura: No Game No Life	
+m	19171	the-heaven-sword-and-dragon-saber		倚天屠龙	The Heaven Sword and Dragon Saber	YTTL
+m	19172	dreamtinker	dreamtinker	工匠幻梦	DreamTinker	
+m	19175	wolfs-enchantment-lib		狼王的附魔库	Wolf's Enchantment Lib	
+m	19176		caoplus	槽	CaoPlus	Cao
+m	19177	disturb-not-my-dream	disturb-not-my-dream	勿扰吾梦 ／ 起床气	Disturb Not My Dream	DNMD
+m	19178		contigency-shop-lite	轻量兑换所	Exchange Site Lite	
+m	19179	lootbagsrenewal	lootbags	战利品袋重制版	LootBagsRenewal	LBR
+m	19182	autoswaplowdurabilityelytra		自动鞘翅替换	AutoSwapLowDurabilityElytra	
+m	19186	clickthrough-plus		穿牌开箱+	ClickThrough Plus	
+m	19190	cloud-revive	cloud_revive	云生	Cloud Revive	
+m	19191	paranoia		偏执狂	Paranoia	
+m	19192	thaumic-brewing		神秘酿造学	Thaumic Brewing	
+m	19202		removespeeddetection	移除服务端速度检测消息	RemoveSpeedDetection	
+m	19209	create-mobile-packages	create-mobile-packages	机械动力：无人机物流	Create: Mobile Packages	CMP
+m	19211	blacksmith-weapon		铁匠武器	Blacksmith_Weapon	
+m	19212		earth-ring	地球环	Earth Ring	
+m	19213	mrqx-s-slashblade-core		墨染琴弦的拔刀剑核心	mrqx's Slashblade Core	
+m	19214	goldblade		神刀	GodBlade	
+m	19216	shanghai-metro-line-one-mod	shanghai-metro-line-one-mod	上海地铁一号线	Shanghai Metro Line One Mod	
+m	19218	thetrackers	thetrackers	全追踪	TheTrackers	TT
+m	19219	cat-burger		猫猫汉堡	Cat Burger	
+m	19221		furry_bohe	兽薄荷	Furry Bohe	
+m	19222	narcissusfarewell-reflorescence		水仙辞：重绽	NarcissusFarewell: Reflorescence	NFR
+m	19232	customized	customized	食尚臻制	Customized	
+m	19241	tinker-in-caves		洞穴工匠	Tinker in Caves	
+m	19242		better-tfcr	更好的群峦：重生	Better TFCR	BTFCR
+m	19244	mobreaker		坚壁重构	Mobreaker	
+m	19245	man-from-the-fogs-delight		雾中人乐事	Man From The Fog's Delight	
+m	19246	forsaken-items	forsaken-items	被遗忘的物品：重生	Forsaken Items Reforked	
+m	19247		soybean-fun-item	豆浆你提我造	Soybean Fun Item	
+m	19248	epic-fight-mesh-model		史诗战斗网格模型模组	Epic Fight Mesh Model	EFMM
+m	19255	dokimobs	dokimobs	萌化生物	DokiMobs	DM
+m	19258	moves-like-mafuyu	moves-like-mafuyu	高速企鹅	Moves Like Mafuyu	MLM
+m	19262	hrtffix	hrtffix	HRTF修复	HRTF Fix	
+m	19263	iammusicplayer-renewed	iam-music-player-renewed	Iam 音乐播放器：重生	Iam Music Player Renewed	IMPR
+m	19272	greg-tech-chisel		凿子 GTNH 版	Chisel - GTNH / Greg Tech Chisel	
+m	19273	baubles-expanded-gtnh		饰品栏 GTNH 版	Baubles-Expanded-GTNH	
+m	19275	metaworlds-mixins		元世界 - Mixin 重制版	MetaWorlds - Mixins	
+m	19276	create-cobblemon-potion	create-cobblemon-potion	宝可梦动力药水	Create Cobblemon Potion	CCP
+m	19281		sstool	绵阳的特效工具	Sun Sheep's Tool	SST
+m	19282	xiaofanweis-items		小烦维的物品	xiaofanwei's items[Iron's Spellbooks and Terra Curios]	XFWI
+m	19283	lob-corp		脑叶公司	Lob Corp	
+m	19284	easycolony-addon-for-minecolonies		简易殖民地	Easycolony	
+m	19285	blades-derby	blades-derby	骐骥刀剑风云	Blades Derby	UBD
+m	19287	create-simple-generator	create-simple-generator	机械动力：简单发电机	Create: Simple Generator	
+m	19298	metaworlds-mod		元世界 ／ 变幻世界	Metaworlds Mod	
+m	19299	create-dragons-plus	create-dragons-plus	机械动力：龙+	Create: Dragons Plus	CDP
+m	19304		linearxp-legacy	线性经验值	LinearXP	
+m	19305		better-thunder	更好的雷声	Better Thunder	
+m	19306		enhanced-packet-compression	增强数据包压缩	Enhanced Packet Compression	
+m	19308	accessible-step	accessible-step	无障碍上坡	Accessible Step	
+m	19318	bonsai-crops	bonsai-crops	盆栽作物	Bonsai Crops	BC
+m	19319	playing-cards-chips		扑克牌与筹码	Playing Cards & Chips	
+m	19334		create-blueprint-tweaks	机械动力蓝图微调	Blueprint Tweaks: A Create Addon	
+m	19335	mob-journal	mob-journal	生物图鉴	Mob Journal	
+m	19338	economy-coins-bills-and-gems		经济：硬币、纸币和宝石！	Economy: Coins, Bills and Gems!	
+m	19340	multi-hotbar		多重快捷栏	Multi-Hotbar	
+m	19341	properties-panel	propertiespanel	属性面板	Properties Panel	
+m	19342	whimcraft	whimcraft	奇思妙想	WhimCraft	
+m	19343	recipeconflict-fixer		合成冲突消除：修复版	RecipeConflict Fixer	
+m	19344	dooglamoo-painter-mod		Dooglamoo 的绘画	Dooglamoo Painter Mod	
+m	19346	enchanting-vanilla	enchanting-vanilla	原韵新生	Enchanting Vanilla	
+m	19351	advanced-combat-patched		高级战斗装备修复版	Advanced Combat Patched	
+m	19353	ezstorage-2-patch		EZ 存储 2 补丁	EZStorage 2 Patch	
+m	19356	create-classic-blaze-enchanter	create-classic-blaze-enchanter	机械动力：经典烈焰人附魔室	Create: Classic Blaze Enchanter	
+m	19358	ifpatcher	ifpatcher	工业先锋补丁	IFPatcher	
+m	19359	sakura-orihime		樱：织姬	Sakura-Orihime	
+m	19361	tinkers-antique		匠魂怀古	Tinkers' Antique	
+m	19363	better-player-respawn		更好的玩家重生	Better Player Respawn	
+m	19368	villager-comfort-updated		村民舒适度更新版	Villager Comfort Updated	
+m	19377	techrebornjei	techrebornjei	科技复兴JEI	TechRebornJEI	TRJEI
+m	19381		re_mob-control-wands	重制：怪物控制魔杖	Re: Mob Control Wands	
+m	19382		better-armor-stand	更好的盔甲架	Better Armor Stand	BAS
+m	19383	nekoration-reborn		猫咪装饰：重生	Nekoration-Reborn	NR
+m	19384	mine-reputation	mine-reputation	失去的声望	Mine Reputation	MR
+m	19391	slashbalde-useful-addon		拔刀剑实用扩展	Slashbalde Useful Addon	SUA
+m	19393	powerutilites-unofficial		电力转换非官方版	PowerUtilites Unofficial	
+m	19398	nightmares		噩梦	Nightmares	
+m	19404	tpa-datapack	tpa-datapack	TPA数据包	TPA Datapack	TPA
+m	19405	tradepreview	tradepreview	交易预览	TradePreview	
+m	19406	enhanced-celestials-shader-support	enhanced-celestials-shader-support	月亮事件光影支持	Enhanced Celestials Shader Support	
+m	19411		exit-on-startup	一启动就退出	Exit On Startup	
+m	19416		limitless-anvil	铁砧限制修复	Limitless Anvil	
+m	19417	carry-on-extend	carry-on-extend	搬运：拓展	Carry On Extend	COE
+m	19418	kaleidoscope-doll	kaleidoscope-doll	森罗物语：玩偶	Kaleidoscope Doll	
+m	19421		pots-idea	脑洞瓦工	Pot's Idea	
+m	19422	kogtyv-tav	kogtyv-tav	Kogtyv 的城镇与村庄	kogtyv-Towny and Village	
+m	19423	gothic-church		哥特式教堂	Gothic Church	
+m	19426	no-mans-land	no-mans-land	无人之境	No Man's Land	
+m	19427	bindable-mana-pool	bindable-mana-pool	可绑定魔力池	Bindable Mana Pool	
+m	19432	dynamic-trees-caverns-and-chasms		动态的树：Caverns & Chasms 附属	Dynamic Trees - Caverns & Chasms	
+m	19436	dimension-of-caves		Alex的洞穴维度	Dimension of Caves	DC
+m	19443		slbcf	服务器列表缓冲崩溃修复版	ServerlistBufferCrashFixer	
+m	19444	dynamic-tooltips		动态提示框	Dynamic Tooltips	
+m	19448	create-egg-production	createegg-production	机械动力：鸡蛋产线	Create: Egg Production	CEP
+m	19450	create-rustic-structures	create-rustic-structures	机械动力：乡村结构	Create: Rustic Structures	
+m	19453	evolved-mekanism	evolved-mekanism	通用机械：进化	Evolved Mekanism	EMek
+m	19455	brain-delight		脑子乐事	Brain Delight	
+m	19456	villager-library		村民图书馆	Villager Library	
+m	19462		key-bindings-keeper	按键绑定不减	Key Bindings Keeper	
+m	19463		mekanism-output-faster	通用机械加速输出	Mekanism Output Faster	
+m	19464		infinite-capacity-cell	无限容量元件	Infinite Capacity Cell	
+m	19470	deathly-hallows	deathly-hallows	死亡圣器	Deathly Hallows	DH
+m	19475	create-integrated-farming	create-integrated-farming	机械动力：集成农业	Create: Integrated Farming	CIF
+m	19476	ring-of-blink-forge		闪现戒指	Ring of Blink	
+m	19477	golem-overhaul	golem-overhaul	傀儡革新	Golem Overhaul	
+m	19480	ugoblock		动块	UgoBlock	
+m	19486	aimbot		瞄准修正	Aim Bot	AB
+m	19490	familiar-friends	familiar-friends	亲密伙伴	Familiar Friends	
+m	19491	golem-spawn-animation	golem-spawn-animation	傀儡生成动画	Golem Spawn Animation	
+m	19498	happier-ghast	happier-ghast	更好的快乐恶魂	Better Happy Ghast	BHG
+m	19499	bhgc	bhgc	更好的快乐恶魂控制	Better Happy Ghast Control	BHGC
+m	19502	jerotes-warehouse	jerotes-warehouse	Jerotes实用仓库	Jerotes Warehouse	JW
+m	19509	lumenized		流光溢彩	Lumenized	
+m	19511	applied-web-terminal	applied-web-terminal	AE网络终端	Applied Web Terminal	AWT
+m	19516	baublesreforked	baublesreforked	饰品重铸	BaublesReforked	
+m	19520	twilight-treehouses	twilight-treehouses	暮色树屋	Twilight Treehouses	
+m	19521	improved-rails	improved-rails	更好的铁轨 (可转弯の动力铁轨！)	Improved Rail (TURNABLE POWERED RAILS)	IRail
+m	19522	redstone-signal-bind-wand	redstone-signal-bind-wand	非Create版无线红石	Redstone Signal Bind Wand	RSBW
+m	19523		custom-packet-aggregates	定制数据包集合体	Custom packet aggregates	CPA
+m	19524		ingametranslator	游戏内聊天翻译	In game Translator	IGTL
+m	19531	futurecherry	futurecherry	未来的樱花	FutureCherry	FC
+m	19541	brush-mining-machine		刷矿机	Ore Generator	
+m	19542		spawner-egg-recipes	刷怪笼蛋配方	Spawner Egg Recipes	SRER
+m	19543		night_vision_amulet	夜视护符	NightVisionAmulet	NVA
+m	19544	set-effects		套装效果	Set Effects	SEJS
+m	19547	actually-additions-v2-coffee-edition		实用拓展 V2 咖啡版	Actually Additions V2 Coffee Edition	
+m	19552	blockparticlespawning	blockparticlespawning	方块粒子生成	Block Particle Spawning	BPS
+m	19561	underwater-swim-fix-mc-220390		水下游泳修复	Underwater Swim Fix (MC-220390)	
+m	19566	seeking-immortals-nightmare	seeking-immortals-nightmare	月之石：噩梦之章／求仙者：噩梦之章	Moonstone :Nightmare/Seeking Immortals : Nightmare	
+m	19567	enchanted-crystal-arrow		魔法水晶箭	Enchanted Crystal Arrows	ECA
+m	19568	touhou-danmaku-kagura-core		东方弹幕神乐核心	Touhou Danmaku Kagura core	
+m	19570	eternal-nether	eternal-nether	永恒下界	Eternal Nether	EN
+m	19571		ljvr9rK8	更多牛奶源	We Need More Milk	WNMM
+m	19577	diligentstalker	diligentstalker	勤劳跟踪狂	Diligent Stalker	DS
+m	19578	maid-useful-tasks	maid-useful-task	女仆实用任务	Maid Useful Task	
+m	19579		titlechanger-next	标题切换器 Next	TitleChanger Next	
+m	19582	dontstarve4	dontstarve4	不要饿死4	Don't Starve 4	DS4
+m	19583	spark-core	spark-core	星火核心	Spark Core	
+m	19584	nether-core-useful-nether-rock		下界核心	Nether Core	NCRE
+m	19585	slashblade-js	slashblade-js	拔刀剑 JS	SlashBlade JS	SBJS
+m	19586	caerula-arbor	caerula-arbor	方块与深蓝之树	Caerula Arbor	
+m	19587	alices-doll		元歌	Alice's Doll	
+m	19588	bedrock-redux	bedrock-redux	基岩再现	Bedrock Redux	BR
+m	19589	item-entity-control		掉落物清理	Item Entity Control	IEC
+m	19590	wishing-fountain	wishing-fountain	许愿泉	Wishing Fountain	
+m	19591		unbelievable-enchantment	令人不可置信的附魔	Unbelievable	UME
+m	19592		hgws-spyglass-a	Hgw的望远镜	Hgw's Spyglasses	HS
+m	19595	seeking-immortals-virus	seeking-immortal-virus	月之石：基因计划／求仙者：基因计划	Moonstone :Virus/Seeking Immortals :Virus	
+m	19600	create-propulsion	create-propulsion	机械动力：推进工程	Create: Propulsion	
+m	19603	event-wrapper	event-wrapper	事件包装器	Event Wrapper	
+m	19605		modwhitelist	模组白名单	ModWhiteList	
+m	19606		instant-build	瞬时建造	Instant Build	IB
+m	19607	beacon-conduit-tweaks		信标与潮涌核心调整	Beacon & Conduit Tweaks	BCT
+m	19608	tfc-tools-trim	tfc-tools-trim	群峦传说：工具纹饰	TFC Tools Trim	TTT
+m	19610	mo-bees	mo-bees	更多蜜蜂	Mo' Bees	
+m	19614	poopsky	poopsky	空中厕所	PoopSky	
+m	19618	skeleton-ai-fix	skeleton-ai-fix	骷髅 AI 修复	Skeleton AI Fix	SF
+m	19620	dungeonsdelight	dungeons_delight	地牢乐事	Dungeons Delight	
+m	19621	cleanroom-relauncher-unofficial	cleanroom-relauncher-unofficial	Cleanroom 模组式启动器非官方版	Cleanroom Relauncher Unofficial	
+m	19624	resource-world	resource-world	资源世界	Resource World	
+m	19630		yaca	毯上添花	Yet Another Carpet Addition	YACA
+m	19631		steel_myfirstmod	钢铁		
+m	19632	movie-discs		Minecraft 大电影插曲唱片	A Minecraft Movie Discs	
+m	19635	materials-integration		资源统合	Materials Integration	
+m	19643		tetraclip	易验锻造	TetraClip	TC
+m	19645	the-cosmic-spokespersons	the-cosmic-spokespersons	宇宙代言者	The Cosmic Spokespersons	TCSP
+m	19646	allinzero	all-in-zero	一切于零	Allinzero	AIZ
+m	19647	yunzhu-transit-extension	yunzhu-transit-extension	云竹交通拓展	Yunzhu Transit Extension	YTE
+m	19649	goodbye-dirt-screen	goodbye-dirt-screen	澄清素视 ／ 去你的泥土屏幕	Goodbye Dirt Screen	GDS
+m	19651	create-escalated	escalated	机械动力：自动扶梯	Create: Escalated	
+m	19652	create-mechanical-confection	createmechanical-confection	机械动力：蛋糕工坊	Create: Mechanical Confection	CMC
+m	19666	vndialog	nvdialog	VN对话框引擎	VNDialog	VND
+m	19683	gregtech-meowmelmuku		格雷科技非官方版 - 喵呜酱版	GregTech - MeowmelMuku	GTCEm
+m	19687	train-deco	train-deco	机械动力：地铁列车装饰	Train Deco	
+m	19693	quickcopy	quickcopy	迅摹天工	QuickCopy	QC
+m	19694	item-informations		物品信息	Item Informations	
+m	19695	shootscreen		拍屏	ShootScreen	
+m	19696		server-expansion	扫地小狐	Server Expansion	
+m	19697		valkyrien_skies-defense	瓦尔基里：防御	Valkyrien_Skies: defense	VSD
+m	19699	tinkerslashblade-patch		刀锻冶匠魂修复	TinkerSlashBlade Patch	
+m	19702	banit		干掉它！	BanIt	
+m	19705	tinkers-ingenuity		匠心之作	Tinkers' Ingenuity	
+m	19706	curiosities	curiosities	趣味物品	Curiosities	
+m	19707		d-better-schedule	D更好的Schedule	D's Better Schedule	
+m	19708		cs2_c4	Qis的C4	C4	
+m	19709	bomb-disposal-expert	bde	拆弹专家	Bomb Disposal Expert	BDE
+m	19710	sprintify	GcBI14mD	长疾速适	Sprintify	
+m	19715	spectrumjei	spectrumjei	光谱世界JEI	SpectrumJEI	
+m	19722	uma-little-maid	uma_maid	马儿小女仆	Uma Little Maid	ULM
+m	19731	create-direct-chute	direct-chute	机械动力：直通溜槽	Create: Direct Chute	
+m	19734	create-extra-gauges	extra-gauges	机械动力：更多仪表	Create: Extra Gauges	
+m	19742	better-meteorite		更好的陨石	Better Meteorite	BM
+m	19747	forgedpaginatedadvancements	forgedpaginatedadvancements	分页进度 (Neo)Forge 版	ForgedPaginatedAdvancements	
+m	19752	schizophrenia		精神分裂症	Schizophrenia	
+m	19762	citadel-fix		Citadel优化修复	Citadel Fix	
+m	19764	gallant-tireless-altruist	gallant-tireless-altruist	热心市民	Gallant Tireless Altruist	GTA
+m	19781	life-leech-enchantment	lifeleech	生命汲取附魔	Life Leech Enchantment	
+m	19782	sakaz-hand		奇语之手	Sakaz Hand	
+m	19783	clayium-unofficial	clayium-unofficial	粘土工业非官方版	Clayium Unofficial	
+m	19792	lazy-item-generator		咸鱼物品生成器	Lazy Item Generator	LIG
+m	19793	crab-street-light	crab-street-light	螃蟹的路灯	Crab Street Light	CSL
+m	19795	undertale-delight	undertale-delight	决心乐事	Undertale Delight	UTD
+m	19796	unusual-foods-delight		奇食乐事：重生	Unusual Food's Delight：Rebirth	
+m	19797		origins-algorithmic-phantom	起源：算法幻影	Origins：Algorithmic Phantom	OAP
+m	19799	spawn-egg-information	spawn-egg-information	刷怪蛋信息显示	Spawn Egg Infomation	SEI
+m	19800	calypsos-candy-workshop	calypsos-candy-workshop	卡里普索的糖果工坊	Calypso's Candy Workshop	CCW
+m	19816	forge-string-unpatched-powered-permanent-string	fsu	(Neo)Forge 常亮绊线特性恢复	Forge String Unpatched - Powered Permanent String	FSU
+m	19824	cloudgolem-edited		湫渃云魔修改	CloudGolem Edited	
+m	19826	webcam		网络摄像头	Webcam	
+m	19828	battle-frenzy		越战越勇	Battle Frenzy	
+m	19830	cosmopolitan	cosmopolitan	四海一家	Cosmopolitan	cosmo
+m	19831	redtassel		红樱	redtassel	
+m	19832	sridr		拔刀剑锻造增伤改革	SlashBlade Refine Increased Damage Reform	SRIDR
+m	19834	mianbaos-modernwarfare		面包军火库	Mianbao's ModernWarfare	
+m	19835	creator-sword	creator-sword	机械动力：机械师之剑	Create: Creator Sword	
+m	19836	create-limited-draining	create-limited-draining	机械动力：流体抽取限制	Create: Limited Draining	
+m	19837	create-no-touching		机械动力：防御	Create: No Touching	
+m	19838	create-aether-industry		机械动力：天境工业	Create Aether Industry	
+m	19839	create-entitycontroller	create-entity-control	机械动力：实体控制	Create: Entity Control	CEC
+m	19840	better-advancements-blessed-edtion		更好的进度 - 祝福版	Better Advancements - Blessed Edtion	
+m	19851	starve-library	starve-library	饿死图书馆	Starve Library	SLib
+m	19854	infinite-refills		无限续杯	Infinite Refills	IR
+m	19855	systrace	systrace	一导即出	Systrace	STE
+m	19857	myluckyblock	myluckyblock	我的幸运方块	MyLuckyBlock	MLB
+m	19859	backpack-plus	backpackplus	背倍加	Backpack Plus/Backpack Plus: Sophisticated Backpacks Addon	
+m	19862	defiled-lands-reborn	defiled-lands-reborn	污秽之地重置版	Defiled Lands Reborn	
+m	19863		copper-bulb-early	铜灯补充	Copper Bulb Early	
+m	19864	future-fireproof	future-fireproof	未来防火	Future Fireproof	
+m	19867	ghasts-drop-records		恶魂掉落唱片	Ghasts Drop Records	
+m	19876	tinkers-jewelry	tinkers-jewelry	工匠珠宝	Tinkers' Jewelry	
+m	19879	more-functional-storage	more-functional-storage	更多功能性存储	More Functional Storage	
+m	19880	vital-herbs		活力草药	Vital Herbs	
+m	19893	creeper-super		智能爆破专家	Creeper Super	CS
+m	19898	create-clothes	create-clothes	机械动力：服装	Create: Clothes	
+m	19910	scape-and-run-parasites-deep-sea-danger	scape-and-run-parasites-deep-sea-danger	逃逸：寄生体深海危机	Scape and Run: Parasites Deep Sea Danger	SRP:DSD
+m	19915	twilight-forest-dungeons-villages	the-twilight-forest-dungeons-villages	暮色森林 - 地牢与村庄	Twilight Forest - Dungeons & Villages	
+m	19921	extrabotany-reburn	extrabotany	额外植物学：重燃	Extrabotany: Reburn	EXBOT
+m	19925	umapyoi-delight		马儿跳乐事	Umapyoi Delight	
+m	19933	cooparticlesapi	cooparticlesapi	空栈粒子框架	CooParticlesAPI	CPAPI
+m	19943	usefulmagic	usefulmagic	实用魔法	UsefulMagic	UM
+m	19944	keepinventorynext		死亡不掉落增强	Keeping Inventoiry Next	
+m	19946	tinkers-jewelry-ex		工匠珠宝拓展	Tinkers' Jewelry EX	
+m	19947	lovely-sparkle-pieces		璀璨饰品	Lovely Sparkle Pieces	LSP
+m	19950	qliphoth-awakening	qliphoth-awakening	逆卡巴拉：觉醒	Qliphoth Awakening	
+m	19953	universal-mod-localizer	universal_mod_localizer	通用模组汉化器	Universal Mod Localizer	UML
+m	19954	smart-creeper	smart-creeper	智慧苦力怕	Smart Creeper	
+m	19955	peaceful-depletion	peaceful_depletion	和平消耗	Peaceful Depletion	PD
+m	19957	structure-pool-api	structure-pool-api	结构池 API	Structure Pool API	
+m	19959	tragicmc-2-continuation		悲惨世界2：延续	TragicMC 2 Continuation	
+m	19961	bonsai-trees-unofficial-extended-life		盆栽非官方延续版	Bonsai Trees Unofficial Extended Life	
+m	19964	slashblade-skin	slashblade-skin	拔刀皮肤	SlashBlade Skin	SBS
+m	19978	create-chocolate-fountain	create-chocolate-fountain	机械动力：巧克力喷泉	Create: Chocolate Fountain	
+m	19979	create-currency-shops	create-currency-shops	机械动力：货币商店	Create: Currency Shops	
+m	19980	create-nether-industry	create-nether-industry	机械动力：下界工业	Create: Nether Industry	CNI
+m	19984	infinistack	infinistack	无限堆叠	InfiniStack	
+m	19985	powerful-dummy		强力假人	Powerful Dummy	PD
+m	19988	concoction		田园调酿！	Concoction！	
+m	19990	radiation-zone-reborn		辐射荒原：再行	Radiation Zone: Reborn	
+m	20002	changshengjue	changshengjue	长生诀	ChangShengJue	CSJ
+m	20008	zzz-craft		绝区零·星见雅	ZZZ Miyabi	
+m	20013	ai-command		AI指令生成	AI Command Generator	AICG
+m	20017	fast-container-placement	fast-container-placement	快速容器放置	Fast Container Placement	FCP
+m	20022	roberts-game-tweaks		Robert的游戏调整	Robert's Game Tweaks	RGT
+m	20024	datapackloaderrorfix	datapack-load-error-fix	数据包错误修复：重生	Datapack Load Error Fix Reborn	DLEFR
+m	20032	blast-travel-reborn	blasttravelreborn	旅行火炮·重生	Blast Travel Reborn	BTR
+m	20033	shanxi-skeleton	shanxiskeleton	山西骷髅	Shanxi Skeleton	SS
+m	20034		gunpowder-overhaul	火药改革	Gunpowder Overhaul	GPO
+m	20043		monument-data-fix	Monument 数据修复	Monument Data Fix	
+m	20045	waystone-currencys	waystone-currencys	消币则至 ／ 传送石碑：货币	Waystone: Currencys	
+m	20046		armor-stand	盔甲架	ArmorStand	
+m	20052	heat-and-climate-patch		热量与气候修复	Heat And Climate Patch	HACP
+m	20058		global-mob-health-multiplier	全局生物血量倍率	Global Mob Health Multiplier	
+m	20059	chatbox-for-mc	chatbox	对话框	ChatBox	
+m	20061		playerex-alcohol	PlayerEx 酒精版	PlayerEx: Alcohol	
+m	20066	srp-calamity-catastrophe-cataclysm	srp-calamity-catastrophe-cataclysm	逃寄：无妄之灾	SRP: Calamity Catastrophe Cataclysm	SRP:CCC
+m	20070	create-remote-terminal	create-remote-terminal	机械动力：远程终端	Create: Remote Terminal	
+m	20073	songs-of-war	songs-of-war	战争之歌	Songs of War	SoW
+m	20076	giant-swamp-tree	giant-swamp-tree	沼泽巨树	Giant Swamp Tree	
+m	20077	big-oak-tree	big-oak-tree	大橡树	Big Oak Tree	
+m	20078	giant-tree-stump	giant-tree-stump	巨型树桩	Giant Tree Stump	
+m	20079		captain-cobblemon	船长皮卡丘	Pikachu-Captain[Cobblemon]	
+m	20081	cobblemon-ranked	cobblemon-ranked	方块宝可梦-排位赛	Cobblemon Ranked	
+m	20084	tablistextension	tablistextension	TAB 列表扩展	TabListExtension	TLE
+m	20088	portaltransform	portaltransform	传送门嬗变	PortalTransform	PT
+m	20089		a555sd	更多的画	More Paintings	MP
+m	20091	xiaoanmooncake	xiaoanmooncake	小安的月饼狂热	Xiaoan's Mooncake Fever	
+m	20092	foragers-insight	foragers-insight	巧觅巧食	Forager's Insight	
+m	20094	mekanism-more-machine	mekanismmoremachine	通用机械：更多机器	Mekanism: More Machine	MekMM
+m	20095	custom-battleroyale	custom-battleroyale	自定义大逃杀	Custom BattleRoyale	CBR
+m	20098	dark-doppelganger	dark-doppelganger	黑暗二重身	Dark Doppelganger	
+m	20108	villager-trading-plus		简单村民交易+	Villager Trading Plus	
+m	20109	mending-fix		经验修补修复	Mending Fix	
+m	20116	advanced-loot-info	advanced-loot-info	高级战利品信息显示	Advanced Loot Info	ALI
+m	20118	aotake-sweep		竹叶清	Aotake Sweep	AS
+m	20121	cold-light	cold-light	冷晖之枪	Cold Light	CL
+m	20122		ZQOrLKK5	llpsw的丧尸乐园	llpswZombie	lzom
+m	20123	huanles-weapons	huanles-weapons	Huanle的武器	Huanle's weapons	HW
+m	20138	ingameime-vintage	ingameime-vintage	游戏内输入法-1.12.2	IngameIME-Vintage	IMEV
+m	20143	global-server-configs	global-server-config	全局服务器配置	Global Server Configs	
+m	20145		aireplyassistant	AI回复助手	AIReplyAssistant	aira
+m	20148		server-market	服务器市场	Server Market	
+m	20156	chestsearch		容器检索	ChestSearch	
+m	20157	clicktor		Clicktor连点器	Clicktor - Auto Clicker	CAC
+m	20159	show-me-the-enchantment		怎魔，你不附器	Show Me The Enchantment	
+m	20161	disc-recipes	disc-recipes	唱片合成	Disc Recipe	
+m	20163		backportsupplement	移植补充	backportsupplement	BS
+m	20164	scoutreforked	scoutreforked	侦察兵 重构	Scout Reforked	
+m	20165	immersion-in-traffic-context	immersion-in-traffic-context	沉浸交通道路	Immersion in Traffic Context	ITC
+m	20166	arknightsfurniture	arknightsfurniture	明日方舟家具	ArknightsFurniture	
+m	20176	war-wither	war-wither	战争凋灵	War Wither	
+m	20182	better-client	better-client-enc	更好的客户端	Better Client	
+m	20190	yyzsbackpack	yyzs-backpack	yyz的背包	Yyz's Backpack	
+m	20195	pathfinder-navigation		寻路者导航	Pathfinder Navigation	PFN
+m	20198	everything-totem		万物皆可图腾	Everything Totem	
+m	20214		llpswsounds	llpsw的大喇叭	llpswsounds	lsound
+m	20223	touhoupixelcanteen-a-farmers-delight-plugin	touhoupixelcanteen	幻雀妖	Gensokyo Izakaya	
+m	20226	hypertubes	hypertube	机械动力：超级管道	Create: Hypertubes	
+m	20232		mpem	月夜性能优化	Moonlit Performance Enhancement Module	MPEM
+m	20233		eventbenchmark	事件性能测试	EventBenchmark	EB
+m	20236		mekanism-recipe-compatibility	通用机械配方兼容	Mekanism Recipe Compatibility	
+m	20241	epca	epca	终末-归寄万物	End-Parasitize and Convert All	E-PCA
+m	20242	legendary-relics		传说遗物	Legendary Relics	LR
+m	20244	true-power	true-power	真正的力量	True POWER	
+m	20245	ender-villages	ender-villages	末地村庄	Ender Villages	
+m	20246	twilight-forest-villages	twilight-forest-villages	暮色森林村庄	Twilight Forest Villages	
+m	20251	why-stack-only-64		为什么才64个呢？	Why Stack Only 64?	wso64
+m	20252		digcooldown	挖掘冷却控制	DigCoolDown	DigCD
+m	20254		trial-chamber-generation-adjustment-eternal_starlight	更改试炼密室生成维度：永恒星光		
+m	20257	gobbobs-animated-blocks		Gobbob 的动画方块	GobBob's Animated Blocks	
+m	20258	glowingfootsteps		发光足迹粒子	GlowingFootsteps	
+m	20261		achievement-fix	成就修复	Achievement Fix	
+m	20264	spawn-dimension-choice	spawn-dimension-choice	诞生维度自选	Spawn Dimension Choice	
+m	20265	reforge-stone	reforge-stone	重铸石	Reforge Stone	
+m	20272	ars-meteorites		新生陨星	Ars Meteorites	
+m	20278	mochila	mochila	简彩跃光	Mochila	
+m	20280		advanced-tfc-blueprint	高级群峦蓝图	Advanced TFC Blueprint	
+m	20284	enchantment-to-attack-faster		并非环取／攻击速度附魔非官方版	Attack Speed Enchantment Unofficial	
+m	20285		stopgrowth	停止生长	StopGrowth	
+m	20287		permanent-night-vision	无痕夜视	Permanent Night Vision	
+m	20296	jei-integration-reborn	jei-integration-reborn	JEI扩展：重生	JEI Integration: Reborn	
+m	20300	create-nuclear-shell	create-nuclear-shell	机械动力：核弹	Create: Nuclear Shell	
+m	20302	horrible-meteor-shower		陨石雨	Horrible Meteor Shower	
+m	20306	hundred-years-warfare	hundred-years-warfare	百年战争	Hundred Years Warfare	HYW
+m	20311	avaritias-delight	avaritias-delight	无尽乐事	Avaritia's Delight	AD
+m	20313	vs-orbit	vs-orbit	瓦尔基里：轨道学	VS Orbit	
+m	20314	touhou-little-maid-spell	touhou-little-maid-spell	车万女仆：万法皆通	Touhou Little Maid: Spell	
+m	20315	despawn-notifier		余影待终／掉落物消失提醒	Despawn Notifier	
+m	20316	customnpcs-unofficial-from-betazavr		自定义 NPC BetaZavr 非官方版	CustomNPCs Unofficial from BetaZavr	
+m	20318	efficient-core-automatic-mining		Efficient Core自动挖掘器	Efficient Core Automatic Mining	ECAM
+m	20319		bento_box	便当盒	Bento Box	INOBB
+m	20320	custom-100-day-boss	custom-100-day-boss	自定义100天Boss	Custom 100-Day BOSS	CTB
+m	20321	endinglibrary	endinglibrary	终焉图书馆	EndingLibrary	EL
+m	20333	cialloblade		重锋:cia出如llo	CialloBlade	CLB
+m	20351	wealizh	wealizh	工业故事	Wealizh	WLH
+m	20352		hydrometallurgy	湿法冶金学	Hydrometallurgy	HYD
+m	20355	woodlandfoxverses	woodlandfoxverses	林间狐咏	WoodlandFoxVerses	
+m	20358	swaying-garden		摇曳花园	Swaying Garden	
+m	20359	time-feeds-villager	time-feeds-villager	逝者如饲：村民	Time Feeds: Villager	TFV
+m	20360	ftb-backups-3		FTB 备份 3	FTB Backups 3	
+m	20363	free-camera-api-tripod	free-camera-api-tripod	自由相机API-三脚架	Free Camera API Tripod	
+m	20375	redstone-chans-enchantment-expansion-data-pack	redstone-chans-enchantment-expansion	红石酱的附魔拓展	Redstone-chan's Enchantment Expansion	
+m	20381		irisfixes	Iris 修复	IrisFixes	
+m	20384	suspendtheserver		自动挂起服务器	Suspend The Server	
+m	20401		skillpractise	技能练习	SkillPractise	SKP
+m	20407	show-all-advancements	show-all-advancements	显示所有进度	Show All Advancements	
+m	20411	curse-forge		诅咒锻造	Curse Forge	
+m	20415	happyghast-on-1-12-2	happyghast_on_1.12.2	1.12.2的快乐恶魂	HappyGhast_on_1.12.2	
+m	20416	automationera	automationera	自动化时代	Automation Era	AtE
+m	20422	johanness-renaissance-rebirth	johanness-renaissancerebirth	约翰内斯的文艺复兴：火器之重生	Johannes's Renaissance: Musket Rebirth	JRMB
+m	20425	mycelial-crisis	mycelial-crisis	菌丝危机：崛起	Mycelial Crisis: Mushroom Rising	MCMR
+m	20427	lethalsteelproject		致命拔刀计划	Lethal Steel Project	LSP
+m	20431		bilibilimedia	哔哩哔哩WaterMedia兼容模组	BiliBiliMedia	BM
+m	20437	hide-item-frame	hide-item-frame	隐藏物品展示框	Hide Item Frame	
+m	20444	maid-mana-source		女仆魔源	Maid Mana Source	
+m	20468	auto-resource		自动资源	Auto Resource	
+m	20470	rubiks-cube	rubiks-cube	魔方	Rubiks Cube	
+m	20481	smidgeon-o-bliss-remastered	smidgeon-o-bliss	片刻满足 重置版	Smidgeon o' Bliss REMASTERED	
+m	20482	xl-food-reborn		超多食物：重生	XL Food Mod Reborn	
+m	20486	cbc-chemical-warfare		机械动力火炮：化学与生物战争	CBC: Chemical Warfare	CBCCW
+m	20487	cbc-warium-projectiles	cbc-warium-projectiles	机械动力火炮：Warium炮弹	CBC: Warium Projectiles	CBCWP
+m	20489	create-law-and-order		机械动力：法律与秩序	Create: Law and Order	
+m	20491	fix-attack-lag	fix-attack-lag	修复攻击卡顿	Fix Attack Lag	FAL
+m	20495	gildedarmors	gilded-armor	鎏金盔甲	Gilded Armor	GA
+m	20497	runningmapmusic		跑图音乐	RunningMapMusic	
+m	20501	create-mt-integration		资源统合-机械动力配方附加	Create Mt Integration	
+m	20502	valkyrien-skies-war-and-peace	valkyrien-warpeace	瓦尔基里：战争与和平	Valkyrien War and Peace	VSWAP
+m	20504	repairables-anvil	repairables-anvil	可修复的铁砧	Repairables Anvil	
+m	20506		now-time	准点报时	Now Time	
+m	20508	hybridcompat	hybridcompat	混合兼容	HybridCompat	HC
+m	20509		recipecooldown	配方冷却	RecipeCooldown	
+m	20511	lotr-renewed-class-mod		魔戒种族	LOTR Races	
+m	20513	craftable-chain-armors	chain-armor-recipe	锁链盔甲配方	Chain Armor Recipe	
+m	20514	item-cooling-reduction	item-cooling-reduction	物品冷却缩减	Item Cooling Reduction	ICR
+m	20521		anvilcraft-headtap	铁砧工艺：敲你脑袋	AnvilCraft: HeadTap	
+m	20523	copper-tools-and-shears	copper-tools-and-shears	铜质工具和剪刀	Copper Tools and Shears	
+m	20531	free-epic-games	free-epic-games	FE 游戏框架	FreeEpicGames	FEG
+m	20533	fabric-database-h2	fabric-database-h2	H2数据库	Fabric Database H2	H2
+m	20534	tokien-theme-bq		更好的任务-托尔金主题	Tolkien Theme [BQ]	
+m	20538	maid-command		女仆指令	Maid Command	
+m	20542		chinese-ancient-blade	中华古刃	Chinese Ancient Blade	CAB
+m	20543	epicfight-zylob	epicfight-sword-light-modifications	史诗战斗：刀光修改	EpicFight Sword Light Modifications	EFSLM
+m	20546	philia-amulet		友爱护符	PhiLia Amulet	
+m	20547	stronger-fire-boss		原焰帝臻	Stronger Fire Boss	
+m	20548	myec	myec	更多渴望：附魔与制造	More of Yearn: Enchants & Crafts	myec
+m	20549	abandoned-urban		废弃城市	Abandoned urban	
+m	20550	fungal-hazard		蕈骸迷途	Fungal Hazard	FH
+m	20551	more-useful-copper-2-0	more-useful-copper	更有用的铜	More Useful Copper	
+m	20557	createtraincontrol	createtraincontrol	机械动力：列车控制	CreateTrainControl	CTC
+m	20562	create-fantasizing-again	create-fantasizing-again	机械动力：又在幻想了	Create: Fantasizing Again	
+m	20566	net-music-play-list	net-music-play-list	网络音乐机：更好的体验	Net Music: Better Experience	
+m	20570	smart-key-prompts	smart-key-prompts	灵活按键提示	SmartKeyPrompts	SKP
+m	20571		zero-whitelist	Zero白名单	Zero Whitelist	ZWL
+m	20572	milometer	R6mdpSN6	计程器	Milometer	
+m	20573		pearlchunkloading	珍珠加载区块移植	Pearl Chunk Loading	
+m	20581	i-want-to-spin	i-want-to-spin	我要开转	I Want To Spin	IWTP
+m	20583		mc-bds	北斗导航	MC BDS	MBDS
+m	20584	neo-the-titans	neo-the-titans	新泰坦生物：撼世之物	Neo Titans Mod：Earthshak Creature	NTM
+m	20586	nuggets-repair-items	nuggets-repair-items	矿粒修复物品	Nuggets Repair Items	NRI
+m	20589	terra-atmos	terra_atmos	群峦环境音效	Terra Atmos	TA
+m	20590	tlm-true-power	true-power-of-maid	车万女仆：真正的力量	TLM: True POWER	
+m	20612	findshit	log-creator-finder-findshit	找史大王 ／ 日志溯源	find log's creator / findshit	
+m	20613	enchantment-lookup	enchantment-lookup	附魔查询	Enchantment Lookup	ELU
+m	20618		mods-checker	模组校验	ModsChecker	MSC
+m	20620	client-dynamic-light		客户端动态光源	Client Dynamic Light	
+m	20628	tooltips-reforged	tooltips-reforged	提示框：重铸	Tooltips Reforged	
+m	20634		translate-allinone	一体化翻译	Translate All in One	TAIO
+m	20636		birthday-fabric	生日模组	Birthday Fabric	
+m	20639	create-cog-hud	create-cog-hud	机械动力：齿轮 HUD	Create: Cog HUD	CCH
+m	20642	jiagu-reappearance		岁在甲骨	Jiagu Reappearance	Jiagu
+m	20645	witch-tower		女巫塔	Witch Tower	
+m	20647	meowmere	meowmere	彩虹猫之刃	Meowmere	MM
+m	20648		fallenflowers-server-economy	Fallenflower的服务器经济	Fallenflower's Server Economy	FFSE
+m	20649	deadout-medical-supplies		死亡突围医疗用品	Deadout Medical	DTM
+m	20651	better-questing-npc-integration		更好的任务-NPC扩展	Better Questing - NPC Integration	
+m	20653	eu2emc		EU转EMC能量转换器	EU2EMC	EU2EMC
+m	20655	simplesorter	simplesorter	简单整理	SimpleSorter	SS
+m	20656	spawncursion		生成式入侵	SpawnCursion	
+m	20657	grass-be-gone		不要草	Grass Be Gone	
+m	20658	tacz-unidict		TACZ：铳械协议	TACZ: Unidict	TUD
+m	20659	gem-lichens		宝石地衣	Gem Lichens	
+m	20664	auto-sapling		自动树苗种植	Auto Sapling	
+m	20670	immersive-furniture	immersive-furniture	沉浸式家具	Immersive Furniture	
+m	20674	enderio-continuous		末影接口延续版	EnderIO Continuous	EIOC
+m	20681	epicnpc		史诗战斗NPC	EpicNpc	
+m	20682	epic-fight-script-extension		史诗战斗：脚本扩展版	Epic Fight Script Extension	
+m	20685	skullskinless		头颅无皮肤／易颜得帧	SkullSkinless	
+m	20686	staynight		永夜定驻	Stay Night	
+m	20687	blockblocker		方块放置阻止／抑用挡置	BlockBlocker	
+m	20689	electric-coating		不止电池 ／ 电力镀层	NotOnlyBattery / Electric Coating	NB
+m	20695	gaze-a-malum-addon		凝瞳	Gaze	
+m	20696	osce		矿石菌种社区版	OreSpawn Community Edition	OSCE
+m	20699	no-sun	no-sun-mod	暗无天日	No Sun	
+m	20700	opposing-force	opposing-force	针锋相对	Opposing Force	
+m	20706	quickbackupmulti	quickbackupmulti	多槽位备份重制版	QuickBackupMulti-Reforged	QBMR
+m	20710	fluidium		锍	Fluidium	
+m	20714	inventory-sort	inventory-sort	背包整理	Inventory Sort	
+m	20715	corpse-kibou-no-hana		希望の花	Corpse: Kibou no Hana	
+m	20725	tameable-zombie-horse-and-skeleton-horse		可驯服的僵尸马和骷髅马	Tameable Zombie Horse And Skeleton Horse	
+m	20727	qve	qve	Qa 村拓展 & 废物革新	Qa Villager Extends & Waste Innovations	QVW
+m	20740	hellstone-golem		狱岩魔像	Hellstone Golem	
+m	20741	netherstar-crafting		可合成的下界之星	Netherstar Crafting	
+m	20742	tutes-cn-sweetinks-items	tutes-cn-sweetinks-items	塔兹与甜墨的物品	Tutes-cn & Sweetink's Items	TSI
+m	20747	mending-mirror		破镜重圆	Mending Mirror	
+m	20753		deepseeks-enchant	DeepSeek的附魔	DeepSeek's Enchant	
+m	20754	lazy-crafting	lazy-crafting	懒人合成	Lazy Crafting	LC
+m	20760	shape-shifter-curse	shape-shifter-curse	幻形者诅咒	Shape Shifter Curse	SSC
+m	20763	tinkers-planner-reborn	tinkers-planner-reborn	匠魂蓝图：重燃	Tinker's Planner Reborn	TPR
+m	20774	oh-more-wandering-trades	oh-more-wandering-trades	更多游商交易	Oh More Wandering Trades	OMWT
+m	20775	beacon-anti-phantom	beacon-anti-phantom	不时轻轻肘击幻翼的邻座信标同学	Beacon Anti-Phantom	
+m	20776		flexible-painting	灵活的画	Flexible Painting	
+m	20793	bedrock-age	bedrock-age	基岩时代	Bedrock Age	BA
+m	20795	return-scepter		回程魔杖	Return Scepter	
+m	20796		koniavacraft	娜拉工艺	Koniavacraft	KONA
+m	20797	emojicraft		Emoji工艺	Emojicraft	emoji
+m	20798	kylin-arm		麒麟臂	Kylin Arm	
+m	20801	remove-water-and-lava-springs		涌泉大扫除	Remove Water And Lava Springs	RWLS
+m	20806	metalborn		金属之子	Metalborn	
+m	20811	cuisine-tfc		料理群峦	Cuisine TFC	
+m	20821	infinite-lava	infinite-lava	无限熔岩	Infinite Lava	
+m	20822	ethereal-shots		无限箭制	Unlimited Arrow Works	UAW
+m	20823		wither-stone-sword	凋零石剑	Wither Stone Sword	WSS
+m	20824	epic-fight-super-golem		超级铁傀儡	Epic Fight - Super Golem	
+m	20826	pastel	pastel	彩绘世界	Pastel	
+m	20829	confluence-dimension-patch		汇流来世维度补丁	Confluence Dimension Patch	CDP
+m	20830	convenient-storage	convenient-storage	便捷存储	Convenient Storage	CvS
+m	20831	legendreliclib		传世遗产库	LegendRelicLib	LRL
+m	20842	restore-ore	restore-ore	复原矿石	Restore Ore	
+m	20843	factory-blocks	factory-blocks	工厂方块	Factory Blocks	
+m	20848	create-arm-made-cuisine		机械动力：臂力臂力炒菜	Create: Arm-made Cuisine	
+m	20849	create-cultivation-craft	create-cultivation-craft	机械动力：栽培工艺	Create: Cultivation Craft	CCC
+m	20850	kaleidoscope-cookery	kaleidoscope-cookery	森罗物语：厨房	Kaleidoscope Cookery	
+m	20858		speed-uuuuuuup	加加加加加加加速！	Speed Uuuuuuup	SU7
+m	20863	creeperfire		自定义烧货 ／ 苦力怕阳光下燃烧	CreeperFire	
+m	20864	fastspawner		刷怪笼渲染优化／产器速算	FastSpawner	
+m	20865	sophisticated-storage-plus		存取思深／精妙存储扩容	Sophisticated Storage Plus	
+m	20866	whaleborne	whaleborne	鲸帆远航	Whaleborne	
+m	20874		the-real-peaceful-mode	真正的和平模式	The real peaceful mode	TRPM
+m	20875	workstation-recipe-exporter	workstation-recipe-exporter	可视化配方编写	Workstation Recipe Exporter	WRE
+m	20881	pasteljei	pasteljei	彩绘世界JEI	PastelJEI	
+m	20885	one-enough-hand		只手遮天	One Enough Hand	OEH
+m	20892	epiv-fight-l-enders-cataclysm-compatibility		史诗战斗灾变兼容	Epic Fight & L_Enders Cataclysm compatibility	
+m	20903	uncrafting-table-xiaoyu-2009		拆解台	Uncrafting Table	UT
+m	20904		simple-improvement-renew	简改焕新	Simple Improvement Renew	SIRe
+m	20905	aewirelesschannel		AE无线频道	AE Wireless Channel	AEWC
+m	20906	infinitepower		无尽能源 ／ 能量叠生	Infinite Power	
+m	20907	hoshikima	hoshikima	随意作品	Hoshikima	HK
+m	20908	create-bugfix-clipboard-patch	create-bugfix-clipboard-patch	机械动力：剪贴板修复	Create Bugfix: Clipboard Patch	
+m	20909	tool-disassemble		拆器碎散／匠魂工具拆解	Tool Disassemble	
+m	20910	summer-to-life		夏意盎然	Summer to Life	
+m	20915	touhoulittlemaid-orihime	touhoulittlemaid-orihime	车万女仆：织姬	Touhou Little Maid: Orihime	TLMO
+m	20916	mmt-more-materials-tetra-new		更多Tetra模组锻造材料	More Mod Tetra/More Mod Tetra New	MMT
+m	20917	cataclysm-dimensions	cataclysm-dimension	灾变：维度	Cataclysm Dimensions	
+m	20919	misttaczskills	misttaczskills	TaCZ：圣化技能扩展	MistCloud Tacz Skills Extension	MTSE
+m	20920	quality-railway	quality-railway	品质铁路	Quality Railway	QR
+m	20930	myths-n-legends	myths-and-legends	神话与传说	Myths & Legends	
+m	20931		snackcraft	零食工艺	SnackCraft	SC
+m	20935		shield-indicator	盾牌指示器	Shield Indicator	SI
+m	20936	a-bastion-remnant-treasure-reset	bastion-remnant-treasure-reset	堡垒遗迹藏宝室重置	Bastion Remnant Treasure Reset	BRTR
+m	20937	a-bastion-remnant-hoglin-stable-reforged	bastion-remnant-hoglin-stable-reforged	堡垒遗迹疣猪兽棚重铸	Bastion Remnant Hoglin Stable Reforged	BRHSR
+m	20938	colonial-arcana-minecolonies-addon		殖民地魔法	Colonial Arcana	
+m	20939		highly-toxic-water	水是剧毒的	Highly Toxic Water	HTW
+m	20941	thetitansneo	thetitansneo	泰坦生物Neo	TheTitansNeo	
+m	20943	copyid	copyid	复制ID	CopyID	CID
+m	20948	create-bugfix-schematic-patch	create-bugfix-schematic-patch	机械动力：蓝图补丁	Create Bugfix: Schematic Patch	
+m	20961	tiger-shark	tigershark	海虎	TigerShark	TS
+m	20963	bastion-remnant-bridge-reforged	bastion-remnant-bridge-reforged	堡垒遗迹桥重铸	Bastion Remnant Bridge Reforged	BRBR
+m	20964	bastion-remnant-units-reforged	bastion-remnant-units-reforged	堡垒遗迹居住区重铸	Bastion Remnant Units Reforged	BRUR
+m	20965	better-end-cities-better-end	better-end-cities-for-betterend	更好的末地城	Better End Cities	
+m	20971		lsktp	磷光传送	LSKTP	
+m	20980	custom-entity-leveling	custom-entity-leveling	自定义实体等级	Custom Entity Leveling	
+m	20995	create-arm-made-barbeque		机械动力：臂力臂力烧烤	Create : Arm-made Barbeque	
+m	20999	epicfight-nightfall		史诗战斗：夜幕	EpicFight-Nightfall	EFN
+m	21023	hbm-nuclear-tech-mod-community-edition	ntm-ce	HBM的核科技社区版	HBM's Nuclear Tech Mod: Community Edition	HBMCE
+m	21031	pinkcabbage-transparent-betterscreen	pinkcabbagetransparentbetterscreen	粉红大包菜的屏幕透明度优化	PinkCabbage Transparent BetterScreen	PKBS
+m	21037	night-vision-decay-fix		夜视衰减修复	Night Vision Decay Fix	NVFix
+m	21041	randomaddon		随意之作	Random Addon	RA
+m	21042	myhead		持器射首 ／ MyGO 你个头	BanG Dream! It's MyHead!!!	
+m	21043	boss-dps-tracker		查其所伤／Boss伤害追踪器	Boss DPS Tracker	BDT
+m	21049	bygone-nether-fixes	bygone-nether-fixes	逝去的下界修复	Bygone Nether Fixes	
+m	21050	bossesrise	bossesrise	首领崛起	Bosses'Rise	
+m	21059	wither-spawn-fix	wither-spawn-fix	凋灵生成修复	Wither Spawn Fix	
+m	21060	accelerated-rendering		加速渲染	Accelerated Rendering	AR
+m	21064	bh-boss-hatred	boss-hatred	首领仇恨	Boss Hatred	BH
+m	21072	apocalypse-minimap-hud	apocalypseminimaphud	启示录：小地图Hud	Apocalypse Minimap Hud	
+m	21073	advancementnomore		进度移除	AdvancementNoMore	
+m	21080	easy-elevators	easy-elevators	简单电梯	Easy Elevators	
+m	21083	aeronautical-radio		航空无线电	Aeronautical Radio	ATR
+m	21084	hunter-vs-mice	hunter-vs-mice	猎人鼠鼠游戏	Hunter Vs Mice	HVM
+m	21090	animal-pens	animalpens	动物围栏	Animal Pens	
+m	21094		glys-can	GLY的罐头	GLYCan	
+m	21095	fargo-soul		Fargo魂石	Fargo Soul	
+m	21096		brokenbows	破损弓	Broken Bows	Bb
+m	21097	mekanism-trimming	mekanism-trimming	通用机械纹饰	Mekanism Trimming	
+m	21098	teleportcakes	teleportcakes	跃迁蛋糕	Teleport Cakes	
+m	21101	clientchatclean		客户端消息清理	ClientChatClean	CCC
+m	21105		mcmti	麦克风语音识别文本输入	Microphone Text Input	
+m	21108	betterexcavate		更好的挖掘机制	BetterExcavate	
+m	21109	optimization-of-campfire-smoke		营火烟雾优化	Optimization of Campfire Smoke	
+m	21117	rainbowwrenchforjei-reforge		彩虹扳手：Forge版	RainbowWrenchForJei: ReForge	RWFJR
+m	21118	better-locate-structure-command		更好的结构定位指令	Better Locate Structure Command	
+m	21119	att-miss		闪避攻击	Att Miss	
+m	21121	no-more-magic-choices		更好的铁魔法UI	No More Magic Choices	NMMC
+m	21122	patternbetter	patternbetter	更好的ME样板供应器	Pattern Better	PB
+m	21132	dmr	dmr	龙骑士重制版	Dragon Mounts Remastered	DMR
+m	21134	avaritia-expand		无尽贪婪 : 拓展	Avaritia : Expand	
+m	21135	polaristrading		北极星市场方块	PolarisTrading	
+m	21136	ecliptic-seasons-multimod-patch		节气：多维修补	Ecliptic Seasons: MultiMod Patch	
+m	21139	delta-technology		八宝粥行动	Delta Technology	Dt
+m	21140	elegant-spells	elegant-spells	雅致咒术	Elegant Spells	ES
+m	21141		seelescraft	希儿的工坊	Seele's Craft	SESC
+m	21142	readyhomes		随时可住	ReadyHomes	
+m	21143	arknights-weapon		方舟武器	Arknights Weapon	
+m	21153	teleportation-crystal		传送水晶	Teleportation Crystal	
+m	21154	majo-spell-enchantment		魔女的魔咒	Majo's Spell Enchantment	
+m	21157	cobblemon-ride-on	cobblemon-ride-on	Cobblemon：骑乘！	Cobblemon: Ride On!	CRO
+m	21159	farmers-tfc		农夫群峦	Farmers TFC	
+m	21162	pathfinding-edition-for-minecolonies	pathfinding-edition-for-minecolonies	殖民地寻路大修	Pathfinding Edition For Minecolonies	
+m	21164		salted-fish-craft	咸鱼	Salted Fish	SF
+m	21166	decorative-food	decorative-food	装饰性食物	Decorative Food	DF
+m	21168	anvilcraft-alloyextension	anvilcraft-alloyextension	铁砧工艺：合金扩展	Anvilcraft: Alloy Extension	
+m	21184	taste-fatigue	taste-fatigue	味觉疲劳	Taste Fatigue	
+m	21189	autolandingwater	autolandingwater	自动落地水	AutoLandingWater	
+m	21191		stone-wood-industry	石木工艺	Stone & Wood Industry	SWI
+m	21195	draconic-legacy-models		龙之进化旧版模型	Draconic Legacy Models	
+m	21199	the-vegan-option		素食者的选择	The Vegan Option	
+m	21200	gensokyo-delight-youkais-feasts	gensokyo-delight-youkais-feasts	幻想乡乐事 ~~ 妖怪们的飨宴	Gensokyo Delight ~ Youkais' Feasts	
+m	21203		effectlivingdead	行尸走肉	Effect Living Dead	
+m	21204	vs-chunkloader	vs-chunkloader	VS区块加载器	VS ChunkLoader	
+m	21221	flight-api		飞行 API	Flight API	
+m	21222	unlimited-spawners	unlimited-spawners	无限刷怪笼	Unlimited Spawners	
+m	21224		minecart-visualizer	敞骑速视 ／ 矿车信息可视化	MinecartVisualizer	MV
+m	21226	authenticate	authenticate	认证	Authenticate	
+m	21251		starsource	星源拔刀剑	Star Source Blade	
+m	21252	snow-waifu-spell		雪下的誓言	Snow Waifu Spell	
+m	21253	mob-farm-trap	mob-farm-trap	香草刷怪塔陷阱强化：涌渊敌冢	Mob Farm Trap	MFT
+m	21262		area-hints	域名	Area Hints	AH
+m	21266	inventory-stages		背包阶段	Inventory Stages	IS
+m	21267	gregmek		格雷矿物通用机械支持	GregMek	GM
+m	21282	one-click-one-block-1c1b	oneclickoneblock	点到为止	One Click One Block	1C1B
+m	21283		translatabledebugoptions	可翻译调试选项屏幕	TranslatableDebugOptions	TDO
+m	21285	suppressopengl1280	suppressopengl1280	OpenGL错误隐藏	Suppress OpenGL Error 128 (0-2)	
+m	21288	dimban		维度禁用	DimBan	
+m	21289	onlyoneitem		仅存一物	Only One Item	OOI
+m	21290	bedload		自定义区块加载器	BedLoad	
+m	21296	indrevjei	indrevjei	工业革命JEI	IndRevJEI	IRJEI
+m	21297	fpresearchpatcher		飞向未来研究数据包兼容	Futurepack Research Patcher	FPRP
+m	21298	me-infinity-cell		ME无限元件	ME Infinity Cell	
+m	21300	more-sniffer-flowers	more-sniffer-flowers	更多嗅探兽花卉	More Sniffer Flowers	
+m	21302	enchantability		附魔能力	Enchantability	
+m	21303	ender-lead	ender-lead	末影拴绳	Ender Lead	EL
+m	21312	yan-from-ff14	yan-from-ff14	FF14的羊	Yan from FF14	
+m	21315	tfc-cuisine	tfc-cuisine	群峦料理	TFC Cuisine	
+m	21316	tfc-no-collapse		群峦传说：塌方禁止	TFC No Collapse	TFCNC
+m	21330	enchantment-custom-table	enchantment-custom-table	自定义附魔台	Enchantment Custom Table	
+m	21335	camel-extend		骆驼拓展	Camel Extend	
+m	21336	confluence-music		汇流音乐	Confluence Music	
+m	21337	cancel-attack-cooldown		取消冷却间隔	Cancel Attack Cooldown	
+m	21338	surprising-loot		藏奇速释／惊喜战利品	Surprising Loot	
+m	21341	minecraft-comes-alive-reforged		凡家物语·重制	Minecraft Comes Alive Reforged	MCAR
+m	21344	revivetoken	revivetoken	复活币	ReviveToken	
+m	21353	more-harnesses	more-harnesses	更多挽具	More Harnesses	
+m	21371	arrowcollect	arrowcollect	箭矢回收修复	ArrowCollect	AC
+m	21373	steampunk-clocktower		蒸汽朋克钟楼	Steampunk Clocktower	
+m	21374	piglin-outpost		猪灵前哨站	Piglin Outpost	
+m	21382	villager-taxes		村民税	Villager Taxes	
+m	21385	blue-archive-halo	blue-archive-halo	仿碧蓝档案光环	Blue Archive Halo	
+m	21386	minebackup	minebackup	存档时光机	MineBackup	MBu
+m	21387	ecological-replenishment-station	ecological-replenishment-station	生态补给站	Ecological Replenishment Station	ERS
+m	21388		advancedhostility	进阶仇恨	Advanced Hostility	
+m	21390	chest-curio-items	chest-curio-items	箱子里的小饰品	Chest Curio Items	
+m	21391	galaxysimagination		Galaxy的奇思妙想	Galaxy's Imagination	
+m	21392	delightful-cuisine-for-woodheads-reforged		懒人厨房·重制	Delightful Cuisine for Woodheads Reforged	
+m	21395	duacan-delight		岩城乐事	Duacan Delight	
+m	21396	slashblade-refabricated	slashblade-refabricated	拔刀剑：重织	SlashBlade: Refabricated	
+m	21399	detailab-compat	detailab-compat	细节盔甲兼容	Detail Armor Bar Compat	
+m	21400	calypsos-mobs	calypsos-mobs	卡里普索的生物	Calypso's Mobs	
+m	21401	dirtcraft-unoffical		泥土工艺 - 非官方版	DirtCraft - Unofficial	
+m	21402	specialmaterials	specialmaterials	材料	Materials	
+m	21403		onlytpnext	仅传送Next	OnlyTPNext	OTPN
+m	21404	easy-survival-command		简单生存指令TP	EasySurvivalCommand	
+m	21405	gensokyo-reverie-of-lost-dreams	gensokyo-reverie-of-lost-dreams	梦隐的幻想乡	Gensokyo Reverie of Lost Dream	RoLD
+m	21412	perfect-dodge		完美闪避	Perfect Dodge	PD
+m	21413	simple-paraglider	simple-paraglider	简易滑翔翼	Simple Paraglider	
+m	21415	tacz-headshot-extension		TaCZ 爆头机制扩展	TaCZ Headshot Extension	
+m	21420	more-critters	more-critters	更多异兽	More Critters	
+m	21422	itemblacklistfixed		物品黑名单修复版	ItemBlackListFIXED	
+m	21433	nopackcompatcheck	nopackcompatcheck	禁用资源包兼容性检查	NoPackCompatCheck	
+m	21436	crabbers-delight-expand		蟹农乐事：渔冶锭整	Crabber's Delight Expand	CDE
+m	21443	contact-love-rekindled	contact-loverekindled	往来：旧情复燃	Contact: LoveRekindled	
+m	21445	piglin-join-wto		猪灵加入了WTO	Piglin Join WTO	PJWTO
+m	21446	keyboard-detector	keyboard-detector	键位检测器	Keyboard Detector	KDM
+m	21447	potion-pill		药水药丸	Potion Pill	PP
+m	21448	inhrtburys-coin		Inhrtbury的金币	Inhrtbury's Coin	
+m	21455	cbc-ballistics		机械动力火炮：弹道学	CBC Ballistics	CBCB
+m	21458	create-treadmill	createtreadmill	机械动力：跑步机	Create: Treadmill	CT
+m	21464	dont-make-me-see-red		别让我红温	Dont Make Me See Red	
+m	21466	peyros-scythe		佩伊洛的镰刀	Peyro's Scythe	
+m	21467		kamenriderex-aid	假面骑士：艾克赛德	Kamen Rider EX-AID	EA
+m	21468		readstar	占星术	ReadStar	
+m	21482	naturally-spawning-withers	naturally-spawning-withers	自然生成凋灵	Naturally Spawning Withers	
+m	21500	companions-mod	companions-mod	同伴！	Companions!	
+m	21501		ai-chat	AI聊天	AI Chat	
+m	21502	apothic-attributes-extension		神化属性拓展	Apothic Attributes Extension	
+m	21511	natures-aura-simplified		自然灵气：简化	Nature's Aura Simplified	
+m	21512	bed-spawn-backport	bed-spawn-backport	想设就设	Bed Spawn Backport	BSB
+m	21513	visible-effect	visible-effect	药水效果显示	Visible Effect	VE
+m	21514		config-manager	设置管理器	Config Manager	
+m	21520	graphene	graphene	石墨烯性能优化	Graphene	
+m	21531		nekohashizuku-blade	雫拔刀剑	ShizukuBlade	
+m	21536		soldisco	生活调味料：探索	Spice of Life: Discovery	
+m	21541	brewin-compat-delight	cocktails-delight	鸡尾酒乐事	Cocktails Delight	
+m	21547	refined-types	refined-types	精致存储：类型扩展	Refined Types	
+m	21548	mystical-automation	mystical-automation	神秘自动化	Mystical Automation	
+m	21561	biologist		生物学家	Biologist	
+m	21562	wandering-trapper2		流浪猎人2	Wandering Trapper2	
+m	21563	skiing2		滑雪	Skiing2	
+m	21571	detail-armor-bar-re-equipment	detail-armor-bar-re-equipment	细节盔甲条：重装	Detail Armor Bar Re-equepment	DABR
+m	21573	boat-fly		船飞行	Boat Fly	
+m	21593	naked-gauntlet		焰眼掉装	Naked Gauntlet	
+m	21596	aimbow-bow-hit-indicator		弓箭瞄准	AimBow	
+m	21601	soul-return-scroll		还魂符	Soul Return Scroll	
+m	21602	slashblade-murasame	slashblade-murasame	拔刀剑：丛雨丸	Slashblade Murasame	MSB
+m	21604	dungeon-tools-2		地牢工具 2	Dungeon Tools 2	
+m	21612	tfc-detail-armor-bar	tfc-detail-armor-bar	群峦传说：细节盔甲条	TFC Detail Armor Bar	TFCDAB
+m	21616	giant-nether-tree	giant-nether-tree	巨型下界树	Giant Nether Tree	
+m	21620	power-grid	power-grid	机械动力：交错电网	Create: Power Grid	
+m	21624		force-beacon-load	信标强制加载	Force Beacon Load	
+m	21626	aquaacrobaticslegacy		水游技艺：传承	Aqua Acrobatics Legacy	
+m	21631	accrelatedrendering-refabricated	accrelatedrendering-refabricated	加速渲染：重织	AcceleratedRendering-reFabricated	ARR
+m	21632	minemenureforged		我的菜单 重制	MineMenuReforged	
+m	21633	function-command-deduplicator	function-command-deduplicator	函数命令去重器	Function Command Deduplicator	
+m	21635	ftb-quests-freeze-fix	ftb-quests-freeze-fix	FTB任务冻结修复	FTB Quests Freeze Fix	
+m	21642	plsgodie		残血了就给我乖乖去死啊！	PlsGoDie	
+m	21643	tetra-patchouli-book		Tetra帕秋莉手册	Tetra Patchouli Book	TPB
+m	21649		better-elytra-render	更好的鞘翅渲染	Better Elytra Render	
+m	21654	simple-crop-harvester		简易农作物收割	Simple Crop Harvester	SCH
+m	21655	darkness-curse		暗影诅咒·重生	Darkness Curse • Reborn	DCR
+m	21656	scroll-wheel-command	scroll-whell-command	滚轮命令	Scroll Wheel Command	SWC
+m	21661		sol2f	生活调味料：胡萝贝版	Spice of Life: Fabric Flavor	
+m	21662	endangered-plants		濒危植物	Endangered Plants	
+m	21663		desert-reclamation	沙漠治理	Desert Reclamation	DR
+m	21664	better-melon	better-melon	更好的西瓜	Better Melon	BM
+m	21665	better-snifferty	better-snifferty	更好的嗅探	Better Snifferty	
+m	21666		bobs-originium-dream	鲍勃之源石梦想	BOB's Originium Dream	
+m	21672	gd656killicon	gd656killicon	GD656击杀图标	GD656Killicon	KI
+m	21673	itemcleaner	itemcleaner	掉落物清洁者	ItemCleaner	IC
+m	21681	black-dragon-armor		怪物猎人·世界：黑龙盔甲	Black Dragon Armor	
+m	21682	kimetsu-no-yaiba-reload		鬼灭之刃 重制	Kimetsu No Yaiba Reload	KNYR
+m	21683	resonantisshelomoh		同调造物·所罗门	Fabrica Resonantis: Shelomoh	FRS
+m	21685	villager-extend-localbully		村民拓展：地头蛇	Villager Extend - LocalBully	
+m	21699	winefoxs-spellbooks	winefoxs_spellbooks	酒狐的魔法书	Winefox's Spellbooks	
+m	21702	solcarrot-fix		生活调味料：胡萝卜版 - 死吃修复	Solcarrot Fix	
+m	21703	roachs-delight-farmers-misery		蟑螂乐事／农夫悲事	Roach's Delight/FarmerMisery	
+m	21707	crab-city-facilities	crab-city-facilities	螃蟹的城建	Crab city facilities	CCF
+m	21711	realistic-terrain-generation-community		真实地形生成：社区版	Realistic Terrain Generation Community	RTGC
+m	21713	phantomtweaks	removephantoms	移除幻翼	RemovePhantoms	
+m	21714	simple-item-blacklist		简易物品黑名单	Simple Item Blacklist	
+m	21717	ultimate-skeletons-and-titans		终极骷髅	Ultimate Skeletons And Titans	UST
+m	21718	manaitaplus-legacy	manaitaplus-legacy	砧板传承	ManaitaPlus Legacy	MPL
+m	21720	blockoffensive	blockoffensive	方块攻势	BlockOffensive	BO
+m	21722	hugme-forge-edition		抱抱我！Forge 版	Hugme Forge Edition	
+m	21726	tool-upadate	tool-update	工具附魔等级升级	Tool Update	
+m	21727		better-gregtech-and-applied-energistics	更好的格雷科技与应用能源	Better GregTech And Applied Energistics	BetterGTAE
+m	21729	tprt-sakuratinker-expand		挚爱 — 魂樱工匠补充	myLove (sakuratnker expand)	tprt
+m	21730	better-turtle-scute	better-turtle-scute	更好的海龟壳	Better Turtle Scute	
+m	21731		infinite-water-block-1.7.10	无限水源方块	Infinite Water Block	IWB
+m	21732	floatable-pressure-plates	floatable-pressure-plates	可浮空压力板	Floatable Pressure Plates	FPP
+m	21735	more-rust	rust	锈	Rust	
+m	21736	cryofloric-arts	cryofloric-arts	严寒插花术	Cryofloric Arts	CA
+m	21737	tacz-refabricated	tacz-refabricated	TaCZ：重织	Timeless and Classics Zero: Refabricated	TaCZR
+m	21739	ashen-witch-broom	ashen-witch-broom	魔女的扫帚：重制版	Ashen Witch Broom	
+m	21740	maidswordsoaring		女仆御剑	Maid Sword Soaring	
+m	21746	create-xptool	cxptcreatexptool	机械动力：经验工具	Create: XPTool	CXPT
+m	21751	tfc-hourglass	tfc-hourglass	床起速时 ／ 梦该醒了	TFC Hourglass	TFCH
+m	21756		diamond-buildings	钻石建筑	Diamond Buildings	DB
+m	21759	pick-up-the-hint		物品拾取提示	Pick Up the Hint	Puth
+m	21765	dimension-parasite	dimension-parasite	维度寄生者	Dimension Parasite	
+m	21770	alexs-caves-enriched	alexs-caves-enriched	Alex 的洞穴：浓缩	Alex's Caves: Enriched	
+m	21780	too-many-bows	too-many-bows	琳琅满弓 ／ 太多弓	Too Many Bows	
+m	21782		soulbinditem	灵魂绑定	Soulbind	
+m	21783		quickly-mine-turtle-eggs	快速挖掘海龟蛋	Quickly Mine Turtle Eggs	QMTE
+m	21784		villagers-regeneration	村民回复	Villagers Regeneration	VR
+m	21785		yJSmJSur	吴氏玩偶	Wudoll	Wdoll
+m	21786	maid-beside		女仆伴行	Maid Beside	
+m	21787	snkey		键	Sn Key	SK
+m	21789		signfinder	告示牌查找器	Signfinder	
+m	21794	decorative-computers	decorative-computers	装饰性电脑	DECORATIVE COMPUTERS	
+m	21803	lazybank	lazybank	咸鱼银行	Lazybank	LZB
+m	21804		damage-optimization	伤害优化	Damage Optimization	DO
+m	21805		mobs-active-ride	生物主动骑乘	Mobs Active Ride	MAR
+m	21806		vanilla-enchantment-tweak	香草附魔调整	Vanilla Enchantment Tweaker	VET
+m	21807		arrow-ding	箭矢叮	Arrow Ding	AD
+m	21815		advanced-netherite-upgrade-templates	高级下界合金升级模板	Advanced Netherite Upgrade Templates	
+m	21828	packagedfluidcrafting	packagedfluidcrafting	封包流体合成	Packaged Fluid Crafting	
+m	21829	packagingprovider	packagingprovider	封包供应器	Packaging Provider	
+m	21831		sit-command	坐下指令	Sit Command	SC
+m	21835	swift-wheel	swift-wheel	迅捷轮盘	Swift Wheel	SW
+m	21836		clienttimeandweathercontrolmod	客户端时间与天气控制	ClientTimeAndWeatherControlMod	CTWC
+m	21842		neospeedzero	自定义速通挑战：Zero	NeoSpeed Zero	NS0
+m	21845		little-maid-mood-flutter	车万女仆：情绪萌动	Little Maid: Mood Flutter	
+m	21847	ae-wireless-transceiver	ae-wireless-transceiver	AE无线收发器	AE Wireless Transceiver	AWT
+m	21852		noverifychat	无验证聊天	NoVerifyChat / FixChatVerify	
+m	21854	lemonskin	lemonskin	柠檬皮	LemonSkin	

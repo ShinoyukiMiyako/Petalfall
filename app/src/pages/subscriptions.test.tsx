@@ -308,6 +308,7 @@ describe("发现页", () => {
       latest_version: v,
       dependencies: [],
       distribution_allowed: true,
+      zh_name: null,
     }));
     ipc.overrides.set("list_mod_versions", () => ({ versions: [v], truncated: false }));
     ipc.overrides.set("match_instances", () => [match("生存", { best_version: v }), match("创造", { best_version: v }), match("空岛", { best_version: v }), match("红石", { best_version: v })]);

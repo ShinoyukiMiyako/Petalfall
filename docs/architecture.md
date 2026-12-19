@@ -384,6 +384,39 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 - `install-record.json`（实例元数据目录）在实例装好时写下，内容是 `InstallSpec`：实际装上的游戏版本、加载器与加载器版本。Fabric / Quilt 没指定版本时装的是当时的推荐版，日后修复时推荐版可能已经变了，所以记装上的而不是请求的；不记 `use_template`，重装时实例里已经有玩家自己的设置。版本 JSON 被手工删掉或写坏时，这时已经没有未完成标记，只有这份记录说得出该重装什么。
 - 前端：重装的任务命令参数里带 `reinstallLoader`，重试与重启后恢复都原样带着；启动失败卡（失败码 `loader_library_missing`）、实例管理卡与修复横幅上的按钮都叫「重新安装加载器」。
 
+### 资源的中文名
+
+模组与整合包的中文名来自对照表 `crates/petalfall-modplatform/data/mcmod-names.tsv`，内容整理自 MC 百科（mcmod.cn）的模组与整合包条目。表由 `.github/scripts/mod-names.mjs` 生成，不要手改。它经 `include_str!` 内嵌进 `petalfall-modplatform` 的 `zh_names` 模块，第一次用到时解析成索引（`zh_names::embedded`）；表里有不合格的行按构建缺陷报错（`ZhTableError`，带行号）。
+
+格式：
+
+- UTF-8，换行用 LF。`#` 开头的行是注释，文件头的注释写明来源、生成时间、各种类条数、脚本版本与列名。
+- 其余每行恰好 7 列，以制表符分隔：`kind`、`mcmod_id`、`cf`、`mr`、`zh`、`en`、`abbr`。
+  - `kind`：`m`（模组）或 `p`（整合包）。`mcmod_id`：MC 百科条目号，十进制正整数，无前导零，在 u32 范围内。
+  - `cf`：CurseForge slug，可空，非空时匹配 `^[a-z0-9][a-z0-9_-]{0,127}$`。`mr`：Modrinth slug 或项目 id，可空，非空时匹配 `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`。两列不能同时为空。
+  - `zh`：中文名，多个名字以 `/` 分隔，第一个是主名。每个名字非空、不超过 128 个字符（按码位计），名字本身带的 `/` 写成全角「／」。主名必须含汉字，汉字按码位判定，与 `zh_names::is_han` 相同：U+3400–4DBF、4E00–9FFF、F900–FAFF、20000–2A6DF、2A700–2EBEF、2F800–2FA1F、30000–3134F、31350–323AF。
+  - `en`、`abbr`：英文名与缩写，可空，不超过 128 个字符。
+  - 任何字段不含控制字符。同一 `kind` 内 `cf`、`mr`、`mcmod_id` 各自不重复。
+- 数据行按 `kind`（`m` 在前）再按条目号升序排列，重新生成时 diff 只落在变了的条目上。
+
+更新这份表由维护者在本机跑脚本，CI 不跑：
+
+1. 抓取：`node .github/scripts/mod-names.mjs crawl --kind m --out <raw-m.jsonl>`，整合包换成 `--kind p`。逐个读条目页（模组 `https://www.mcmod.cn/class/<条目号>.html`，整合包 `https://www.mcmod.cn/modpack/<条目号>.html`），每个条目往 raw 文件追加一行 JSON，不存在的条目也记一行。
+   - 每秒最多 1 个请求，User-Agent 固定为 `PetalfallModNames/<脚本版本> (+https://petalfall.org)`；开始前读 robots.txt，要读的路径不被允许就退出。429、5xx 与超时退避重试，同一条目 5 次都失败就停下，以非零退出。
+   - 可以断点续跑：raw 里已有的条目号跳过，不给 `--from` 时从同种类最大的条目号往后接；不给 `--to` 时连续 1000 个条目号都不存在就算到头。全量约 3.3 万页、9 小时，进程自降为低优先级，控制台每分钟一行进度、总共不超过 1000 行，适合放在后台跑。
+   - raw 只存标题区的原文（中文名、英文名、缩写）与「相关链接」里指向两个平台的地址，清洗与取 slug 都在下一步做，规则改了不用重新抓取。
+2. 生成：`node .github/scripts/mod-names.mjs build --raw <raw-m.jsonl> <raw-p.jsonl> --out crates/petalfall-modplatform/data/mcmod-names.tsv --report <报告文件>`。
+   - 名字先清洗：解 HTML 实体，去零宽字符与 emoji，全角括号改半角并在前面补一个空格，连续空白合成一个并去掉首尾。
+   - 从地址取 slug：CurseForge 认 `/minecraft/<分区>/<slug>` 与旧站的 `/projects/<slug>`，Modrinth 认 `/<类型>/<slug 或 id>`，分区与类型要和条目种类对得上。每个平台取页面上第一个合格的地址，不合格的丢掉并记进报告。
+   - 不收主名不含汉字的条目，也不收两个平台都没有合格地址的条目。同一种类里一个 slug 对应多个条目时归条目号最小的，其余条目的那一列留空并记进报告。
+   - 写完按上面的格式把整张表重新校验一遍，任何一行不合格就报出行号并以非零退出；`node .github/scripts/mod-names.mjs check --tsv <文件>` 单独做这一步。
+3. 看过报告与 diff 后提交这份表。
+
+运行时只读这份内嵌的表，不发任何新的网络请求。表有两个用途：
+
+- 中文查询：搜索模组、数据包或整合包时（`zh_names::zh_kinds`），查询含汉字就先在表里匹配，换成匹配条目的英文关键词再发给 Modrinth 与 CurseForge。改写情况随搜索结果返回（`zh_query`：实际发出的关键词、按哪个条目改写、其余候选）；`search_resources` 的 `zh` 参数默认 `auto`，可以改选候选（`pick:<mod|modpack>:<条目号>`）或按原文搜（`raw`）。
+- 挂中文名：按平台 slug（Modrinth 一侧也认项目 id）在表里反查，给搜索结果与工程详情挂上中文名（`zh_name`），附 MC 百科条目页地址。资源包、光影与插件不挂。
+
 ### 插件运行时
 
 `petalfall-plugin` 把内置的 JS 引擎关在 WASM 沙箱里：每个插件一个 wasmi 实例（一个 `Store`），里面跑由 QuickJS-NG 编成的模块 `petalfall-js.wasm`，插件只能经模块的 4 个导入找宿主做事。给插件作者的契约是 `crates/petalfall-plugin/contract/petalfall.d.ts`；宿主与模块之间的二进制接口在 `abi.rs`，两侧随同一份源码编译、一起发布，可以随时改，不对外承诺。

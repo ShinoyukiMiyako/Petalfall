@@ -316,7 +316,10 @@ pub use petalfall_modplatform::{
     BodyFormat, DependencyProject, HitSource, PlatformCursor, ProjectDetail, SearchCursor,
     SearchEntry, SkipReason, SkippedPlatform,
 };
+// 发现页的中文名：查询改写的选择与结果、挂在结果与详情上的中文名。
+pub use petalfall_modplatform::{ZhCandidate, ZhKind, ZhMode, ZhName, ZhOutcome, ZhQuery};
 pub use petalfall_version::{LoaderInfo, LoaderKind, ManifestVersion, VersionManifest};
+pub use search::SearchPage;
 // 版本先后、发布通道、数据格式号这些发布规则只有 petalfall-release 一份实现；整个模块转出，
 // 外壳与 CLI 经这里用，不直接依赖它。
 pub use petalfall_release as release;

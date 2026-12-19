@@ -29,6 +29,7 @@ const DETAIL: ProjectDetail = {
   project_id: "MP1",
   slug: "sakura",
   title: PACK,
+  zh_name: null,
   summary: "整合包",
   body: "",
   body_format: "markdown",

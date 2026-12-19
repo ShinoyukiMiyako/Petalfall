@@ -26,6 +26,12 @@ export type {
   SkippedPlatform,
   SkipReason,
   SortField,
+  ZhCandidate,
+  ZhChoice,
+  ZhKind,
+  ZhName,
+  ZhOutcome,
+  ZhQuery,
 } from "../../ipc/discover";
 export type { LeftOutDto, ModpackPreviewDto, ModpackSource, ModpackSummaryDto, PackFormat, PackLoader } from "../../ipc/modpack";
 export { blockedFilesOf } from "../../ipc/modpack";

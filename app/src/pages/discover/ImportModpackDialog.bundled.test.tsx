@@ -185,6 +185,7 @@ describe("平台整合包面板", () => {
     project_id: "MP1",
     slug: "sakura",
     title: "樱落",
+    zh_name: null,
     summary: "整合包",
     body: "",
     body_format: "markdown",

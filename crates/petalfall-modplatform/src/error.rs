@@ -62,6 +62,14 @@ pub enum Error {
     /// 切换模组启用/禁用状态时，目标文件名已存在（同名启用与禁用副本冲突）。
     #[error("Mod 启用状态切换失败：目标文件已存在 {path}")]
     ModStateConflict { path: PathBuf },
+
+    /// 内嵌的中文名对照表解析失败。
+    #[error(transparent)]
+    ZhTable(#[from] crate::zh_names::ZhTableError),
+
+    /// 指定的中文名候选不在对照表里。
+    #[error("中文名对照表里没有 {kind} 条目 {mcmod_id}")]
+    ZhPickUnknown { kind: &'static str, mcmod_id: u32 },
 }
 
 /// crate 级 `Result` 别名。
@@ -82,7 +90,9 @@ impl RetryableError for Error {
             | Error::Toml { .. }
             | Error::Zip { .. }
             | Error::CurseForgeKeyMissing
-            | Error::ModStateConflict { .. } => false,
+            | Error::ModStateConflict { .. }
+            | Error::ZhTable(_)
+            | Error::ZhPickUnknown { .. } => false,
         }
     }
 }

@@ -194,6 +194,17 @@ export const CARD_COPY = {
   follows: (n) => `${formatCount(n)} 人追蹤`,
 } satisfies Copy<typeof zh.CARD_COPY>;
 
+export const ZH_COPY = {
+  nameWithEn: (zh, en) => (en === null ? zh : `${zh}（${en}）`),
+  searchedAs: (name) => `已用「${name}」搜尋`,
+  searchedRaw: "已用原本的關鍵字搜尋",
+  others: "其他相符項目",
+  pick: (name) => `用「${name}」搜尋`,
+  searchRaw: "用原本的關鍵字搜尋",
+  noMatch: "內建對照表中找不到這個中文名稱，已用原本的關鍵字搜尋。請改用英文名稱搜尋。",
+  source: "中文名稱來自 MC 百科",
+} satisfies Copy<typeof zh.ZH_COPY>;
+
 export const DETAIL_COPY = {
   close: "關閉",
   back: (name) => `返回 ${name}`,
