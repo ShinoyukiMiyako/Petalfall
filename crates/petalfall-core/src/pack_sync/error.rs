@@ -17,7 +17,7 @@ pub enum SyncError {
     #[error("整合包要写入受保护的位置（存档、截图、日志或实例自己的版本文件），已拒绝")]
     ProtectedPath { path: String },
     #[error(
-        "实例 {id} 上次的整合包更新没有完成，请在实例页的整合包卡上继续完成，或回到中断前的版本"
+        "实例 {id} 上次的整合包操作没有完成，请在实例页的整合包卡上继续完成，或回到中断前的版本"
     )]
     ApplyPending { id: String, to_version: String },
     #[error("要更新的内容与确认时不同，请重新查看后再确认")]

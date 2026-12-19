@@ -686,8 +686,8 @@ export const BACKEND_ERROR_TEXT = {
   modpack_sync_protected_path: "The modpack tries to write to a protected location (worlds, screenshots, logs, or the instance's own version files), so it was refused.",
   modpack_sync_pending: withDetail(
     { id: "text" },
-    ({ id }) => `The last modpack update of “${id}” didn't finish. Continue it from the modpack card on the instance page, or revert to the version before the interruption.`,
-    "The last modpack update of the instance didn't finish. Continue it from the modpack card on the instance page, or revert to the version before the interruption.",
+    ({ id }) => `The last modpack operation of “${id}” didn't finish. Continue it from the modpack card on the instance page, or revert to the version before the interruption.`,
+    "The last modpack operation of the instance didn't finish. Continue it from the modpack card on the instance page, or revert to the version before the interruption.",
   ),
   modpack_sync_plan_changed: "The content to update is different from what was confirmed. Review it again before confirming.",
   modpack_sync_unverified: "Some information about the modpack couldn't be verified, so it won't be updated this time.",
