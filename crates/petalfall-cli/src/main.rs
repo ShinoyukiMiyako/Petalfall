@@ -533,7 +533,7 @@ fn spawn_event_printer() -> (EventSink, tokio::task::JoinHandle<()>) {
                 CoreEvent::Source { index, count, name } => {
                     println!("[下载源] {}/{} {name}", index + 1, count);
                 }
-                CoreEvent::Download(progress) => {
+                CoreEvent::Download(progress) | CoreEvent::GroupDownload { progress, .. } => {
                     eprintln!(
                         "[下载] {}/{} 文件，{} KiB，{} KiB/s",
                         progress.finished,

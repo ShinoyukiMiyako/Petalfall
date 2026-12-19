@@ -9,8 +9,8 @@ describe("任务行", () => {
   it("本地读写的任务不说 Downloading，分步按长短两种写法", () => {
     expect(taskStatusLabel({ kind: "world_restore", status: "running" })).toBe("Restoring");
     expect(taskStatusLabel({ kind: "mod", status: "running" })).toBe("Downloading");
-    expect(taskPhaseText({ plan: ["metadata", "assets"], index: 1 }, "long")).toBe("Step 2 of 2: Downloading assets");
-    expect(taskPhaseText({ plan: ["metadata", "assets"], index: 1 }, "short")).toBe("Downloading assets · Step 2/2");
+    expect(taskPhaseText({ plan: ["metadata", "downloads"], index: 1 }, "long")).toBe("Step 2 of 2: Downloading files");
+    expect(taskPhaseText({ plan: ["metadata", "downloads"], index: 1 }, "short")).toBe("Downloading files · Step 2/2");
   });
 
   it("改名时换掉详情里的实例名，用简体界面写下的旧详情也认得", () => {

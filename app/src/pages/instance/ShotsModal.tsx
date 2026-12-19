@@ -3,11 +3,13 @@
 // 网格是虚拟列表：截图成百上千张时只画视口附近的几行，缩略图也只取视口附近的。
 
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { motion, useReducedMotionConfig } from "framer-motion";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { ACTION_ERROR } from "../../copy/flows";
 import { formatDate } from "../../domain/format";
 import { COPY_FEEDBACK_MS } from "../../domain/limits";
 import { groupShotsByDay, SHOT_GAP, shotGridRows, shotTileHeight, type ShotGridRow } from "../../domain/screenshots";
+import { fade } from "../../lib/motion";
 import { useRunner } from "../../shell/useRunner";
 import { useLauncherActions } from "../../state/launcher";
 import { copyScreenshot, revealScreenshot, trashScreenshots, useScreenshots, type Screenshot } from "../../state/screenshots";
@@ -20,12 +22,13 @@ import { Loadable } from "../../ui/Loadable";
 import { AUTOFOCUS_ATTR, Modal } from "../../ui/Modal";
 import { Skeleton } from "../../ui/Skeleton";
 import { loadableView, ModuleError, useModuleView } from "./parts";
+import { captureShotOrigin, ShotFlight, shotRect, shotThumb, takeShotPicture, visibleShotRect, type ShotFlightData, type ShotOrigin } from "./ShotFlight";
 import { ShotFull, ShotThumb, useShotColumns } from "./ShotImage";
 import { SHOTS_COPY, shotMoment } from "./shots-copy";
 import styles from "./shots.module.css";
 
 /** 打开时先看网格，还是直接看某一张。 */
-export type ShotsModalStart = { kind: "grid" } | { kind: "view"; fileName: string };
+export type ShotsModalStart = { kind: "grid" } | { kind: "view"; fileName: string; origin?: ShotOrigin | null };
 
 /** 网格里的缩略图不窄于这个宽度，一行至多这么多张。 */
 const GRID_MIN_TILE = 180;
@@ -47,12 +50,14 @@ export function ShotsModal({
   start,
   open,
   onClose,
+  thumbnails,
 }: {
   instanceId: string;
   queryId: string | null;
   start: ShotsModalStart;
   open: boolean;
   onClose(): void;
+  thumbnails?: RefObject<HTMLDivElement | null>;
 }) {
   const shots = useScreenshots(queryId);
   const list = shots.status === "ready" ? shots.data : [];
@@ -61,6 +66,16 @@ export function ShotsModal({
   );
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [trashing, setTrashing] = useState(false);
+  const [gridOpened, setGridOpened] = useState(start.kind === "grid");
+  const [origin, setOrigin] = useState(start.kind === "grid" ? null : start.origin ?? null);
+  const [flight, setFlight] = useState<ShotFlightData | null>(null);
+  const handledOrigin = useRef<ShotOrigin | null>(null);
+  const pendingReturn = useRef<{ url: string; from: DOMRect; picture: HTMLCanvasElement } | null>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const viewer = useRef<HTMLDivElement>(null);
+  const flightFrame = useRef<HTMLDivElement>(null);
+  const reduced = useReducedMotionConfig() === true;
+  const clearFlight = useCallback(() => setFlight(null), []);
   const run = useRunner();
   const actions = useLauncherActions();
 
@@ -75,6 +90,57 @@ export function ShotsModal({
   const current = mode.kind !== "view" || list.length === 0 ? null : viewIndex >= 0 ? list[viewIndex] : list[Math.min(mode.index, list.length - 1)];
   const currentIndex = current === null ? -1 : list.indexOf(current);
   const viewing = current !== null;
+  const preview = origin !== null && origin.url === current?.thumbUrl ? origin.picture : undefined;
+  const activeFlight = reduced || (flight?.kind === "open" && flight.url !== current?.thumbUrl) ? null : flight;
+
+  const openFrom = (target: HTMLElement) => {
+    if (reduced || origin === null || handledOrigin.current === origin || preview === undefined) return;
+    const to = shotRect(target);
+    if (to === null) return;
+    handledOrigin.current = origin;
+    setFlight({ kind: "open", url: origin.url, from: origin.from, to, picture: origin.picture, hidden: [origin.thumb, target] });
+  };
+
+  const displayed = () => {
+    const image = viewer.current?.querySelector<HTMLElement>("[data-shot-full]");
+    if (reduced || image === undefined || image === null) return null;
+    // 连续操作时从照片实际画到的位置起步，避免先跳到大图的终点。
+    const movingFrame = activeFlight?.kind === "open" ? flightFrame.current : null;
+    const from = shotRect(movingFrame ?? image);
+    const picture = (movingFrame === null ? null : activeFlight?.picture) ?? takeShotPicture(image) ?? preview;
+    return from !== null && picture !== undefined && picture !== null ? { from, picture, image } : null;
+  };
+
+  const close = () => {
+    const target = current === null ? null : shotThumb(thumbnails?.current ?? null, current.thumbUrl);
+    const to = target === null ? null : visibleShotRect(target);
+    const source = to === null ? null : displayed();
+    if (current !== null && target !== null && to !== null && source !== null) {
+      setFlight({ kind: "close", url: current.thumbUrl, from: source.from, to, picture: source.picture, hidden: [source.image, target] });
+    } else clearFlight();
+    onClose();
+  };
+
+  const back = () => {
+    if (current === null) return;
+    const target = shotThumb(grid.current, current.thumbUrl);
+    const visible = target !== null && visibleShotRect(target) !== null;
+    const source = visible ? displayed() : null;
+    pendingReturn.current = source === null ? null : { from: source.from, picture: source.picture, url: current.thumbUrl };
+    setGridOpened(true);
+    setOrigin(null);
+    clearFlight();
+    setMode({ kind: "grid", focus: { fileName: current.fileName, align: visible ? "auto" : "center" } });
+  };
+
+  useLayoutEffect(() => {
+    if (viewing || pendingReturn.current === null) return;
+    const source = pendingReturn.current;
+    pendingReturn.current = null;
+    const target = shotThumb(grid.current, source.url);
+    const to = target === null ? null : visibleShotRect(target);
+    if (target !== null && to !== null) setFlight({ ...source, kind: "back", to, hidden: [target] });
+  }, [viewing]);
 
   const live = new Set(list.map((s) => s.fileName));
   const chosen = [...selected].filter((name) => live.has(name));
@@ -92,9 +158,12 @@ export function ShotsModal({
     }
   };
 
-  const show = (index: number) => {
+  const show = (index: number, button?: HTMLButtonElement) => {
     const shot = list[index];
-    if (shot !== undefined) setMode({ kind: "view", fileName: shot.fileName, index });
+    if (shot === undefined) return;
+    setOrigin(button === undefined || reduced ? null : captureShotOrigin(button, shot.thumbUrl));
+    clearFlight();
+    setMode({ kind: "view", fileName: shot.fileName, index });
   };
 
   // 批量移走后底栏随多选收起，焦点所在的按钮跟着卸载：焦点交给原位置上留下的那一张，即移走的第一张之后留下的第一张，
@@ -111,25 +180,42 @@ export function ShotsModal({
   const total = list.reduce((sum, s) => sum + s.sizeBytes, 0);
   const load = useModuleView(shots);
 
-  if (viewing) {
-    return (
-      <Modal
-        open={open}
-        onClose={onClose}
-        size="xl"
-        icon="camera"
-        title={shotMoment(current.takenAt)}
-        subtitle={SHOTS_COPY.detail(currentIndex + 1, list.length, current.size, current.sizeBytes)}
-        padded={false}
-        className={styles.modal}
-        layoutKey="view"
-        requestKey="view"
-        footerStart={
-          <Button variant="ghost" icon="arrow-left" onClick={() => setMode({ kind: "grid", focus: { fileName: current.fileName, align: "center" } })}>
-            {SHOTS_COPY.back}
-          </Button>
-        }
-        footer={
+  const selecting = chosen.length > 0;
+  // 列表重读期间先不交焦点：移走之后行要按新列表重新划分，这时交出去的格子会随所在的行重挂，焦点又丢了
+  const gridFocus = mode.kind === "grid" && !shots.refreshing ? mode.focus : null;
+  return (
+    <Modal
+      open={open}
+      onClose={close}
+      size="xl"
+      icon="camera"
+      title={viewing ? shotMoment(current.takenAt) : SHOTS_COPY.title}
+      subtitle={viewing
+        ? SHOTS_COPY.detail(currentIndex + 1, list.length, current.size, current.sizeBytes)
+        : load.view === "error" ? undefined : load.view !== "ready" ? null : SHOTS_COPY.summary(list.length, total)}
+      padded={false}
+      className={styles.modal}
+      motionMode="fade"
+      requestKey={viewing ? "view" : "grid"}
+      overlay={(open || activeFlight !== null) && (
+        <div className={styles.flightLayer} aria-hidden="true" inert>
+          {activeFlight !== null && <ShotFlight key={activeFlight.kind} data={activeFlight} frameRef={flightFrame} onDone={clearFlight} />}
+        </div>
+      )}
+      footerStart={
+        viewing ? (
+          <Button variant="ghost" icon="arrow-left" onClick={back}>{SHOTS_COPY.back}</Button>
+        ) : selecting ? (
+          <>
+            <span className={styles.batchCount}>{SHOTS_COPY.selected(chosen.length)}</span>
+            <Button variant="ghost" onClick={() => setSelected(new Set())}>
+              {SHOTS_COPY.clearSelection}
+            </Button>
+          </>
+        ) : undefined
+      }
+      footer={
+        viewing ? (
           <ViewerActions
             fileName={current.fileName}
             trashing={trashing}
@@ -141,40 +227,7 @@ export function ShotsModal({
             }}
             onTrash={() => void trash([current.fileName])}
           />
-        }
-      >
-        <Viewer shot={current} index={currentIndex} count={list.length} onShow={show} />
-      </Modal>
-    );
-  }
-
-  const selecting = chosen.length > 0;
-  // 列表重读期间先不交焦点：移走之后行要按新列表重新划分，这时交出去的格子会随所在的行重挂，焦点又丢了
-  const gridFocus = mode.kind === "grid" && !shots.refreshing ? mode.focus : null;
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      size="xl"
-      icon="camera"
-      title={SHOTS_COPY.title}
-      subtitle={load.view === "error" ? undefined : load.view !== "ready" ? null : SHOTS_COPY.summary(list.length, total)}
-      padded={false}
-      className={styles.modal}
-      layoutKey={selecting ? "selecting" : "grid"}
-      requestKey="grid"
-      footerStart={
-        selecting ? (
-          <>
-            <span className={styles.batchCount}>{SHOTS_COPY.selected(chosen.length)}</span>
-            <Button variant="ghost" onClick={() => setSelected(new Set())}>
-              {SHOTS_COPY.clearSelection}
-            </Button>
-          </>
-        ) : undefined
-      }
-      footer={
-        selecting ? (
+        ) : selecting ? (
           <Button
             variant="danger"
             icon="trash"
@@ -186,30 +239,45 @@ export function ShotsModal({
         ) : undefined
       }
     >
-      <Loadable view={loadableView(load.view)} skeleton={<GridSkeleton />} className={styles.gridLoadable} contentClassName={styles.gridLoadable}>
-        {() => {
-          if (shots.status === "loading") throw new Error("加载门已放行，截图列表却还在加载");
-          if (shots.status === "error") return <ModuleError title={SHOTS_COPY.error} error={shots.error} onRetry={shots.reload} />;
-          if (shots.data.length === 0) return <EmptyState scene="photo" title={SHOTS_COPY.emptyTitle} body={SHOTS_COPY.emptyBody} />;
-          return (
-            <ShotsGrid
-              shots={shots.data}
-              selected={selected}
-              selecting={selecting}
-              focus={gridFocus}
-              onToggle={(name) =>
-                setSelected((prev) => {
-                  const next = new Set(prev);
-                  if (next.has(name)) next.delete(name);
-                  else next.add(name);
-                  return next;
-                })
-              }
-              onOpen={show}
-            />
-          );
-        }}
-      </Loadable>
+      <div className={styles.content}>
+        {viewing && <Viewer root={viewer} shot={current} index={currentIndex} count={list.length} onShow={show} preview={preview} onFrame={openFrom} />}
+        {/* 保留虚拟网格的滚动位置与已画出的缩略图，返回时仍有真实的落点。 */}
+        {(gridOpened || !viewing) && (
+          <motion.div
+            ref={grid}
+            className={styles.gridPane}
+            data-viewing={viewing || undefined}
+            inert={viewing || undefined}
+            initial={false}
+            animate={{ opacity: viewing ? 0 : 1, transition: viewing ? fade.none : fade.in }}
+          >
+            <Loadable view={loadableView(load.view)} skeleton={<GridSkeleton />} className={styles.gridLoadable} contentClassName={styles.gridLoadable}>
+              {() => {
+                if (shots.status === "loading") throw new Error("加载门已放行，截图列表却还在加载");
+                if (shots.status === "error") return <ModuleError title={SHOTS_COPY.error} error={shots.error} onRetry={shots.reload} />;
+                if (shots.data.length === 0) return <EmptyState scene="photo" title={SHOTS_COPY.emptyTitle} body={SHOTS_COPY.emptyBody} />;
+                return (
+                  <ShotsGrid
+                    shots={shots.data}
+                    selected={selected}
+                    selecting={selecting}
+                    focus={gridFocus}
+                    onToggle={(name) =>
+                      setSelected((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(name)) next.delete(name);
+                        else next.add(name);
+                        return next;
+                      })
+                    }
+                    onOpen={show}
+                  />
+                );
+              }}
+            </Loadable>
+          </motion.div>
+        )}
+      </div>
     </Modal>
   );
 }
@@ -230,7 +298,7 @@ function ShotsGrid({
   /** 要把焦点交给的那一张（从大图回来时看的那张、批量移走后原位置上留下的那张）：滚到它所在的行，并把焦点交给它。 */
   focus: GridFocus | null;
   onToggle(name: string): void;
-  onOpen(index: number): void;
+  onOpen(index: number, button: HTMLButtonElement): void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [innerRef, { columns, tileWidth }] = useShotColumns(GRID_MIN_TILE, GRID_MAX_COLUMNS);
@@ -299,7 +367,7 @@ function ShotsGrid({
                           aria-label={selecting ? SHOTS_COPY.select(moment) : SHOTS_COPY.open(moment)}
                           aria-pressed={selecting ? on : undefined}
                           data-autofocus={focus !== null && shot.fileName === focus.fileName ? "" : undefined}
-                          onClick={() => (selecting ? onToggle(shot.fileName) : onOpen(row.first + i))}
+                          onClick={(event) => (selecting ? onToggle(shot.fileName) : onOpen(row.first + i, event.currentTarget))}
                         >
                           <ShotThumb url={shot.thumbUrl} width={tileWidth} height={tileHeight} />
                         </button>
@@ -355,7 +423,15 @@ function useBoxSize(ref: RefObject<HTMLElement | null>): { width: number; height
   return box;
 }
 
-function Viewer({ shot, index, count, onShow }: { shot: Screenshot; index: number; count: number; onShow(index: number): void }) {
+function Viewer({ root, shot, index, count, onShow, preview, onFrame }: {
+  root: RefObject<HTMLDivElement | null>;
+  shot: Screenshot;
+  index: number;
+  count: number;
+  onShow(index: number): void;
+  preview?: HTMLCanvasElement;
+  onFrame(element: HTMLElement): void;
+}) {
   const stage = useRef<HTMLDivElement>(null);
   const box = useBoxSize(stage);
   const hasPrevious = index > 0;
@@ -374,10 +450,12 @@ function Viewer({ shot, index, count, onShow }: { shot: Screenshot; index: numbe
   };
 
   return (
-    <div className={styles.viewer} tabIndex={-1} data-autofocus="" onKeyDown={onKeyDown}>
+    <motion.div ref={root} className={styles.viewer} tabIndex={-1} data-autofocus="" onKeyDown={onKeyDown}
+      initial={{ opacity: 0 }} animate={{ opacity: 1, transition: fade.in }}
+    >
       <div ref={stage} className={styles.stage}>
         {box !== null && box.width > 0 && box.height > 0 && (
-          <ShotFull key={shot.fileName} url={shot.url} thumbUrl={shot.thumbUrl} size={shot.size} box={box} failed={SHOTS_COPY.imageFailed} />
+          <ShotFull key={shot.url} url={shot.url} thumbUrl={shot.thumbUrl} size={shot.size} box={box} failed={SHOTS_COPY.imageFailed} preview={preview} onFrame={onFrame} />
         )}
       </div>
       <span className={styles.navPrevious}>
@@ -386,7 +464,7 @@ function Viewer({ shot, index, count, onShow }: { shot: Screenshot; index: numbe
       <span className={styles.navNext}>
         <IconButton icon="chevron-right" label={SHOTS_COPY.next} variant="secondary" disabled={!hasNext} focusableWhenDisabled onClick={() => onShow(index + 1)} />
       </span>
-    </div>
+    </motion.div>
   );
 }
 

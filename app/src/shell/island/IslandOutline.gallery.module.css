@@ -1,0 +1,47 @@
+/* 状态岛陈列：仿标题栏的横条，三列网格与标题栏一致，岛居中于中列 */
+.bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  height: 56px;
+  padding: 0 var(--sk-space-14);
+  border: 1px solid var(--sk-line);
+  border-radius: var(--sk-r-sm);
+  background: var(--sk-bg-2);
+}
+
+.side {
+  font-size: var(--sk-fs-caption);
+  color: var(--sk-text-2);
+}
+
+.center {
+  display: flex;
+  justify-content: center;
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  margin: 0;
+  padding: var(--sk-space-12);
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sk-space-12);
+  font-size: var(--sk-fs-small);
+  color: var(--sk-text);
+}
+
+.state {
+  color: var(--sk-text-2);
+}
+
+.meta {
+  font-size: var(--sk-fs-caption);
+  color: var(--sk-text-2);
+}

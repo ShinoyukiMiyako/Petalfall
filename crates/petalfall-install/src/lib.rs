@@ -47,13 +47,17 @@ mod dir_lock;
 mod net;
 mod process_tree;
 
-pub use complete::{CompletionReport, ensure_complete};
+pub use complete::{CompletionReport, ensure_complete, ensure_complete_signalling};
 pub use context::{InstallContext, InstallPhase};
 pub use error::{Error, Result};
 pub use fabric::{
-    GameVersionEntry, LoaderFlavor, LoaderInstaller, LoaderSummary, LoaderVersion, is_prerelease,
+    GameVersionEntry, LoaderDownloads, LoaderFlavor, LoaderInstaller, LoaderSummary, LoaderVersion,
+    is_prerelease,
 };
-pub use forge::{ForgeInstaller, ForgeSummary, forge_installer_url, neoforge_installer_url};
+pub use forge::{
+    ForgeDownloads, ForgeInstaller, ForgeSummary, ForgeTurn, download_forge, forge_installer_url,
+    neoforge_installer_url,
+};
 pub use forge_versions::{
     FORGE_MAVEN_METADATA, LoaderBuild, NEOFORGE_LEGACY_MAVEN_METADATA, NEOFORGE_MAVEN_METADATA,
     builds_for, compare_versions, fetch_maven_versions, forge_builds, neoforge_builds,
@@ -63,4 +67,4 @@ pub use instance::{merge_for_instance, write_instance_json};
 pub use layout::{ASSET_OBJECTS_BASE, GameLayout};
 pub use missing_assets::MissingAssets;
 pub use optifine::{ForgeFit, ForgeRequirement, JarVersion, OptiFineBuild, OptiFineInstaller};
-pub use vanilla::{VERSION_MANIFEST_V2, VanillaInstaller, VanillaSummary};
+pub use vanilla::{VERSION_MANIFEST_V2, VanillaInstall, VanillaInstaller, VanillaSummary};

@@ -27,7 +27,7 @@
 </p>
 
 <p align="center">
-  <a href="https://petalfall.org"><img src="https://petalfall.org/assets/home-2x.d966cf2b0f.webp" alt="落樱的主页：问候卡、继续游玩、最近实例与游玩日历，背景有飘落的花瓣" width="840"></a>
+  <a href="https://petalfall.org"><img src="https://petalfall.org/readme/home.webp" alt="落樱的主页：问候卡、继续游玩、最近实例与游玩日历，背景有飘落的花瓣" width="840"></a>
 </p>
 
 落樱（Petalfall）是一款开源的 Minecraft: Java 版启动器，目前支持 Windows 10 / 11，界面提供简体中文、英文与繁体中文（台湾用语）。
@@ -64,7 +64,7 @@
 
 **Mod 与资源**
 
-- 同时搜索 Modrinth 与 CurseForge
+- 同时搜索 Modrinth 与 CurseForge，支持中文名搜索
 - 安装前判定兼容，自动装上必需前置
 - 检查更新、逐项看更新日志、可回滚
 - 「资源」标签管理资源包与光影，可更新
@@ -131,14 +131,14 @@
 
 <table>
 <tr>
-<td align="center" width="33%"><img src="https://petalfall.org/assets/library-1x.34d22f1178.webp" alt="实例库：按加载器筛选的实例卡片网格" width="240"><br><sub>实例库</sub></td>
-<td align="center" width="33%"><img src="https://petalfall.org/assets/mods-1x.8909bd251d.webp" alt="Mod 管理：来源、版本、启用开关与可更新提示" width="240"><br><sub>Mod 管理</sub></td>
-<td align="center" width="33%"><img src="https://petalfall.org/assets/pack-follow-1x.beccbbd021.webp" alt="实例概览的整合包卡片：Modrinth 来源、跟随更新与新版本提示" width="240"><br><sub>整合包跟随更新</sub></td>
+<td align="center" width="33%"><img src="https://petalfall.org/readme/library.webp" alt="实例库：按加载器筛选的实例卡片网格" width="240"><br><sub>实例库</sub></td>
+<td align="center" width="33%"><img src="https://petalfall.org/readme/mods.webp" alt="Mod 管理：来源、版本、启用开关与可更新提示" width="240"><br><sub>Mod 管理</sub></td>
+<td align="center" width="33%"><img src="https://petalfall.org/readme/pack-follow.webp" alt="实例概览的整合包卡片：Modrinth 来源、跟随更新与新版本提示" width="240"><br><sub>整合包跟随更新</sub></td>
 </tr>
 <tr>
-<td align="center" width="33%"><img src="https://petalfall.org/assets/accounts-1x.0c8d235744.webp" alt="账户页：微软账户卡片，以及离线与外置登录入口" width="240"><br><sub>账户</sub></td>
-<td align="center" width="33%"><img src="https://petalfall.org/assets/crash-1x.24b0d1897b.webp" alt="崩溃分析：日志命中行与调高内存的建议" width="240"><br><sub>崩溃分析</sub></td>
-<td align="center" width="33%"><img src="https://petalfall.org/assets/settings-1x.91d6231642.webp" alt="外观设置：明暗模式、强调色与界面缩放" width="240"><br><sub>外观设置</sub></td>
+<td align="center" width="33%"><img src="https://petalfall.org/readme/accounts.webp" alt="账户页：微软账户卡片，以及离线与外置登录入口" width="240"><br><sub>账户</sub></td>
+<td align="center" width="33%"><img src="https://petalfall.org/readme/crash.webp" alt="崩溃分析：日志命中行与调高内存的建议" width="240"><br><sub>崩溃分析</sub></td>
+<td align="center" width="33%"><img src="https://petalfall.org/readme/settings.webp" alt="外观设置：明暗模式、强调色与界面缩放" width="240"><br><sub>外观设置</sub></td>
 </tr>
 </table>
 
@@ -286,7 +286,7 @@ Rust 侧各 crate 自带单元测试，涉及网络的流程用 wiremock 在本�
 
 | 来源 | 说明 |
 | --- | --- |
-| `PETALFALL_MSA_CLIENT_ID` | 微软登录 client_id。构建时设置会内嵌进二进制，运行期设置会覆盖内嵌的值，`config.json` 里的 `msa_client_id`（设置的「常规 · 高级」）又优先于两者。三处都没有时微软登录显示为不可用，登录报 `MsaClientIdMissing`。仓库里不放这个值，见下文「微软登录与 fork」 |
+| `PETALFALL_MSA_CLIENT_ID` | 微软登录 client_id。构建时设置会内嵌进二进制，运行期设置会覆盖内嵌的值，`config.json` 里的 `msa_client_id`（「设置 · 常规 · 高级」）又优先于两者。三处都没有时微软登录显示为不可用，登录报 `MsaClientIdMissing`。仓库里不放这个值，见下文「微软登录与 fork」 |
 | `PETALFALL_OFFICIAL_BUILD` | 构建时环境变量，标明这是落樱官方发布的构建，取值不论，设了就算。设了它，`PETALFALL_MSA_CLIENT_ID` 或 `PETALFALL_CURSEFORGE_API_KEY` 没设或只有空白时编译直接失败，不会打出微软登录或 CurseForge 不可用的包；dev 分支的 CI 三个都设。fork 与本机构建不用设，没设时「设置 · 关于」的通道标写「本机构建」，不按版本号推 |
 | `PETALFALL_CURSEFORGE_API_KEY` | CurseForge API key，优先读运行期环境变量，其次读构建时嵌入的值，API 请求与 CDN 下载都用它（打开「自动下载受限的 CurseForge 文件」后按文件编号拼出地址的下载除外，这类请求不带 key）。两处都没有时 CurseForge 源会被明确禁用；Modrinth 的搜索与安装不受影响，但 `.mrpack` 里有文件只有 forgecdn 地址时，导入会在准备阶段报 `curseforge_key_missing`（每个文件都另有别的地址时照常导入，forgecdn 那个地址失败后换备用地址）。CDN 拒绝这个 key 时下载任务直接失败（`curseforge_key_rejected`），不换源重试。dev 构建由 CI 从仓库 secret `PETALFALL_CURSEFORGE_API_KEY` 注入；fork 与自行构建请用自己在 CurseForge for Studios 控制台申请的 key |
 | `tauri.conf.json` 的 `plugins.updater` | 自更新需要在发布构建里配置签名公钥，并打开 `requireSignedVersion`，仓库里的配置两项都不带，由 CI 打包时按通道写入。没有公钥、没打开 `requireSignedVersion` 时，或在 debug 构建里，自更新显示为不可用。签名、清单地址、下载源与 CI 的发布链路见 [docs/architecture.md](docs/architecture.md) 的「自更新的清单与下载源」 |
@@ -302,7 +302,7 @@ Rust 侧各 crate 自带单元测试，涉及网络的流程用 wiremock 在本�
 
 1. 在 Azure 门户注册应用，受支持的账户类型选「仅个人 Microsoft 帐户」，在「身份验证」里打开「允许公共客户端流」，不需要客户端密码。
 2. 用 Mojang 的表单 <https://aka.ms/mce-reviewappid> 申请 Minecraft 服务的访问审批。没通过时登录走到最后一步会报 `AppNotApproved`。
-3. 构建时设置 `PETALFALL_MSA_CLIENT_ID`，或者在设置的「常规 · 高级」里填入。
+3. 构建时设置 `PETALFALL_MSA_CLIENT_ID`，或者在「设置 · 常规 · 高级」里填入。
 
 数据落在 `%LOCALAPPDATA%` 下时（不是便携模式，或者是 debug 构建），目录名取自 `petalfall-base` 的 `brand::APP_NAME_EN`。fork 改了品牌名，数据目录随之分开，不会和落樱官方发布的版本共用配置与账户；没改的话，设置里填的 client_id 存在同一个 `config.json` 里，同机落樱官方发布的版本也会用它，可以在同一处清除。
 
@@ -332,6 +332,6 @@ Rust 侧各 crate 自带单元测试，涉及网络的流程用 wiremock 在本�
 - **附加条款**：依 AGPL 第 7 条，代码另附三项条款：保留版权与署名声明；向他人提供修改版的构建产物时，须改用不会与「落樱」「Petalfall」混淆的名称与图标，并写明它不出自原作者；不授予名称与徽记的商标权。全文见 [LICENSE-ADDITIONAL-TERMS.md](LICENSE-ADDITIONAL-TERMS.md)。
 - **素材**：应用图标、像素花瓣徽记等列在 [LICENSE-ASSETS.md](LICENSE-ASSETS.md) 里的原创美术与品牌素材不按 AGPL 授权，另以 [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/deed.zh-hans) 授权：可以非商业地原样转发并署名，不得商用，不得分享改作后的版本（例外：[LICENSE-ASSETS.md](LICENSE-ASSETS.md) 第 10 节第二段所列的机械改动可以非商业地原样分享；只为向本仓库提出贡献，可以在 GitHub 上本仓库的 fork、分支与 PR 中公开其他修改，徽记母版与应用图标除外，期限与其他限制见该节）；安装包里的素材同样如此。适用的文件与署名方式见 [LICENSE-ASSETS.md](LICENSE-ASSETS.md)，协议法律文本见 [LICENSES/CC-BY-NC-ND-4.0.txt](LICENSES/CC-BY-NC-ND-4.0.txt)。
 - **适用时间**：附加条款与素材许可按出处判断：从 https://github.com/ShinoyukiMiyako/Petalfall 加入这两个文件的那次提交及以它为祖先的提交取得的代码与素材，以及用它们构建的程序，都适用，复制进别的仓库、改写历史或删掉这两个文件也一样。从那次提交之前已经存在的提交或 dev.18 及之前的发行版取得的内容，仍按当时随附的许可，不受影响。
-- **第三方**：依赖与字体按各自的许可，清单由 `app/scripts/third-party-licenses.mjs` 在构建时从依赖树生成，可以在应用的「设置 · 关于 · 第三方许可」里查看。
+- **第三方**：依赖与字体按各自的许可，清单由 `app/scripts/third-party-licenses.mjs` 在构建时从依赖树生成，可以在应用的「设置 · 关于 · 第三方许可」里查看。官方发行版在构建时注入并内嵌的模组中文名对照表整理自 MC 百科（`mcmod.cn`），按 [CC BY-NC-SA 3.0 CN](https://creativecommons.org/licenses/by-nc-sa/3.0/cn/) 署名并共享（公开仓库仅保留摘要文件 `crates/petalfall-modplatform/data/mcmod-names.sha256`，自行克隆构建默认以空表编译；商用构建不得注入该表）。
 - **贡献**：向本项目提交贡献前要先签署[贡献者许可协议（CLA）](CLA.md)，流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。素材文件的贡献只经 CLA 授权维护者，被维护者合并进本仓库（定义见 LICENSE-ASSETS.md 第 2.1 节）后由维护者按 CC BY-NC-ND 4.0 发布，见 CONTRIBUTING.md 的「素材」一节。
 - **Minecraft**：Minecraft 是 Mojang Studios 的商标。本项目与 Mojang、Microsoft 无关，也未获得它们的认可。

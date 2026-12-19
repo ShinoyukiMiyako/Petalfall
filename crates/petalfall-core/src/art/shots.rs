@@ -131,8 +131,15 @@ impl TextureService {
         let cached = self.shot_thumbs_dir().join(format!("{key}.jpg"));
         match tokio::fs::read(&cached).await {
             Ok(bytes) => {
-                if let Err(err) = remote::touch(&cached) {
-                    tracing::warn!(path = %cached.display(), error = %err, "刷新截图缩略图的使用时间失败");
+                let touched = cached.clone();
+                match tokio::task::spawn_blocking(move || remote::touch(&touched)).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(err)) => {
+                        tracing::warn!(path = %cached.display(), error = %err, "刷新截图缩略图的使用时间失败");
+                    }
+                    Err(err) => {
+                        tracing::warn!(path = %cached.display(), error = %err, "刷新截图缩略图使用时间的后台任务异常结束");
+                    }
                 }
                 return jpeg(bytes);
             }

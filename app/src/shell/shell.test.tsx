@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // @module-tag heavy-page
-import { visualElementStore } from "framer-motion";
+import { MotionConfig, visualElementStore } from "framer-motion";
 import { act, useLayoutEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../art/illustrations/test-canvas";
@@ -17,7 +17,7 @@ import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launch
 import { activeTasks, sessionOf } from "../state/selectors";
 import type { SessionState } from "../state/session";
 import { useUpdater, type UpdaterApi } from "../state/updater/useUpdater";
-import { keydown, render, setRect, stubMatchMedia, stubResizeObserver, type Rendered } from "../test/dom";
+import { fakeAnimate, keydown, render, setRect, stubMatchMedia, stubResizeObserver, type Rendered, type StubAnimation } from "../test/dom";
 import { CONFIRM_CANCEL_LABEL } from "../ui/ConfirmDialog";
 import { NAV_ANCHOR_ATTR } from "../ui/Page";
 import type { IpcRecorder } from "../test/fake-bridge";
@@ -70,15 +70,16 @@ function PetalsProbe() {
   return null;
 }
 
-async function mount() {
-  view = render(
+async function mount(reduced = false) {
+  const tree = (
     <LauncherProvider>
       <ShellProvider>
         <Probe />
         <OverlayRoot />
       </ShellProvider>
-    </LauncherProvider>,
+    </LauncherProvider>
   );
+  view = render(reduced ? <MotionConfig reducedMotion="always">{tree}</MotionConfig> : tree);
   await act(async () => {
     await settle();
   });
@@ -425,6 +426,97 @@ describe("外壳：导航", () => {
     expect(nav.arrival).toBe("forward");
     act(() => nav.go({ page: "instance", id: "生存", tab: "mods" }));
     expect(nav.arrival).toBe("forward");
+  });
+
+  describe("实例卡片与详情之间的方块", () => {
+    const detail = { page: "instance", id: "生存", tab: "overview" } as const;
+    const tracks: { frames: Keyframe[]; animation: StubAnimation }[] = [];
+
+    beforeEach(() => {
+      stubCanvas();
+      tracks.length = 0;
+      Object.defineProperty(HTMLCanvasElement.prototype, "animate", {
+        configurable: true,
+        value: fakeAnimate((_, frames, _options, animation) => tracks.push({ frames, animation })),
+      });
+    });
+
+    afterEach(() => {
+      Reflect.deleteProperty(HTMLCanvasElement.prototype, "animate");
+    });
+
+    async function cards(reduced = false) {
+      await mount(reduced);
+      const content = document.createElement("div");
+      const scroller = document.createElement("div");
+      const host = document.createElement("div");
+      host.dataset.skInstanceBlock = detail.id;
+      const block = document.createElement("span");
+      block.dataset.skArt = "iso";
+      block.append(document.createElement("canvas"));
+      host.append(block);
+      scroller.append(host);
+      content.append(scroller);
+      setRect(scroller, { left: 84, top: 56, width: 900, height: 600 });
+      // 卡片在内容下方，要先恢复滚动位置才能看见它。
+      block.getBoundingClientRect = () => nav.route.page === "instance"
+        ? new DOMRect(120, 100, 96, 107)
+        : new DOMRect(560, 800 - scroller.scrollTop, 28, 32);
+      shell.bindPageScroll(scroller);
+      act(() => nav.go({ page: "library" }));
+      scroller.scrollTop = 400;
+      return { scroller, block, flying: () => content.querySelector<HTMLCanvasElement>(":scope > canvas") };
+    }
+
+    it("进详情只移动方块，后退在恢复滚动后落回卡片，前进途中换页不残留", async () => {
+      const { scroller, block, flying } = await cards();
+      act(() => nav.go(detail, "instance-card"));
+      expect(nav.arrival).toBe("card");
+      expect(flying()?.style.left).toBe("120px");
+      expect(block.style.visibility).toBe("hidden");
+      expect(tracks[0]?.frames[0]?.translate).toBe("406px 262.5px");
+      expect(Number(tracks[1]?.frames[0]?.scale)).toBeCloseTo(28 / 96);
+      for (const { animation } of tracks) {
+        animation.finish();
+        animation.onfinish?.();
+      }
+      expect(block.style.visibility).toBe("");
+      expect(flying()).toBeNull();
+      act(() => nav.back());
+      expect(scroller.scrollTop).toBe(400);
+      expect(flying()?.style.top).toBe("400px");
+      expect(tracks[2]?.frames[0]?.translate).toBe("-406px -262.5px");
+      expect(Number(tracks[3]?.frames[0]?.scale)).toBeCloseTo(96 / 28);
+      const returning = flying();
+      if (!returning) throw new Error("缺少返回卡片的方块");
+      setRect(returning, { left: 300, top: 220, width: 56, height: 62 });
+      act(() => nav.forward());
+      expect(Number(tracks[5]?.frames[0]?.scale)).toBeCloseTo(56 / 96);
+      act(() => nav.go({ page: "home" }));
+      expect(flying()).toBeNull();
+      expect(block.style.visibility).toBe("");
+    });
+
+    it("普通导航、方块滚出视口时都不交接", async () => {
+      const { scroller, flying } = await cards();
+      act(() => nav.go(detail));
+      act(() => nav.back());
+      scroller.scrollTop = 0;
+      act(() => nav.go(detail, "instance-card"));
+      expect(nav.arrival).toBe("go");
+      act(() => nav.back());
+      expect(tracks).toHaveLength(0);
+      expect(flying()).toBeNull();
+    });
+
+    it("减少动画时进入、后退均保留页面自己的淡入", async () => {
+      const { block } = await cards(true);
+      act(() => nav.go(detail, "instance-card"));
+      expect(nav.arrival).toBe("go");
+      act(() => nav.back());
+      expect(tracks).toHaveLength(0);
+      expect(block.style.visibility).toBe("");
+    });
   });
 
   it("同一页换标签：锚点滚出视口上方时先瞬时滚回锚点（留出它的 scroll-margin-top），锚点在视口里或没有锚点时不动", async () => {

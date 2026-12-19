@@ -89,6 +89,7 @@ describe("mock 持久化", () => {
       "slug.mock.java",
       "slug.mock.modpack-sync",
       "slug.mock.mods",
+      "slug.mock.pack-signed-card",
       "slug.mock.system",
       "slug.mock.ui-shape",
     ]);

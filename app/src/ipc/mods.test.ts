@@ -158,11 +158,11 @@ describe("实例 Mod 列表", () => {
 
   it("启停改文件名并返回新路径；已是目标状态不动；文件不在如实报错", async () => {
     const path = await setModEnabled(MOCK_MOD_INSTANCE, "gvQqBUqZ-0.11.2.jar.disabled", true);
-    expect(path.endsWith("/1.20.1-Fabric/mods/gvQqBUqZ-0.11.2.jar")).toBe(true);
+    expect(path.endsWith("\\1.20.1-Fabric\\mods\\gvQqBUqZ-0.11.2.jar")).toBe(true);
     expect((await listMods(MOCK_MOD_INSTANCE))[2]).toMatchObject({ file_name: "gvQqBUqZ-0.11.2.jar", enabled: true });
 
     const same = await setModEnabled(MOCK_MOD_INSTANCE, "handmade-1.0.jar", true);
-    expect(same.endsWith("/mods/handmade-1.0.jar")).toBe(true);
+    expect(same.endsWith("\\mods\\handmade-1.0.jar")).toBe(true);
     expect((await listMods(MOCK_MOD_INSTANCE))[3].enabled).toBe(true);
     expect(await failure(setModEnabled(MOCK_MOD_INSTANCE, "ghost.jar", false))).toMatchObject({ code: "mod_platform_failed" });
   });
@@ -221,7 +221,7 @@ describe("移除", () => {
     setMockModFileBusy(MOCK_MOD_INSTANCE, "AANobbMI-0.5.3.jar", true);
     const error = await failure(removeMod(MOCK_MOD_INSTANCE, "AANobbMI-0.5.3.jar"));
     expect(isModFileBusy(error)).toBe(true);
-    expect((error.detail as { path: string }).path.endsWith("/mods/AANobbMI-0.5.3.jar")).toBe(true);
+    expect((error.detail as { path: string }).path.endsWith("\\mods\\AANobbMI-0.5.3.jar")).toBe(true);
     expect(await listMods(MOCK_MOD_INSTANCE)).toHaveLength(4);
     expect(isModFileBusy(new IpcError("io", "x"))).toBe(false);
   });
@@ -292,7 +292,7 @@ describe("更新检查与更新", () => {
     await setModEnabled(MOCK_MOD_INSTANCE, "AANobbMI-0.5.3.jar", false);
     const outcome = await updateMod("task-off", mockGameDir(), MOCK_MOD_INSTANCE, "AANobbMI-0.5.3.jar.disabled", "sodium-060");
     expect(outcome.file_name).toBe("AANobbMI-0.6.0.jar.disabled");
-    expect(outcome.path.endsWith("/mods/AANobbMI-0.6.0.jar.disabled")).toBe(true);
+    expect(outcome.path.endsWith("\\mods\\AANobbMI-0.6.0.jar.disabled")).toBe(true);
 
     const row = (await listMods(MOCK_MOD_INSTANCE)).find((m) => m.file_name === "AANobbMI-0.6.0.jar.disabled");
     expect(row).toMatchObject({ enabled: false, source: { version_id: "sodium-060", version_number: "0.6.0" } });
@@ -365,10 +365,10 @@ describe("批量启停", () => {
     ]);
     const [first, busy, third] = results;
     if (first.status !== "ok" || busy.status !== "error" || third.status !== "ok") throw new Error("结果的状态与断言不符");
-    expect(first.path).toBe(`C:/Games/.minecraft/versions/${MOCK_MOD_INSTANCE}/mods/${SODIUM}.disabled`);
-    expect(third.path).toBe(`C:/Games/.minecraft/versions/${MOCK_MOD_INSTANCE}/mods/${HANDMADE}.disabled`);
+    expect(first.path).toBe(`D:\\Games\\Launcher\\.minecraft\\versions\\${MOCK_MOD_INSTANCE}\\mods\\${SODIUM}.disabled`);
+    expect(third.path).toBe(`D:\\Games\\Launcher\\.minecraft\\versions\\${MOCK_MOD_INSTANCE}\\mods\\${HANDMADE}.disabled`);
     expect(busy.error.code).toBe("mod_file_busy");
-    expect(busy.error.detail).toEqual({ path: `C:/Games/.minecraft/versions/${MOCK_MOD_INSTANCE}/mods/${FABRIC_API}` });
+    expect(busy.error.detail).toEqual({ path: `D:\\Games\\Launcher\\.minecraft\\versions\\${MOCK_MOD_INSTANCE}\\mods\\${FABRIC_API}` });
     expect(await states()).toEqual([
       [`${SODIUM}.disabled`, false],
       [FABRIC_API, true],
@@ -379,7 +379,7 @@ describe("批量启停", () => {
 
   it("已是目标状态的原样返回；名字不合法、文件不在的那一项各自报错，不影响别的文件", async () => {
     const results = await setModsEnabled(MOCK_MOD_INSTANCE, ["gvQqBUqZ-0.11.2.jar.disabled", HANDMADE, "config.toml", "ghost.jar.disabled"], true);
-    expect(results.map((r) => (r.status === "ok" ? ["ok", r.path.split("/").pop()] : ["error", r.error.code]))).toEqual([
+    expect(results.map((r) => (r.status === "ok" ? ["ok", r.path.split("\\").pop()] : ["error", r.error.code]))).toEqual([
       ["ok", "gvQqBUqZ-0.11.2.jar"],
       ["ok", HANDMADE],
       ["error", "io"],
@@ -402,7 +402,7 @@ describe("批量启停", () => {
     if (conflict.status !== "error") throw new Error("目标文件已存在时应当报错");
     expect(conflict.error).toMatchObject({
       code: "mod_state_conflict",
-      message: `Mod 启用状态切换失败：目标文件已存在 C:/Games/.minecraft/versions/${MOCK_MOD_INSTANCE}/mods/${SODIUM}.disabled`,
+      message: `Mod 启用状态切换失败：目标文件已存在 D:\\Games\\Launcher\\.minecraft\\versions\\${MOCK_MOD_INSTANCE}\\mods\\${SODIUM}.disabled`,
     });
     expect((await states()).filter(([name]) => String(name).startsWith(SODIUM))).toEqual([
       [SODIUM, true],

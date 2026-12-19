@@ -699,10 +699,17 @@ impl TextureService {
                         None => return TexResponse::Failed(format!("{} 不是图片", path.display())),
                     },
                 };
-                if kind == Registered::Thumb
-                    && let Err(err) = remote::touch(&path)
-                {
-                    tracing::warn!(path = %path.display(), error = %err, "刷新缩略图使用时间失败");
+                if kind == Registered::Thumb {
+                    let touched = path.clone();
+                    match tokio::task::spawn_blocking(move || remote::touch(&touched)).await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(err)) => {
+                            tracing::warn!(path = %path.display(), error = %err, "刷新缩略图使用时间失败");
+                        }
+                        Err(err) => {
+                            tracing::warn!(path = %path.display(), error = %err, "刷新缩略图使用时间的后台任务异常结束");
+                        }
+                    }
                 }
                 TexResponse::Found {
                     content_type,
@@ -973,7 +980,7 @@ impl TextureService {
     pub async fn thumb_register(&self, url: &str) -> Result<String, ThumbError> {
         remote::check_thumb_url(url)?;
         let key = remote::sha1_hex(url.as_bytes());
-        if self.cached_thumb(&key)? {
+        if self.cached_thumb(&key).await? {
             return Ok(key);
         }
         let bytes = remote::fetch_thumb(&self.http(), url).await?;
@@ -992,7 +999,7 @@ impl TextureService {
         }
         let parsed = net.admit(url)?;
         let key = remote::sha1_hex(url.as_bytes());
-        if self.cached_thumb(&key)? {
+        if self.cached_thumb(&key).await? {
             return Ok(key);
         }
         let bytes = net.fetch(parsed).await?;
@@ -1000,15 +1007,22 @@ impl TextureService {
     }
 
     /// 缓存里已经有这张图时登记上、刷新使用时间，返回 true；没有时返回 false。
-    fn cached_thumb(&self, key: &str) -> Result<bool, ThumbError> {
+    async fn cached_thumb(&self, key: &str) -> Result<bool, ThumbError> {
         let path = self.thumbs_dir().join(key);
-        match remote::touch(&path) {
-            Ok(()) => {
+        let touched = path.clone();
+        match tokio::task::spawn_blocking(move || remote::touch(&touched)).await {
+            Ok(Ok(())) => {
                 lock(&self.inner.state).thumbs.insert(key.to_owned(), path);
                 Ok(true)
             }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(source) => Err(ThumbError::Io { path, source }),
+            Ok(Err(err)) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Ok(Err(source)) => Err(ThumbError::Io { path, source }),
+            Err(err) => Err(ThumbError::Io {
+                path,
+                source: std::io::Error::other(format!(
+                    "刷新缩略图使用时间的后台任务异常结束：{err}"
+                )),
+            }),
         }
     }
 

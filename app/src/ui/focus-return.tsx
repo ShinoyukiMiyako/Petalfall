@@ -10,7 +10,7 @@
 //   记下的会是浮层内部刚被聚焦的元素。
 // - 关闭时在 layout effect 的执行阶段归还，而不是在清理函数里。更新时的清理函数跑在 DOM 变更阶段，
 //   React 在变更阶段结束后会把焦点恢复到提交前的元素（只要它还在文档里）；浮层退场动画期间节点仍在，
-//   在清理里归还的焦点会被立刻拉回正在退场的浮层。整个组件卸载时浮层随之移除，才在清理里归还。
+//   在清理里归还的焦点会被立刻拉回正在退场的浮层。整个组件直接卸载时，等焦点圈定撤掉再归还。
 // - 开发构建的 StrictMode 在新挂载后把 layout effect 拆掉再重跑一遍，拆的那一步不是卸载，不能归还：在那里归还的话，
 //   焦点先跳出浮层、被圈定拉到头部的「关闭」，重跑时又把「关闭」记成打开前的焦点，关上后焦点回不到打开前的元素。
 //   insertion effect 不在重跑之列，它的清理只在真正卸载时执行，且紧挨在同一组件的 layout 清理之前，借它给卸载打标记。
@@ -113,7 +113,13 @@ export function FocusReturnPoint({ active, shouldReturn, handle }: FocusReturnPo
   );
   useLayoutEffect(
     () => () => {
-      if (unmounting.current && previous.current !== null) restoreRef.current();
+      if (!unmounting.current || previous.current === null) return;
+      queueMicrotask(() => {
+        const focused = document.activeElement;
+        if (focused === null || focused === document.body || focused === document.documentElement || !focused.isConnected) {
+          restoreRef.current();
+        }
+      });
     },
     [],
   );

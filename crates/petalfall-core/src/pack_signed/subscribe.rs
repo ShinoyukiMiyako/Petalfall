@@ -12,7 +12,6 @@
 //!   （`.disabled`）；提交点之前失败可回滚并保留账本以供重试，提交点已删则绝不再重新启用受管 Mod。
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::future::Future;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -44,14 +43,15 @@ use super::{
 };
 use crate::config::PinnedServer;
 use crate::data_format::{GameDirCheck, GuardMode};
+use crate::download_stage::{DownloadStage, StageHold};
 use crate::error::{CoreError, Result};
 use crate::event::{CoreEvent, EventSink, InstallPhase, emit};
 use crate::facade::Petalfall;
 use crate::instance_install::PhaseAnnouncer;
 use crate::instances::java_readable_name;
 use crate::modpack::{
-    InstanceDirCreated, base_install_phases, create_instance_dir, name_error, natural_versions_of,
-    remove_instance_dir, validate_instance_name, write_marker,
+    InstanceDirCreated, create_instance_dir, name_error, natural_versions_of, remove_instance_dir,
+    validate_instance_name, write_marker,
 };
 use crate::pack_landing::fold_case;
 use crate::pack_sync::policy::{is_mod_path, strip_disabled};
@@ -466,9 +466,9 @@ impl Petalfall {
         })
     }
 
-    /// 首次订阅第二步：建实例目录、写 `IncompleteKind::Modpack` 标记、装游戏与加载器、开启隔离、
-    /// 写绑定与 `seen`、执行首次对齐并清理未完成标记。失败或取消时删掉这个实例目录，删之前把已经下好的文件留进
-    /// 重试位，再次订阅时先取回来（见 `pack_retry`）。
+    /// 首次订阅第二步：建实例目录、写 `IncompleteKind::Modpack` 标记、开启隔离、写绑定与 `seen`，再让游戏与加载器的
+    /// 安装和整合包文件的下载同时跑，两路都完了才落位并清理未完成标记。失败或取消时删掉这个实例目录，删之前把已经
+    /// 下好的文件留进重试位，再次订阅时先取回来（见 `pack_retry`）。
     pub async fn execute_signed_subscription(
         &self,
         prepared: PreparedSignedSubscription,
@@ -488,70 +488,62 @@ impl Petalfall {
                     .map(|l| l.kind),
             ),
         );
+        let report_phase = |phase| announcer.enter(phase);
         let created = &prepared.dir_created();
         self.execute_signed_subscription_with(
             prepared,
             task_id,
             events,
-            |petalfall, name, version_dir, manifest, events| {
-                let announcer = &announcer;
-                async move {
-                    petalfall
-                        .install_instance_base(
-                            &name,
-                            &version_dir,
-                            &manifest.game.minecraft,
-                            manifest.game.loader.as_ref(),
-                            announcer,
-                            events,
-                        )
-                        .await
-                }
+            Some(&report_phase),
+            async |petalfall, name, version_dir, manifest, stage, hold| {
+                petalfall
+                    .install_instance_base(
+                        name,
+                        version_dir,
+                        &manifest.game.minecraft,
+                        manifest.game.loader.as_ref(),
+                        events,
+                        stage,
+                        Some(hold),
+                    )
+                    .await
             },
-            |petalfall, name, _version_dir, signed, task_id, events| {
-                let announcer = &announcer;
-                async move {
-                    petalfall
-                        .initial_signed_align(
-                            &name,
-                            &signed,
-                            revocations,
-                            &task_id,
-                            created,
-                            announcer,
-                            events,
-                        )
-                        .await?;
-                    Ok(())
-                }
+            async |petalfall, name, signed| {
+                petalfall
+                    .initial_signed_fetch(name, signed, revocations, created, events)
+                    .await
+            },
+            async |petalfall, name, fetched| {
+                petalfall
+                    .initial_signed_apply(name, fetched, task_id, &announcer)
+                    .await?;
+                Ok(())
             },
         )
         .await
     }
 
-    /// 可注入基础安装与首次对齐回调的订阅执行入口，供单元测试在不联真实网络或并行适配未合入时验证全流程。
-    async fn execute_signed_subscription_with<'a, BaseF, BaseFut, AlignF, AlignFut>(
-        &'a self,
+    /// 可注入基础安装与首次对齐两段的订阅执行入口，供单元测试在不联真实网络时验证全流程。
+    ///
+    /// `install_base` 与 `fetch` 拿合用一份文件名额的门面快照同时跑，`apply` 在两路都完成之后拿原门面跑。
+    #[allow(clippy::too_many_arguments)]
+    async fn execute_signed_subscription_with<T>(
+        &self,
         prepared: PreparedSignedSubscription,
         task_id: &str,
-        events: Option<&'a EventSink>,
-        install_base: BaseF,
-        align_initial: AlignF,
-    ) -> Result<SubscribeSignedOutcome>
-    where
-        BaseF:
-            FnOnce(&'a Petalfall, String, PathBuf, SyncManifest, Option<&'a EventSink>) -> BaseFut,
-        BaseFut: Future<Output = Result<usize>>,
-        AlignF: FnOnce(
-            &'a Petalfall,
-            String,
-            PathBuf,
-            SignedManifest,
-            String,
-            Option<&'a EventSink>,
-        ) -> AlignFut,
-        AlignFut: Future<Output = Result<()>>,
-    {
+        events: Option<&EventSink>,
+        announce: Option<&(dyn Fn(InstallPhase) + Send + Sync)>,
+        install_base: impl AsyncFnOnce(
+            &Petalfall,
+            &str,
+            &Path,
+            &SyncManifest,
+            &DownloadStage<'_>,
+            StageHold<'_>,
+        ) -> Result<usize>,
+        fetch: impl AsyncFnOnce(&Petalfall, &str, &SignedManifest) -> Result<T>,
+        apply: impl AsyncFnOnce(&Petalfall, &str, T) -> Result<()>,
+    ) -> Result<SubscribeSignedOutcome> {
         let PreparedSignedSubscription {
             name,
             link,
@@ -589,15 +581,6 @@ impl Petalfall {
         write_marker(&version_dir, task_id).await?;
 
         let populate = async {
-            let missing_assets = install_base(
-                self,
-                name.clone(),
-                version_dir.clone(),
-                signed.manifest.clone(),
-                events,
-            )
-            .await?;
-
             VersionSettingsStore::for_version_dir(&version_dir)
                 .save(&VersionSettings {
                     isolation: IsolationOverride::Enabled,
@@ -652,15 +635,31 @@ impl Petalfall {
             write_binding(&version_dir, &binding).await?;
             write_seen(&version_dir, &signed).await?;
 
-            align_initial(
-                self,
-                name.clone(),
-                version_dir.clone(),
-                signed.clone(),
-                task_id.to_owned(),
-                events,
+            let grouped = self.group_downloads(events);
+            let stage = grouped.stage(announce);
+            let base_hold = stage.hold();
+            let fetch_hold = stage.hold();
+            let (missing_assets, fetched) = petalfall_download::join_or_stop(
+                grouped.stop(),
+                CoreError::is_cancelled,
+                Box::pin(install_base(
+                    grouped.petalfall(),
+                    &name,
+                    &version_dir,
+                    &signed.manifest,
+                    &stage,
+                    base_hold,
+                )),
+                Box::pin(async {
+                    let _hold = fetch_hold;
+                    fetch(grouped.petalfall(), &name, &signed).await
+                }),
             )
             .await?;
+            drop(stage);
+            drop(grouped);
+
+            apply(self, &name, fetched).await?;
 
             MarkerStore::for_version_dir(&version_dir).clear().await?;
             emit(
@@ -996,14 +995,14 @@ impl Petalfall {
     }
 }
 
-/// 首次签名订阅任务的完整步骤表：先装原版与加载器，再依次走对齐计划、拉取暂存与应用落地。
+/// 首次签名订阅任务的完整步骤表：游戏本体、加载器与整合包文件合成一步下载，Forge 系再排队执行安装器，最后应用落地。
+/// 没有元数据一步：下载那一步开工前就拿好了守卫，基础安装不再自己报元数据。
 pub(crate) fn signed_subscribe_phases(loader: Option<PackLoaderKind>) -> Vec<InstallPhase> {
-    let mut plan = base_install_phases(loader);
-    plan.extend([
-        InstallPhase::ModpackSyncPlan,
-        InstallPhase::ModpackSyncFetch,
-        InstallPhase::ModpackSyncApply,
-    ]);
+    let mut plan = vec![InstallPhase::Downloads];
+    if let Some(PackLoaderKind::Forge | PackLoaderKind::NeoForge) = loader {
+        plan.extend([InstallPhase::LoaderQueue, InstallPhase::LoaderProcessors]);
+    }
+    plan.push(InstallPhase::ModpackSyncApply);
     plan
 }
 
@@ -2585,20 +2584,26 @@ mod tests {
                 prepared,
                 "task-sub-1",
                 None,
-                |_p, name, version_dir, _m, _e| async move {
-                    write_minimal_instance_json(&version_dir, &name);
+                None,
+                async |_p, name, version_dir, _m, _stage, _hold| {
+                    write_minimal_instance_json(version_dir, name);
                     Ok(2)
                 },
-                |_p, _name, version_dir, signed, _tid, _e| async move {
-                    // 假适配：检查绑定与 seen 已先落盘，applied 初始为 None，再写回 applied。
-                    let mut binding = read_binding(&version_dir).await?.expect("绑定应已写入");
+                async |p, name, signed| {
+                    // 假甲段：绑定与 seen 应在两路开跑前落盘，applied 初始为 None。
+                    let version_dir = p.existing_instance_dir(name).await?;
+                    let binding = read_binding(&version_dir).await?.expect("绑定应已写入");
                     assert!(binding.applied.is_none());
                     assert!(
                         read_seen(&version_dir, &signed.signer, &url)
                             .await?
                             .is_some()
                     );
-                    binding.applied = Some(signed.manifest.release.stamp.clone());
+                    Ok((version_dir, signed.manifest.release.stamp.clone()))
+                },
+                async |_p, _name, (version_dir, stamp)| {
+                    let mut binding = read_binding(&version_dir).await?.expect("绑定应已写入");
+                    binding.applied = Some(stamp);
                     write_binding(&version_dir, &binding).await?;
                     Ok(())
                 },
@@ -2695,8 +2700,9 @@ mod tests {
                 prepared,
                 "task-fail-9",
                 None,
-                |_p, _name, version_dir, _m, _e| async move {
-                    let marker = MarkerStore::for_version_dir(&version_dir)
+                None,
+                async |_p, _name, version_dir, _m, _stage, _hold| {
+                    let marker = MarkerStore::for_version_dir(version_dir)
                         .load()
                         .await?
                         .expect("建目录后应先写下未完成标记");
@@ -2712,7 +2718,8 @@ mod tests {
                     }
                     .into())
                 },
-                |_p, _n, _d, _s, _t, _e| async { Ok(()) },
+                async |_p, _n, _s| Ok(()),
+                async |_p, _n, ()| Ok(()),
             )
             .await
             .unwrap_err();
@@ -2730,6 +2737,79 @@ mod tests {
                 .await
                 .unwrap(),
             DiscardedImport::AlreadyGone
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn subscribe_starts_pack_fetch_before_base_install_finishes() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let pack_server = MockServer::start().await;
+        let modrinth = MockServer::start().await;
+        let key = generate_key("pass").unwrap();
+        let url = Url::parse(&format!("{}/manifest.json", pack_server.uri())).unwrap();
+        let (bytes, sig) = sign_manifest_json(
+            &url,
+            &key,
+            "pass",
+            &sample_payload(&pack_server.uri(), "并行测试服", 1),
+        );
+        mount_signed_manifest(&pack_server, "/manifest.json", bytes.clone(), sig).await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let facade = test_facade(dir.path(), &modrinth.uri());
+        let link = super::super::link::subscription_link(&url, &key.public);
+        let req = SubscribeSignedRequest {
+            link,
+            digest: preview_digest(&url, true, &bytes, &key.public),
+            name: Some("并行实例".into()),
+            groups: vec![],
+            pin_servers: vec![],
+            mode: SignedMode::Auto,
+        };
+        let prepared = facade
+            .prepare_signed_subscription_with(&req, &no_revocation)
+            .await
+            .unwrap();
+
+        let fetch_started = tokio::sync::Notify::new();
+        let base_done = AtomicBool::new(false);
+        let outcome = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            facade.execute_signed_subscription_with(
+                prepared,
+                "task-par-1",
+                None,
+                None,
+                async |_p, name, version_dir, _m, _stage, _hold| {
+                    // 基础安装等甲段开跑才收尾：两路先后跑的话这里永远等不到。
+                    fetch_started.notified().await;
+                    write_minimal_instance_json(version_dir, name);
+                    base_done.store(true, Ordering::SeqCst);
+                    Ok(0)
+                },
+                async |_p, _name, _signed| {
+                    let base_finished_first = base_done.load(Ordering::SeqCst);
+                    fetch_started.notify_one();
+                    Ok(base_finished_first)
+                },
+                async |_p, _name, base_finished_first| {
+                    assert!(!base_finished_first, "甲段开跑时基础安装不该已经完成");
+                    assert!(base_done.load(Ordering::SeqCst), "乙段要等基础安装完成");
+                    Ok(())
+                },
+            ),
+        )
+        .await
+        .expect("整合包文件的下载要与基础安装同时开跑")
+        .unwrap();
+
+        assert!(
+            MarkerStore::for_version_dir(&outcome.version_dir)
+                .load()
+                .await
+                .unwrap()
+                .is_none()
         );
     }
 

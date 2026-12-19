@@ -130,6 +130,26 @@ export function monthSummary(activity: PlayActivity, month: string): MonthSummar
   return { playedDays, minutes };
 }
 
+export interface MonthInstancePlay {
+  versionId: string;
+  minutes: number;
+}
+
+/** 一个月（YYYY-MM）里各实例累计游玩的分钟数，按时长倒序（并列保持首次出现顺序）。 */
+export function monthTopInstances(activity: PlayActivity, month: string): MonthInstancePlay[] {
+  const totals = new Map<string, number>();
+  for (const [date, day] of activity.days) {
+    if (monthOf(date) !== month) continue;
+    for (const entry of day.instances) {
+      if (entry.minutes <= 0) continue;
+      totals.set(entry.version_id, (totals.get(entry.version_id) ?? 0) + entry.minutes);
+    }
+  }
+  return [...totals.entries()]
+    .map(([versionId, minutes]) => ({ versionId, minutes }))
+    .sort((a, b) => b.minutes - a.minutes);
+}
+
 export interface LoaderShare {
   loader: LoaderKind;
   /** 0-1。 */

@@ -449,23 +449,23 @@ describe("实例详情：本实例的进度在走", () => {
     if (task === undefined || task.status !== "running") throw new Error("新建任务应在进行中");
     const before = { ...renders };
     act(() => {
-      emit(CORE_EVENT, { kind: "phase", task_id: `${task.id}#1`, plan: ["metadata", "loader_profile", "libraries", "assets", "natives"], index: 2 });
+      emit(CORE_EVENT, { kind: "phase", task_id: `${task.id}#1`, plan: ["metadata", "downloads", "template"], index: 1 });
     });
     for (let i = 1; i <= 20; i++) {
       act(() => {
         emit(CORE_EVENT, { kind: "download", task_id: `${task.id}#1`, total: 40, finished: i, bytes: i * 1000, total_bytes: 40_000, transferred: i * 1000, speed: 1_000_000 });
       });
     }
-    // 权重 1 + 1 + 7 + 11 + 1 = 21，前两步占 2，库这一步走了一半：(2 + 3.5) / 21
+    // 权重 1 + 30 + 1 = 32，第一步占 1，下载这一步走了一半：(1 + 15) / 32
     const progress = launcher.state.tasks.find((t) => t.id === task.id)?.progress;
     if (progress === undefined) throw new Error("新建任务不见了");
-    expect(progress).toBeCloseTo(5.5 / 21, 10);
-    expect(document.body.textContent).toContain(HERO_COPY.installing("26%"));
+    expect(progress).toBeCloseTo(16 / 32, 10);
+    expect(document.body.textContent).toContain(HERO_COPY.installing("50%"));
     await stepFrames(40);
-    expect(document.body.textContent).toContain(`26%${OVERVIEW_COPY.installStepProgressTail("第 3 步，共 5 步：下载游戏本体与库文件", formatSpeed(1_000_000))}`);
+    expect(document.body.textContent).toContain(`50%${OVERVIEW_COPY.installStepProgressTail("第 2 步，共 3 步：下载所需文件", formatSpeed(1_000_000))}`);
     expect(document.body.textContent).not.toContain(formatBytes(40_000));
     // 头图胶囊的副行放不下整句，写短的
-    expect(document.body.textContent).toContain("下载游戏本体与库文件 · 第 3/5 步");
+    expect(document.body.textContent).toContain("下载所需文件 · 第 2/3 步");
     expect(renders).toEqual(before);
   });
 

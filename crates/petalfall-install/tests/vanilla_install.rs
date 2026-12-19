@@ -1,7 +1,7 @@
 //! 原版安装端到端集成测试（本地 mock）。
 //!
-//! 把 VanillaInstaller 的完整链路跑通：版本清单 -> 版本 JSON（sha1 校验落盘）-> client.jar + 库 +
-//! 日志配置 + assetIndex -> 资源对象补全 -> natives 解压。所有官方域名经注入的自定义 SourceResolver
+//! 把 VanillaInstaller 的完整链路跑通：版本清单 -> 版本 JSON（sha1 校验落盘）-> 两路同时补全：client.jar、
+//! 库与日志配置一路，下完解压 natives；assetIndex 与资源对象一路。所有官方域名经注入的自定义 SourceResolver
 //! 指向 mock 服务，资源对象走 resources.download.minecraft.net 的改写以覆盖真实下载路径。
 
 use std::io::Cursor;
@@ -448,8 +448,8 @@ async fn more_missing_assets_or_a_missing_library_still_fail_the_install() {
     let library = b"lib".as_slice();
     for (missing_assets, library, expected) in [
         ([3, 7].as_slice(), Some(library), (10, 2)),
-        // 这一批是客户端 jar、资源索引与这个库。
-        ([].as_slice(), None, (3, 1)),
+        // 这一批是客户端 jar 与这个库，资源索引在另一路。
+        ([].as_slice(), None, (2, 1)),
     ] {
         let server = MockServer::start().await;
         mount_release_with_assets(&server, missing_assets, library).await;

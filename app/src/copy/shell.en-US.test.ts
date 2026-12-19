@@ -13,6 +13,7 @@ describe("英文界面的外壳文案", () => {
   it("数量按单复数写", () => {
     expect([1, 2].map(PEEK_COPY.failed)).toEqual(["1 task failed", "2 tasks failed"]);
     expect([0, 1, 2].map(ISLAND_COPY.stageWarnings)).toEqual(["0 warnings", "1 warning", "2 warnings"]);
+    expect([1, 2].map(ISLAND_COPY.taskListTitle)).toEqual(["1 download task", "2 download tasks"]);
     expect(ISLAND_COPY.labelWithOthers("Skyblock", "Running 12:03", 1)).toBe("Skyblock: Running 12:03. 1 more game session. View details");
     expect(ISLAND_COPY.labelWithOthers("Skyblock", "Running 12:03", 2)).toBe("Skyblock: Running 12:03. 2 more game sessions. View details");
   });

@@ -43,17 +43,21 @@ export const HOME_COPY = {
   downloadsProgress: "Overall download progress",
   today: "Today",
   todayNone: "Not yet",
+  todayStreak: (n: number) => `Today · ${days(n)}`,
   streak: "Streak",
   days,
+  totalHours: (hours: number) => `${formatCount(hours)} ${hours === 1 ? "hr" : "hrs"}`,
+  totalInstances: (n: number) => (n === 1 ? "Total · 1 instance" : `Total · ${n} instances`),
 
   // ---- 继续游玩
   continueTag: "Continue playing",
   lastPlayed: (relative: string) => `Last played ${relative}`,
   neverPlayed: "Not played yet",
   lastPlayedUnknown: "Couldn't read the last played time",
-  switchInstance: "Switch",
-  switchCurrent: "Current",
-  allInstances: "All instances",
+  deckLabel: "Switch instance",
+  deckHint: "Scroll or use the arrow keys to switch to another instance",
+  deckPosition: (index: number, total: number) => `${index} / ${total}`,
+  deckItem: (index: number, total: number, name: string) => `Switch to “${name}” (${index} of ${total})`,
   modCount: (n: number) => (n === 1 ? "1 mod" : `${n} mods`),
   modpack: (name: string, version: string | null) => (version === null ? name : `${name} ${version}`),
   playtime: (minutes: number) => `${formatPlaytime(minutes)} played`,
@@ -65,13 +69,7 @@ export const HOME_COPY = {
   createInstance: "New instance",
   importModpack: "Import modpack",
   retry: "Retry",
-
-  // ---- 最近游玩
-  recentTitle: "Recently played",
-  recentHint: "Click a card for details, or its lower-right button to play",
   openInstance: (name: string) => `Open “${name}”`,
-  recentMeta: (relative: string, loader: string) => `${relative} · ${loader}`,
-  packHint: (label: string, hint: string) => `${label}: ${hint}`,
 
   // ---- 游玩日历
   calendarTitle: "Playtime calendar",
@@ -81,6 +79,7 @@ export const HOME_COPY = {
   nextMonth: "Next month",
   dayLabel: (month: number, day: number, weekday: number) => `${WEEKDAY_CHAR[weekday]}, ${monthShort(month)} ${day}`,
   dayNoPlay: "Not played",
+  monthTopTitle: "Top played",
   dayDeleted: "The instances played that day have been deleted",
   noRecords: "No play history yet",
   statsError: "Couldn't load play history",

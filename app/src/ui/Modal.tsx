@@ -98,6 +98,10 @@ export interface ModalProps {
    * 与这个值无关。数据在子组件内部晚到、Modal 这一层不重渲染时，可以借这一点接住（给变尺寸的那一块 layout 与它自己的外形作依赖）。
    */
   layoutKey?: string | number;
+  /** 面板仅淡入淡出，内容布局直接到位，给有独立共享元素动画的窗口使用。 */
+  motionMode?: "fade";
+  /** 与面板同层、独立于面板进退场的装饰，由调用方标为不可交互。 */
+  overlay?: ReactNode;
   /**
    * 弹窗开着时换成了另一件事（外壳的确认被新的确认顶掉）就换一个值：按打开时的规则重新做一次初始聚焦
    * （带 data-autofocus 的元素优先）。弹窗原地换内容，遮罩与面板不重挂。不传时初始聚焦只在打开时做一次。
@@ -147,9 +151,12 @@ export function Modal(props: ModalProps) {
       <FocusReturnPoint active={showing} />
       {root &&
         createPortal(
-          <AnimatePresence propagate={framed} onExitComplete={() => setFramed(false)}>
-            {showing && <ModalFrame key={generation} {...props} />}
-          </AnimatePresence>,
+          <>
+            <AnimatePresence propagate={framed} onExitComplete={() => setFramed(false)}>
+              {showing && <ModalFrame key={generation} {...props} />}
+            </AnimatePresence>
+            {parentPresent && props.overlay}
+          </>,
           root,
         )}
     </>
@@ -171,6 +178,7 @@ function ModalFrame({
   stableGutter = false,
   hideClose = false,
   layoutKey,
+  motionMode,
   requestKey,
   className,
   children,
@@ -187,6 +195,8 @@ function ModalFrame({
   const radius = useMotionValue("var(--sk-r-xl)");
   // 减少动画时进出只动透明度：根部 MotionConfig 只把位移与缩放改成一步到位，照用平常的进出，关上的那一帧面板先下沉缩小一截再淡出
   const reduced = useReducedMotionConfig() === true;
+  const fadeOnly = reduced || motionMode === "fade";
+  const morph = motionMode !== "fade";
 
   useFocusTrap(boxRef, present);
 
@@ -268,18 +278,18 @@ function ModalFrame({
         tabIndex={-1}
         className={cx(styles.dialog, className)}
         data-size={size}
-        layout
+        layout={morph}
         layoutDependency={layoutKey}
         transition={MORPH}
         style={{ borderRadius: radius }}
-        initial={reduced ? insertItemFade.initial : { opacity: 0, y: 12, scale: 0.97 }}
-        animate={reduced ? insertItemFade.animate : { opacity: 1, y: 0, scale: 1, transition: { ...springs.soft, opacity: fade.in } }}
-        exit={reduced ? insertItemFade.exit : { opacity: 0, y: 6, scale: 0.98, transition: fade.out }}
+        initial={fadeOnly ? insertItemFade.initial : { opacity: 0, y: 12, scale: 0.97 }}
+        animate={fadeOnly ? insertItemFade.animate : { opacity: 1, y: 0, scale: 1, transition: { ...springs.soft, opacity: fade.in } }}
+        exit={fadeOnly ? insertItemFade.exit : { opacity: 0, y: 6, scale: 0.98, transition: fade.out }}
       >
         {/* 放在面板里：跟的是面板自己的形变 */}
-        <MorphingMark target={bodyRef} when={marksBody} />
+        {morph && <MorphingMark target={bodyRef} when={marksBody} />}
         {(title !== undefined || showClose || iconNode !== null) && (
-          <motion.div className={styles.head} layout="position" layoutDependency={layoutKey} transition={MORPH}>
+          <motion.div className={styles.head} layout={morph && "position"} layoutDependency={layoutKey} transition={MORPH}>
             {iconNode}
             <div className={styles.headText}>
               {title !== undefined && (
@@ -298,7 +308,7 @@ function ModalFrame({
           className={styles.body}
           data-padded={padded || undefined}
           data-gutter={padded || stableGutter || undefined}
-          layout="position"
+          layout={morph && "position"}
           layoutScroll
           layoutDependency={layoutKey}
           transition={MORPH}
@@ -306,7 +316,7 @@ function ModalFrame({
           {children}
         </motion.div>
         {(footer !== undefined || footerStart !== undefined) && (
-          <motion.div className={styles.footer} layout="position" layoutDependency={layoutKey} transition={MORPH}>
+          <motion.div className={styles.footer} layout={morph && "position"} layoutDependency={layoutKey} transition={MORPH}>
             {footerStart !== undefined && <div className={styles.footerStart}>{footerStart}</div>}
             {footer !== undefined && <div className={styles.footerEnd}>{footer}</div>}
           </motion.div>

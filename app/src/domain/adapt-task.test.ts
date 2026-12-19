@@ -4,7 +4,7 @@ import { INSTALL_PHASES } from "./types";
 
 describe("任务的适配：分步任务的步骤表", () => {
   it("认识的键原样进来，顺序不变；空表也照收", () => {
-    expect(installPhasesFromDto(["metadata", "assets"])).toEqual(["metadata", "assets"]);
+    expect(installPhasesFromDto(["metadata", "downloads"])).toEqual(["metadata", "downloads"]);
     expect(installPhasesFromDto([...INSTALL_PHASES].reverse())).toEqual([...INSTALL_PHASES].reverse());
     expect(installPhasesFromDto([])).toEqual([]);
   });
@@ -39,7 +39,7 @@ describe("任务的适配：任务日志", () => {
       spec: { command: "install_version", args: { id: "1.21.1", targetName: "生存" } },
       game_dir: "D:\\Games\\.minecraft",
     };
-    const task = { ...taskFromRecord(record), phase: { plan: ["metadata", "libraries"] as const, index: 1, batch: { id: null, total: 40, totalBytes: 50_000_000 }, fraction: 0.5 } };
+    const task = { ...taskFromRecord(record), phase: { plan: ["metadata", "downloads"] as const, index: 1, batch: { id: null, total: 40, totalBytes: 50_000_000 }, fraction: 0.5 } };
     expect(taskToRecord(task)).toEqual(record);
     expect(taskFromRecord(record).phase).toBeNull();
   });

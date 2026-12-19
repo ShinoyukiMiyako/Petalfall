@@ -14,6 +14,7 @@ use crate::error::Result;
 use crate::model::{DependencyKind, ModLoader, Platform, ResourceType, hue_from_rgb};
 use crate::modrinth::{ModrinthClient, ModrinthProject, primary_author, split_modrinth_tags};
 use crate::version::{ModVersionInfo, ReleaseChannel, parse_loader_name};
+use crate::zh_names::ZhName;
 
 /// 介绍正文的格式：Modrinth 给 Markdown，CurseForge 只给 HTML。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +98,9 @@ pub struct ProjectDetail {
     pub dependencies: Vec<DependencyProject>,
     /// 平台是否允许启动器直接下载文件。CurseForge 作者可以关掉第三方分发，此时只能去网页手动下载。
     pub distribution_allowed: bool,
+    /// 中文名。平台不给，这里恒为 `None`，由门面按对照表挂上。
+    #[serde(default)]
+    pub zh_name: Option<ZhName>,
 }
 
 /// 取最新版本：正式版优先，同通道按发布时间取最新。
@@ -288,6 +292,7 @@ pub async fn modrinth_detail(client: &ModrinthClient, id_or_slug: &str) -> Resul
         latest_version: latest,
         dependencies,
         distribution_allowed: true,
+        zh_name: None,
     })
 }
 
@@ -349,6 +354,7 @@ pub async fn curseforge_detail(client: &CurseForgeClient, mod_id: u32) -> Result
         dependencies,
         // 字段缺失视为允许：老数据没有这个字段，而它们的文件都带下载地址。
         distribution_allowed: item.allow_mod_distribution != Some(false),
+        zh_name: None,
     })
 }
 

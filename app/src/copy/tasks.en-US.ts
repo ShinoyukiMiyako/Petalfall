@@ -137,14 +137,8 @@ export const FOREIGN_TASK_TEXT = {
 
 export const INSTALL_PHASE_LABEL = {
   metadata: "Getting version info",
-  loader_profile: "Getting loader info",
-  libraries: "Downloading game files",
-  assets: "Downloading assets",
-  natives: "Extracting native libraries",
+  downloads: "Downloading files",
   loader_queue: "Waiting for another install",
-  java: "Preparing Java",
-  loader_installer: "Downloading loader installer",
-  loader_libraries: "Downloading loader libraries",
   loader_processors: "Running the loader installer",
   optifine_download: "Downloading OptiFine",
   optifine_patch: "Installing OptiFine",
@@ -152,7 +146,6 @@ export const INSTALL_PHASE_LABEL = {
   template: "Applying default settings",
   modpack_download: "Downloading the modpack",
   modpack_read: "Reading the modpack",
-  modpack_files: "Getting mods and other files",
   modpack_overrides: "Extracting included files",
   move_dependencies: "Adding missing shared files",
   move_copy: "Copying instance and backups",

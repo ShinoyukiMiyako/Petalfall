@@ -22,13 +22,15 @@ export const TITLEBAR_COPY = {
 
 export const ISLAND_COPY = {
   label: (name: string, second: string) => `${name}：${second}，查看详情`,
-  /** 同时还有别的会话时胶囊的可访问名称：「+N」只是视觉，数并进名称里。 */
+  /** 同时还有别的会话时状态岛点击区的读屏名称：岛上的「+N」只是视觉，数并进名称里。 */
   labelWithOthers: (name: string, second: string, others: number) => `${name}：${second}，另有 ${others} 个游戏会话，查看详情`,
-  /** 胶囊尾部的计数：除收起时显示的那一局外还有几条会话。 */
-  more: (others: number) => `+${others}`,
   /** 多于一局时详情里的列表。 */
   listLabel: "游戏会话",
+  /** 面板里没有游戏会话、只有下载任务时详情与列表的读屏名称。 */
+  taskListLabel: "下载任务",
   listTitle: (count: number) => `${count} 个游戏会话`,
+  /** 面板里没有游戏会话、只有下载任务时列表的标题。 */
+  taskListTitle: (count: number) => `${count} 个下载任务`,
   /** 列表一行的动作按钮：各行按钮同名，读屏名称带上实例名。 */
   rowAction: (action: string, name: string) => `${action}「${name}」`,
   backToList: "返回列表",
@@ -41,9 +43,10 @@ export const ISLAND_COPY = {
   fullLog: "完整日志",
   /** 阶段清单一行的右侧：这一阶段启动器写了几条提醒（不中断启动，也不弹通知）。 */
   stageWarnings: (count: number) => `${count} 条提醒`,
-  /** compact 档第二段的短格式。 */
-  shortCancelled: "已取消",
-  shortEnded: "已结束",
+  /** 面板列表里崩溃、启动失败降级之后那一组的小标题。 */
+  recentTitle: "刚刚",
+  /** 面板列表里任务一行的可访问名称：点它去下载任务页。 */
+  taskRowLabel: (title: string, status: string) => `${title}：${status}，查看全部任务`,
 } as const;
 
 export const PEEK_COPY = {

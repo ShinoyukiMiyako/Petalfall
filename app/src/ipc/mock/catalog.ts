@@ -1,6 +1,7 @@
 // 浏览器假后端共用的一份资源平台工程目录：搜索与详情（handlers/discover）、版本列表、落位矩阵、安装计划与装 Mod
 // （handlers/mods）、平台整合包的摘要与导入（handlers/modpack）都从这里取，任何一个搜得到的工程都能打开详情、
 // 列出版本、判定落位并装进实例。目录是固定的种子，不随命令变化，也不持久化。
+// 另有一份假的中文名对照表：搜索的中文查询改写、搜索卡与详情上的中文名都查它。
 //
 // 版本视图按后端的形状给：
 // - 加载器只列 Mod 加载器。资源包、光影、数据包的版本在平台上标的是 minecraft / iris / datapack 之类，后端解析时
@@ -8,7 +9,7 @@
 // - 文件形态随类型：Mod 是 .jar；资源包、光影、数据包是 .zip；整合包在 Modrinth 上是 .mrpack，在 CurseForge 上是 .zip；
 // - Modrinth 的版本 id 是字符串，CurseForge 的文件 id 是数字串，下载地址按各自 CDN 的路径规则拼。
 
-import type { DiscoverableType, PlatformId } from "../discover";
+import type { DiscoverableType, PlatformId, ZhKind, ZhName } from "../discover";
 import type { DependencyKind, ModLoader, ModVersionInfo, ReleaseChannel } from "../mods";
 import type { PackLoader } from "../modpack";
 
@@ -465,6 +466,66 @@ function starterSeed(): MockProject[] {
 
 const CATALOG: readonly MockProject[] = seed();
 const STARTER_ONLY: readonly MockProject[] = starterSeed();
+
+/** 假的 MC 百科中文名对照表里的一条，形状同后端内嵌的对照表。 */
+export interface MockZhEntry {
+  kind: ZhKind;
+  mcmod_id: number;
+  /** 第一个是主名，其余是别名，都参与匹配。 */
+  zh: readonly [string, ...string[]];
+  en: string;
+  /** Modrinth 的 slug 或项目 id。 */
+  mr: string | null;
+  /** CurseForge 的 slug（后端在这一侧只认 slug）。 */
+  cf: string | null;
+}
+
+/**
+ * 模组主名和平台键取自实际对照表。「极致优化」和钠、锂的别名是模拟样例，用来覆盖跨类型的多候选排序。
+ */
+const ZH_TABLE: readonly MockZhEntry[] = [
+  { kind: "mod", mcmod_id: 2785, zh: ["钠", "钠优化"], en: "Sodium", mr: "sodium", cf: "sodium" },
+  { kind: "mod", mcmod_id: 2292, zh: ["锂", "锂优化"], en: "Lithium", mr: "lithium", cf: "lithium" },
+  { kind: "mod", mcmod_id: 1675, zh: ["模组菜单"], en: "Mod Menu", mr: "modmenu", cf: "modmenu" },
+  { kind: "mod", mcmod_id: 2021, zh: ["机械动力"], en: "Create", mr: "create", cf: "create" },
+  { kind: "mod", mcmod_id: 459, zh: ["JEI物品管理器"], en: "Just Enough Items", mr: "jei", cf: "jei" },
+  { kind: "modpack", mcmod_id: 365, zh: ["极致优化"], en: "Fabulously Optimized", mr: "fabulously-optimized", cf: "fabulously-optimized" },
+];
+
+/** 对照表的全部条目，按表里的顺序（同档候选按它排）。 */
+export function mockZhEntries(): readonly MockZhEntry[] {
+  return ZH_TABLE;
+}
+
+/** 资源类型在对照表里归哪一类：数据包用模组表，资源包、光影不挂中文名。 */
+function zhKindOf(type: DiscoverableType): ZhKind | null {
+  switch (type) {
+    case "mod":
+    case "data_pack":
+      return "mod";
+    case "modpack":
+      return "modpack";
+    case "resource_pack":
+    case "shader":
+      return null;
+  }
+}
+
+function zhNameOf(entry: MockZhEntry): ZhName {
+  const page = entry.kind === "mod" ? "class" : "modpack";
+  return { kind: entry.kind, mcmod_id: entry.mcmod_id, zh: entry.zh[0], en: entry.en, mcmod_url: `https://www.mcmod.cn/${page}/${entry.mcmod_id}.html` };
+}
+
+/** 挂在搜索卡与详情上的中文名：按任一来源反查，Modrinth 认 slug 或项目 id，CurseForge 只认 slug；查不到为 null。 */
+export function mockZhName(type: DiscoverableType, sources: readonly MockSource[]): ZhName | null {
+  const kind = zhKindOf(type);
+  if (kind === null) return null;
+  for (const s of sources) {
+    const entry = ZH_TABLE.find((e) => e.kind === kind && (s.platform === "modrinth" ? e.mr === s.slug || e.mr === s.projectId : e.cf === s.slug));
+    if (entry !== undefined) return zhNameOf(entry);
+  }
+  return null;
+}
 
 /** 发现页搜得到的工程，按种子顺序（搜索的「相关度」就按这个顺序）。 */
 export function mockProjects(): readonly MockProject[] {

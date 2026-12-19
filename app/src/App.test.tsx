@@ -19,7 +19,6 @@ import { FOOTER_COPY, STEP_COPY } from "./flows/onboarding/copy";
 import { mockInvoke, resetMocks } from "./ipc/mock";
 import { ACCOUNT_COPY, PAGE_ERROR_COPY, PALETTE_COPY, SIDEBAR_COPY, USAGE_NOTICE_COPY } from "./copy/shell";
 import { ACCOUNTS_COPY, SKIN_COPY } from "./pages/accounts/copy";
-import homeStyles from "./pages/home/home.module.css";
 import { DETAIL_COPY, IMPORT_COPY, SEARCH_COPY } from "./pages/discover/copy";
 import { SETTINGS_COPY } from "./pages/instance/copy";
 import { ABOUT_COPY } from "./pages/settings/copy";
@@ -369,7 +368,11 @@ describe.each(MATRIX)("应用冒烟：$tier 档（$width px）· $mode", ({ tier
     if (label === null) throw new Error("结果卡没有名字");
     click(card);
     const detail = await openedDialog(DETAIL_COPY.tabsLabel);
-    await vi.waitFor(() => expect(detail.textContent).toContain(label.replace("，查看详情", "")), WAIT);
+    // 有中文名的卡读作「中文名（原名）」，详情里中文名作标题、原名在下一行，两段分开出现
+    const nameParts = label.replace("，查看详情", "").split(/[（）]/).filter((part) => part !== "");
+    await vi.waitFor(() => {
+      for (const part of nameParts) expect(detail.textContent).toContain(part);
+    }, WAIT);
     await escape();
 
     await openAccountsFromCapsule();
@@ -464,19 +467,25 @@ describe.each(MATRIX)("应用冒烟：$tier 档（$width px）· $mode", ({ tier
 });
 
 describe("启动时读到的界面形状", () => {
-  it("经 App 交给页面：实例列表还在读时，主页的最近游玩按记下的张数占位", async () => {
+  it("经 App 交给页面：实例列表还在读时，实例库的修复横幅按记下的形状占位", async () => {
     windowWidth = 1600;
-    uiShape = { recentCards: 2, repairBanner: false };
+    uiShape = { recentCards: 0, repairBanner: true };
     ipc.overrides.set("is_first_run", () => false);
     ipc.overrides.set("list_instances", () => new Promise(() => undefined));
     await prepareApp();
     mount();
-    const skeletons = await vi.waitFor(() => {
-      const grid = content().querySelector(`section[aria-labelledby="home-recent-title"] [aria-hidden="true"] > .${homeStyles.recentGrid}`);
-      if (grid === null) throw new Error("主页的最近游玩还没有骨架");
-      return grid.children.length;
+    const libraryItem = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLElement>("[data-sidebar-item='library']");
+      if (el === null) throw new Error("侧栏的实例库入口还没出现");
+      return el;
     }, WAIT);
-    expect(skeletons).toBe(2);
+    click(libraryItem);
+    const banner = await vi.waitFor(() => {
+      const el = content().querySelector<HTMLElement>('[data-tone="warn"]');
+      if (el === null) throw new Error("实例库的修复横幅还没有按记下的形状占位");
+      return el;
+    }, WAIT);
+    expect(banner.getAttribute("data-tone")).toBe("warn");
   }, 60_000);
 });
 

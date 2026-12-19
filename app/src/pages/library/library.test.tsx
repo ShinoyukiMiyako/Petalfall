@@ -17,7 +17,7 @@ import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/lau
 import { prefetchGameDirectories } from "../../state/queries/catalog";
 import { invalidate } from "../../state/resource";
 import { DEFAULT_UI_SHAPE, UI_SHAPE_WRITE_DELAY_MS, UiShapeProvider, type UiShape } from "../../state/ui-shape";
-import { keydown, render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
+import { keydown, render, setRect, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import { emulateFocusFixup } from "../../test/focus-fixup";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { CORE_EVENT } from "../../ipc/tasks";
@@ -290,10 +290,18 @@ describe("实例库：列表与页头", () => {
     expect(plain.querySelector("p")?.textContent).toBe(LIBRARY_COPY.noDescription);
   });
 
-  it("点卡片标题进实例概览", async () => {
+  it("点卡片标题进实例概览，带上这张卡片里可见的方块", async () => {
     await mount();
-    click(byLabel("打开「机械动力」"));
+    act(() => nav.go({ page: "library" }));
+    const title = byLabel("打开「机械动力」");
+    const block = title.closest("article")?.querySelector('[data-sk-art="iso"]');
+    if (!view || !block) throw new Error("实例卡片没有方块");
+    setRect(view.container, { left: 84, top: 56, width: 900, height: 600 });
+    setRect(block, { left: 130, top: 246, width: 28, height: 32 });
+    shell.bindPageScroll(view.container);
+    click(title);
     expect(nav.route).toEqual({ page: "instance", id: "机械动力", tab: "overview" });
+    expect(nav.arrival).toBe("card");
   });
 
   it("新建实例：页头主按钮与新建卡都打开新建流程；导入整合包跳发现页的整合包", async () => {

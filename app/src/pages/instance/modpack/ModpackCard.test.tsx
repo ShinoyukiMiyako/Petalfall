@@ -235,6 +235,7 @@ function projectDetailDto(pageUrl: string | null): ProjectDetail {
     project_id: PROJECT_ID,
     slug: "fabulously-optimized",
     title: "Fabulously Optimized",
+    zh_name: null,
     summary: "",
     body: "",
     body_format: "markdown",

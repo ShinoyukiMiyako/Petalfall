@@ -64,19 +64,19 @@ export function LogsTab({ inst, queryId, ops }: LogsTabProps) {
 
 const SKELETON_LINES = 8;
 const NO_LINES: readonly LogLine[] = [];
-/** 对局选择里默认那一项（在跑的这一局，或最近一次启动）的值；其余各项的值是开始时刻。 */
+/** 对局选择里默认那一项（当前会话，或最近一次启动）的值；其余各项的值是开始时刻。 */
 const LATEST_SESSION = "latest";
 
-/** 日志控制台卡画出来一样：同一份日志、同一个阶段与结束原因（两边都没有会话也算）。 */
+/** 日志控制台卡画出来一样：同一局的同一份日志、同一个阶段与结束原因（两边都没有会话也算）。 */
 function sameConsoleSession(a: SessionState | null, b: SessionState | null): boolean {
   if (a === b) return true;
   if (a === null || b === null) return false;
-  return a.logs === b.logs && a.phase === b.phase && a.stopReason === b.stopReason;
+  return a.taskId === b.taskId && a.startedAt === b.startedAt && a.logs === b.logs && a.phase === b.phase && a.stopReason === b.stopReason;
 }
 
-/** 对局列表里的这一局是不是下拉框里的以前各局：有在跑的一局（liveStart 是它的开始时刻）时按开始时刻认，不在跑时标着 latest 的那一局是默认项（见 ConsoleCard 里选项处）。 */
-function listedAsEarlier(s: LaunchSessionDto, liveStart: number | null): boolean {
-  return liveStart !== null ? s.started_at < liveStart : !s.latest;
+/** 创建日志之前就启动失败时，latest.log 仍是上一局的。只有会话收起后才按 latest 标记区分。 */
+function listedAsEarlier(s: LaunchSessionDto, sessionStart: number | null): boolean {
+  return sessionStart !== null ? s.started_at < sessionStart : !s.latest;
 }
 
 function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
@@ -115,25 +115,25 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
   const lastData = lastLog.status === "ready" ? lastLog.data : null;
   const lastLines = useMemo(() => (lastData === null ? NO_LINES : lastData.lines.map(logLineFromDto)), [lastData]);
 
-  // 对局选择：null 是默认（在跑的这一局，或最近一次启动），否则是选中的以前那一局的开始时刻
+  // 对局选择：null 是默认（当前会话，或最近一次启动），否则是选中的以前那一局的开始时刻
   const sessions = useLaunchSessions(queryId);
   // 重读失败时 data 仍是上一次读到的列表：接着用它，选着的以前那一局还在选项里（下拉框的当前值不在选项里会直接抛错）
   const listed = sessions.data === undefined ? null : sessions.data;
   const [picked, setPicked] = useState<number | null>(null);
-  // 开了新的一局就回到默认，看它的实时输出
-  const liveTask = live && session !== null ? session.taskId : null;
-  const liveStart = live && session !== null ? session.startedAt : null;
-  const [seenTask, setSeenTask] = useState(liveTask);
-  if (seenTask !== liveTask) {
-    setSeenTask(liveTask);
-    if (liveTask !== null) setPicked(null);
+  // 启动可能在界面画出进行中之前就失败，仍要回到新一局的输出
+  const sessionTask = session !== null ? session.taskId : null;
+  const sessionStart = session !== null ? session.startedAt : null;
+  const [seenTask, setSeenTask] = useState(sessionTask);
+  if (seenTask !== sessionTask) {
+    setSeenTask(sessionTask);
+    if (sessionTask !== null) setPicked(null);
   }
   const earlier = useEarlierLaunchLog(queryId, picked);
-  // 选中的那一局不再列在以前各局里时回到默认：被较新的启动轮换淘汰了，或者在跑的那一局结束时它仍标着 latest、成了默认项
+  // 选中的那一局不再列在以前各局里时回到默认：被较新的启动轮换淘汰了，或者会话收起时它仍标着 latest、成了默认项
   // （开局时它没能归档，或启动在建这一局的日志之前就失败了）。后者不回到默认的话，下拉框的当前值不在选项里，渲染时直接抛错
   if (
     picked !== null &&
-    ((listed !== null && !listed.some((s) => s.started_at === picked && listedAsEarlier(s, liveStart))) || (earlier.status === "ready" && earlier.data === null))
+    ((listed !== null && !listed.some((s) => s.started_at === picked && listedAsEarlier(s, sessionStart))) || (earlier.status === "ready" && earlier.data === null))
   )
     setPicked(null);
   // 换到另一局、新的还在读时接着画上一份（默认视图或上一局），不在中间闪一下空白；读不出时才换成报错
@@ -151,29 +151,26 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
   const latestMissing = lastLog.status === "ready" && lastLog.data === null;
   const gate = useLoadingGate(earlierShown === null && earlierError === null && shown === null && (lastLog.status === "loading" || (latestMissing && sessions.status === "loading")));
 
-  // 选项是保留着的各局，新的在前。有在跑的一局时默认项就是它，开始时刻与进行中都取这一局，以前各局按开始时刻认、不按 latest 标记：
-  // 开局后对局列表重读回来之前，列表里标着 latest 的还是上一局，按标记排除的话这段时间里选不到上一局。这一局的日志由后端在开局时建，
-  // 记下的开始时刻不早于这里的（这里在调启动之前取时刻；接回的局两者相同），比它早开始的才是以前各局。
-  // 不在跑时默认视图读的是 latest.log，只有标着 latest 的那一局映射成默认项：latest.log 没建出来或头部读不懂时列表里没有它，
-  // 排第一的那份归档仍按开始时刻读。列表里没有 latest.log 时按正在画的那一份写开始时刻（列表还没读回）；那也没有时没有默认项，
-  // 下拉框显示占位，只列以前各局
-  const defaultStart = session !== null ? session.startedAt : lastData !== null ? lastData.started_at : null;
+  // 界面在调启动之前取时刻，后端记下的开始时刻不早于它（接回的局两者相同）。
+  // 会话还在时默认项始终写它的开始时刻。结束后优先用这局日志的时长与结局，没建出日志时只写会话自己的结局。
+  const lastStart = lastData !== null ? lastData.started_at : null;
+  const sessionHint = session === null ? undefined : session.stopReason !== null ? LOGS_COPY.sessionOutcome[session.stopReason] : phaseLabel(session.phase, session.stopReason);
   const sessionOptions = useMemo((): SelectOption<string>[] => {
     const option = (startedAt: number) => LOGS_COPY.sessionLabel(formatRelativeLabel(startedAt, now), clock(startedAt));
     const kept = listed === null ? [] : listed;
     const earlierOptions = kept
-      .filter((s) => listedAsEarlier(s, liveStart))
+      .filter((s) => listedAsEarlier(s, sessionStart))
       .map((s): SelectOption<string> => ({ value: String(s.started_at), label: option(s.started_at), hint: launchSessionHint(s) }));
-    if (liveStart !== null) return [{ value: LATEST_SESSION, label: option(liveStart), hint: LOGS_COPY.sessionRunning }, ...earlierOptions];
+    if (sessionStart !== null) {
+      const current = kept.find((s) => s.started_at >= sessionStart);
+      const hint = live ? LOGS_COPY.sessionRunning : current !== undefined ? launchSessionHint(current) : sessionHint;
+      return [{ value: LATEST_SESSION, label: option(sessionStart), hint }, ...earlierOptions];
+    }
+    // 没有会话时默认视图读 latest.log。它缺失或头部读不懂时，排第一的归档仍按开始时刻读。
     const latest = kept.find((s) => s.latest);
-    const head: SelectOption<string>[] =
-      latest !== undefined
-        ? [{ value: LATEST_SESSION, label: option(latest.started_at), hint: launchSessionHint(latest) }]
-        : defaultStart === null
-          ? []
-          : [{ value: LATEST_SESSION, label: option(defaultStart) }];
-    return [...head, ...earlierOptions];
-  }, [listed, defaultStart, liveStart, now]);
+    if (latest !== undefined) return [{ value: LATEST_SESSION, label: option(latest.started_at), hint: launchSessionHint(latest) }, ...earlierOptions];
+    return lastStart === null ? earlierOptions : [{ value: LATEST_SESSION, label: option(lastStart) }, ...earlierOptions];
+  }, [listed, lastStart, sessionStart, sessionHint, live, now]);
   const hasDefault = sessionOptions.some((o) => o.value === LATEST_SESSION);
   const picker =
     sessionOptions.length === 0 ? undefined : (

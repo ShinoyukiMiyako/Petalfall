@@ -50,10 +50,9 @@ export function attemptTaskId(task: Pick<Task, "id" | "attempt">): string {
 }
 
 /**
- * 任务进度条（进度环、百分比文字）的平滑标识：同一次尝试的同一批下载内只进不退；换了批次（总字节或文件数变了）或换了尝试
- * 直接跳到新值，否则新批次从 0 重新计起时，进度会停在上一批的最大值不动。文件数不能省：Fabric 的库没声明大小，
- * 版本 JSON 与本体加库两批的总字节都是未知。分步任务的进度是整次尝试的，本身只进不退，整次尝试用同一个标识，
- * 换批次时不跳。凡是画任务进度的地方都用它。
+ * 任务进度条（进度环、百分比文字）的平滑标识：同一次尝试的同一批下载内只进不退；换了批次或换了尝试直接跳到新值，否则
+ * 新批次从 0 重新计起时，进度会停在上一批的最大值不动。怎样算换了批次见 batchTrack。分步任务的进度是整次尝试的，
+ * 本身只进不退，整次尝试用同一个标识，换批次时不跳。凡是画任务进度的地方都用它。
  */
 export function progressTrack(task: Task): string {
   if (task.phase !== null) return `${attemptTaskId(task)}:phased`;
@@ -61,13 +60,15 @@ export function progressTrack(task: Task): string {
 }
 
 /**
- * 任务当前这一批的标识：同一次尝试里总字节与文件数不变即同一批，后端给了批次号时再带上它（总量相同的先后两批靠它分开）。
+ * 任务当前这一批的标识。后端给了批次号时只认号：同时开工的几路下载合成一批报，后开工的加进来时文件数与总字节都会变大，
+ * 标识带上总量的话每加进一路进度就跳一次。没有号时（mock 里安装以外的下载）总字节与文件数不变即同一批；文件数不能省，版本 JSON 与没声明
+ * 大小的库都会让一批的总字节未知，只看总字节分不开先后两批。
  * 按「这一批的字节」画的地方（下载任务页的总进度环）用它，分步任务也一样：它的 progress 是整次尝试的，bytes 与 totalBytes
  * 却仍是当前这一批的，拿 progressTrack 当标识的话换批次时标识不变，环只增不减，第一批下完就停在满格不动了。
  */
 export function batchTrack(task: Task): string {
-  const base = `${attemptTaskId(task)}:${task.totalBytes === null ? "count" : task.totalBytes}:${task.batchFiles}`;
-  return task.batchId === null ? base : `${base}:b${task.batchId}`;
+  if (task.batchId !== null) return `${attemptTaskId(task)}:b${task.batchId}`;
+  return `${attemptTaskId(task)}:${task.totalBytes === null ? "count" : task.totalBytes}:${task.batchFiles}`;
 }
 
 /**
@@ -488,7 +489,7 @@ export function markRunning(tasks: readonly Task[], id: string, now: number): Ta
 
 /** 后端推来的一批下载的进度快照。 */
 export interface DownloadSnapshot {
-  /** 后端给的批次号（core-event 的 batch）；mock 不带。 */
+  /** 后端给的批次号（core-event 的 batch）；mock 里只有安装的合并下载带。 */
   batch?: number;
   total: number;
   finished: number;
@@ -505,7 +506,8 @@ function batchIdOf(event: DownloadSnapshot): number | null {
 
 /**
  * 按批次号判这条快照是不是 mark 那一批的：两边都有号时只看号；有一边没有（mock 的快照，或还没收到过快照）时为 null，
- * 由调用方按总量的旧规则判。总量相同的先后两批（整合包文件整批下载失败、换备用地址重下的那一轮）只有号分得开。
+ * 由调用方按总量的旧规则判。总量相同的先后两批（一批整批下载失败、换备用地址重下的那一轮）只有号分得开；同一个号的
+ * 总量又会变大（后开工的下载并进来），按总量判会把它拆成好几批。
  */
 function sameBatchById(mark: number | null, event: DownloadSnapshot): boolean | null {
   const id = batchIdOf(event);
@@ -536,8 +538,9 @@ function transferredAfter(task: Task, added: number): number {
 
 /**
  * 一批下载的进度快照。一次安装连跑好几批，每批从 0 重新计。分步任务按步折成整体进度，只进不退，这一步那批的比例另记在
- * phase.fraction（见 phaseBatch）；其余任务按当前批次如实显示，批次内只进不退，新批次从头开始。有批次号时按号分批；没有时
- * 已下字节变少、或批次大小、文件数变了就算新批次。累计字节跨批次往上加，分步任务不算进当前一步的快照也照样记账。
+ * phase.fraction（见 phaseBatch）；其余任务按当前批次如实显示，批次内只进不退，新批次从头开始。有批次号时按号分批，
+ * 同一批的总量变大、比例随之变小时进度停在原处，等追上来再走；没有号时已下字节变少、或批次大小、文件数变了就算新批次。
+ * 累计字节跨批次往上加，分步任务不算进当前一步的快照也照样记账。
  */
 export function applyTaskDownload(tasks: readonly Task[], attemptId: string, event: DownloadSnapshot): Task[] {
   return tasks.map((t) => {
@@ -568,15 +571,10 @@ export function applyTaskDownload(tasks: readonly Task[], attemptId: string, eve
 /** 各步在整体进度条里占多宽，按常见耗时排；只决定进度条走得匀不匀，「第几步」不看它。 */
 export const PHASE_WEIGHT: Readonly<Record<InstallPhase, number>> = {
   metadata: 1,
-  loader_profile: 1,
-  libraries: 7,
-  assets: 11,
-  natives: 1,
+  // 游戏本体、加载器与整合包文件同时下，合成一步；装机的时间几乎都在这里
+  downloads: 30,
   // 通常不用等；等的时候也没有进度可言，只占最小的一份
   loader_queue: 1,
-  java: 4,
-  loader_installer: 1,
-  loader_libraries: 3,
   loader_processors: 6,
   optifine_download: 2,
   // 补丁程序要把游戏本体逐个类比对一遍，耗时与 Forge 的处理器相近
@@ -585,7 +583,6 @@ export const PHASE_WEIGHT: Readonly<Record<InstallPhase, number>> = {
   template: 1,
   modpack_download: 2,
   modpack_read: 1,
-  modpack_files: 12,
   modpack_overrides: 2,
   move_dependencies: 2,
   move_copy: 6,
@@ -644,14 +641,17 @@ export function applyTaskPhase(tasks: readonly Task[], attemptId: string, plan: 
  * 这条快照算不算进当前这一步，算的话返回认下它那批、记下比例（fraction 是这条快照完成了多少）之后的步骤，不算为 null。
  * 后端只在上一批返回之后才报下一步，上一批晚到的快照都已下完：已下完、又不是这一步认下的那批，就是上一步的，不算。
  * 一出现就已下完的批次（文件全都现成）同样不算，它那一步的份额在下一步开始时一并补上。
- * 续的是认下的那批时比例只进不退：失败的文件退回时有效字节变少，那还是同一批。换了一批就从这一批自己的比例算起。
- * 是不是认下的那批，有批次号时按号判，没有时看文件数与总字节：整合包文件整批下载失败、换备用地址重下的那一轮与首轮总量相同，
+ * 续的是认下的那批时比例只进不退：失败的文件退回时有效字节变少，后开工的下载并进来时总量变大，比例都会变小，那还是同一批。
+ * 续上时总量换成这条快照的：stageProgress 按它判这一批给不给得出比例，并进来的下载可能让文件数从一个变多、总字节从未知变已知。
+ * 换了一批就从这一批自己的比例算起。
+ * 是不是认下的那批，有批次号时按号判，没有时看文件数与总字节：一批整批下载失败、换备用地址重下的那一轮与首轮总量相同，
  * 只按总量判会认成同一批，比例停在首轮的最高点，等新一轮追上来才动。
  */
 function phaseBatch(phase: TaskPhase, event: DownloadSnapshot, fraction: number): TaskPhase | null {
-  if (phase.batch !== null && continuesPhaseBatch(phase.batch, event)) return { ...phase, fraction: Math.max(phase.fraction, fraction) };
+  const batch = { id: batchIdOf(event), total: event.total, totalBytes: event.totalBytes };
+  if (phase.batch !== null && continuesPhaseBatch(phase.batch, event)) return { ...phase, batch, fraction: Math.max(phase.fraction, fraction) };
   if (event.finished >= event.total) return null;
-  return { ...phase, batch: { id: batchIdOf(event), total: event.total, totalBytes: event.totalBytes }, fraction };
+  return { ...phase, batch, fraction };
 }
 
 function continuesPhaseBatch(batch: NonNullable<TaskPhase["batch"]>, event: DownloadSnapshot): boolean {
@@ -667,11 +667,12 @@ export interface StageProgress {
 
 /**
  * 分步任务当前这一步的进度。这一步还没认下批次时给不出（null）：不按步骤的种类去猜它会不会报批次，同一步在不同情形下
- * 两样都有（校验只在缺文件时下载；打包先要遍历一遍要收的文件；准备 Java 时本机有就不下载）。
+ * 两样都有（校验只在缺文件时下载；打包先要遍历一遍要收的文件）。
  * 刚进一步就马上有批次的情形由界面去抹平，见任务行的 StageBar。
  * 认下的批次只有一个文件、又没声明大小时同样给不出：这一批按文件数算，一个文件下完之前比例只能是 0，画出来是一条
- * 不动的空轨道（版本 JSON、加载器安装器都是这样的一批，网慢时会停很久）。
+ * 不动的空轨道（版本 JSON 就是这样的一批，网慢时会停很久）。后开工的下载并进同一批、总量变大之后就给得出了。
  * 换步、同一步里换了一批或换了尝试，进度都从新的起点算，track 随之变，进度条直接跳过去，不从上一步（上一批）的满格往回走。
+ * 有批次号时 track 只认号，同一批的总量变大不换 track（同 batchTrack）。
  * 完成时 track 不变：这一步有批次的从原处走满，给不出进度的直接换成满格。
  */
 export function stageProgress(task: Task): StageProgress {
@@ -681,7 +682,9 @@ export function stageProgress(task: Task): StageProgress {
   const track =
     batch === null
       ? `${attempt}:stage:${index}`
-      : `${attempt}:stage:${index}:${batch.totalBytes === null ? "count" : batch.totalBytes}:${batch.total}${batch.id === null ? "" : `:b${batch.id}`}`;
+      : batch.id !== null
+        ? `${attempt}:stage:${index}:b${batch.id}`
+        : `${attempt}:stage:${index}:${batch.totalBytes === null ? "count" : batch.totalBytes}:${batch.total}`;
   if (task.status === "done") return { value: 1, track };
   const measurable = batch !== null && (batch.totalBytes !== null || batch.total > 1);
   return { value: measurable ? fraction : null, track };

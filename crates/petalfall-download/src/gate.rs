@@ -75,10 +75,12 @@ struct GateState {
     since: Instant,
     /// 闸前有读取在等的累计时长，不含正在进行的这一段。
     held: Duration,
-    /// 此刻占着名额的连接数。不限速时照记不拦：转为限速时要知道已经占了多少。
-    connections: usize,
+    /// 此刻占着的名额各自的号，个数就是占着名额的连接数。不限速时照记不拦：转为限速时要知道已经占了多少。
+    seated: BTreeSet<usize>,
     /// 等名额的请求各自的号，号小的先来。
     queue: BTreeSet<u64>,
+    /// 等富余名额的分片各自的号，与 `queue` 共用号码：号小的先来。
+    spare_queue: BTreeSet<u64>,
     /// 下一个来排队的请求拿的号。
     next_number: u64,
 }
@@ -94,8 +96,9 @@ impl Default for GateState {
             waiting: 0,
             since: now,
             held: Duration::ZERO,
-            connections: 0,
+            seated: BTreeSet::new(),
             queue: BTreeSet::new(),
+            spare_queue: BTreeSet::new(),
             next_number: 0,
         }
     }
@@ -134,12 +137,34 @@ impl GateState {
         let Some(rate) = self.rate else {
             return true;
         };
-        let free = connection_cap(rate).saturating_sub(self.connections);
+        let free = connection_cap(rate).saturating_sub(self.seated.len());
         let ahead = match number {
             Some(number) => self.queue.range(..number).count(),
             None => self.queue.len(),
         };
         ahead < free
+    }
+
+    /// 号为 `number` 的富余请求此刻能不能占到名额：占着的连接低于 `cap`（限速时再按限额封顶），且空出的位置
+    /// 先给等名额的正常请求、再给排在它前面的富余请求，轮到它时还有剩。
+    fn may_spare(&self, number: u64, cap: usize) -> bool {
+        let cap = match self.rate {
+            Some(rate) => cap.min(connection_cap(rate)),
+            None => cap,
+        };
+        let free = cap.saturating_sub(self.seated.len());
+        let ahead = self.queue.len() + self.spare_queue.range(..number).count();
+        ahead < free
+    }
+
+    /// 占上一个名额，拿此刻没人用的最小号。
+    fn take_seat(&mut self) -> usize {
+        let number = (0..)
+            .zip(&self.seated)
+            .find(|(free, taken)| free != *taken)
+            .map_or(self.seated.len(), |(free, _)| free);
+        self.seated.insert(number);
+        number
     }
 }
 
@@ -197,11 +222,13 @@ impl DownloadGate {
                 let mut state = self.lock();
                 let number = place.as_ref().map(|place| place.number);
                 if state.may_seat(number) {
-                    state.connections += 1;
                     if let Some(number) = number {
                         state.queue.remove(&number);
                     }
-                    return Seat { gate: self.clone() };
+                    return Seat {
+                        gate: self.clone(),
+                        number: state.take_seat(),
+                    };
                 }
                 if place.is_none() {
                     let number = state.next_number;
@@ -222,10 +249,46 @@ impl DownloadGate {
         }
     }
 
+    /// 一个文件已有分片在下、想再多开一路时，等一个富余名额：此刻占着名额的连接（全部下载合计）低于 `cap` 才给，
+    /// 限速时 `cap` 再按限额封顶。拿到的名额直接交给那一路的请求用，不放下再重新 [`seat`](Self::seat)：几个文件
+    /// 同时拿到富余、各自再去占的话，会一起冲过上限。
+    ///
+    /// 富余只拿正常请求用剩的：限速时等名额的正常请求排在所有等富余的前面，等富余的不挡它们。几个等富余的按
+    /// 来的先后发。可以随时丢弃，丢弃即出队；不计入 `queued`：等富余的文件本来就有分片在下，不是在排队。
+    pub(crate) async fn spare(self: &Arc<Self>, cap: usize) -> Seat {
+        let number = {
+            let mut state = self.lock();
+            let number = state.next_number;
+            state.next_number += 1;
+            state.spare_queue.insert(number);
+            number
+        };
+        let _place = SparePlace { gate: self, number };
+        loop {
+            // 先登记再看数，理由同 `seat`。
+            let changed = self.changed.notified();
+            let freed = self.freed.notified();
+            {
+                let mut state = self.lock();
+                if state.may_spare(number, cap) {
+                    state.spare_queue.remove(&number);
+                    return Seat {
+                        gate: self.clone(),
+                        number: state.take_seat(),
+                    };
+                }
+            }
+            tokio::select! {
+                () = changed => {}
+                () = freed => {}
+            }
+        }
+    }
+
     /// 此刻占着名额的连接数，不限速时照样记。
     #[cfg(test)]
     pub(crate) fn connections(&self) -> usize {
-        self.lock().connections
+        self.lock().seated.len()
     }
 
     /// 限额改了时完成。要按限额重新算并发的人先拿到它、再读限额：读完到开始等之间改了也叫得醒。
@@ -365,14 +428,25 @@ impl<F: Future> Future for Paced<'_, F> {
 }
 
 /// 一个请求占着的连接名额，放下即让出。引擎让它跟着响应走，响应体读完或放下时一起放下。
+///
+/// 名额带号：占上时拿此刻没人用的最小号，放下时归还。闸一个进程只有一个，号在全部在途请求里不重复，引擎按号
+/// 选客户端（见 `Downloader::with_lanes`），各个在途请求就落在各自的连接上；请求少时号都小，只用到前几个客户端。
 #[derive(Debug)]
 pub(crate) struct Seat {
     gate: Arc<DownloadGate>,
+    number: usize,
+}
+
+impl Seat {
+    /// 这个名额的号。
+    pub(crate) fn number(&self) -> usize {
+        self.number
+    }
 }
 
 impl Drop for Seat {
     fn drop(&mut self) {
-        self.gate.lock().connections -= 1;
+        self.gate.lock().seated.remove(&self.number);
         self.gate.freed.notify_waiters();
     }
 }
@@ -390,6 +464,21 @@ impl Drop for Place<'_> {
         self.queued.fetch_sub(1, Ordering::Relaxed);
         // 占上名额时已经出队，不用再叫醒谁；没占上就不等了的，排在后面的可能因此轮到。
         let left = self.gate.lock().queue.remove(&self.number);
+        if left {
+            self.gate.freed.notify_waiters();
+        }
+    }
+}
+
+/// 一个富余请求在等富余的队列里的位置。放下即出队，排在后面的可能因此轮到。
+struct SparePlace<'a> {
+    gate: &'a DownloadGate,
+    number: u64,
+}
+
+impl Drop for SparePlace<'_> {
+    fn drop(&mut self) {
+        let left = self.gate.lock().spare_queue.remove(&self.number);
         if left {
             self.gate.freed.notify_waiters();
         }
@@ -679,6 +768,127 @@ mod tests {
         let _seat = seated(waiting, "让出后应轮到它").await;
         assert_eq!(first.load(Ordering::Relaxed), 0, "占上了就不算排队");
         assert_eq!(gate.held(), Duration::ZERO);
+    }
+
+    /// 立刻拿得到的富余名额；要等就是有错。
+    async fn spare_now(gate: &Arc<DownloadGate>, cap: usize) -> Seat {
+        tokio::time::timeout(Duration::from_millis(100), gate.spare(cap))
+            .await
+            .expect("应立刻拿到富余名额")
+    }
+
+    /// 在后台等一个富余名额。
+    fn wait_for_spare(gate: &Arc<DownloadGate>, cap: usize) -> tokio::task::JoinHandle<Seat> {
+        let gate = gate.clone();
+        tokio::spawn(async move { gate.spare(cap).await })
+    }
+
+    /// 富余名额给到占着的连接合计到上限为止，正常请求照样占得上；有连接让出就按来的先后叫醒等富余的。
+    #[tokio::test]
+    async fn spare_seats_stop_at_the_cap_and_wake_in_order() {
+        let gate = Arc::new(DownloadGate::new());
+        let normal = seat_now(&gate).await;
+        let spare = spare_now(&gate, 2).await;
+        assert_eq!(gate.connections(), 2);
+        let first = wait_for_spare(&gate, 2);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let second = wait_for_spare(&gate, 2);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(
+            !first.is_finished() && !second.is_finished(),
+            "合计到上限时不再给富余"
+        );
+        let extra = seat_now(&gate).await;
+        assert_eq!(gate.connections(), 3, "等富余的不挡正常请求");
+
+        drop((normal, extra));
+        let first = seated(first, "让出后先来的拿到富余").await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!second.is_finished(), "合计又到上限，后来的接着等");
+        drop(spare);
+        let second = seated(second, "再让出一个就轮到它").await;
+        drop((first, second));
+        assert_eq!(gate.connections(), 0);
+    }
+
+    /// 等富余的被丢弃不留痕迹：不占名额、不挡排在后面的，也不算进文件排队等名额的计数。
+    #[tokio::test]
+    async fn a_dropped_spare_wait_leaves_no_trace() {
+        let gate = Arc::new(DownloadGate::new());
+        let held = seat_now(&gate).await;
+        let quitter = wait_for_spare(&gate, 1);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let next = wait_for_spare(&gate, 1);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        quitter.abort();
+        assert!(quitter.await.unwrap_err().is_cancelled());
+        assert_eq!(gate.connections(), 1);
+
+        drop(held);
+        let next = seated(next, "丢弃的那个让出了队头").await;
+        assert_eq!(gate.connections(), 1);
+        drop(next);
+        assert_eq!(gate.connections(), 0);
+        assert!(gate.lock().spare_queue.is_empty());
+    }
+
+    /// 限速时富余上限再按限额封顶，等名额的正常请求排在等富余的前面。
+    #[tokio::test]
+    async fn a_limit_caps_spare_seats_and_normal_waiters_go_first() {
+        let gate = limited(2 * CONNECTION_FLOOR_BYTES_PER_SEC);
+        let first = seat_now(&gate).await;
+        let second = seat_now(&gate).await;
+        let spare = wait_for_spare(&gate, 64);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let normal = wait_for_seat(&gate);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!spare.is_finished(), "限额只容两条连接");
+
+        drop(first);
+        let normal = seated(normal, "让出的名额先给正常请求").await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!spare.is_finished(), "正常请求后来也排在等富余的前面");
+        drop(second);
+        let spare = seated(spare, "再让出一个才轮到富余").await;
+        drop((normal, spare));
+    }
+
+    /// 名额的号取此刻没人用的最小号，放下的号给下一个来占的复用。
+    #[tokio::test]
+    async fn seats_take_the_lowest_free_number_and_reuse_released_ones() {
+        let gate = Arc::new(DownloadGate::new());
+        let first = seat_now(&gate).await;
+        let second = seat_now(&gate).await;
+        let third = seat_now(&gate).await;
+        assert_eq!((first.number(), second.number(), third.number()), (0, 1, 2));
+
+        drop(second);
+        let refill = seat_now(&gate).await;
+        assert_eq!(refill.number(), 1, "放下的 1 号是最小的空号");
+        drop((first, third));
+        let low = seat_now(&gate).await;
+        assert_eq!(low.number(), 0);
+        drop((refill, low));
+        assert_eq!(seat_now(&gate).await.number(), 0);
+    }
+
+    /// 限速时排队等到的名额、富余名额与立刻占上的名额共用一套号，同时占着的号不重复。
+    #[tokio::test]
+    async fn queued_and_spare_seats_share_one_set_of_numbers() {
+        let gate = limited(3 * CONNECTION_FLOOR_BYTES_PER_SEC);
+        let first = seat_now(&gate).await;
+        let spare = spare_now(&gate, 64).await;
+        let third = seat_now(&gate).await;
+        let waiting = wait_for_seat(&gate);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!waiting.is_finished(), "限额只容三条连接");
+
+        drop(first);
+        let queued = seated(waiting, "让出后应轮到它").await;
+        let mut numbers = vec![spare.number(), third.number(), queued.number()];
+        numbers.sort_unstable();
+        assert_eq!(numbers, vec![0, 1, 2]);
+        assert_eq!(queued.number(), 0, "排队等到的拿让出的 0 号");
     }
 
     /// 从不限速转为限速时，不限速期间读的字节不追账。

@@ -258,8 +258,8 @@ export const TEXTURE_PROTOCOL = "petalfall-tex";
 /** 允许出现游戏本机材质的点缀位：实例方块、玩家皮肤、樱花林全景。 */
 export const TEXTURE_SLOTS = ["iso", "skin", "panorama"] as const;
 
-/** 不属于游戏本机材质、不在审计范围的路径：远程缩略图的磁盘缓存。 */
-export const TEXTURE_EXEMPT_PREFIXES = ["/thumb/"] as const;
+/** 远程缩略图、包图标、实例封面与截图不属于游戏本机材质。 */
+export const TEXTURE_EXEMPT_PREFIXES = ["/thumb/", "/pack/", "/cover/", "/shot/"] as const;
 
 /**
  * 若 url 指向材质协议，返回它的路径；否则返回 null。Windows 上协议以 http(s)://<协议>.localhost/ 提供，

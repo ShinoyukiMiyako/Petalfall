@@ -10,7 +10,7 @@
 use petalfall_download::SourcePlan;
 use serde::Deserialize;
 
-use crate::context::{InstallContext, InstallPhase};
+use crate::context::InstallContext;
 use crate::error::{Error, Result};
 use crate::forge_versions::compare_versions;
 use crate::layout::checked_segment;
@@ -230,6 +230,31 @@ impl<'a> LoaderInstaller<'a> {
         Ok((raw, version, loader_version))
     }
 
+    /// 取加载器 profile、下它的库，版本 JSON 先不落盘：原版可以同时在装，等它装好再 [`LoaderDownloads::commit`]。
+    pub async fn download(
+        &self,
+        game_version: &str,
+        loader_version: Option<&str>,
+    ) -> Result<LoaderDownloads> {
+        let (raw, version, loader_version) =
+            self.fetch_profile(game_version, loader_version).await?;
+        let id = version.id.clone();
+        // id 来自加载器 meta，commit 时原样拼进 versions/<id>/<id>.json：在下库之前拦下，免得白下一趟。
+        checked_segment(&id, || "加载器 profile 的版本 id".to_owned())?;
+
+        let tasks = plan::library_tasks(&version, self.cx.runtime, self.cx.layout)?;
+        let libraries = self.cx.run_batch(tasks, "加载器库", None).await?;
+
+        Ok(LoaderDownloads {
+            raw,
+            summary: LoaderSummary {
+                id,
+                loader_version,
+                libraries,
+            },
+        })
+    }
+
     /// 安装指定 game 版本上的加载器。`loader_version` 为 None 时自动选推荐版。
     ///
     /// 前提：对应原版已安装（profile JSON 靠 `inheritsFrom` 复用原版本体/资源，本步只补加载器库）。
@@ -238,28 +263,27 @@ impl<'a> LoaderInstaller<'a> {
         game_version: &str,
         loader_version: Option<&str>,
     ) -> Result<LoaderSummary> {
-        // 取 profile 的这一步放在这里报、不放进 fetch_profile：新建实例只调 fetch_profile，那一步由它的门面自己报。
-        self.cx.enter(InstallPhase::LoaderProfile);
-        let (raw, version, loader_version) =
-            self.fetch_profile(game_version, loader_version).await?;
-        let id = version.id.clone();
-        // id 来自加载器 meta，原样拼进 versions/<id>/<id>.json。
-        checked_segment(&id, || "加载器 profile 的版本 id".to_owned())?;
+        self.download(game_version, loader_version)
+            .await?
+            .commit(self.cx.layout)
+            .await
+    }
+}
 
-        self.cx.enter(InstallPhase::LoaderLibraries);
-        let tasks = plan::library_tasks(&version, self.cx.runtime, self.cx.layout)?;
-        let libraries = self.cx.run_batch(tasks, "加载器库", None).await?;
+/// 加载器的库都已下好，只差写版本 JSON。
+#[derive(Debug)]
+pub struct LoaderDownloads {
+    raw: Vec<u8>,
+    summary: LoaderSummary,
+}
 
+impl LoaderDownloads {
+    /// 把版本 JSON 写进 `versions/<id>/`，加载器从此出现在版本列表里。前提：对应原版已装好。
+    pub async fn commit(self, layout: &crate::layout::GameLayout) -> Result<LoaderSummary> {
         // 版本列表只凭版本 JSON 认版本，库都就绪了才让它出现，失败或取消时这个加载器就是没装上。
         // 原样落盘，保留未建模字段。
-        let json_path = self.cx.layout.version_json(&id);
-        petalfall_base::fs::atomic_write(&json_path, &raw).await?;
-
-        Ok(LoaderSummary {
-            id,
-            loader_version,
-            libraries,
-        })
+        petalfall_base::fs::atomic_write(layout.version_json(&self.summary.id), &self.raw).await?;
+        Ok(self.summary)
     }
 }
 
@@ -732,10 +756,10 @@ mod tests {
         assert!(!layout.libraries_dir().exists());
     }
 
-    /// install 先报取 profile、再报下加载器库；只取 profile 时一步都不报，那一步归调用它的门面报。报下加载器库
-    /// 时 profile 已经落定、库还没开始下，库文件不在盘上。
+    /// 原版可能还在同时装：download 只下库，版本列表里还看不到这个加载器；commit 之后版本 JSON 才落位。
+    /// 两段都不报步骤，下载归门面的「下载所需文件」一步。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn install_reports_profile_then_libraries_while_fetch_profile_reports_nothing() {
+    async fn download_leaves_the_version_out_until_commit() {
         let server = MockServer::start().await;
         mount_profile(
             &server,
@@ -751,27 +775,30 @@ mod tests {
         let policy = fast_policy();
         let library = layout.library_path(LOADER_JAR_PATH.trim_start_matches('/'));
         let entered = std::sync::Mutex::new(Vec::new());
-        let record = |phase: InstallPhase| {
-            entered.lock().unwrap().push((phase, library.exists()));
-        };
+        let record = |phase: crate::context::InstallPhase| entered.lock().unwrap().push(phase);
         let cx = InstallContext::new(&client, &pool, &layout, &runtime, &policy)
             .with_phases(Some(&record));
-        let installer = LoaderInstaller::fabric(cx).with_base_url(server.uri());
 
-        installer
-            .fetch_profile("1.21", Some("0.15.11"))
+        let downloads = LoaderInstaller::fabric(cx)
+            .with_base_url(server.uri())
+            .download("1.21", Some("0.15.11"))
             .await
             .unwrap();
-        assert_eq!(*entered.lock().unwrap(), Vec::new());
-
-        installer.install("1.21", Some("0.15.11")).await.unwrap();
-        assert_eq!(
-            *entered.lock().unwrap(),
-            vec![
-                (InstallPhase::LoaderProfile, false),
-                (InstallPhase::LoaderLibraries, false),
-            ]
-        );
         assert_eq!(std::fs::read(&library).unwrap(), b"jar");
+        assert!(!layout.version_dir(LOADER_ID).exists());
+        assert!(!layout.versions_dir().exists());
+
+        let summary = downloads.commit(&layout).await.unwrap();
+        assert_eq!(
+            summary,
+            LoaderSummary {
+                id: LOADER_ID.to_owned(),
+                loader_version: "0.15.11".to_owned(),
+                libraries: 1,
+            }
+        );
+        let json_on_disk = std::fs::read_to_string(layout.version_json(LOADER_ID)).unwrap();
+        assert!(json_on_disk.contains(r#""mainClass":"Knot""#));
+        assert!(entered.lock().unwrap().is_empty());
     }
 }

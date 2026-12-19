@@ -86,7 +86,7 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
   const hasCrash = justCrashed || inst.lastCrashAt !== null || inst.lastCrashError !== null;
   const crashActive = justCrashed || (viewKind !== null && isCrashActive(inst.lastCrashAt, inst.lastPlayedAt, viewKind));
 
-  const open = (tab: "overview" | "mods" | "settings" | "logs" | "crash" = "overview") => go({ page: "instance", id, tab });
+  const open = (tab: "overview" | "mods" | "settings" | "logs" | "crash" = "overview") => go({ page: "instance", id, tab }, "instance-card");
 
   const togglePin = async () => {
     const wasPinned = inst.pinned;
@@ -225,7 +225,7 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
         </div>
       </div>
 
-      <div className={styles.body}>
+      <div className={styles.body} data-sk-instance-block={id}>
         <InstanceAvatar instance={inst} size={44} className={styles.avatar} />
         <CardTitleButton onClick={() => open()} ariaLabel={LIBRARY_COPY.openCard(name)} className={styles.name}>
           {name}

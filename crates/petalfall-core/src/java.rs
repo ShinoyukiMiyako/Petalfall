@@ -1294,6 +1294,7 @@ pub(crate) mod tests {
                 CoreEvent::Stage(message) => stages.push(message),
                 CoreEvent::Download(progress) => last_download = Some(progress),
                 CoreEvent::Warning(_)
+                | CoreEvent::GroupDownload { .. }
                 | CoreEvent::Phase { .. }
                 | CoreEvent::Source { .. }
                 | CoreEvent::Publish(_) => {}

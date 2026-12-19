@@ -36,9 +36,7 @@ const renders = vi.hoisted(() => ({
   InstanceCard: 0,
   GreetingCard: 0,
   ContinueCard: 0,
-  RecentStrip: 0,
   CalendarCard: 0,
-  InsightsCard: 0,
   NewsCard: 0,
   ServersCard: 0,
 }));
@@ -86,16 +84,6 @@ vi.mock("./home/ContinueCard", async (orig) => {
     },
   };
 });
-vi.mock("./home/RecentStrip", async (orig) => {
-  const mod = await orig<typeof import("./home/RecentStrip")>();
-  return {
-    ...mod,
-    RecentStrip: (props: Parameters<typeof mod.RecentStrip>[0]) => {
-      renders.RecentStrip += 1;
-      return mod.RecentStrip(props);
-    },
-  };
-});
 vi.mock("./home/PlayCards", async (orig) => {
   const mod = await orig<typeof import("./home/PlayCards")>();
   return {
@@ -103,10 +91,6 @@ vi.mock("./home/PlayCards", async (orig) => {
     CalendarCard: (props: Parameters<typeof mod.CalendarCard>[0]) => {
       renders.CalendarCard += 1;
       return mod.CalendarCard(props);
-    },
-    InsightsCard: (props: Parameters<typeof mod.InsightsCard>[0]) => {
-      renders.InsightsCard += 1;
-      return mod.InsightsCard(props);
     },
   };
 });
@@ -244,6 +228,7 @@ beforeEach(() => {
   ipc.overrides.set("list_known_servers", () => []);
   ipc.overrides.set("ping_servers", () => []);
   ipc.overrides.set("list_instance_content", () => ({ resource_packs: [], shader_packs: [], worlds: [] }));
+  ipc.overrides.set("list_screenshots", () => []);
 });
 
 afterEach(() => {
@@ -308,6 +293,7 @@ describe("发现页", () => {
       latest_version: v,
       dependencies: [],
       distribution_allowed: true,
+      zh_name: null,
     }));
     ipc.overrides.set("list_mod_versions", () => ({ versions: [v], truncated: false }));
     ipc.overrides.set("match_instances", () => [match("生存", { best_version: v }), match("创造", { best_version: v }), match("空岛", { best_version: v }), match("红石", { best_version: v })]);

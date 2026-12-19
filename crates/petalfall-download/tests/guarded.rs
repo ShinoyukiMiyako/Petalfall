@@ -61,6 +61,7 @@ fn small_chunks() -> ChunkConfig {
         chunk_size: 300,
         max_chunks: 8,
         chunk_concurrency: 4,
+        split_below_requests: petalfall_download::chunk::SPLIT_BELOW_REQUESTS,
         excluded_hosts: Vec::new(),
     }
 }
@@ -106,8 +107,21 @@ async fn sha1_of(bytes: &[u8]) -> String {
     petalfall_base::fs::sha1_hex(&file).await.unwrap()
 }
 
-fn without_range(request: &Request) -> bool {
-    !request.headers.contains_key("range")
+/// 给解终点的 `bytes=0-0` 挂 206 与首字节：引擎见 206 才按分片下，否则整个文件一次取，分片的路径就验不到。
+async fn mount_probe(server: &MockServer, route: &str, content: &[u8]) {
+    Mock::given(method("GET"))
+        .and(path(route))
+        .and(header("range", "bytes=0-0"))
+        .respond_with(
+            ResponseTemplate::new(206)
+                .insert_header(
+                    "content-range",
+                    format!("bytes 0-0/{}", content.len()).as_str(),
+                )
+                .set_body_bytes(content[..1].to_vec()),
+        )
+        .mount(server)
+        .await;
 }
 
 async fn mount_ranges(server: &MockServer, route: &str, content: &[u8], plan: &ChunkPlan) {
@@ -174,12 +188,7 @@ async fn guarded_download_verifies_sha256_on_single_and_chunked_and_skips_when_c
     let big_body = payload(1000);
     let big_sha256 = sha256_of(&big_body).await;
     let plan = ChunkPlan::compute(1000, 300, 8);
-    Mock::given(method("GET"))
-        .and(path("/big.jar"))
-        .and(without_range)
-        .respond_with(ResponseTemplate::new(200).set_body_bytes(big_body.clone()))
-        .mount(&server)
-        .await;
+    mount_probe(&server, "/big.jar", &big_body).await;
     mount_ranges(&server, "/big.jar", &big_body, &plan).await;
 
     let policy = Arc::new(HostPolicy::new(["127.0.0.1".into()], true, true));
@@ -213,12 +222,17 @@ async fn guarded_download_verifies_sha256_on_single_and_chunked_and_skips_when_c
     server.verify().await;
 }
 
-/// 受守卫的请求也轮流落到一组客户端上，放行局域网与拒绝局域网的两组各轮各的；主机白名单照旧逐个请求核对。
+/// 受守卫的请求同时在途时也各用组内的一个客户端，放行局域网与拒绝局域网的是两组；主机白名单照旧逐个请求核对。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn guarded_requests_take_turns_across_their_lanes() {
+async fn concurrent_guarded_requests_each_take_their_own_client() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("tiny"))
+        .respond_with(
+            // 拖一下，三个请求才会同时在途。
+            ResponseTemplate::new(200)
+                .set_body_string("tiny")
+                .set_delay(std::time::Duration::from_millis(300)),
+        )
         .mount(&server)
         .await;
     let lanes = |name: &str, count: usize, allow_lan: bool| -> Vec<reqwest::Client> {
@@ -242,7 +256,7 @@ async fn guarded_requests_take_turns_across_their_lanes() {
     );
     let dir = tempfile::tempdir().unwrap();
     let batch = |policy: &Arc<HostPolicy>| -> Vec<DownloadTask> {
-        (0..6)
+        (0..3)
             .map(|i| {
                 DownloadTask::new(
                     format!("{}/f{i}", server.uri()),
@@ -267,24 +281,21 @@ async fn guarded_requests_take_turns_across_their_lanes() {
         .map(|r| r.headers.get("user-agent").unwrap().to_str().unwrap())
         .collect();
     agents.sort_unstable();
-    assert_eq!(
-        agents,
-        ["lan-0", "lan-0", "lan-1", "lan-1", "lan-2", "lan-2"]
-    );
+    assert_eq!(agents, ["lan-0", "lan-1", "lan-2"]);
 
-    // 主机不在白名单里，或是局域网地址而策略不放行：轮到哪个客户端都在发出前拒绝。
+    // 主机不在白名单里，或是局域网地址而策略不放行：不论用哪个客户端都在发出前拒绝。
     for refused in [
         HostPolicy::new(["elsewhere.example".into()], true, true),
         HostPolicy::new(["127.0.0.1".into()], false, true),
     ] {
-        for i in 0..6 {
+        for i in 0..3 {
             let _ = tokio::fs::remove_file(dir.path().join(format!("f{i}"))).await;
         }
         let report = DownloadPool::new(engine.clone(), 3)
             .download_all(batch(&Arc::new(refused)), None)
             .await
             .unwrap();
-        assert_eq!(report.failures.len(), 6);
+        assert_eq!(report.failures.len(), 3);
         for failure in &report.failures {
             assert!(
                 matches!(failure.error, Error::HostRefused { .. }),
@@ -295,7 +306,7 @@ async fn guarded_requests_take_turns_across_their_lanes() {
     }
     assert_eq!(
         server.received_requests().await.unwrap().len(),
-        6,
+        3,
         "被拒绝的一个请求都没有发出"
     );
 }
@@ -790,13 +801,7 @@ async fn chunked_sha256_mismatch_discards_parts_and_recovers_on_retry() {
     let good_sha256 = sha256_of(&good).await;
     let plan = ChunkPlan::compute(1000, 300, 8);
 
-    // 探测不带 Range：直接 200。
-    Mock::given(method("GET"))
-        .and(path("/recover.jar"))
-        .and(without_range)
-        .respond_with(ResponseTemplate::new(200).set_body_bytes(good.clone()))
-        .mount(&server)
-        .await;
+    mount_probe(&server, "/recover.jar", &good).await;
 
     // 第 1 次分片请求给坏块，第 2 次起给正确块。
     for chunk in &plan.chunks {

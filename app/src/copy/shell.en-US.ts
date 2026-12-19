@@ -24,9 +24,10 @@ export const TITLEBAR_COPY = {
 export const ISLAND_COPY = {
   label: (name: string, second: string) => `${name}: ${second}. View details`,
   labelWithOthers: (name: string, second: string, others: number) => `${name}: ${second}. ${others} more game ${others === 1 ? "session" : "sessions"}. View details`,
-  more: (others: number) => `+${others}`,
   listLabel: "Game sessions",
+  taskListLabel: "Download tasks",
   listTitle: (count: number) => `${count} game ${count === 1 ? "session" : "sessions"}`,
+  taskListTitle: (count: number) => `${count} download ${count === 1 ? "task" : "tasks"}`,
   rowAction: (action: string, name: string) => `${action}: “${name}”`,
   backToList: "Back to list",
   announce: (name: string, phase: string) => `${name}: ${phase}`,
@@ -36,8 +37,8 @@ export const ISLAND_COPY = {
   logLabel: "Latest log",
   fullLog: "Full log",
   stageWarnings: (count: number) => `${count} ${count === 1 ? "warning" : "warnings"}`,
-  shortCancelled: "Canceled",
-  shortEnded: "Ended",
+  recentTitle: "Just now",
+  taskRowLabel: (title: string, status: string) => `${title}: ${status}, view all tasks`,
 } satisfies Copy<typeof zh.ISLAND_COPY>;
 
 export const PEEK_COPY = {

@@ -6,6 +6,7 @@ import { act, createRef, type MouseEvent, type ReactNode } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { IconName } from "../art/Icon";
 import { fade, tweenAt } from "../lib/motion";
+import { scaleTrack } from "../lib/slide";
 import { OverlayProvider, OverlayRoot } from "../shell/overlay";
 import { focusByKeyboard, render, stubSpanAnimations, type FakeAnimation, type Rendered } from "../test/dom";
 import { emulateFocusFixup } from "../test/focus-fixup";
@@ -741,6 +742,52 @@ describe("IconButton", () => {
     view.rerender(ui("check"));
     expect(glyphsOf(button)).toEqual([["check", "pop"]]);
     expect(waapi.played).toHaveLength(count);
+  });
+
+  it.each([false, true])("加载指示在图标位淡入淡出并挡住重复触发（减少动画 %s）", (reduced) => {
+    const waapi = stubSpanAnimations();
+    if (reduced) {
+      document.documentElement.setAttribute("data-sk-reduced", "");
+      onTestFinished(() => document.documentElement.removeAttribute("data-sk-reduced"));
+    }
+    const onClick = vi.fn();
+    const ui = (loading: boolean) => <IconButton icon="play" label="进入存档" size="sm" loading={loading} onClick={onClick} />;
+    const button = mount(ui(false));
+    focusByKeyboard(button);
+    view?.rerender(withOverlay(ui(true)));
+
+    const play = layerOf(button, "play");
+    const spinner = layerOf(button, "spinner");
+    expect(spinner.parentElement).toBe(play.parentElement);
+    expect(spinner.querySelector("[data-tone]")?.getAttribute("aria-hidden")).toBe("true");
+    expectFade(waapi.running(play, "opacity"), "out");
+    expectFade(waapi.running(spinner, "opacity"), "in");
+    if (reduced) {
+      expect(waapi.played.filter((animation) => animation.el === spinner)).toHaveLength(1);
+    } else {
+      const scale = waapi.running(spinner, "scale");
+      const tap = scaleTrack("tap", 0.8);
+      expect(scale.options.duration).toBe(tap.duration);
+      expect(scale.frames).toEqual(tap.frames);
+      expect(scalesOf(scale)[0]).toBe(0.8);
+      expect(scalesOf(scale).at(-1)).toBe(1);
+    }
+    expect(document.activeElement).toBe(button);
+    expect(button.getAttribute("aria-label")).toBe("进入存档");
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(button.disabled).toBe(false);
+    activateAllWays(button);
+    expect(onClick).not.toHaveBeenCalled();
+
+    waapi.finishAll();
+    view?.rerender(withOverlay(ui(false)));
+    expectFade(waapi.running(spinner, "opacity"), "out");
+    waapi.finishAll();
+    expect(glyphsOf(button)).toEqual([["play", "still"]]);
+    expect(button.getAttribute("aria-busy")).toBeNull();
+    expect(document.activeElement).toBe(button);
+    activateAllWays(button);
+    expect(onClick).toHaveBeenCalledTimes(3);
   });
 
   it("切换型输出 aria-pressed，非切换型不输出", () => {

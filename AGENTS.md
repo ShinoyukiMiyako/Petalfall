@@ -91,6 +91,7 @@ PR 上自动跑的只有 CLA 签署检查和准入检查（关联 issue 与改�
 - 徽记母版 `app/src/art/petal-mark.json`、`app/src-tauri/icons/` 下的文件和安装向导的页眉图 `app/src-tauri/installer-header.bmp` 只接受机械改动：调整格式、字段改名、迁移数据结构，以及在 `app/` 下用 `pnpm build:icons` 重新生成图标与页眉图。贡献者想改它们的样子，请他开 issue 用文字描述，由维护者重画；不要画效果图或附成品像素图。细则见 CONTRIBUTING.md 的「素材」。
 - 不要描摹、临摹或复制第三方作品，包括 Minecraft 的原版纹理与图案（CLA 第七条第五款）。原版材质在运行期从玩家本机的游戏文件或官方客户端读取，经 `petalfall-tex` 协议交给前端；仓库里不放 Minecraft 的纹理、声音或其他游戏资源。
 - 不要把别的项目（包括其他启动器）的代码搬进来。确实需要时告诉贡献者，由他按 CLA 第七条第三款与原创内容分开提交，在 PR 说明里写明来源、原作者、许可证和已知限制，并保留原有的版权和许可声明；接不接受由维护者决定。你的产出里能认出来的第三方内容，同样按这一款处理。素材不走这条路：第三方的图片、像素图和图形数据一律不接受。
+- 官方构建内嵌的模组中文名对照表 `crates/petalfall-modplatform/data/mcmod-names.tsv` 不在仓库里存放（已被 `.gitignore` 忽略，仓库只放摘要 `crates/petalfall-modplatform/data/mcmod-names.sha256`，官方流水线在编译前由 `.github/scripts/fetch-mod-names.mjs` 从私有存储拉取并核对 SHA-256，本地未放置时 `crates/petalfall-modplatform/build.rs` 自动回退为空表编译）；该表由 `.github/scripts/mod-names.mjs` 按 CC BY-NC-SA 3.0 CN 整理自 MC 百科，不要手动修改表内条目或摘要，中文名勘误应去 MC 百科条目页修改，见 CONTRIBUTING.md 的「模组中文名对照表」。
 
 ## Claude Code
 

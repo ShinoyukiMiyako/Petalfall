@@ -10,16 +10,18 @@
 //! 经它装配的下载池与 Java 下载都会响应取消。
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use petalfall_auth::MsaEndpoints;
 use petalfall_base::fs::DataDirResolution;
+use petalfall_base::http::ClientLanes;
 use petalfall_base::retry::RetryPolicy;
 use petalfall_download::{
-    CancellationToken, DownloadConfig, DownloadGate, DownloadPool, DownloadProgress, DownloadTask,
-    Downloader, MirrorResolver, PauseSwitch, SourceHealth, SourceResolver, SourceSpeedCache,
+    CancellationToken, DownloadConfig, DownloadGate, DownloadGroup, DownloadPool, DownloadProgress,
+    DownloadTask, Downloader, MirrorResolver, PauseSwitch, SourceHealth, SourceResolver,
+    SourceSpeedCache,
 };
 use petalfall_install::{GameLayout, InstallContext, VERSION_MANIFEST_V2};
 use petalfall_instance::IsolationPolicy;
@@ -54,14 +56,19 @@ fn http_config(
     }
 }
 
-/// 下载引擎每一组轮流用的客户端个数，也就是同一个 HTTP/2 主机上的连接数（见 `Downloader::with_lanes`）。
+/// 下载引擎每组的通道数，也是同一个 HTTP/2 主机上最多的连接数（见 `Downloader::with_lanes`）。
 ///
-/// 取值来自 2026-11-28 在大陆家宽上直连实测（各约 50 个热门 Mod，64 路并发，每档 120 秒）：Modrinth（Fastly）与
+/// 要多条连接：2026-11-28 在大陆家宽上直连实测（各约 50 个热门 Mod，64 路并发，每档 120 秒），Modrinth（Fastly）与
 /// CurseForge（CloudFront）的吞吐都随连接数上升。一条连接时 Modrinth 只有 0.02 MiB/s，32 条时 0.36，
-/// 与 32、64 条 HTTP/1.1 持平；CurseForge 在 16 条以后不再明显提速。再多连接测不出收益，只多占对方的连接。
-const DOWNLOAD_LANES: usize = 32;
+/// 与 32、64 条 HTTP/1.1 持平；CurseForge 在 16 条以后不再明显提速。
+///
+/// 取 64 而不是 32：默认同时最多 64 个请求（文件并发 64，大文件多开分片也只到合计 64），引擎按请求在下载闸上占的
+/// 名额的号选客户端，64 个客户端时每个在途请求各占一条连接，新请求不落到正忙的连接上。落到正忙的连接上时，新响应
+/// 的头排在对方已缓冲的几 MB 数据后面，单条连接只有几十 KB/s 的线路上要等几十秒，等响应头超时。请求少时号都小，
+/// 只用到前几个客户端。每组只预建第 0 个通道的客户端，其余通道等并发请求首次占到对应名额时再建。
+const DOWNLOAD_LANES: usize = 64;
 
-/// 门面上的几个共享客户端，一起建、一起换：漏掉一个，同一个应用就会发出两种 UA、走两套代理。
+/// 门面上的共享客户端与下载通道一起换：漏掉一个，同一个应用就会发出两种 UA、走两套代理。
 struct SharedClients {
     http_config: Arc<petalfall_base::http::HttpConfig>,
     http: reqwest::Client,
@@ -69,16 +76,16 @@ struct SharedClients {
     http_update: reqwest::Client,
     /// 启动前门禁与只为定个版本号的清单请求用的短连接/首字节超时客户端，不影响常规大文件下载与默认 15s/30s 客户端。
     http_gate: reqwest::Client,
-    /// 带主机策略的下载轮流用的受守卫客户端（`guarded_public` 拒局域网、`guarded_lan` 放行局域网），与其余共享客户端
+    /// 带主机策略的下载按名额的号选用的受守卫客户端（`guarded_public` 拒局域网、`guarded_lan` 放行局域网），与其余共享客户端
     /// 同配置同生命周期。
-    guarded_public: Arc<[reqwest::Client]>,
-    guarded_lan: Arc<[reqwest::Client]>,
+    guarded_public: ClientLanes,
+    guarded_lan: ClientLanes,
     /// 下载介绍与更新日志里的配图用：拒局域网的受守卫客户端，连同刚连不上的主机的记录（换了代理就清空）。
     body_image: crate::art::BodyImageNet,
-    /// 下载引擎轮流用的客户端，第一个就是 `http`。
-    download: Arc<[reqwest::Client]>,
-    /// 带凭据的下载轮流用的不跳转客户端，第一个就是 `http_manual`。
-    download_manual: Arc<[reqwest::Client]>,
+    /// 下载引擎按名额的号选用的客户端，第一个就是 `http`。
+    download: ClientLanes,
+    /// 带凭据的下载按名额的号选用的不跳转客户端，第一个就是 `http_manual`。
+    download_manual: ClientLanes,
 }
 
 fn gate_http_config(
@@ -100,34 +107,38 @@ impl SharedClients {
             config,
             crate::pack_gate::GATE_FIRST_BYTE_BUDGET,
         ))?;
+        let http_update = petalfall_base::http::build_https_redirect_client_with(config)?;
+        let http_config = Arc::new(config.clone());
+        let download = ClientLanes::lazy_with_first(http.clone(), DOWNLOAD_LANES, {
+            let config = http_config.clone();
+            move || petalfall_base::http::build_client_with(&config)
+        });
+        let download_manual = ClientLanes::lazy_with_first(http_manual.clone(), DOWNLOAD_LANES, {
+            let config = http_config.clone();
+            move || petalfall_base::http::build_manual_redirect_client_with(&config)
+        });
         let guarded = |allow_lan| {
-            (0..DOWNLOAD_LANES)
-                .map(|_| petalfall_base::http::build_guarded_client_with(config, allow_lan))
-                .collect::<petalfall_base::Result<Arc<[reqwest::Client]>>>()
+            let config = http_config.clone();
+            ClientLanes::lazy(DOWNLOAD_LANES, move || {
+                petalfall_base::http::build_guarded_client_with(&config, allow_lan)
+            })
         };
-        let mut download = vec![http.clone()];
-        let mut download_manual = vec![http_manual.clone()];
-        for _ in 1..DOWNLOAD_LANES {
-            download.push(petalfall_base::http::build_client_with(config)?);
-            download_manual.push(petalfall_base::http::build_manual_redirect_client_with(
-                config,
-            )?);
-        }
         let guarded_public = guarded(false)?;
+        let guarded_lan = guarded(true)?;
         Ok(Self {
-            http_config: Arc::new(config.clone()),
+            http_config,
             http,
             http_manual,
-            http_update: petalfall_base::http::build_https_redirect_client_with(config)?,
+            http_update,
             http_gate,
             body_image: crate::art::BodyImageNet::new(
                 guarded_public[0].clone(),
                 config.dns_fallback.clone(),
             ),
             guarded_public,
-            guarded_lan: guarded(true)?,
-            download: download.into(),
-            download_manual: download_manual.into(),
+            guarded_lan,
+            download,
+            download_manual,
         })
     }
 
@@ -159,16 +170,16 @@ pub struct Petalfall {
     http_update: reqwest::Client,
     /// 启动前门禁与只为定个版本号的清单请求用的短连接/首字节超时客户端，不影响大文件下载与常规 15s/30s 客户端。
     http_gate: reqwest::Client,
-    /// 带主机策略的任务轮流用的受守卫客户端（拒绝局域网解析结果），与共享客户端一起建、一起换并复用连接池。
-    guarded_public: Arc<[reqwest::Client]>,
+    /// 带主机策略的任务轮流用的受守卫客户端（拒绝局域网解析结果），与共享客户端一起换。
+    guarded_public: ClientLanes,
     /// 带主机策略的任务轮流用的受守卫客户端（放行局域网地址）。
-    guarded_lan: Arc<[reqwest::Client]>,
+    guarded_lan: ClientLanes,
     /// 下载介绍与更新日志里的配图用的受守卫客户端与刚连不上的主机，与共享客户端一起建、一起换。
     body_image: crate::art::BodyImageNet,
-    /// 下载池轮流用的客户端（同一主机分摊到几条连接），第一个就是 `http`。与三个共享客户端一起建、一起换。
-    download_lanes: Arc<[reqwest::Client]>,
+    /// 下载池轮流用的客户端（同一主机分摊到几条连接），第一个就是 `http`。与共享客户端一起换。
+    download_lanes: ClientLanes,
     /// 带凭据的下载轮流用的不跳转客户端，第一个就是 `http_manual`。
-    download_manual_lanes: Arc<[reqwest::Client]>,
+    download_manual_lanes: ClientLanes,
     runtime: RuntimeContext,
     data_dir: PathBuf,
     game_dir: PathBuf,
@@ -191,6 +202,8 @@ pub struct Petalfall {
     cancel: Option<CancellationToken>,
     /// 长任务快照上挂的暂停开关；常驻门面与不能暂停的任务为 `None`。
     pause: Option<Arc<PauseSwitch>>,
+    /// 几路下载合用文件名额时挂的组，见 [`crate::download_stage`]；常驻门面上恒为 `None`。
+    download_group: Option<Arc<DownloadGroup>>,
     /// 整合包更新或回滚任务跨过「写下应用日志」后的单调标记；常驻门面上恒为 `None`。
     apply_committed: Option<Arc<AtomicBool>>,
     /// 挂在任务快照上的当前生效吊销列表；供整合包更新、回滚与续做在落盘前做文件级哈希复核。
@@ -330,6 +343,7 @@ impl Petalfall {
             msa_fallback_client_id: crate::auth::fallback_msa_client_id(),
             cancel: None,
             pause: None,
+            download_group: None,
             apply_committed: None,
             revocations: None,
             app_version: None,
@@ -359,7 +373,7 @@ impl Petalfall {
         })
     }
 
-    /// 以带应用版本的 User-Agent（`Petalfall/<应用版本> (<仓库地址>)`）重建三个共享 HTTP 客户端。
+    /// 以带应用版本的 User-Agent（`Petalfall/<应用版本> (<仓库地址>)`）重建共享 HTTP 客户端与下载通道。
     ///
     /// 构造时的客户端用的是 petalfall-base 自己的 crate 版本，发版只改应用版本时它不会跟着变；镜像站按 UA
     /// 统计与限流，一个永远不变的版本号让对方分不出新旧客户端。不自动跳转的与跳转只跟 https 的也得重建：带凭据的
@@ -372,7 +386,7 @@ impl Petalfall {
         Ok(self)
     }
 
-    /// 设置联网代理，并按新设置重建全部共享客户端：之后取客户端的请求立刻按新代理走，已经在跑的长任务拿的是
+    /// 设置联网代理，并按新设置重建共享客户端与下载通道：之后取客户端的请求立刻按新代理走，已经在跑的长任务拿的是
     /// 快照，照旧用开始时的客户端。下载源的测速结论一并作废：经旧线路测出的快慢对新线路不成立，留着的话接下来
     /// 十分钟里开始的任务仍照它排先后。落盘仍需调用 [`Petalfall::save_config`]。
     ///
@@ -436,6 +450,12 @@ impl Petalfall {
     /// 玩家正等着的下载（启动前补文件）不挂，常驻门面不应挂。
     pub fn with_pause(mut self, pause: Arc<PauseSwitch>) -> Self {
         self.pause = Some(pause);
+        self
+    }
+
+    /// 这份门面装配的下载池都加入 `group`，见 [`crate::download_stage`]。
+    pub(crate) fn with_download_group(mut self, group: Arc<DownloadGroup>) -> Self {
+        self.download_group = Some(group);
         self
     }
 
@@ -758,12 +778,26 @@ impl Petalfall {
                     self.guarded_public.clone(),
                     self.guarded_lan.clone(),
                 )
+                .with_fresh_clients(
+                    {
+                        let http = self.http_config.clone();
+                        move || petalfall_base::http::build_client_with(&http)
+                    },
+                    {
+                        let http = self.http_config.clone();
+                        move || petalfall_base::http::build_manual_redirect_client_with(&http)
+                    },
+                )
                 .with_gate(self.download_gate.clone());
         let downloader = match &self.pause {
             Some(pause) => downloader.with_pause(pause.clone()),
             None => downloader,
         };
         let pool = DownloadPool::new(downloader, self.config.download_concurrency);
+        let pool = match &self.download_group {
+            Some(group) => pool.with_group(group.clone()),
+            None => pool,
+        };
         match &self.cancel {
             Some(token) => pool.with_cancel(token.clone()),
             None => pool,
@@ -785,8 +819,26 @@ impl Petalfall {
         let (tx, rx) = watch::channel(DownloadProgress::default());
         ReportingPool {
             pool: pool.with_progress(tx),
-            _forward: Some(ProgressForward::start(rx, sink)),
+            _forward: Some(ProgressForward::start(rx, sink, ForwardAs::Batch)),
         }
+    }
+
+    /// 一组合用文件名额的下载：并发上限取设置里的，合并后的进度节流成 [`CoreEvent::GroupDownload`] 投进 `events`。
+    /// 转发器放下时补发最后一份快照，同 [`ReportingPool`]。
+    pub(crate) fn download_group(
+        &self,
+        events: Option<&EventSink>,
+    ) -> (Arc<DownloadGroup>, Option<ProgressForward>) {
+        let concurrency = self.config.download_concurrency;
+        let Some(sink) = events.cloned() else {
+            return (DownloadGroup::new(concurrency, None), None);
+        };
+        let (tx, rx) = watch::channel(DownloadProgress::default());
+        let group = NEXT_DOWNLOAD_GROUP.fetch_add(1, Ordering::Relaxed);
+        (
+            DownloadGroup::new(concurrency, Some(tx)),
+            Some(ProgressForward::start(rx, sink, ForwardAs::Group(group))),
+        )
     }
 
     /// 按当前下载源策略装配 Java 运行时安装器；门面挂了取消令牌时安装器也挂上。
@@ -917,8 +969,29 @@ impl std::ops::Deref for ReportingPool {
     }
 }
 
-/// 节流转发一个池的进度快照。放下时补发还没转出去的那份，之后不再转发。
-struct ProgressForward {
+/// 下载组的编号，见 [`CoreEvent::GroupDownload`]。从 1 起，进程内不重复。
+static NEXT_DOWNLOAD_GROUP: AtomicU64 = AtomicU64::new(1);
+
+/// 转发出去的快照算哪一种事件。
+#[derive(Clone, Copy)]
+enum ForwardAs {
+    /// 单独一批，[`CoreEvent::Download`]。
+    Batch,
+    /// 一组合并后的进度，[`CoreEvent::GroupDownload`]，带组号。
+    Group(u64),
+}
+
+impl ForwardAs {
+    fn event(self, progress: DownloadProgress) -> CoreEvent {
+        match self {
+            Self::Batch => CoreEvent::Download(progress),
+            Self::Group(group) => CoreEvent::GroupDownload { group, progress },
+        }
+    }
+}
+
+/// 节流转发一个池或一组的进度快照。放下时补发还没转出去的那份，之后不再转发。
+pub(crate) struct ProgressForward {
     /// 转发任务与放下时的补发共用；补发时取走，任务见到 `None` 就不再转发。
     state: Arc<Mutex<Option<ForwardState>>>,
     task: tokio::task::JoinHandle<()>,
@@ -928,6 +1001,7 @@ struct ForwardState {
     /// 记着哪份快照已经转出去。
     latest: watch::Receiver<DownloadProgress>,
     sink: EventSink,
+    kind: ForwardAs,
 }
 
 impl ForwardState {
@@ -940,15 +1014,19 @@ impl ForwardState {
             }
             *latest
         };
-        self.sink.send(CoreEvent::Download(snapshot)).is_ok()
+        self.sink.send(self.kind.event(snapshot)).is_ok()
     }
 }
 
 impl ProgressForward {
-    fn start(rx: watch::Receiver<DownloadProgress>, sink: EventSink) -> Self {
+    fn start(rx: watch::Receiver<DownloadProgress>, sink: EventSink, kind: ForwardAs) -> Self {
         // 任务另用一个接收端等新快照，转没转过由共用状态里的那个记。
         let mut wake = rx.clone();
-        let state = Arc::new(Mutex::new(Some(ForwardState { latest: rx, sink })));
+        let state = Arc::new(Mutex::new(Some(ForwardState {
+            latest: rx,
+            sink,
+            kind,
+        })));
         let shared = Arc::clone(&state);
         let task = tokio::spawn(async move {
             while wake.changed().await.is_ok() {
@@ -1015,6 +1093,7 @@ impl Petalfall {
             msa_fallback_client_id: None,
             cancel: None,
             pause: None,
+            download_group: None,
             apply_committed: None,
             revocations: None,
             app_version: None,
@@ -1487,7 +1566,7 @@ mod tests {
     async fn dropping_the_pool_sends_the_pending_snapshot_before_later_events() {
         let (tx, rx) = watch::channel(DownloadProgress::default());
         let (sink, mut events) = tokio::sync::mpsc::unbounded_channel();
-        let forward = ProgressForward::start(rx, sink.clone());
+        let forward = ProgressForward::start(rx, sink.clone(), ForwardAs::Batch);
 
         let first = DownloadProgress {
             total: 2,
@@ -1516,6 +1595,77 @@ mod tests {
             rest,
             [CoreEvent::Download(last), CoreEvent::stage("下一步")]
         );
+    }
+
+    /// 一组的进度转成带组号的 `GroupDownload`；放下时同样补发最后一份，之后不再转发。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn group_forward_sends_group_events_and_flushes_on_drop() {
+        let (tx, rx) = watch::channel(DownloadProgress::default());
+        let (sink, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let forward = ProgressForward::start(rx, sink.clone(), ForwardAs::Group(7));
+
+        let first = DownloadProgress {
+            total: 3,
+            ..DownloadProgress::default()
+        };
+        tx.send_replace(first);
+        assert_eq!(
+            events.recv().await,
+            Some(CoreEvent::GroupDownload {
+                group: 7,
+                progress: first,
+            })
+        );
+        let last = DownloadProgress {
+            total: 5,
+            finished: 5,
+            ..first
+        };
+        tx.send_replace(last);
+        drop(forward);
+        sink.send(CoreEvent::stage("下一步")).unwrap();
+        tx.send_replace(DownloadProgress::default());
+        drop(sink);
+
+        let mut rest = Vec::new();
+        while let Some(event) = events.recv().await {
+            rest.push(event);
+        }
+        assert_eq!(
+            rest,
+            [
+                CoreEvent::GroupDownload {
+                    group: 7,
+                    progress: last,
+                },
+                CoreEvent::stage("下一步"),
+            ]
+        );
+    }
+
+    /// 有事件通道时每一组拿到各自的编号（从 1 起、不重复），按组转发；没有通道时不转发。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn download_groups_get_distinct_numbers_and_forward_only_with_events() {
+        let petalfall = test_petalfall();
+        let (sink, _events) = tokio::sync::mpsc::unbounded_channel();
+        let group_of = |forward: &ProgressForward| match lock_forward(&forward.state)
+            .as_ref()
+            .expect("转发还没停")
+            .kind
+        {
+            ForwardAs::Group(group) => group,
+            ForwardAs::Batch => panic!("下载组的进度应按组转发"),
+        };
+
+        let (_first_group, first) = petalfall.download_group(Some(&sink));
+        let (_second_group, second) = petalfall.download_group(Some(&sink));
+        let first = group_of(first.as_ref().expect("有事件通道时应转发"));
+        let second = group_of(second.as_ref().expect("有事件通道时应转发"));
+        assert!(first >= 1);
+        assert_ne!(first, second);
+
+        let (_group, forward) = petalfall.download_group(None);
+        assert!(forward.is_none());
     }
 
     /// 门面发出的请求带应用版本的 User-Agent，不自动跳转的与跳转只跟 https 的客户端也一样；快照（克隆）共用
@@ -1614,6 +1764,37 @@ mod tests {
         assert!(petalfall.download_gate().held() > Duration::ZERO);
     }
 
+    #[test]
+    fn startup_and_proxy_changes_only_build_the_first_download_lane() {
+        fn groups(petalfall: &Petalfall) -> [&ClientLanes; 4] {
+            [
+                &petalfall.download_lanes,
+                &petalfall.download_manual_lanes,
+                &petalfall.guarded_public,
+                &petalfall.guarded_lan,
+            ]
+        }
+
+        let mut petalfall = test_petalfall();
+        for lanes in groups(&petalfall) {
+            assert_eq!(lanes.len(), DOWNLOAD_LANES);
+            assert_eq!(lanes.initialized_count(), 1);
+            // 先占用第二个通道，才能区分换了整组和沿用旧组。
+            assert!(!std::ptr::eq(&lanes[0], &lanes[1]));
+        }
+        petalfall
+            .set_proxy(
+                crate::config::ProxyMode::Http,
+                Some("127.0.0.1".into()),
+                Some(8080),
+            )
+            .unwrap();
+        for lanes in groups(&petalfall) {
+            assert_eq!(lanes.len(), DOWNLOAD_LANES);
+            assert_eq!(lanes.initialized_count(), 1);
+        }
+    }
+
     /// 改成指定代理后三个共享客户端都经它走，带的仍是应用版本的 UA；改之前拿走的快照照旧直连。代理是一台本地 mock：
     /// 经代理的明文请求以绝对地址到达它，目标主机用 .invalid 域名，没走代理的话连解析都过不去。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1676,7 +1857,7 @@ mod tests {
             "快照没换客户端"
         );
 
-        // 下载池轮流用的那组客户端也换了：一批文件不论轮到哪个客户端，都经代理走。
+        // 下载池选用的那组客户端也换了：一批文件不论用到哪个客户端，都经代理走。
         Mock::given(method("GET"))
             .and(path("/lane"))
             .and(header("user-agent", APP_UA))

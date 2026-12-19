@@ -21,7 +21,7 @@ import {
 } from "../modpack-sync";
 import { listMods, removeMod } from "../mods";
 import { enableAutoFollow, setAutoFollowDelay } from "../pack-gate";
-import { cancelTask, onCoreEvent } from "../tasks";
+import { cancelTask, onCoreEvent, type CoreEvent } from "../tasks";
 import { resetMocks } from ".";
 import { clearMockEventListeners } from "./events";
 import { mockGameDir } from "./handlers/config";
@@ -292,7 +292,8 @@ describe("更新与回到上一版", () => {
 
   it("替换文件之前的步骤失败：什么都没变、没有新记录；磁盘空间不足同样", async () => {
     const before = await snapshot();
-    for (const step of ["modpack_sync_plan", "modpack_sync_fetch"] as const) {
+    // fo-650 换了加载器版本，拿文件那一步是合并下载
+    for (const step of ["modpack_sync_plan", "downloads"] as const) {
       setMockModpackFault({ kind: "fail_step", step, code: "io", message: `${step} 失败` });
       expect((await rejection(update("fo-650"))).message).toBe(`${step} 失败`);
       expect(await snapshot()).toEqual(before);
@@ -351,8 +352,27 @@ describe("更新与回到上一版", () => {
     expect((await modpackUpdateHistory(FO))[0].unlinked).toEqual(["config/iris.properties"]);
   });
 
+  it("换了加载器版本的更新：拿文件那一步是下载所需文件，整合包文件先排进同一批，随后加上游戏本体与加载器的文件", async () => {
+    const taskId = nextTask("grouped");
+    const events: CoreEvent[] = [];
+    const stop = await onCoreEvent((event) => {
+      if (event.task_id === taskId) events.push(event);
+    });
+    expect((await update("fo-650", NO_CHOICES, taskId)).version.version_id).toBe("fo-650");
+    stop();
+    const phases = events.filter((e): e is Extract<CoreEvent, { kind: "phase" }> => e.kind === "phase");
+    expect(phases.map((p) => p.plan[p.index])).toEqual(["modpack_sync_plan", "downloads", "modpack_sync_apply"]);
+    expect(phases.at(-1)?.plan).toEqual(["modpack_sync_plan", "downloads", "modpack_sync_apply"]);
+    const downloads = events.filter((e): e is Extract<CoreEvent, { kind: "download" }> => e.kind === "download");
+    expect(new Set(downloads.map((d) => d.batch))).toEqual(new Set([0]));
+    const totals = [...new Set(downloads.map((d) => d.total))];
+    expect(totals).toHaveLength(2);
+    expect(totals[1]).toBeGreaterThan(totals[0]);
+    expect(downloads.at(-1)).toMatchObject({ finished: totals[1] });
+  });
+
   it("取消：替换文件之前的每一步都以 cancelled 结束、实例不动；进了替换文件那一步照常做完", async () => {
-    const steps = ["modpack_sync_plan", "modpack_sync_fetch", "metadata", "libraries", "assets", "natives", "loader_profile", "loader_libraries", "modpack_sync_apply"];
+    const steps = ["modpack_sync_plan", "downloads", "modpack_sync_apply"];
     const before = await snapshot();
     for (const step of steps) {
       const taskId = nextTask(`cancel-${step}`);

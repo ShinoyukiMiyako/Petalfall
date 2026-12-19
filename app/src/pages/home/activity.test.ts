@@ -7,6 +7,7 @@ import {
   localDateKey,
   minutesOn,
   monthSummary,
+  monthTopInstances,
   ratioPercent,
   statsRange,
   streakDays,
@@ -146,6 +147,30 @@ describe("月份汇总", () => {
     const expected = days.filter((d) => d.date <= TODAY).reduce((t, d) => t + d.minutes, 0);
     expect(monthSummary(a, "2026-10").minutes).toBe(expected);
     expect(minutesOn(a, "2026-10-12")).toBe(days[11].minutes);
+  });
+
+  it("当月常玩实例按该月累计分钟数倒序汇总，跨月记录不混入", () => {
+    const a = buildActivity(
+      stats([
+        day("2026-09-30", 500, [["旧月", 500]]),
+        day("2026-10-03", 50, [
+          ["创造", 30],
+          ["生存", 20],
+        ]),
+        day("2026-10-20", 110, [
+          ["生存", 90],
+          ["红石", 20],
+        ]),
+      ]),
+      TODAY,
+    );
+    expect(monthTopInstances(a, "2026-10")).toEqual([
+      { versionId: "生存", minutes: 110 },
+      { versionId: "创造", minutes: 30 },
+      { versionId: "红石", minutes: 20 },
+    ]);
+    expect(monthTopInstances(a, "2026-09")).toEqual([{ versionId: "旧月", minutes: 500 }]);
+    expect(monthTopInstances(a, "2026-08")).toEqual([]);
   });
 });
 

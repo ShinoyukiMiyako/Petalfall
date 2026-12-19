@@ -62,6 +62,14 @@ impl ChunkPlan {
     }
 }
 
+/// 全部下载合计的在途请求低于它时，大文件才多开分片；没有富余时一片接一片地下。
+///
+/// 文件够多时线路已经占满，多开分片不会更快，只会让几路挤进同一条 HTTP/2 连接：64 个文件各开 8 片就是 512 路，排在
+/// 后面的响应头等过读超时，那一片就白等了。在本机模拟的慢线路（总带宽 1.5 MiB/s、往返 400 毫秒）上下 415 个文件、
+/// 144 MiB：不设这个上限用时 113 秒、10 次读超时，取 64 用时 99 秒、没有超时。路数少、单路吃不满线路时多开才有用，
+/// 所以看的是此刻合计的请求数，不是文件大小。
+pub const SPLIT_BELOW_REQUESTS: usize = 64;
+
 /// 分块下载参数。
 #[derive(Debug, Clone)]
 pub struct ChunkConfig {
@@ -75,6 +83,9 @@ pub struct ChunkConfig {
     pub max_chunks: usize,
     /// 单文件内并发下载的分块数上限。
     pub chunk_concurrency: usize,
+    /// 全部下载合计的在途请求低于它时，大文件才多开分片，默认 [`SPLIT_BELOW_REQUESTS`]。每个文件总有一路在下，
+    /// 不受它限制。
+    pub split_below_requests: usize,
     /// 强制禁用分块的域名（命中则该 host 上的文件走单流），大小写不敏感。
     pub excluded_hosts: Vec<String>,
 }
@@ -87,6 +98,7 @@ impl Default for ChunkConfig {
             chunk_size: 4 << 20,     // 4 MiB
             max_chunks: 16,
             chunk_concurrency: 8,
+            split_below_requests: SPLIT_BELOW_REQUESTS,
             excluded_hosts: Vec::new(),
         }
     }

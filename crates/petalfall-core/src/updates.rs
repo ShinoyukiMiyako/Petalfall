@@ -28,8 +28,9 @@ use std::path::Path;
 
 use petalfall_modplatform::depcheck::check_dependencies;
 use petalfall_modplatform::{
-    BodyFormat, CurseForgeClient, CurseForgeFile, CurseForgeFingerprintMatch, InstalledMod,
-    ModHashes, ModLoader, ModVersionInfo, ModrinthVersion, Platform, ReleaseChannel, hash_mod_file,
+    BodyFormat, CurseForgeClient, CurseForgeFile, CurseForgeFingerprintMatch, DependencyKind,
+    InstalledMod, ModHashes, ModLoader, ModVersionInfo, ModrinthVersion, Platform, ReleaseChannel,
+    hash_mod_file,
 };
 use serde::Serialize;
 
@@ -283,6 +284,21 @@ impl Petalfall {
             .map(|key| hashed[key].sha1.clone())
             .chain(known_modrinth.values().cloned())
             .collect();
+        // 锁在当前版本的 Mod 仍可能指定前置版本。只随已有批次带上卷宗里的哈希，不为它另查更新。
+        if !lookup.is_empty() {
+            for entry in &ledger.entries {
+                if entry.platform == Platform::Modrinth
+                    && entry
+                        .update_hold
+                        .as_ref()
+                        .is_some_and(|hold| hold.is_pinned_at(&entry.version_id))
+                    && files.get(&entry.file_name).is_some_and(|item| item.enabled)
+                    && let Some(sha1) = &entry.sha1
+                {
+                    lookup.push(sha1.clone());
+                }
+            }
+        }
         lookup.sort();
         lookup.dedup();
         let by_hash = modrinth.versions_by_hashes(&lookup).await?;
@@ -444,11 +460,14 @@ impl Petalfall {
             listed_targets.retain(|(_, entry, _)| entry.platform != Platform::CurseForge);
         }
 
+        let mut pins = Vec::new();
         if !listed_targets.is_empty() {
             let petalfall = self.clone();
+            let files = &files;
             let found = bounded_map(listed_targets, NETWORK_CONCURRENCY, move |target| {
                 let (key, entry, current) = target;
                 let bridged = bridged.contains(&key);
+                let enabled = files[&key].enabled;
                 let petalfall = petalfall.clone();
                 let mc_version = mc_version.clone();
                 let loaders = loaders.clone();
@@ -472,7 +491,7 @@ impl Petalfall {
                                 project_id = %entry.project_id,
                                 "工程在平台上已不存在，跳过这个 Mod 的更新检查"
                             );
-                            return Ok(None);
+                            return Ok((None, Vec::new()));
                         }
                         Err(err) => return Err(err),
                     };
@@ -488,23 +507,70 @@ impl Petalfall {
                     if !bridged {
                         prefer_own_builds(&mut versions, &loaders.borrowed);
                     }
-                    Ok(
-                        pick_update(&versions, &entry.version_id, entry.update_hold.as_ref()).map(
-                            |latest| UpdateCandidate {
-                                file_name: key,
-                                title: entry.title.clone(),
-                                current_version_id: entry.version_id.clone(),
-                                current_version_number: entry.version_number.clone(),
-                                latest: latest.clone(),
-                            },
-                        ),
-                    )
+                    if let Some(latest) =
+                        pick_update(&versions, &entry.version_id, entry.update_hold.as_ref())
+                    {
+                        let candidate = update_candidate(&(key, entry), latest.clone());
+                        return Ok((Some(candidate), Vec::new()));
+                    }
+                    let mut pins = Vec::new();
+                    if enabled
+                        && let Some(current) = versions
+                            .into_iter()
+                            .find(|v| v.version_id == entry.version_id)
+                    {
+                        pins.extend(
+                            current
+                                .dependencies
+                                .into_iter()
+                                .filter(|dep| {
+                                    dep.kind == DependencyKind::Required && dep.version_id.is_some()
+                                })
+                                .map(|dep| (current.platform, dep)),
+                        );
+                    }
+                    Ok((None, pins))
                 }
             })
             .await?;
-            candidates.extend(found.into_iter().flatten());
+            for (candidate, required) in found {
+                candidates.extend(candidate);
+                pins.extend(required);
+            }
         }
 
+        // 依赖方也有更新时，新版可能改用别的前置版本。先按完整候选集判断，避免受文件顺序影响。
+        let updating: HashSet<_> = candidates.iter().map(|c| c.file_name.as_str()).collect();
+        for entry in &ledger.entries {
+            if entry.platform != Platform::Modrinth
+                || updating.contains(entry.file_name.as_str())
+                || !files.get(&entry.file_name).is_some_and(|item| item.enabled)
+            {
+                continue;
+            }
+            let sha1 = known_modrinth.get(&entry.file_name).or(entry.sha1.as_ref());
+            if let Some(current) = sha1.and_then(|hash| by_hash.get(hash)) {
+                pins.extend(
+                    current
+                        .dependencies
+                        .iter()
+                        .filter(|dep| dep.version_id.is_some())
+                        .filter_map(|dep| dep.to_mod_dependency())
+                        .filter(|dep| dep.kind == DependencyKind::Required)
+                        .map(|dep| (Platform::Modrinth, dep)),
+                );
+            }
+        }
+        candidates.retain(|candidate| {
+            !pins.iter().any(|(platform, dep)| {
+                *platform == candidate.latest.platform
+                    && dep.version_id.as_ref() == Some(&candidate.current_version_id)
+                    && dep
+                        .project_id
+                        .as_ref()
+                        .is_none_or(|id| *id == candidate.latest.project_id)
+            })
+        });
         candidates.sort_by(|a, b| a.file_name.cmp(&b.file_name));
         Ok(candidates)
     }
@@ -1204,6 +1270,102 @@ mod tests {
         assert_eq!(count_requests(&requests, "/version_files"), 1);
         assert_eq!(count_requests(&requests, "/version_files/update"), 1);
         assert_eq!(requests.len(), 2);
+    }
+
+    /// 只有继续使用当前 Iris 时，它指定的 Sodium 版本才限制本轮更新。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn check_updates_respects_required_pins_of_enabled_mods_without_updates() {
+        let instance = "1.20.1-fabric";
+        let old = "2025-01-01T00:00:00Z";
+        let new = "2026-01-01T00:00:00Z";
+        for (iris_file, iris_update, hold, expected) in [
+            ("iris.jar", false, None, vec![]),
+            (
+                "iris.jar",
+                true,
+                None,
+                vec![("iris.jar", "i2"), ("sodium.jar", "v2")],
+            ),
+            ("iris.jar.disabled", false, None, vec![("sodium.jar", "v2")]),
+            (
+                "iris.jar",
+                true,
+                Some(UpdateHold::Pinned {
+                    version_id: "i1".to_owned(),
+                }),
+                vec![],
+            ),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mc = tmp.path();
+            put_version(mc, instance, FABRIC_JSON).await;
+            let (_, iris_hash) = put_mod(mc, instance, iris_file, b"iris").await;
+            let (_, sodium_hash) = put_mod(mc, instance, "sodium.jar", b"sodium").await;
+            let server = MockServer::start().await;
+            let petalfall = petalfall_at(mc, &server.uri());
+            save_ledger(
+                &petalfall,
+                instance,
+                vec![
+                    LedgerEntry {
+                        update_hold: hold,
+                        ..ledger_entry("iris.jar", "iris", "i1", Some(&iris_hash))
+                    },
+                    ledger_entry("sodium.jar", "sodium", "v1", Some(&sodium_hash)),
+                ],
+            )
+            .await;
+
+            let mut iris: serde_json::Value = serde_json::from_str(&modrinth_version(
+                "i1", "iris", "1", old, "iris.jar", &iris_hash,
+            ))
+            .unwrap();
+            iris["dependencies"] = serde_json::json!([{
+                "project_id": "sodium", "version_id": "v1", "dependency_type": "required"
+            }]);
+            let sodium = modrinth_version("v1", "sodium", "1", old, "sodium.jar", &sodium_hash);
+            mount_post(
+                &server,
+                "/version_files",
+                format!(r#"{{"{iris_hash}":{iris},"{sodium_hash}":{sodium}}}"#),
+            )
+            .await;
+            let latest_iris = if iris_update {
+                modrinth_version("i2", "iris", "2", new, "iris-2.jar", "aa")
+            } else {
+                iris.to_string()
+            };
+            let latest_sodium = modrinth_version("v2", "sodium", "2", new, "sodium-2.jar", "bb");
+            mount_post(
+                &server,
+                "/version_files/update",
+                format!(r#"{{"{iris_hash}":{latest_iris},"{sodium_hash}":{latest_sodium}}}"#),
+            )
+            .await;
+
+            let updates = petalfall.check_updates(instance).await.unwrap();
+            assert_eq!(updates.checked, ["iris.jar", "sodium.jar"]);
+            assert_eq!(
+                updates
+                    .candidates
+                    .iter()
+                    .map(|c| (c.file_name.as_str(), c.latest.version_id.as_str()))
+                    .collect::<Vec<_>>(),
+                expected,
+                "{iris_file}, iris_update={iris_update}"
+            );
+            let requests = server.received_requests().await.unwrap();
+            assert_eq!(requests.len(), 2);
+            assert_eq!(requests[0].url.path(), "/version_files");
+            let body: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
+            assert!(
+                body["hashes"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&serde_json::json!(iris_hash))
+            );
+            assert_eq!(requests[1].url.path(), "/version_files/update");
+        }
     }
 
     /// 把版本 JSON 的加载器换成 `loaders`（JSON 数组）。

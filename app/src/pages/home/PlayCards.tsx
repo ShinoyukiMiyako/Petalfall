@@ -1,16 +1,15 @@
-// 游玩日历（当月热力 + 选中那天玩了哪些实例）与游玩洞察（近 7 天、连续天数、常玩加载器、累计时长、近 7 天花期）。
-// 两张卡共享页面里的「选中日期」：点洞察里近 7 天的某一天，日历选中那一天并翻到它所在的月份。
+// 游玩日历（当月热力 + 选中那天玩了哪些实例；当天未游玩时附当月常玩实例）与近 7 天花期组件（供问候卡复用）。
+// 问候卡里的近 7 天花期与日历共享页面里的「选中日期」：点花期里的某一天，日历选中那一天并翻到它所在的月份。
 //
 // 加载态与内容同尺寸：骨架照真实内容逐行画（行高取同一处样式），数据到达时只交叉淡化、不撑高卡片。
 // 近 7 天花期与日历一样，加载期间就画出七个日位与星期（日期由今天算得出），数据到了玩过的日子写上时长、换上对应档的花。
-// 常玩加载器、累计时长与当天玩过的实例还要等实例列表：游玩记录先到时只有这几块留在骨架里，列表读完再各自淡入。
 
 import { motion } from "framer-motion";
 import { useState } from "react";
 import { BloomStage, bloomSize, type BloomLevel, type BloomMode } from "../../art/illustrations/BloomStage";
-import { BOOT_SLICE_ERROR, LOADER_NAME } from "../../copy/flows";
+import { BOOT_SLICE_ERROR } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
-import { formatCount, formatPlaytime } from "../../domain/format";
+import { formatPlaytime } from "../../domain/format";
 import { InstanceAvatar } from "../../launch/InstanceAvatar";
 import type { LoadingView } from "../../lib/loading-gate";
 import { fade } from "../../lib/motion";
@@ -22,7 +21,7 @@ import type { PlayDayDto } from "../../state/queries/home";
 import { findInstance } from "../../state/selectors";
 import { Appear } from "../../ui/Appear";
 import { Button } from "../../ui/Button";
-import { CalendarHeatmap, addMonths, calendarDayLabel, heatLevel, weekdayIndex, type HeatLevel } from "../../ui/CalendarHeatmap";
+import { CalendarHeatmap, addMonths, calendarDayLabel, heatLevel, monthOf, weekdayIndex, type HeatLevel } from "../../ui/CalendarHeatmap";
 import { Card, type ResponsiveValue } from "../../ui/Card";
 import { CardHeader } from "../../ui/CardHeader";
 import { EmptyState } from "../../ui/EmptyState";
@@ -31,7 +30,6 @@ import { Inset } from "../../ui/Inset";
 import { List, ListRow } from "../../ui/ListRow";
 import { Loadable } from "../../ui/Loadable";
 import { Skeleton } from "../../ui/Skeleton";
-import { StatGrid, StatTile } from "../../ui/StatTile";
 import { Tooltip } from "../../ui/Tooltip";
 import {
   WEEK_DAYS,
@@ -39,31 +37,26 @@ import {
   lastDays,
   minutesOn,
   monthSummary,
-  ratioPercent,
-  streakDays,
-  topLoader,
-  totalPlaytime,
-  weekCompare,
-  weekDirection,
-  type LoaderShare,
+  monthTopInstances,
+  type MonthInstancePlay,
   type PlayActivity,
 } from "./activity";
 import { HOME_COPY, WEEKDAY_CHAR } from "./copy";
-import { SKELETON_SIZE } from "./layout";
 import type { PlayView } from "./play-view";
 import s from "./home.module.css";
 
-/** 连续游玩满这么多天写「已满一周」。 */
-const STREAK_WEEK = 7;
 const EMPTY_CALENDAR: ReadonlyMap<string, number> = new Map();
 /** 当日实例行的头像边长，骨架照同一个数画。 */
 const DAY_AVATAR = 24;
 /** 当日实例的列表骨架至多画几行：Skeleton 约定的列表上限，早已超出列表的最大高度，再多也看不见。 */
 const DAY_SKELETON_ROWS = 6;
+/** 当天未游玩时，下方附的当月常玩至多列几项，保证落在列表最大高度之内。 */
+const MONTH_TOP_LIMIT = 4;
 
 /**
- * 要按实例列表算的几块（常玩加载器、累计时长、当天玩过的实例）怎么画。游玩记录通常比实例列表（要扫盘）先到，
- * 按还空着的列表算会写出「暂无」「0 个实例」「已被删除」，所以列表读完之前这几块照它的加载门画骨架。
+ * 要按实例列表算的几块（问候卡的常玩加载器与累计时长、日历当日或当月玩过的实例）怎么画。
+ * 游玩记录通常比实例列表（要扫盘）先到，按还空着的列表算会写出「暂无」「0 个实例」「已被删除」，
+ * 所以列表读完之前这几块照它的加载门画骨架。
  */
 export interface InstancesView {
   view: LoadingView;
@@ -120,7 +113,7 @@ function StatsError({ play }: { play: Extract<PlayView, { status: "error" }> }) 
 export interface CalendarCardProps {
   span: ResponsiveValue;
   play: PlayView;
-  /** 当日详情里列出当天玩过的实例要等它。 */
+  /** 当日详情里列出当天或当月玩过的实例要等它。 */
   instances: InstancesView;
   /** 今天，YYYY-MM-DD。 */
   today: string;
@@ -230,7 +223,21 @@ function DayContent({ activity, date, instances, list }: DayDetailProps) {
   if (!activity.hasRecords) return <span className={s.dayTime}>{HOME_COPY.noRecords}</span>;
   const day = activity.days.get(date);
   if (day === undefined) {
-    return <span className={s.dayTime}>{HOME_COPY.dayNoPlay}</span>;
+    const top = monthTopInstances(activity, monthOf(date));
+    return (
+      <>
+        <span className={s.dayTime}>{HOME_COPY.dayNoPlay}</span>
+        {top.length > 0 && (
+          <Loadable view={instances.view} skeleton={<DayInstancesSkeleton count={Math.min(top.length, MONTH_TOP_LIMIT)} />}>
+            {() => (
+              <Appear itemClassName={s.dayBody}>
+                {!instances.failed && <MonthTopInstances key="month-top" entries={top} list={list} />}
+              </Appear>
+            )}
+          </Loadable>
+        )}
+      </>
+    );
   }
   // 当天的时长来自游玩记录，照常先出；玩过哪些实例要拿列表对照，列表读完之前由同形的列表骨架占着。
   // 说明与列表放在 dayBody 那一层里（Appear 的包裹层），上边距与直接排在正文里时一样起作用
@@ -255,7 +262,7 @@ function DayContent({ activity, date, instances, list }: DayDetailProps) {
   );
 }
 
-/** 当天玩过的实例还在等实例列表：照列表逐行画，行数取当天的记录条数（其中已删除的读到后不列，多半一个也没有）。 */
+/** 当天或当月玩过的实例还在等实例列表：照列表逐行画。 */
 function DayInstancesSkeleton({ count }: { count: number }) {
   return (
     <span className={s.dayBody}>
@@ -295,148 +302,47 @@ function DayInstances({ alive }: { alive: readonly InstanceSummary[] }) {
   );
 }
 
-// ---------------------------------------------------------------- 游玩洞察
-
-export interface InsightsCardProps {
-  span: ResponsiveValue;
-  play: PlayView;
-  /** 常玩加载器与累计时长要等它。 */
-  instances: InstancesView;
-  today: string;
-  selected: string;
-  onPickDay: (date: string) => void;
-  className?: string;
-}
-
-export function InsightsCard({ span, play, instances, today, selected, onPickDay, className }: InsightsCardProps) {
-  const list = useLauncherSelector((s) => s.instances);
+function MonthTopInstances({ entries, list }: { entries: readonly MonthInstancePlay[]; list: InstanceList }) {
+  const { go } = useNav();
+  const alive = entries
+    .flatMap((entry) => {
+      const inst = findInstance({ instances: list }, entry.versionId);
+      return inst === undefined ? [] : [{ inst, minutes: entry.minutes }];
+    })
+    .slice(0, MONTH_TOP_LIMIT);
+  if (alive.length === 0) return null;
   return (
-    <Card span={span} className={className}>
-      <CardHeader level={2} title={HOME_COPY.insightsTitle} subtitle={HOME_COPY.insightsSubtitle} icon="activity" />
-      {/* 出错与正文互换时交叉淡化；包裹层撑满卡片，卡片被同排拉高时近 7 天花期照常压在底边 */}
-      <Appear itemClassName={s.insightsFace}>
-        {play.status === "error" ? (
-          <StatsError key="error" play={play} />
-        ) : (
-          <InsightsBody key="body" play={play} instances={instances} list={list} today={today} selected={selected} onPickDay={onPickDay} />
-        )}
-      </Appear>
-    </Card>
-  );
-}
-
-interface InsightsBodyProps {
-  play: Exclude<PlayView, { status: "error" }>;
-  instances: InstancesView;
-  list: InstanceList;
-  today: string;
-  selected: string;
-  onPickDay: (date: string) => void;
-}
-
-function InsightsBody({ play, instances, list, today, selected, onPickDay }: InsightsBodyProps) {
-  return (
-    <div className={s.insightsBody}>
-      <Loadable view={loadView(play)} skeleton={<StatSkeletons />}>
-        {() => <InsightStats activity={readyActivity(play)} instances={instances} list={list} />}
-      </Loadable>
-      <WeekBloom activity={play.status === "ready" ? play.activity : null} today={today} selected={selected} onPickDay={onPickDay} />
+    <div className={s.dayMonthTop}>
+      <span className={s.daySubhead}>{HOME_COPY.monthTopTitle}</span>
+      <List className={s.dayList}>
+        {alive.map(({ inst, minutes }) => (
+          <ListRow
+            key={inst.id}
+            size="sm"
+            leading={<InstanceAvatar instance={inst} size={DAY_AVATAR} status={false} />}
+            title={inst.name}
+            trailing={<span className={s.dayRowTime}>{formatPlaytime(minutes)}</span>}
+            ariaLabel={HOME_COPY.openInstance(inst.name)}
+            onClick={() => go({ page: "instance", id: inst.id, tab: "overview" })}
+          />
+        ))}
+      </List>
     </div>
   );
 }
 
-/** 数据块骨架：照 StatTile 画标签、数值、环比三行，行高逐行相同。真实数据块的环比偶尔缺席，矮出的那点由让位接住。 */
-function StatSkeleton() {
-  return (
-    <span className={s.statSkeleton}>
-      <Skeleton shape="text" width="50%" />
-      <span className={s.statSkeletonValue}>
-        <Skeleton shape="block" width="70%" height={SKELETON_SIZE.statValue} radius="sm" />
-      </span>
-      <Skeleton shape="text" width="60%" />
-    </span>
-  );
-}
-
-function StatSkeletons() {
-  return (
-    <StatGrid columns={2}>
-      {Array.from({ length: 4 }, (_, i) => (
-        <StatSkeleton key={i} />
-      ))}
-    </StatGrid>
-  );
-}
-
-function InsightStats({ activity, instances, list }: { activity: PlayActivity; instances: InstancesView; list: InstanceList }) {
-  const week = weekCompare(activity);
-  const streak = streakDays(activity);
-
-  return (
-    <StatGrid columns={2}>
-      <StatTile
-        label={HOME_COPY.week}
-        value={(week.total / 60).toFixed(1)}
-        unit={HOME_COPY.hours}
-        delta={{ direction: weekDirection(week.ratio), text: week.ratio === null ? HOME_COPY.weekNoPrevious : HOME_COPY.weekDelta(ratioPercent(week.ratio)) }}
-      />
-      <StatTile
-        label={HOME_COPY.streak}
-        value={String(streak)}
-        unit={HOME_COPY.dayUnit(streak)}
-        delta={streak === 0 ? undefined : { direction: "flat", text: streak >= STREAK_WEEK ? HOME_COPY.streakWeek : HOME_COPY.streakKeep }}
-      />
-      {/* 后两块要按实例列表算：列表读完之前各自占着一块骨架，读完淡入；读取出错与读到列表互换时交叉淡化 */}
-      <Loadable view={instances.view} skeleton={<StatSkeleton />}>
-        {() => (
-          <Appear>
-            {instances.failed ? <StatTile key="failed" label={HOME_COPY.topLoader} kind="text" value={HOME_COPY.topLoaderUnknown} /> : <TopLoaderTile key="listed" top={topLoader(activity, list)} />}
-          </Appear>
-        )}
-      </Loadable>
-      <Loadable view={instances.view} skeleton={<StatSkeleton />}>
-        {() => (
-          <Appear>
-            {instances.failed ? (
-              <StatTile key="failed" label={HOME_COPY.total} kind="text" value={HOME_COPY.totalUnknown} delta={{ direction: "flat", text: BOOT_SLICE_ERROR.instances }} />
-            ) : (
-              <TotalTile key="listed" total={totalPlaytime(list)} />
-            )}
-          </Appear>
-        )}
-      </Loadable>
-    </StatGrid>
-  );
-}
-
-function TopLoaderTile({ top }: { top: LoaderShare | null }) {
-  return (
-    <StatTile
-      label={HOME_COPY.topLoader}
-      kind="text"
-      value={top === null ? HOME_COPY.none : LOADER_NAME[top.loader]}
-      delta={top === null ? undefined : { direction: "flat", text: HOME_COPY.topLoaderShare(Math.round(top.share * 100)) }}
-    />
-  );
-}
-
-function TotalTile({ total }: { total: ReturnType<typeof totalPlaytime> }) {
-  if (total.hours === null) {
-    return <StatTile label={HOME_COPY.total} kind="text" value={HOME_COPY.totalUnknown} delta={{ direction: "flat", text: HOME_COPY.instanceCount(total.count) }} />;
-  }
-  return <StatTile label={HOME_COPY.total} value={formatCount(total.hours)} unit={HOME_COPY.hours} delta={{ direction: "flat", text: HOME_COPY.instanceCount(total.count) }} />;
-}
+// ---------------------------------------------------------------- 近 7 天花期（供问候卡嵌入）
 
 /**
- * 近 7 天花期的格宽（CSS px）。四档都是 9 × 10 格，合 27 × 30：wide 档最窄时（应用宽 1380）洞察卡里一个日位约 35，放得下；
- * 再大一档的格宽（4，合 36）就要挤出日位。
+ * 近 7 天花期的格宽（CSS px）。与日历格同取 2（合 18 × 20），共用同一组花期位图缓存，
+ * 在紧凑档问候卡留给立绘左侧的宽度（148 px）里也能从容放下七个日位。
  */
-const WEEK_BLOOM_CELL = 3;
+export const WEEK_BLOOM_CELL = 2;
 const BLOOM_LEVELS: readonly BloomLevel[] = [1, 2, 3, 4];
 /** 图形区的高取四档的盒子高（四档同高）：花与没玩那天的圆点都落在这一格的底边上，七个日位的底线对齐，换档时星期不上下跳。 */
-const WEEK_BLOOM_HEIGHT = Math.max(...BLOOM_LEVELS.map((level) => bloomSize(level, WEEK_BLOOM_CELL).height));
+export const WEEK_BLOOM_HEIGHT = Math.max(...BLOOM_LEVELS.map((level) => bloomSize(level, WEEK_BLOOM_CELL).height));
 
-interface WeekBloomProps {
+export interface WeekBloomProps {
   /** 游玩记录；还在加载时为 null：七个日位与星期照画，图形区先放圆点，日位不可点。 */
   activity: PlayActivity | null;
   today: string;
@@ -448,7 +354,7 @@ interface WeekBloomProps {
  * 近 7 天花期：每天一个日位，自上而下是当天时长的短写、这一天的花（按当天分钟数取档，与日历同一口径）、星期。
  * 加载前后是同一组元素：日期由今天就能算出，星期标签加载期间就是真的；数据到了，玩过的日子写上时长、由圆点换成花。
  */
-function WeekBloom({ activity, today, selected, onPickDay }: WeekBloomProps) {
+export function WeekBloom({ activity, today, selected, onPickDay }: WeekBloomProps) {
   const days = lastDays(today, WEEK_DAYS);
   const { resolvedMode } = useAppearance();
   return (

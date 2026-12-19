@@ -441,7 +441,51 @@ describe("日志控制台：对局选择、搜索与打开日志文件", () => {
     expect(options().map(textOf)).toEqual(listedOptions);
   });
 
-  it("开局时上一局没能归档、重读回来的列表里它仍标着 latest：游戏运行中选了它，这一局结束后它成了默认项，下拉框回到默认，不重复列出", async () => {
+  it("建日志前就启动失败：默认项写本次启动的时间与失败状态，仍标着 latest 的上一局可以单独选中", async () => {
+    ipc.overrides.set("launch_game", () => {
+      throw new IpcError("version_broken", "找不到启动入口", { reason: "missing_main_class" });
+    });
+    ipc.overrides.set("launch_log", () => launchLog(["上一局的第一行", "上一局的第二行"], NOW - DAY));
+    await open();
+    await act(async () => {
+      await launcher.actions.launch(ID);
+      await settle(20);
+    });
+    expect(sessionOf(launcher.state, ID)).toMatchObject({ phase: "failed", startedAt: NOW });
+    expect(textOf(consoleCard())).toContain("本次会话 · 已结束");
+    expect(textOf(picker())).toBe(label(NOW));
+    click(picker());
+    await flush();
+    expect(options().map(textOf)).toEqual([
+      `${label(NOW)}启动失败`,
+      `${label(NOW - DAY)}时长 01:00 · 正常退出`,
+      `${label(EARLIER)}时长 1:02:03 · 已崩溃`,
+      `${label(NOW - 3 * DAY)}未记录结束情况`,
+    ]);
+    click(options()[1]);
+    await pass(1000);
+    expect(callsOf(ipc, "launch_log").at(-1)).toEqual({ versionId: ID, startedAt: NOW - DAY });
+    expect(textOf(picker())).toBe(label(NOW - DAY));
+    expect(textOf(consoleCard())).toContain("较早的启动 · ");
+  });
+
+  it("会话结束后按开始时刻匹配后端稍晚建的日志，默认项用会话的开始时间与日志记录的时长和结局", async () => {
+    await open();
+    const sessionId = await play(ID);
+    const start = NOW + 37;
+    ipc.overrides.set("list_launch_logs", () => [
+      { started_at: start, ended: { at: start + 60_000, outcome: "exited" }, latest: true },
+      ...sessions.map((s) => ({ ...s, latest: false })),
+    ]);
+    act(() => emit(GAME_EXIT_EVENT, { session_id: sessionId, version_id: ID, exit_code: 0, crashed: false, killed: false, duration_ms: 60_000 }));
+    await flush();
+    click(picker());
+    await flush();
+    expect(options().map(textOf)[0]).toBe(`${label(NOW)}时长 01:00 · 正常退出`);
+    expect(options()).toHaveLength(4);
+  });
+
+  it("上一局没能归档且仍标着 latest：选中它后本局结束时仍可查看，会话收起后它才成为默认项", async () => {
     await open();
     await pass(90 * 60_000);
     const sessionId = await play(ID);
@@ -460,7 +504,11 @@ describe("日志控制台：对局选择、搜索与打开日志文件", () => {
 
     act(() => emit(GAME_EXIT_EVENT, { session_id: sessionId, version_id: ID, exit_code: 0, crashed: false, killed: false, duration_ms: 60_000 }));
     await flush();
-    expect(textOf(consoleCard())).toContain("本次会话 · 已结束");
+    expect(textOf(consoleCard())).toContain("较早的启动 · ");
+    expect(textOf(picker())).toBe(at(NOW - DAY));
+    act(() => launcher.actions.dismissSession(sessionId));
+    await flush();
+    expect(textOf(consoleCard())).toContain("最近一次启动 · ");
     expect(textOf(picker())).toBe(at(NOW - DAY));
     click(picker());
     await flush();

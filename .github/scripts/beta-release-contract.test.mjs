@@ -88,6 +88,15 @@ const INJECT_STEP = [
   '          "',
 ];
 
+const FETCH_MOD_NAMES_STEP = [
+  '      - name: 拉取中文名对照表',
+  '        env:',
+  '          PETALFALL_MOD_NAMES_KEY: ${{ secrets.PETALFALL_MOD_NAMES_KEY }}',
+  '        run: |',
+  '          node .github/scripts/fetch-mod-names.mjs',
+  '          test -s crates/petalfall-modplatform/data/mcmod-names.tsv',
+];
+
 // 打包那一步的脚本全文（不含 shell 注释）。只找那几行 grep 拦不住同类写法：把它包进一个从不调用的函数，或在前面
 // 插一句 exit 0，exe 里的地址就不再核对，只改客户端地址的情况照样打包成功；带着 CPU 抖动熵源的包（aws-lc 初始化它
 // 失败时直接终止进程）也照样放行。和注入那一步一样逐行钉死。
@@ -100,6 +109,10 @@ const bundleScript = ({ manifestEnv, label }) => [
   'fi',
   `if ! grep -qF -e "$PETALFALL_CURSEFORGE_API_KEY" -- ${PETALFALL_EXE}; then`,
   'echo "::error::Petalfall.exe 里没有内嵌 CurseForge API key"',
+  'exit 1',
+  'fi',
+  `if ! grep -qF -e ".github/scripts/mod-names.mjs" -- ${PETALFALL_EXE}; then`,
+  'echo "::error::Petalfall.exe 里没有内嵌中文名对照表"',
   'exit 1',
   'fi',
   `if ! grep -qF -e "$${manifestEnv}" -- ${PETALFALL_EXE}; then`,
@@ -274,12 +287,36 @@ for (const pipeline of PIPELINES) describe(`${pipeline.channel} 发布工作流�
     assert.deepEqual(secretsIn(exposedOf(outside)), { names: [], other: [] });
   });
 
-  it('build 在一次性托管机上跑、不挂环境，只拿要编进包里的 CurseForge key', () => {
+  it('build 在一次性托管机上跑、不挂环境，只拿要编进包里的 CurseForge key 与中文名只读凭据，后者只进检查与拉取两步', () => {
     const keys = jobKeys(LINES, 'build');
     assert.ok(!keys.some((line) => line.startsWith('environment:')), 'build 作业不该声明环境');
     assert.ok(keys.includes('runs-on: ubuntu-24.04'), 'build 作业不再跑在一次性托管机上');
-    assert.deepEqual(secretsIn(exposedOf(jobLines(LINES, 'build'))), { names: ['PETALFALL_CURSEFORGE_API_KEY'], other: [] });
+    assert.deepEqual(secretsIn(exposedOf(jobLines(LINES, 'build'))), {
+      names: ['PETALFALL_CURSEFORGE_API_KEY', 'PETALFALL_MOD_NAMES_KEY'],
+      other: [],
+    });
     assert.deepEqual(jobBlock(LINES, 'build', 'permissions'), ['contents: read', 'pull-requests: read']);
+    const buildSteps = steps(LINES, 'build');
+    const at = (stepName) => buildSteps.findIndex((step) => stepKeys(step).includes(`name: ${stepName}`));
+    const checkModKeyIdx = at('检查中文名对照表读取凭据');
+    const fetchIdx = at('拉取中文名对照表');
+    const bundleIdx = buildSteps.findIndex((step) => codeOf(step).includes(BUILD_COMMAND));
+    assert.notEqual(checkModKeyIdx, -1, 'build 作业里找不到「检查中文名对照表读取凭据」');
+    assert.notEqual(fetchIdx, -1, 'build 作业里找不到「拉取中文名对照表」');
+    assert.ok(fetchIdx < bundleIdx, '「拉取中文名对照表」应排在打包之前');
+    assert.deepEqual(
+      stepText(buildSteps[fetchIdx]).filter((line) => !line.trim().startsWith('#')),
+      FETCH_MOD_NAMES_STEP,
+      '「拉取中文名对照表」的步骤或脚本变了',
+    );
+    const modKeyHolders = buildSteps.flatMap((step, index) =>
+      secretsIn(exposedOf(step)).names.includes('PETALFALL_MOD_NAMES_KEY') ? [index] : [],
+    );
+    assert.deepEqual(modKeyHolders, [checkModKeyIdx, fetchIdx], 'PETALFALL_MOD_NAMES_KEY 进了检查与拉取以外的步骤');
+    assert.ok(
+      !jobBlock(LINES, 'build', 'env').some((line) => line.includes('PETALFALL_MOD_NAMES_KEY')),
+      'PETALFALL_MOD_NAMES_KEY 不应放进 build 的作业级 env',
+    );
   });
 
   // 质量门与这份契约自检在 gate 作业里跑，与 build 并行，签名之前必须通过。作业级的键、各步与 sign 的依赖整组钉住：

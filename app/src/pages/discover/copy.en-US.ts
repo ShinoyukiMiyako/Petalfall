@@ -204,6 +204,17 @@ export const CARD_COPY = {
   follows: (n) => count(n, "follower", "followers"),
 } satisfies Copy<typeof zh.CARD_COPY>;
 
+export const ZH_COPY = {
+  nameWithEn: (zh, en) => (en === null ? zh : `${zh} (${en})`),
+  searchedAs: (name) => `Searched for “${name}”`,
+  searchedRaw: "Searched using your original text",
+  others: "Other matches",
+  pick: (name) => `Search for “${name}”`,
+  searchRaw: "Search using your original text",
+  noMatch: "The built-in list doesn't include this Chinese name, so the search used your original text. Try the English name.",
+  source: "Chinese name from MCMod",
+} satisfies Copy<typeof zh.ZH_COPY>;
+
 export const DETAIL_COPY = {
   close: "Close",
   back: (name) => `Back to ${name}`,

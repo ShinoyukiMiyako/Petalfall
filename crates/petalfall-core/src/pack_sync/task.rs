@@ -23,8 +23,8 @@ use super::error::SyncError;
 use super::loader::natural_versions_for;
 use super::model::{
     Action, Attributions, Binding, ConfirmReason, DesiredState, DiskSnapshot, FileFetch,
-    LineChange, PackFile, PackLine, PathKey, PlanChoices, PlanItem, PlannedUpdate, StagingDir,
-    SyncOutcome, UpdateRequest, UpdateTarget, VersionRef,
+    LineChange, PackFile, PackLine, PathKey, PlanChoices, PlanItem, PlannedUpdate, StagedSet,
+    StagingDir, SyncOutcome, UpdateRequest, UpdateTarget, VersionRef,
 };
 use super::planner::{self, PlanInput};
 use super::policy::DISABLED_SUFFIX;
@@ -40,9 +40,7 @@ use crate::error::{CoreError, Result};
 use crate::event::{EventSink, InstallPhase};
 use crate::facade::Petalfall;
 use crate::instance_install::{PhaseAnnouncer, now_millis};
-use crate::modpack::{
-    InstanceDirCreated, InstanceModpack, base_and_loader_phases, read_instance_modpack,
-};
+use crate::modpack::{InstanceDirCreated, InstanceModpack, read_instance_modpack};
 use crate::modpack_summary::RemotePackReader;
 use crate::pack_desired_curseforge::{DesiredPackSource, DesiredPurpose};
 use crate::pack_signed::source::{
@@ -130,8 +128,8 @@ impl Petalfall {
 
     /// 把实例 `id` 更新到 `target`。
     ///
-    /// 步骤：复核计划（重算，内容核对一律先把整包下到暂存区再读）→ 下载与解出要放入的文件 → 版本线或加载器版本
-    /// 变了时装目标的原版与加载器 → 先写备份记录与应用日志，再逐步同卷改名。复核出的摘要哈希与 `request.digest`
+    /// 步骤：复核计划（重算，内容核对一律先把整包下到暂存区再读）→ 下载与解出要放入的文件，版本线或加载器版本
+    /// 变了时同时装目标的原版与加载器 → 先写备份记录与应用日志，再逐步同卷改名。复核出的摘要哈希与 `request.digest`
     /// 不同、或有理由不在 `request.confirmed` 里，报 [`SyncError::PlanChanged`]，带上新的哈希与没确认的理由。
     /// 补账得出的账本在复核通过后先落盘，应用日志与备份记录里的「更新之前」都是它。
     ///
@@ -245,14 +243,48 @@ impl Petalfall {
         }
         ensure_space(version_dir, staged_bytes(&plan.items)).await?;
 
-        announcer.enter(InstallPhase::ModpackSyncFetch);
         let empty_pack = PathBuf::new();
         let pack_path = staged_pack
             .as_ref()
             .map_or(empty_pack.as_path(), |pack| pack.path.as_path());
-        let staged = self
-            .stage_files(&staging, pack_path, &plan, &desired, events)
+        let (staged, loader) = if loader_moves {
+            // 新版本的文件与新的游戏本体合用一份文件名额同时下，界面上合成「下载」一步。
+            let report_phase = |phase| announcer.enter(phase);
+            let grouped = self.group_downloads(events);
+            let stage = grouped.stage(Some(&report_phase));
+            let files_hold = stage.hold();
+            let loader_hold = stage.hold();
+            let petalfall = grouped.petalfall();
+            let files = async {
+                let staged = petalfall
+                    .stage_files(&staging, pack_path, &plan, &desired, events)
+                    .await;
+                drop(files_hold);
+                staged
+            };
+            let loader = petalfall.prepare_pack_loader(
+                id,
+                &desired,
+                &staging,
+                events,
+                &stage,
+                Some(loader_hold),
+            );
+            let (staged, loader) = petalfall_download::join_or_stop(
+                grouped.stop(),
+                CoreError::is_cancelled,
+                Box::pin(files),
+                Box::pin(loader),
+            )
             .await?;
+            (staged, Some(loader))
+        } else {
+            announcer.enter(InstallPhase::ModpackSyncFetch);
+            let staged = self
+                .stage_files(&staging, pack_path, &plan, &desired, events)
+                .await?;
+            (staged, None)
+        };
         crate::pack_gate::ensure_staged_not_revoked(
             id,
             self.active_revocations(),
@@ -260,15 +292,6 @@ impl Petalfall {
             &staged,
         )
         .await?;
-        let loader = if loader_moves {
-            let report_phase = |phase| announcer.enter(phase);
-            Some(
-                self.prepare_pack_loader(id, &desired, &staging, events, Some(&report_phase))
-                    .await?,
-            )
-        } else {
-            None
-        };
         stop_if_cancelled(self)?;
 
         announcer.enter(InstallPhase::ModpackSyncApply);
@@ -353,27 +376,21 @@ impl Petalfall {
         Ok(outcome)
     }
 
-    /// 自托管签名整合包首次订阅后的首次文件对齐：复用对齐引擎的计划、受控下载暂存、应用日志与绑定结算。
+    /// 自托管签名整合包首次订阅的甲段：定计划、下载前过一道文件级吊销关口、下载到暂存区、暂存后再过一道，不报步骤。
     ///
-    /// 调用方须已持有实例独占锁、完成游戏与加载器基础安装、开启版本隔离并落盘绑定与 `seen`。
-    /// 复用调用方的 [`PhaseAnnouncer`] 顺序播报 `ModpackSyncPlan`、`ModpackSyncFetch`、`ModpackSyncApply`；
-    /// 在下载前与暂存后两道关口核对文件级吊销列表；首次对齐绝不静默并入未确认新主机或迁址地址；
-    /// 清单不含文件时同样通过应用日志落盘 `sync-state.json` 并结算 `binding.applied`。
+    /// 与游戏本体、加载器的安装同时跑：调用方须已持有实例独占锁、开启版本隔离并落盘绑定与 `seen`，但不必等基础安装，
+    /// 这里不读实例的版本 JSON，也不碰原版与加载器的文件。首次对齐绝不静默并入未确认新主机或迁址地址。
     /// 要下载的文件登记在 `created` 上，上一次没成时留下的先取回（见 `pack_retry`）；失败时由调用方留存并删目录。
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn initial_signed_align(
+    pub(crate) async fn initial_signed_fetch(
         &self,
         id: &str,
         signed: &SignedManifest,
         revocations: Option<&RevocationList>,
-        task_id: &str,
         created: &InstanceDirCreated,
-        announcer: &PhaseAnnouncer,
         events: Option<&EventSink>,
-    ) -> Result<SyncOutcome> {
-        announcer.enter(InstallPhase::ModpackSyncPlan);
+    ) -> Result<InitialSignedStaged> {
         let (bound, desired, computed) = until_cancelled(self, async {
-            let bound = preflight(self, id).await?;
+            let bound = preflight_initial_signed(self, id, signed).await?;
             let BoundSource::Signed { binding } = &bound.source else {
                 return Err(SignedSyncError::NotSubscribed(id.to_owned()).into());
             };
@@ -405,11 +422,7 @@ impl Petalfall {
             staging,
             ..
         } = computed;
-        let PlannedUpdate {
-            plan,
-            summary: overview,
-            ..
-        } = planned;
+        let plan = &planned.plan;
 
         // 关口 1：下载前先核对计划后账本中非 kept_away 条目的声明哈希是否命中文件级吊销列表。
         if let Some(list) = revocations {
@@ -439,7 +452,7 @@ impl Petalfall {
         let reused = self
             .reuse_kept_files(
                 created,
-                keepable_files(version_dir, &staging, &plan, &desired),
+                keepable_files(version_dir, &staging, plan, &desired),
             )
             .await?;
         ensure_space(
@@ -448,9 +461,8 @@ impl Petalfall {
         )
         .await?;
 
-        announcer.enter(InstallPhase::ModpackSyncFetch);
         let staged = self
-            .stage_files(&staging, Path::new(""), &plan, &desired, events)
+            .stage_files(&staging, Path::new(""), plan, &desired, events)
             .await?;
 
         // 关口 2：暂存完成后再核对实算哈希（覆盖清单未声明 sha1 的文件与仅含 sha512 的吊销条目），
@@ -473,6 +485,40 @@ impl Petalfall {
             }
         }
         stop_if_cancelled(self)?;
+        Ok(InitialSignedStaged {
+            bound,
+            desired,
+            planned,
+            ledger,
+            staging,
+            staged,
+        })
+    }
+
+    /// 首次签名订阅的乙段：报 `ModpackSyncApply`、写应用日志、落位并结算绑定。
+    ///
+    /// 调用方须已等甲段与基础安装都完成。清单不含文件时同样经应用日志落盘 `sync-state.json` 并结算 `binding.applied`。
+    pub(crate) async fn initial_signed_apply(
+        &self,
+        id: &str,
+        fetched: InitialSignedStaged,
+        task_id: &str,
+        announcer: &PhaseAnnouncer,
+    ) -> Result<SyncOutcome> {
+        let InitialSignedStaged {
+            bound,
+            desired,
+            planned,
+            ledger,
+            staging,
+            staged,
+        } = fetched;
+        let PlannedUpdate {
+            plan,
+            summary: overview,
+            ..
+        } = planned;
+        let version_dir = bound.version_dir.as_path();
 
         announcer.enter(InstallPhase::ModpackSyncApply);
         let now = now_millis();
@@ -592,6 +638,51 @@ pub(super) async fn preflight(petalfall: &Petalfall, id: &str) -> Result<Bound> 
             current,
         },
     })
+}
+
+/// 首次签名订阅的前置：与 [`preflight`] 同样核对游戏目录、实例在、隔离着、没有没做完的更新与绑定在，只是版本事实
+/// 取自清单而不读版本 JSON：甲段与基础安装同时跑，版本 JSON 这时可能还没写出来。
+async fn preflight_initial_signed(
+    petalfall: &Petalfall,
+    id: &str,
+    signed: &SignedManifest,
+) -> Result<Bound> {
+    petalfall.guard_game_dir(GuardMode::Use).await?;
+    let version_dir = petalfall.existing_instance_dir(id).await?;
+    let settings = petalfall.version_settings(id).await?;
+    // 清单不写版本类型；订阅时隔离已显式开启，判定不看是不是正式版。
+    let resolved = petalfall
+        .resolve_working_dir_from(
+            id,
+            settings.isolation,
+            signed.manifest.game.loader.is_some(),
+            true,
+        )
+        .await?;
+    if !resolved.isolated || resolved.working_dir != version_dir {
+        return Err(SyncError::IsolationOff { id: id.to_owned() }.into());
+    }
+    petalfall.ensure_no_pending_apply(id).await?;
+    let binding = read_binding(&version_dir)
+        .await?
+        .ok_or_else(|| SignedSyncError::NotSubscribed(id.to_owned()))?;
+    Ok(Bound {
+        name: id.to_owned(),
+        version_dir,
+        source: BoundSource::Signed {
+            binding: Box::new(binding),
+        },
+    })
+}
+
+/// 首次签名订阅甲段的产物：计划、所依据的账本与已过两道吊销关口的暂存文件，交给乙段落位。
+pub(crate) struct InitialSignedStaged {
+    bound: Bound,
+    desired: DesiredState,
+    planned: PlannedUpdate,
+    ledger: SyncState,
+    staging: StagingDir,
+    staged: StagedSet,
 }
 
 /// 实例缓存的已验签 `seen` 清单，没有为 None。
@@ -1056,12 +1147,16 @@ async fn pack_bytes_to_fetch(staging: &StagingDir, pack: &PackFile) -> Result<u6
     }
 }
 
-/// 更新任务的步骤表。版本线或加载器版本变了时在下载与替换之间插入装原版与加载器的各步，与导入同一段。
+/// 更新任务的步骤表。版本线或加载器版本变了时，新版本的文件与目标的原版、加载器同时下，合成「下载」一步，
+/// Forge / NeoForge 另有排队与执行安装器；两路的守卫开跑前就拿好，取原版元数据算在下载这一步里，不单列。
 fn update_phases(line: &LineChange, loader: Option<PackLoaderKind>) -> Vec<InstallPhase> {
     use InstallPhase::*;
-    let mut plan = vec![ModpackSyncPlan, ModpackSyncFetch];
-    if !matches!(line, LineChange::Same) {
-        plan.extend(base_and_loader_phases(loader));
+    if matches!(line, LineChange::Same) {
+        return vec![ModpackSyncPlan, ModpackSyncFetch, ModpackSyncApply];
+    }
+    let mut plan = vec![ModpackSyncPlan, Downloads];
+    if let Some(PackLoaderKind::Forge | PackLoaderKind::NeoForge) = loader {
+        plan.extend([LoaderQueue, LoaderProcessors]);
     }
     plan.push(ModpackSyncApply);
     plan
@@ -1174,31 +1269,14 @@ mod tests {
         };
         assert_eq!(
             update_phases(&loader_version, Some(PackLoaderKind::Quilt)),
-            [
-                ModpackSyncPlan,
-                ModpackSyncFetch,
-                Metadata,
-                Libraries,
-                Assets,
-                Natives,
-                LoaderProfile,
-                LoaderLibraries,
-                ModpackSyncApply
-            ]
+            [ModpackSyncPlan, Downloads, ModpackSyncApply]
         );
         assert_eq!(
             update_phases(&loader_version, Some(PackLoaderKind::NeoForge)),
             [
                 ModpackSyncPlan,
-                ModpackSyncFetch,
-                Metadata,
-                Libraries,
-                Assets,
-                Natives,
+                Downloads,
                 LoaderQueue,
-                Java,
-                LoaderInstaller,
-                LoaderLibraries,
                 LoaderProcessors,
                 ModpackSyncApply
             ]
@@ -1217,15 +1295,7 @@ mod tests {
         };
         assert_eq!(
             update_phases(&to_vanilla, None),
-            [
-                ModpackSyncPlan,
-                ModpackSyncFetch,
-                Metadata,
-                Libraries,
-                Assets,
-                Natives,
-                ModpackSyncApply
-            ]
+            [ModpackSyncPlan, Downloads, ModpackSyncApply]
         );
     }
 
@@ -1243,7 +1313,7 @@ mod tests {
             announcer.revise(update_phases(&line, Some(PackLoaderKind::NeoForge))),
         );
         for phase in [
-            InstallPhase::ModpackSyncFetch,
+            InstallPhase::Downloads,
             InstallPhase::LoaderQueue,
             InstallPhase::LoaderProcessors,
             InstallPhase::ModpackSyncApply,
@@ -2051,17 +2121,7 @@ mod tests {
         }
         assert_eq!(
             announced.expect("更新任务应报步骤"),
-            [
-                ModpackSyncPlan,
-                ModpackSyncFetch,
-                Metadata,
-                Libraries,
-                Assets,
-                Natives,
-                LoaderProfile,
-                LoaderLibraries,
-                ModpackSyncApply
-            ]
+            [ModpackSyncPlan, Downloads, ModpackSyncApply]
         );
         assert!(outcome.loader_changed);
         let json: serde_json::Value =

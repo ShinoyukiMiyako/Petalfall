@@ -46,14 +46,12 @@ import { byCodeUnit, findMockSource, newestFirst, sourceVersions, type MockProje
 import { emitMockEvent } from "../events";
 import type { MockArgs, MockHandlers, MockPersist } from "../types";
 import { ensureMockGameDir } from "./config";
-import { argReader, cloneMockPackFiles, eventOwner, forgetMockPackFiles, mockPackFiles, mockPresentPacks, parsePlatform as parsePlatformArg, renameMockPackFiles, runMockTask, simulateDownload, type MockPackFile } from "./discover";
+import { argReader, cloneMockPackFiles, eventOwner, forgetMockPackFiles, mockContentDir, mockPackFiles, mockPresentPacks, mockVersionDir, parsePlatform as parsePlatformArg, renameMockPackFiles, runMockTask, simulateDownload, type MockPackFile } from "./discover";
 import { acquireMockInstance, mockInstanceFacts, mockInstanceIds, withMockInstance } from "./instances";
 import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
 
 const DISABLED_SUFFIX = ".disabled";
 const BACKUP_SUFFIX = ".old";
-// 假的游戏目录。ipc/ 不依赖产品名常量，这里也就不拼产品名：路径只用于错误正文与 detail，不参与任何判定。
-const MOCK_ROOT = "C:/Games/.minecraft/versions";
 
 /** 种子里带 Mod 的那个实例。 */
 export const MOCK_MOD_INSTANCE = "1.20.1-Fabric";
@@ -229,17 +227,17 @@ export function mockInstance(versionId: unknown): MockInstance {
 }
 
 export function mockModsDir(versionId: string): string {
-  return `${MOCK_ROOT}/${versionId}/mods`;
+  return `${mockContentDir(versionId)}\\mods`;
 }
 
-/** 历史文件的假路径（真实后端在版本目录的元数据子目录里）。 */
+/** 版本目录元数据子目录中的历史文件。 */
 export function mockHistoryPath(versionId: string): string {
-  return `${MOCK_ROOT}/${versionId}/history.json`;
+  return `${mockVersionDir(versionId)}\\.petalfall\\history.json`;
 }
 
 /** 与后端 refuse 的形状一致：正文是「文件 IO 失败: 路径」，中文原因在原因链里。 */
 export function refuse(path: string, reason: string): IpcError {
-  return new IpcError("io", `文件 IO 失败: ${path}`, { causes: [reason] });
+  return new IpcError("io", `文件 IO 失败: ${path.replaceAll("/", "\\")}`, { causes: [reason] });
 }
 
 export function requireString(value: unknown, name: string): string {
@@ -566,7 +564,7 @@ function plannedFromLedger(row: LedgerRow, requiredBy: string): PlannedItem {
 
 function busyCheck(versionId: string, fileName: string): void {
   if (busyFiles.has(`${versionId}/${fileName}`)) {
-    const path = `${mockModsDir(versionId)}/${fileName}`;
+    const path = `${mockModsDir(versionId)}\\${fileName}`;
     throw new IpcError("mod_file_busy", `${fileName} 正被其他程序占用（游戏可能正在运行）。请结束游戏后重试`, { path });
   }
 }
@@ -615,7 +613,7 @@ function modFileName(args: MockArgs, versionId: string): string {
 
 function checkedModFileName(fileName: string, versionId: string): string {
   if (fileName.includes("/") || fileName.includes("\\") || !ledgerKey(fileName).endsWith(".jar")) {
-    throw refuse(`${mockModsDir(versionId)}/${fileName}`, `${fileName} 不是 mods 目录里的 Mod 文件名`);
+    throw refuse(`${mockModsDir(versionId)}\\${fileName}`, `${fileName} 不是 mods 目录里的 Mod 文件名`);
   }
   return fileName;
 }
@@ -626,8 +624,8 @@ function toggleModFile(id: string, instance: MockInstance, fileName: string, ena
   const key = ledgerKey(fileName);
   const target = enabled ? key : `${key}${DISABLED_SUFFIX}`;
   // 与后端一致：已是目标状态就原样返回，不动文件。
-  if (target === fileName) return `${mockModsDir(id)}/${fileName}`;
-  const targetPath = `${mockModsDir(id)}/${target}`;
+  if (target === fileName) return `${mockModsDir(id)}\\${fileName}`;
+  const targetPath = `${mockModsDir(id)}\\${target}`;
   if (hasFile(instance, target)) throw new IpcError("mod_state_conflict", `Mod 启用状态切换失败：目标文件已存在 ${targetPath}`);
   const file = instance.files.find((f) => f.file_name === fileName);
   if (!file) throw new IpcError("mod_platform_failed", `文件 IO 失败: ${targetPath}`);
@@ -790,7 +788,7 @@ function listMods(versionId: string, instance: MockInstance): InstalledMod[] {
     .map((f) => {
       const row = instance.ledger.find((r) => r.file_name === ledgerKey(f.file_name));
       return {
-        path: `${mockModsDir(versionId)}/${f.file_name}`,
+        path: `${mockModsDir(versionId)}\\${f.file_name}`,
         file_name: f.file_name,
         enabled: !f.file_name.endsWith(DISABLED_SUFFIX),
         size: f.size,
@@ -1091,7 +1089,7 @@ function installMod(args: MockArgs): Promise<ModInstallOutcomeDto> {
     place(instance, result.items);
     stage(taskId, step, `Mod ${main.file_name} 已安装`);
     const onDisk = diskName(instance, main.file_name);
-    return { file_name: onDisk, path: `${mockModsDir(versionId)}/${onDisk}`, platform: main.platform, skipped: result.unmet, kept: [] };
+    return { file_name: onDisk, path: `${mockModsDir(versionId)}\\${onDisk}`, platform: main.platform, skipped: result.unmet, kept: [] };
   }).finally(() => hold.release());
 }
 
@@ -1289,7 +1287,7 @@ export const handlers: MockHandlers = {
     const hold = parseUpdateHold(args);
     withMockInstance(id, "modifying", () => {
       const instance = mockInstance(id);
-      const path = `${mockModsDir(id)}/${checkedModFileName(fileName, id)}`;
+      const path = `${mockModsDir(id)}\\${checkedModFileName(fileName, id)}`;
       const key = ledgerKey(fileName);
       if (!present(instance, key)) throw refuse(path, `mods 目录里没有 ${fileName}，可能已被移除`);
       const row = instance.ledger.find((r) => r.file_name === key);
@@ -1303,7 +1301,7 @@ export const handlers: MockHandlers = {
     const fileName = requireNonEmpty(args.fileName, "fileName");
     const modVersionId = requireNonEmpty(args.modVersionId, "modVersionId");
     const instance = mockInstance(id);
-    const path = `${mockModsDir(id)}/${checkedModFileName(fileName, id)}`;
+    const path = `${mockModsDir(id)}\\${checkedModFileName(fileName, id)}`;
     const row = instance.ledger.find((r) => r.file_name === ledgerKey(fileName));
     if (!row) throw refuse(path, `${fileName} 没有平台来源记录，无法获取更新日志`);
     const found = findMockSource(row.platform, row.project_id)?.source.versions.find((v) => v.info.version_id === modVersionId);
@@ -1323,7 +1321,7 @@ export const handlers: MockHandlers = {
     const fileName = modFileName(args, id);
     withMockInstance(id, "modifying", () => {
       const instance = mockInstance(id);
-      if (!hasFile(instance, fileName)) throw refuse(`${mockModsDir(id)}/${fileName}`, `mods 目录里没有 ${fileName}，可能已被移除`);
+      if (!hasFile(instance, fileName)) throw refuse(`${mockModsDir(id)}\\${fileName}`, `mods 目录里没有 ${fileName}，可能已被移除`);
       busyCheck(id, fileName);
       instance.files = instance.files.filter((f) => f.file_name !== fileName);
       const key = ledgerKey(fileName);
@@ -1358,7 +1356,7 @@ export const handlers: MockHandlers = {
       // 作为组合任务的一项：旧文件已随前面某个 Mod 的更新换掉或已移除时跳过，与后端一致
       if (step !== null && !present(instance, ledgerKey(fileName))) return null;
       const row = instance.ledger.find((r) => r.file_name === ledgerKey(fileName));
-      if (!row) throw refuse(`${mockModsDir(id)}/${fileName}`, `${fileName} 没有平台来源记录，无法自动更新。请先检查更新以识别此文件`);
+      if (!row) throw refuse(`${mockModsDir(id)}\\${fileName}`, `${fileName} 没有平台来源记录，无法自动更新。请先检查更新以识别此文件`);
       stage(taskId, step, `准备将 ${fileName} 更新到版本 ${modVersionId}`);
       const result = plan(instance, findVersion(row.platform, row.project_id, modVersionId), []);
       // 真实后端在下载阶段观察取消；这里让出一次事件循环，给 cancel_task 留出到达的机会。
@@ -1369,7 +1367,7 @@ export const handlers: MockHandlers = {
       const main = result.items[0].version;
       stage(taskId, step, `Mod ${main.file_name} 已安装`);
       const onDisk = diskName(instance, main.file_name);
-      return { file_name: onDisk, path: `${mockModsDir(id)}/${onDisk}`, platform: main.platform, skipped: result.unmet };
+      return { file_name: onDisk, path: `${mockModsDir(id)}\\${onDisk}`, platform: main.platform, skipped: result.unmet };
     } finally {
       endMockTask(taskId);
       hold.release();

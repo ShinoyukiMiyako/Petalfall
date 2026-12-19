@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // @module-tag heavy-page
 //
-// 逐帧看状态岛的进度显示：百分数跟底边进度条一起走，加载走完时进度条与详情里的进度环推满、留一拍再退场。
+// 逐帧看状态岛点开后的进度显示：详情里的进度环在加载走完时推满、留一拍再退场，列表里加载那一行的百分数逐帧走、不回退，
+// 换一局时直接跳到新一局的进度。收起态的轮廓与动画由渲染器与 IslandOutline 自己的测试负责，这里换成轻替身。
 // 假定时器下 framer-motion 的帧跟着假时钟走，用 stepFrames 逐帧推进。
 import { MotionConfig, type MotionValue } from "framer-motion";
 import { act, type ReactNode } from "react";
@@ -14,8 +15,9 @@ import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launch
 import type { SessionState } from "../state/session";
 import { render, stepFrames, stubMatchMedia, stubResizeObserver, type Rendered } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
-import { bootOverrides, cancelledError, deferred, emit, instanceDto, resetRecorder, settle } from "../test/launcher";
+import { bootOverrides, deferred, emit, instanceDto, resetRecorder, settle } from "../test/launcher";
 import { MIN_VISIBLE_PROGRESS } from "../ui/ProgressBar";
+import type { IslandOutlineProps } from "./island/IslandOutline";
 import { OverlayRoot } from "./overlay";
 import { ShellProvider } from "./shell";
 import { StatusIsland, useIslandProgress } from "./StatusIsland";
@@ -23,6 +25,26 @@ import styles from "./StatusIsland.module.css";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
+
+// 收起态的轮廓替身：引擎视图没有主岛也没有面板行时什么都不画；否则画一枚点击区按钮（点击调 onOpenChange(!open)），
+// open 为 true 时把正文画进 role="dialog" 的容器。用 createElement 而不是 JSX：工厂提升到 import 之前执行，不依赖 JSX 运行时的导入次序
+vi.mock("./island/IslandOutline", async () => {
+  const { createElement: h } = await import("react");
+  return {
+    IslandOutline: ({ engine, label, panelLabel, open, onOpenChange, renderLead, children }: IslandOutlineProps) => {
+      const main = engine.view.main;
+      if (main === null && engine.view.panel.length === 0) return null;
+      const lead = main === null ? null : renderLead({ id: 0, el: document.createElement("span"), inst: main.inst, icon: main.icon });
+      return h(
+        "div",
+        null,
+        h("button", { type: "button", "aria-haspopup": "dialog", "aria-expanded": open, "aria-label": label, onClick: () => onOpenChange(!open) }),
+        h("span", { "data-island-lead": "" }, lead),
+        open ? h("div", { role: "dialog", "aria-label": panelLabel }, children) : null,
+      );
+    },
+  };
+});
 
 let view: Rendered | undefined;
 let launcher: LauncherApi;
@@ -86,41 +108,13 @@ function islandButton(): HTMLButtonElement {
   return island;
 }
 
-/** 底边进度条的填充位移（百分比，0 为满格）；进度条已撤下时为 null。 */
-function barOffset(): number | null {
-  const fill = islandButton().querySelector<HTMLElement>(`.${styles.barFill}`);
-  if (fill === null) return null;
-  const m = /translateX\((-?[\d.e-]+)%\)/.exec(fill.style.transform);
-  return m === null ? 0 : Number(m[1]);
-}
+/** 快照在提交后的微任务里送进引擎：推事件或改状态后排空微任务，再读点击区与面板。 */
+const flush = () =>
+  act(async () => {
+    await settle();
+  });
 
-/** 填充位移（translateX 的百分比字符串）换成条露出的比例（百分数，不取整）。 */
-function exposedOf(offset: string): number {
-  const m = /^(-?[\d.e-]+)%$/.exec(offset);
-  if (m === null) throw new Error(`不是百分比位移：${offset}`);
-  return 100 + Number(m[1]);
-}
-
-/** 底边进度条此刻露出的比例（百分数，不取整）。 */
-function barExposed(): number {
-  const offset = barOffset();
-  if (offset === null) throw new Error("进度条已经撤下");
-  return 100 + offset;
-}
-
-/** 底边进度条此刻的进度（整数百分数），与胶囊上的百分数同一种取整。 */
-function barPercent(): number {
-  const offset = barOffset();
-  if (offset === null) throw new Error("进度条已经撤下");
-  return Math.round(100 + offset);
-}
-
-/** 胶囊第二段里显示的那一行（不含占宽的候选），按 DOM 顺序：退场中的旧行在前，新行在后。 */
-function faces(): HTMLElement[] {
-  return [...islandButton().querySelectorAll<HTMLElement>(`.${styles.face}`)];
-}
-
-/** 一行里的百分数。 */
+/** 一段文字末尾的百分数。 */
 function facePercent(face: HTMLElement): number {
   const text = face.textContent;
   const m = text === null ? null : /(\d+)%$/.exec(text);
@@ -128,8 +122,8 @@ function facePercent(face: HTMLElement): number {
   return Number(m[1]);
 }
 
-/** 推一条阶段事件；只有下载阶段带进度快照（共 10 个文件，已完成 finished 个）。 */
-const emitPhase = (taskId: string, phase: "preparing" | "downloading" | "launching" | "running", stageIndex: number, finished = 0) =>
+/** 推一条阶段事件并等快照送进引擎；只有下载阶段带进度快照（共 10 个文件，已完成 finished 个）。 */
+async function emitPhase(taskId: string, phase: "preparing" | "downloading" | "launching" | "running", stageIndex: number, finished = 0) {
   act(() =>
     emit(LAUNCH_PHASE_EVENT, {
       task_id: taskId,
@@ -138,267 +132,132 @@ const emitPhase = (taskId: string, phase: "preparing" | "downloading" | "launchi
       ...(phase === "downloading" ? { download: { finished, total: 10, bytes: 0, total_bytes: null, speed: 0 } } : {}),
     }),
   );
+  await flush();
+}
 
-it("加载走完进入运行：底边进度条与详情里的进度环推到满格（环写 100%），留一拍再退场", async () => {
+/** 详情头里在场（不在退场中）的进度环。 */
+const ring = () => document.querySelector<HTMLElement>(`[role="dialog"] .${styles.headRing}:not([inert]) [role="progressbar"]`);
+
+/** 挂一个只调 useIslandProgress 的探针，返回读它此刻平滑值（百分数，不取整）的函数与换输入的函数。 */
+function mountProbe(value: number, track: string, wrap: (node: ReactNode) => ReactNode = (node) => node) {
+  let probe: MotionValue<number> | null = null;
+  function ProgressProbe({ value, track }: { value: number; track: string }) {
+    probe = useIslandProgress(value, track);
+    return null;
+  }
+  view = render(wrap(<ProgressProbe value={value} track={track} />));
+  const rendered = view;
+  return {
+    read: () => {
+      if (probe === null) throw new Error("探针还没挂上");
+      return probe.get() * 100;
+    },
+    feed: (next: number, nextTrack: string) => rendered.rerender(wrap(<ProgressProbe value={next} track={nextTrack} />)),
+  };
+}
+
+it("加载走完进入运行：详情里的进度环推到满格（环写 100%），留一拍再退场", async () => {
   mount();
   const taskId = await launch();
-  emitPhase(taskId, "launching", 7);
+  await emitPhase(taskId, "launching", 7);
   await stepFrames(40);
-  // 停在启动阶段的起点 91%
-  expect(barOffset()).toBeCloseTo(-9, 1);
   act(() => islandButton().click());
+  await flush();
   await stepFrames(30);
-  const ring = () => document.querySelector<HTMLElement>(`.${styles.headRing}:not([inert]) [role="progressbar"]`);
+  // 停在启动阶段的起点 91%
   expect(ring()?.textContent).toBe("91%");
 
-  emitPhase(taskId, "running", 8);
+  await emitPhase(taskId, "running", 8);
   expect(soleSession().phase).toBe("running");
-  // 收尾这一拍里进度条还在原处、向满格走；没有收尾的话它在进入运行的那一刻就开始淡出，120 ms 后已经撤下
-  const offsets: number[] = [];
+  // 收尾这一拍里环还在、从 91% 向满格走；没有收尾的话它在进入运行的那一刻就开始淡出，120 ms 后已经撤下
+  const texts: string[] = [];
   const holdFrames = Math.floor((COMPLETION_HOLD_S * 1000) / FRAME_MS) - 1;
   for (let i = 0; i < holdFrames; i++) {
     await stepFrames(1);
-    const offset = barOffset();
-    if (offset === null) throw new Error(`第 ${i + 1} 帧进度条就撤下了，收尾没有留住`);
-    offsets.push(offset);
+    const text = ring()?.textContent;
+    if (text === undefined || text === null) throw new Error(`第 ${i + 1} 帧进度环就撤下了，收尾没有留住`);
+    texts.push(text);
   }
-  expect(offsets.some((o) => o > -9 && o < -0.5)).toBe(true);
-  expect(offsets.at(-1)).toBeGreaterThan(-0.5);
+  const values = texts.map((t) => Number(/^(\d+)%$/.exec(t)?.[1]));
+  expect(values.some((v) => v > 91 && v < 100)).toBe(true);
+  expect(values.filter((v, i) => i > 0 && v < values[i - 1])).toEqual([]);
   // 运行中了：环不再封顶 99%
-  expect(ring()?.textContent).toBe("100%");
+  expect(texts.at(-1)).toBe("100%");
 
-  // 留够一拍之后照常退场：进度条与进度环都撤下
+  // 留够一拍之后照常退场
   await stepFrames(30);
-  expect(barOffset()).toBeNull();
   expect(ring()).toBeNull();
 });
 
-it("减少动画：进入运行时不留，进度条直接退场", async () => {
+it("减少动画：进入运行时不留，进度环直接退场", async () => {
   mount((node) => <MotionConfig reducedMotion="always">{node}</MotionConfig>);
   const taskId = await launch();
-  emitPhase(taskId, "launching", 7);
+  await emitPhase(taskId, "launching", 7);
   await stepFrames(10);
-  expect(barOffset()).not.toBeNull();
+  act(() => islandButton().click());
+  await flush();
+  await stepFrames(10);
+  expect(ring()?.textContent).toBe("91%");
 
-  emitPhase(taskId, "running", 8);
+  await emitPhase(taskId, "running", 8);
   // 淡出 120 ms：留住一拍的话这时还在
   await stepFrames(Math.floor((COMPLETION_HOLD_S * 1000) / FRAME_MS) - 1);
-  expect(barOffset()).toBeNull();
+  expect(ring()).toBeNull();
 });
 
-it("胶囊上的百分数跟底边进度条一起逐帧走过去，不当场跳到新值", async () => {
-  mount();
-  const taskId = await launch();
-  emitPhase(taskId, "downloading", 4, 0);
+it("换一局时直接跳到新一局的进度：新的一局从 0% 起步，不从上一局停下的位置往回走", async () => {
+  const p = mountProbe(0, "a");
+  p.feed(0.3, "a");
   await stepFrames(40);
-  // jsdom 窗口宽 1024，按 compact 档只写百分比
-  const value = () => islandButton().querySelector<HTMLElement>(`.${styles.face} .${styles.value}`);
-  expect(value()?.textContent).toBe("30%");
-  const node = value();
+  expect(p.read()).toBeCloseTo(30, 6);
 
-  emitPhase(taskId, "downloading", 4, 2);
-  expect(value()?.textContent).toBe("30%");
-  const seen: string[] = [];
-  for (let i = 0; i < 40; i++) {
-    await stepFrames(1);
-    const text = value()?.textContent;
-    if (text !== undefined && text !== null && seen.at(-1) !== text) seen.push(text);
-  }
-  // 同一个节点原地走：中间值一个个出现，最后停在新值，与进度条同一处落定
-  expect(value()).toBe(node);
-  expect(seen.at(-1)).toBe("39%");
-  expect(seen.filter((t) => t !== "30%" && t !== "39%").length).toBeGreaterThan(0);
-  expect(barOffset()).toBeCloseTo(-61, 1);
-});
-
-it("阶段文字一变，新行从底边进度条此刻的位置起步，逐帧与条同数；退场中的旧行读同一个值，只有标签不同", async () => {
-  // regular 档才写阶段文字，阶段一变整行换掉
-  vi.stubGlobal("innerWidth", 1280);
-  mount();
-  const taskId = await launch();
-  // 不需要下载的启动：准备阶段走到 20% 停稳，接着直接进启动阶段的起点 75%
-  emitPhase(taskId, "preparing", 3);
-  await stepFrames(40);
-  const [preparing] = faces();
-  expect(preparing.textContent).toBe(`${PHASE_LABEL.preparing}20%`);
-  expect(barPercent()).toBe(20);
-
-  emitPhase(taskId, "launching", 5);
-  const launching = faces().at(-1);
-  if (launching === undefined || launching === preparing) throw new Error("阶段文字变了应换上新行");
-  // 这一刻还没出帧：条还在 20%，新行也写 20%，不先报出 75%
-  expect(launching.textContent).toBe(`${PHASE_LABEL.launching}20%`);
-
-  const frames: { text: number; bar: number }[] = [];
-  const leaving: { text: string | null; bar: number }[] = [];
-  for (let i = 0; i < 40; i++) {
-    await stepFrames(1);
-    frames.push({ text: facePercent(launching), bar: barPercent() });
-    if (preparing.isConnected) leaving.push({ text: preparing.textContent, bar: barPercent() });
-  }
-  // 字与条从同一处、以同一条弹簧走向同一个目标：每一帧都是同一个数，中间值一个个出现，最后一起停在 75%
-  expect(frames.filter((f) => f.text !== f.bar)).toEqual([]);
-  expect(new Set(frames.map((f) => f.text)).size).toBeGreaterThan(2);
-  expect(frames.at(-1)).toEqual({ text: 75, bar: 75 });
-  // 旧行淡出的那几帧还在 DOM 里，标签仍是「准备中」，数跟着条走：同屏两行写的是同一个数
-  expect(leaving.length).toBeGreaterThan(0);
-  expect(leaving.filter((f) => f.text !== `${PHASE_LABEL.preparing}${f.bar}%`)).toEqual([]);
-  expect(new Set(leaving.map((f) => f.bar)).size).toBeGreaterThan(1);
-});
-
-it("条正在走的时候换阶段：退场中的旧行、新行与底边条读同一个值，换行那一帧及之后逐帧同数", async () => {
-  vi.stubGlobal("innerWidth", 1280);
-  mount();
-  const taskId = await launch();
-  // 准备阶段推到 20%，只走几帧：条还带着速度往上走
-  emitPhase(taskId, "preparing", 3);
-  await stepFrames(3);
-  const [preparing] = faces();
-  const before = facePercent(preparing);
-  expect(before).toBe(barPercent());
-  expect(before).toBeGreaterThan(0);
-  expect(before).toBeLessThan(20);
-
-  emitPhase(taskId, "launching", 5);
-  const launching = faces().at(-1);
-  if (launching === undefined || launching === preparing) throw new Error("阶段文字变了应换上新行");
-  // 换行那一帧：旧行、新行与条是同一个数
-  expect({ leaving: facePercent(preparing), text: facePercent(launching) }).toEqual({ leaving: barPercent(), text: barPercent() });
-
-  const frames: { leaving: number | null; text: number; bar: number }[] = [];
-  for (let i = 0; i < 40; i++) {
-    await stepFrames(1);
-    if (preparing.isConnected && !preparing.textContent?.startsWith(PHASE_LABEL.preparing)) throw new Error(`退场中的旧行换了标签：${preparing.textContent}`);
-    frames.push({ leaving: preparing.isConnected ? facePercent(preparing) : null, text: facePercent(launching), bar: barPercent() });
-  }
-  // 之后逐帧：旧行在场的每一帧与新行、条同数，交叉淡化中两行只有标签不同
-  expect(frames.filter((f) => f.text !== f.bar || (f.leaving !== null && f.leaving !== f.bar))).toEqual([]);
-  // 旧行在场的这几帧里条走过了不止一个数：旧行停在换行时的数的话，这里就会与条分开
-  const overlap = frames.filter((f) => f.leaving !== null);
-  expect(overlap.length).toBeGreaterThan(0);
-  expect(new Set(overlap.map((f) => f.bar)).size).toBeGreaterThan(1);
-  expect(frames.at(-1)).toEqual({ leaving: null, text: 75, bar: 75 });
-});
-
-it("停下的一局还留在岛上时再启动：新的一局从 0% 起步，字与条都不从上一局停下的位置往回走", async () => {
-  vi.stubGlobal("innerWidth", 1280);
-  const first = deferred<never>();
-  ipc.overrides.set("launch_game", () => first.promise);
-  ipc.overrides.set("cancel_task", () => {
-    first.reject(cancelledError());
-    return true;
-  });
-  mount();
-  const a = await launch();
-  emitPhase(a, "downloading", 4, 0);
-  await stepFrames(40);
-  expect(barPercent()).toBe(30);
-  await act(async () => {
-    await launcher.actions.stop(a);
-    await settle();
-  });
-  expect(soleSession()).toMatchObject({ phase: "stopped", stopReason: "cancelled" });
-  // 进度条淡出撤下；停下的这一局还要在岛上留一会儿，岛不退场
-  await stepFrames(20);
-  expect(barOffset()).toBeNull();
-
-  ipc.overrides.set("launch_game", () => deferred<never>().promise);
-  const b = await launch();
-  expect(b).not.toBe(a);
-  const face = faces().at(-1);
-  if (face === undefined) throw new Error("新的一局应有显示的行");
-  expect(face.textContent).toBe(`${PHASE_LABEL.preparing}0%`);
-  const frames: { text: number; bar: number }[] = [];
+  p.feed(0, "b");
+  expect(p.read()).toBe(0);
+  const frames: number[] = [];
   for (let i = 0; i < 20; i++) {
     await stepFrames(1);
-    frames.push({ text: facePercent(face), bar: barPercent() });
+    frames.push(p.read());
   }
-  expect(frames.filter((f) => f.text !== 0 || f.bar !== 0)).toEqual([]);
+  expect(frames.filter((v) => v !== 0)).toEqual([]);
 });
 
-it("减少动画：阶段文字一变，新行直接写目标值，与直接到位的进度条同数", async () => {
-  vi.stubGlobal("innerWidth", 1280);
-  mount((node) => <MotionConfig reducedMotion="always">{node}</MotionConfig>);
-  const taskId = await launch();
-  emitPhase(taskId, "preparing", 3);
-  await stepFrames(5);
-  expect(barPercent()).toBe(20);
-
-  emitPhase(taskId, "launching", 5);
-  expect(faces().at(-1)?.textContent).toBe(`${PHASE_LABEL.launching}75%`);
-  await stepFrames(1);
-  expect(barPercent()).toBe(75);
+it("减少动画：进度直接写目标值，不逐帧走", async () => {
+  const p = mountProbe(0, "task", (node) => <MotionConfig reducedMotion="always">{node}</MotionConfig>);
+  p.feed(0.2, "task");
+  expect(p.read()).toBeCloseTo(20, 6);
+  p.feed(0.75, "task");
+  expect(p.read()).toBeCloseTo(75, 6);
 });
 
-it("加载从 0 起步：底边条从 0 沿弹簧长上去，不一帧冒出最少显示长度；字从 0% 起，逐帧与条同数", async () => {
-  vi.stubGlobal("innerWidth", 1280);
-  mount();
-  const taskId = await launch();
-  const face = faces().at(-1);
-  if (face === undefined) throw new Error("启动后应有显示的行");
-  expect(face.textContent).toBe(`${PHASE_LABEL.preparing}0%`);
-  expect(barExposed()).toBe(0);
+it("进度从 0 沿弹簧逐帧走到真实进度：不带最少显示长度，目标比它还小时也照实停住，途中不回退", async () => {
+  const p = mountProbe(0, "task");
+  expect(p.read()).toBe(0);
 
-  // 准备阶段的第二步，起点 5%：目标比最少显示长度大，条与字走同一段弹簧
-  emitPhase(taskId, "preparing", 1);
-  const frames: { text: number; bar: number }[] = [];
+  const tiny = MIN_VISIBLE_PROGRESS * 0.5;
+  p.feed(tiny, "task");
+  const rise: number[] = [];
   for (let i = 0; i < 40; i++) {
     await stepFrames(1);
-    frames.push({ text: facePercent(face), bar: barExposed() });
+    rise.push(p.read());
   }
-  const moved = frames.filter((f) => f.bar > 0);
-  expect(moved.length).toBeGreaterThan(2);
-  // 条离开 0 的那一帧还不到最少显示长度：下限加在逐帧平滑之后的话，这一帧会一下露出那一截
-  expect(moved[0].bar).toBeLessThan(MIN_VISIBLE_PROGRESS * 100);
-  expect(frames.filter((f) => f.text !== Math.round(f.bar))).toEqual([]);
-  expect(new Set(frames.map((f) => f.text)).size).toBeGreaterThan(2);
-  expect(frames.at(-1)?.text).toBe(5);
-  expect(frames.at(-1)?.bar).toBeCloseTo(5, 6);
-});
+  // 离开 0 的第一帧还在目标之下，落定时写真实进度，不是最少显示长度
+  expect(rise.find((v) => v > 0)).toBeLessThan(tiny * 100);
+  expect(rise.at(-1)).toBeCloseTo(tiny * 100, 6);
 
-it("底边条的最少显示长度：目标比它还小时条从 0 沿弹簧长到它、字照真实进度写；进度过了它之后条与字是同一个值", async () => {
-  let probe: { smooth: MotionValue<number>; fill: MotionValue<string> } | null = null;
-  function BarProbe({ value }: { value: number }) {
-    probe = useIslandProgress(value, "task");
-    return null;
-  }
-  const sample = () => {
-    if (probe === null) throw new Error("探针还没挂上");
-    return { text: probe.smooth.get() * 100, bar: exposedOf(probe.fill.get()) };
-  };
-  const floor = MIN_VISIBLE_PROGRESS * 100;
-  view = render(<BarProbe value={0} />);
-  expect(sample()).toEqual({ text: 0, bar: 0 });
-
-  const tiny = MIN_VISIBLE_PROGRESS * (0.2 + Math.random() * 0.6);
-  view.rerender(<BarProbe value={tiny} />);
-  const rise: { text: number; bar: number }[] = [];
+  p.feed(0.6, "task");
+  const climb: number[] = [];
   for (let i = 0; i < 40; i++) {
     await stepFrames(1);
-    rise.push(sample());
+    climb.push(p.read());
   }
-  // 条从 0 连续长上去：走了好几帧，没有哪一帧一步跨过最少显示长度的一半
-  expect(rise.filter((f) => f.bar > 0 && f.bar < floor / 2).length).toBeGreaterThan(0);
-  const steps = rise.map((f, i) => f.bar - (i === 0 ? 0 : rise[i - 1].bar));
-  expect(Math.max(...steps)).toBeLessThan(floor / 2);
-  // 落定时字写真实进度，条停在最少显示长度
-  expect(rise.at(-1)?.text).toBeCloseTo(tiny * 100, 6);
-  expect(rise.at(-1)?.bar).toBeCloseTo(floor, 6);
-
-  const target = 0.3 + Math.random() * 0.6;
-  view.rerender(<BarProbe value={target} />);
-  const climb: { text: number; bar: number }[] = [];
-  for (let i = 0; i < 40; i++) {
-    await stepFrames(1);
-    climb.push(sample());
-  }
-  const above = climb.filter((f) => f.text >= floor);
-  expect(above.length).toBeGreaterThan(2);
-  expect(above.filter((f) => Math.abs(f.bar - f.text) > 1e-6)).toEqual([]);
-  expect(climb.at(-1)?.text).toBeCloseTo(target * 100, 6);
+  expect(climb.filter((v) => v > tiny * 100 + 1 && v < 59).length).toBeGreaterThan(2);
+  // 显示的整数百分数逐帧不回退（弹簧落定前可能高出目标极小一点再收回，取整后看不见）
+  const shown = climb.map((v) => Math.round(v));
+  expect(shown.filter((v, i) => v < (i === 0 ? Math.round(tiny * 100) : shown[i - 1]))).toEqual([]);
+  expect(climb.at(-1)).toBeCloseTo(60, 6);
 });
 
-it("多局时列表里加载中那一行的百分数与胶囊上的读同一条平滑：逐帧同数，不随每次上报跳字", async () => {
+it("多局时列表里加载中那一行的百分数读平滑后的进度：逐帧走过中间值、不回退，不随每次上报跳字", async () => {
   bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造")] });
   mount();
   await act(async () => {
@@ -412,6 +271,7 @@ it("多局时列表里加载中那一行的百分数与胶囊上的读同一条�
   });
   const [first] = launcher.state.sessions;
   act(() => emit(GAME_EXIT_EVENT, { session_id: first.taskId, version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 60_000 }));
+  await flush();
   ipc.overrides.set("launch_game", () => deferred<never>().promise);
   await act(async () => {
     void launcher.actions.launch("创造");
@@ -419,9 +279,10 @@ it("多局时列表里加载中那一行的百分数与胶囊上的读同一条�
   });
   const loading = launcher.state.sessions.find((s) => s.instanceId === "创造");
   if (loading === undefined) throw new Error("第二局没有开起来");
-  emitPhase(loading.taskId, "downloading", 4, 0);
+  await emitPhase(loading.taskId, "downloading", 4, 0);
   await stepFrames(40);
   act(() => islandButton().click());
+  await flush();
   await stepFrames(30);
   const row = () => {
     const found = [...document.querySelectorAll<HTMLElement>(`[role="dialog"] .${styles.session}`)].find((el) => el.querySelector(`.${styles.sessionName}`)?.textContent === "创造");
@@ -433,22 +294,16 @@ it("多局时列表里加载中那一行的百分数与胶囊上的读同一条�
     if (face === undefined) throw new Error("那一行没有阶段文字");
     return face;
   };
-  const capsule = () => {
-    const face = faces().at(-1);
-    if (face === undefined) throw new Error("胶囊里没有第二段");
-    return face;
-  };
   expect(rowFace().textContent).toBe(`${PHASE_LABEL.downloading} 30%`);
-  expect(facePercent(capsule())).toBe(30);
 
-  emitPhase(loading.taskId, "downloading", 4, 2);
-  const pairs: [number, number][] = [];
+  await emitPhase(loading.taskId, "downloading", 4, 2);
+  const seen: number[] = [];
   for (let i = 0; i < 40; i++) {
     await stepFrames(1);
-    pairs.push([facePercent(rowFace()), facePercent(capsule())]);
+    seen.push(facePercent(rowFace()));
   }
-  // 中途有不是起点也不是终点的值，且每一帧两处同数
-  expect(pairs.filter(([r]) => r !== 30 && r !== 39).length).toBeGreaterThan(0);
-  expect(pairs.filter(([r, c]) => r !== c)).toEqual([]);
-  expect(pairs.at(-1)).toEqual([39, 39]);
+  // 中途有不是起点也不是终点的值，逐帧不回退，最后停在新值
+  expect(seen.filter((r) => r !== 30 && r !== 39).length).toBeGreaterThan(0);
+  expect(seen.filter((r, i) => r < (i === 0 ? 30 : seen[i - 1]))).toEqual([]);
+  expect(seen.at(-1)).toBe(39);
 });

@@ -345,9 +345,9 @@ impl<'a> OptiFineInstaller<'a> {
     }
 
     /// 把 `build` 下载到 `dest`：按 BMCLAPI 给的哈希校验，再核对 jar 里写的版本。核对不过时删掉文件（放在 mods 里的会被
-    /// Forge 加载），报 [`Error::OptiFineJarMismatch`]。
+    /// Forge 加载），报 [`Error::OptiFineJarMismatch`]。不报步骤：单独安装时它是「下载」一步里的一路，与 Forge 一起安装时
+    /// 由调用方报 [`InstallPhase::OptiFineDownload`]。
     pub async fn download(&self, build: &OptiFineBuild, dest: &Path) -> Result<JarVersion> {
-        self.cx.enter(InstallPhase::OptiFineDownload);
         let url = build.download_url(&self.base);
         let mut task = DownloadTask::new(url.as_str(), dest.to_path_buf());
         match self.file_hash(&url).await? {

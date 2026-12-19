@@ -230,20 +230,22 @@ describe("账户胶囊", () => {
     await mount();
     act(() => void launcher.actions.launch("生存"));
     await flush();
-    const island = document.querySelector<HTMLElement>(`.${styles.center} button`);
+    // 状态岛的布局动画节点是占位盒里那个零宽的宿主（轮廓与点击区都画在它里面），被推动时滑过去的是它
+    const island = document.querySelector<HTMLElement>(`.${styles.center} > div > div`);
     if (island === null) throw new Error("标题栏中列没有状态岛");
+    if (island.querySelector("button") === null) throw new Error("状态岛的宿主里没有点击区");
     const steve = ACCOUNT_COPY.current("Steve", accountKindLabel("offline", null));
     const alex = ACCOUNT_COPY.current("Alex", accountKindLabel("microsoft", null));
     const capsule = byLabel(steve);
-    // 状态岛自己的布局依赖（档位、名字、阶段文字、数字位数）在换账户时都没变，被量到只能是因为与胶囊同在一个布局组里。
+    // 状态岛自己的布局依赖（收起态的目标宽度）在换账户时没变，被量到只能是因为与胶囊同在一个布局组里。
     // 右列按内容定宽时中列的位置随右列宽度变：胶囊写 Alex 时更宽，状态岛整体左移
     const seen: string[] = [];
     island.getBoundingClientRect = () => {
       const label = capsule.getAttribute("aria-label");
       if (label === null) throw new Error("账户胶囊没有名称");
       seen.push(label);
-      const left = label === steve ? 420 : 380;
-      return { left, top: 11, width: 160, height: 34, x: left, y: 11, right: left + 160, bottom: 45, toJSON: () => null } as DOMRect;
+      const left = label === steve ? 500 : 460;
+      return { left, top: 11, width: 0, height: 34, x: left, y: 11, right: left, bottom: 45, toJSON: () => null } as DOMRect;
     };
     act(() => capsule.click());
     await flush();

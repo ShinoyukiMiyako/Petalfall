@@ -66,24 +66,24 @@ describe("快览里的分步任务", () => {
       if (el === null) throw new Error("快览里没有这个任务的进度条");
       return el;
     };
-    const plan = ["metadata", "libraries", "assets", "natives"];
+    const plan = ["metadata", "downloads", "template"];
     const download = (total: number, finished: number, bytes: number, totalBytes: number) =>
       act(() => emit(CORE_EVENT, { kind: "download", task_id: `${task.id}#1`, total, finished, bytes, total_bytes: totalBytes, transferred: bytes, speed: 1_000 }));
     expect(document.body.textContent).toContain(task.detail);
 
-    act(() => emit(CORE_EVENT, { kind: "phase", task_id: `${task.id}#1`, plan, index: 1 }));
-    download(40, 8, 10_000, 50_000);
+    act(() => emit(CORE_EVENT, { kind: "phase", task_id: `${task.id}#1`, plan, index: 0 }));
+    download(1, 0, 10_000, 20_000);
     await flush();
-    // 权重 1 / 7 / 11 / 1：(1 + 7 × 0.2) / 20
-    expect(bar().getAttribute("aria-valuenow")).toBe("12");
-    expect(document.body.textContent).toContain("下载游戏本体与库文件 · 第 2/4 步");
+    // 权重 1 / 30 / 1：(1 × 0.5) / 32
+    expect(bar().getAttribute("aria-valuenow")).toBe("2");
+    expect(document.body.textContent).toContain("获取版本信息 · 第 1/3 步");
     expect(document.body.textContent).not.toContain(task.detail);
 
-    download(40, 40, 50_000, 50_000);
-    act(() => emit(CORE_EVENT, { kind: "phase", task_id: `${task.id}#1`, plan, index: 2 }));
+    download(1, 1, 20_000, 20_000);
+    act(() => emit(CORE_EVENT, { kind: "phase", task_id: `${task.id}#1`, plan, index: 1 }));
     download(3000, 0, 0, 124_000);
     await flush();
-    expect(bar().getAttribute("aria-valuenow")).toBe("40");
-    expect(document.body.textContent).toContain("下载资源文件 · 第 3/4 步");
+    expect(bar().getAttribute("aria-valuenow")).toBe("3");
+    expect(document.body.textContent).toContain("下载所需文件 · 第 2/3 步");
   });
 });

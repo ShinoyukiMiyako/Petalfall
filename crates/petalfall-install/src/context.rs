@@ -10,7 +10,8 @@
 use petalfall_base::http::network_failure;
 use petalfall_base::retry::RetryPolicy;
 use petalfall_download::{
-    BatchReport, CancellationToken, DownloadPool, DownloadProgress, DownloadTask,
+    BatchOptions, BatchPriority, BatchReport, CancellationToken, DownloadPool, DownloadProgress,
+    DownloadTask,
 };
 use petalfall_version::RuntimeContext;
 use tokio::sync::watch;
@@ -20,28 +21,23 @@ use crate::layout::GameLayout;
 use crate::missing_assets::MissingAssets;
 
 /// 新建、补全实例一路上的各步。枚举只列出有哪些步骤，声明顺序不是执行顺序：实际先后以各任务排定的步骤表为准，
-/// 同一步在不同任务的表里可以排在不同位置（导入整合包时 Fabric / Quilt 的 LoaderProfile、LoaderLibraries 排在
-/// Natives 之后，Template 排在 `Modpack*` 之后）。下载批次之间的几步由安装器经 [`InstallContext::enter`]
-/// 报出，其余由门面报；整份步骤表由门面开工前按请求排定，导入整合包读完包后再改写还没走到的步骤。
+/// 同一步在不同任务的表里可以排在不同位置（导入整合包时 Template 排在 `Modpack*` 之后）。排队与运行安装器、补丁程序
+/// 几步由安装器经 [`InstallContext::enter`] 报出，其余由门面报；整份步骤表由门面开工前按请求排定，导入整合包读完包后再改写还没走到的步骤。
 ///
 /// 把实例移到另一个游戏目录也是一份多步任务，借用同一套步骤事件让前端写「第几步，共几步」：`Move*` 四步只出现在
-/// 移动的步骤表里，安装与补全不会排到它们。导入整合包同理，`ModpackDownload` 等四步只出现在导入的步骤表里；
+/// 移动的步骤表里，安装与补全不会排到它们。导入整合包同理，`ModpackDownload` 等三步只出现在导入的步骤表里；
 /// 就地更新整合包的 `ModpackSync*` 五步、导出整合包的 `Export*` 四步、恢复存档备份的 `Restore*` 三步也各自只出现在
 /// 自己的步骤表里（更新整合包换加载器时，安装那几步照常插进它的表里）。`Clone*` 两步只出现在复制实例的步骤表里，
 /// `Upgrade*` 两步只出现在升级游戏版本的步骤表里，`Foreign*` 两步只出现在从其他启动器导入的步骤表里。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallPhase {
     Metadata,
-    LoaderProfile,
-    Libraries,
-    Assets,
-    Natives,
-    /// Forge / NeoForge：等前一个 Forge / NeoForge 安装做完再开始（见 [`crate::forge::ForgeTurn`]）。前面没有安装在跑
-    /// 时转眼就过，照样报；排在 Java 之前，等的这段时间界面停在这一步，不停在准备 Java 上。
+    /// 新建、补全与导入实例的全部下载：游戏本体、库、资源、加载器、Java 与整合包的文件同时下，合成一步、一份进度报。
+    /// 解压本地库、准备 Java 这些夹在下载中间的活也算在里面，不另报。
+    Downloads,
+    /// Forge / NeoForge：等前一个 Forge / NeoForge 安装做完再跑处理器（见 [`crate::forge::ForgeTurn`]）。前面没有安装
+    /// 在跑时转眼就过，照样报。
     LoaderQueue,
-    Java,
-    LoaderInstaller,
-    LoaderLibraries,
     LoaderProcessors,
     /// OptiFine：下载它的文件。单独安装时下到实例的元数据目录、打完补丁即删；与 Forge 一起安装时直接放进 mods。
     OptiFineDownload,
@@ -61,8 +57,6 @@ pub enum InstallPhase {
     ModpackDownload,
     /// 导入整合包：读清单、定实例名、把远程文件换成下载任务。
     ModpackRead,
-    /// 导入整合包：放入认领到的文件、下载整合包的远程文件。
-    ModpackFiles,
     /// 导入整合包：解出覆盖文件。
     ModpackOverrides,
     /// 导出整合包：逐个读启用的 Mod 文件、算哈希。
@@ -112,14 +106,8 @@ impl InstallPhase {
     pub fn key(self) -> &'static str {
         match self {
             Self::Metadata => "metadata",
-            Self::LoaderProfile => "loader_profile",
-            Self::Libraries => "libraries",
-            Self::Assets => "assets",
-            Self::Natives => "natives",
+            Self::Downloads => "downloads",
             Self::LoaderQueue => "loader_queue",
-            Self::Java => "java",
-            Self::LoaderInstaller => "loader_installer",
-            Self::LoaderLibraries => "loader_libraries",
             Self::LoaderProcessors => "loader_processors",
             Self::OptiFineDownload => "optifine_download",
             Self::OptiFinePatch => "optifine_patch",
@@ -131,7 +119,6 @@ impl InstallPhase {
             Self::MoveCommit => "move_commit",
             Self::ModpackDownload => "modpack_download",
             Self::ModpackRead => "modpack_read",
-            Self::ModpackFiles => "modpack_files",
             Self::ModpackOverrides => "modpack_overrides",
             Self::ExportHash => "export_hash",
             Self::ExportIdentify => "export_identify",
@@ -171,7 +158,7 @@ pub struct InstallContext<'a> {
     /// 元数据抓取的退避重试策略（文件下载自有 petalfall-download 的策略）。
     pub policy: &'a RetryPolicy,
     /// 安装的取消令牌：元数据抓取（等连接、读响应体、退避）、Forge 安装排队与处理器子进程都看它。
-    /// 应与 `pool` 上挂的是同一个令牌。
+    /// 应与 `pool` 上挂的是同一个令牌，或它的子令牌：每一批下载都带上它，几路同时做时一路失败只停这几路。
     pub cancel: Option<&'a CancellationToken>,
     /// 进入下一步时的回调；`None` 表示不报。只在上一批下载已经返回、下一批还没开始时调：之后才送到的
     /// 上一批快照都已下完（`finished == total`），前端凭这一点不把它们算进新的一步。
@@ -217,6 +204,15 @@ impl<'a> InstallContext<'a> {
         }
     }
 
+    /// 只管这几路活的子令牌：传给 [`join_or_stop`](petalfall_download::join_or_stop)，再经
+    /// [`with_cancel`](Self::with_cancel) 挂到这几路用的上下文上。
+    pub(crate) fn child_cancel(&self) -> CancellationToken {
+        match self.cancel {
+            Some(token) => token.child_token(),
+            None => CancellationToken::new(),
+        }
+    }
+
     /// 跑一批下载并把「有文件最终失败」收敛为 [`Error::BatchIncomplete`]。
     ///
     /// petalfall-download 的批量池对单文件失败返回 `Ok(report)` 而非 `Err`，故这里必须显式检查
@@ -231,7 +227,17 @@ impl<'a> InstallContext<'a> {
         if tasks.is_empty() {
             return Ok(0);
         }
-        let report = self.pool.download_all(tasks, progress).await?;
+        let report = self
+            .pool
+            .download_batch(
+                tasks,
+                BatchOptions {
+                    sender: progress,
+                    cancel: self.cancel.cloned(),
+                    priority: BatchPriority::Blocking,
+                },
+            )
+            .await?;
         if report.is_success() {
             return Ok(report.succeeded);
         }
@@ -249,7 +255,17 @@ impl<'a> InstallContext<'a> {
         if tasks.is_empty() {
             return Ok((0, MissingAssets::default()));
         }
-        let report = self.pool.download_all(tasks, None).await?;
+        let report = self
+            .pool
+            .download_batch(
+                tasks,
+                BatchOptions {
+                    sender: None,
+                    cancel: self.cancel.cloned(),
+                    priority: BatchPriority::Assets,
+                },
+            )
+            .await?;
         match MissingAssets::tolerate(&report, self.layout, report.total) {
             Some(missing) => {
                 missing.remove_stale().await?;

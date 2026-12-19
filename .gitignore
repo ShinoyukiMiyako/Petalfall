@@ -5,6 +5,9 @@
 /plugin-runtime/out/
 /plugin-runtime/.cache/
 
+# 模组中文名对照表（存私有存储，官方构建按 mcmod-names.sha256 拉取注入；本机可保留供开发调试）
+/crates/petalfall-modplatform/data/mcmod-names.tsv
+
 # 内部工程协作规范，不公开
 /CLAUDE.md
 

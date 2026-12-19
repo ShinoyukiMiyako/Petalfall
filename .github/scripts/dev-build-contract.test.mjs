@@ -93,6 +93,15 @@ const INJECT_STEP = [
   '          "',
 ];
 
+const FETCH_MOD_NAMES_STEP = [
+  '      - name: 拉取中文名对照表',
+  '        env:',
+  '          PETALFALL_MOD_NAMES_KEY: ${{ secrets.PETALFALL_MOD_NAMES_KEY }}',
+  '        run: |',
+  '          node .github/scripts/fetch-mod-names.mjs',
+  '          test -s crates/petalfall-modplatform/data/mcmod-names.tsv',
+];
+
 // 打包那一步的脚本全文（不含 shell 注释）。打包后的几条核对都写在这一步里，只找那几行拦不住同类写法：把它包进一个
 // 从不调用的函数，或在前面插一句 exit 0，核对就不再执行。和注入那一步一样逐行钉死。
 const PETALFALL_EXE = '"$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/Petalfall.exe"';
@@ -106,6 +115,10 @@ const BUNDLE_SCRIPT = [
   'fi',
   `if ! grep -qF -e "$PETALFALL_CURSEFORGE_API_KEY" -- ${PETALFALL_EXE}; then`,
   'echo "::error::Petalfall.exe 里没有内嵌 CurseForge API key"',
+  'exit 1',
+  'fi',
+  `if ! grep -qF -e ".github/scripts/mod-names.mjs" -- ${PETALFALL_EXE}; then`,
+  'echo "::error::Petalfall.exe 里没有内嵌中文名对照表"',
   'exit 1',
   'fi',
   `if grep -qF -e "jent_entropy_collector_alloc" -- ${PETALFALL_EXE}; then`,
@@ -638,10 +651,28 @@ describe('dev 构建工作流的契约', () => {
   });
 
   // 自托管机跨任务常驻：签名私钥、R2 与 hk 的凭据、香港推送钥任何一样进了这台机器上的作业，机器被污染时就跟着泄露
-  it('自托管机上的作业只拿得到要编进包里的 CurseForge key 与 cn 的那一对凭据，cn 的凭据只进检查与上传两步', () => {
+  it('自托管机上的作业只拿得到要编进包里的 CurseForge key、中文名只读凭据与 cn 的那一对凭据，各凭据按步骤隔离', () => {
     const selfHosted = jobNames().filter((name) => jobKeys(name).includes('runs-on: [self-hosted, Linux, X64, petalfall]'));
     assert.deepEqual(selfHosted, ['build', 'upload-cn']);
-    assert.deepEqual(secretsIn(exposedOf(jobLines('build'))), { names: ['PETALFALL_CURSEFORGE_API_KEY'], other: [] });
+    assert.deepEqual(secretsIn(exposedOf(jobLines('build'))), {
+      names: ['PETALFALL_CURSEFORGE_API_KEY', 'PETALFALL_MOD_NAMES_KEY'],
+      other: [],
+    });
+    const buildSteps = steps('build');
+    const fetchIdx = stepIndex('build', '拉取中文名对照表');
+    const checkModKeyIdx = stepIndex('build', '检查中文名对照表读取凭据');
+    const scriptTestsIdx = stepIndex('build', '工作流脚本测试');
+    const bundleIdx = stepIndex('build', '构建 Windows 安装包');
+    assert.ok(scriptTestsIdx < fetchIdx && fetchIdx < bundleIdx, '「拉取中文名对照表」应排在质量门与脚本测试之后、打包之前');
+    assert.deepEqual(pinned(buildSteps[fetchIdx]), FETCH_MOD_NAMES_STEP, '「拉取中文名对照表」的步骤或脚本变了');
+    const modKeyHolders = buildSteps.flatMap((step, index) =>
+      secretsIn(exposedOf(step)).names.includes('PETALFALL_MOD_NAMES_KEY') ? [index] : [],
+    );
+    assert.deepEqual(modKeyHolders, [checkModKeyIdx, fetchIdx], 'PETALFALL_MOD_NAMES_KEY 进了检查与拉取以外的步骤');
+    assert.ok(
+      !jobBlock('build', 'env').some((line) => line.includes('PETALFALL_MOD_NAMES_KEY')),
+      'PETALFALL_MOD_NAMES_KEY 不应放进 build 的作业级 env',
+    );
     assert.deepEqual(secretsIn(exposedOf(jobLines('upload-cn'))), { names: ['OSS_CN_ACCESS_KEY_ID', 'OSS_CN_ACCESS_KEY_SECRET'], other: [] });
     assert.deepEqual(tokenRefs(exposedOf(jobLines('upload-cn'))), [], 'upload-cn 引用了仓库令牌');
     assert.deepEqual(codeOf(jobLines('upload-cn')).filter((line) => /\bvars\s*\./i.test(line)), [], 'upload-cn 读了仓库或环境变量，比如 R2 的账户 ID');

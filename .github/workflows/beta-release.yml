@@ -69,6 +69,16 @@ jobs:
             exit 1
           fi
 
+      # 只读 RAM 子用户的凭据只给检查与拉取两步用，不放作业级 env（第三方依赖的安装与 build.rs 无需见到它）
+      - name: 检查中文名对照表读取凭据
+        env:
+          PETALFALL_MOD_NAMES_KEY: ${{ secrets.PETALFALL_MOD_NAMES_KEY }}
+        run: |
+          if ! [[ "$PETALFALL_MOD_NAMES_KEY" =~ ^[^[:space:]:]+:[^[:space:]:]+$ ]]; then
+            echo "::error::仓库 secret PETALFALL_MOD_NAMES_KEY 没有配置或不是 <AccessKeyId>:<AccessKeySecret> 格式，无法拉取中文名对照表"
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -213,6 +223,14 @@ jobs:
       - name: 下载 Rust 依赖
         run: cargo fetch --locked
 
+      # 从私有桶按仓库里钉住的 SHA-256 拉取中文名对照表，核对摘要与 TSV 格式后写入编译目录
+      - name: 拉取中文名对照表
+        env:
+          PETALFALL_MOD_NAMES_KEY: ${{ secrets.PETALFALL_MOD_NAMES_KEY }}
+        run: |
+          node .github/scripts/fetch-mod-names.mjs
+          test -s crates/petalfall-modplatform/data/mcmod-names.tsv
+
       # 安装包和前端显示的版本号都以 tauri.conf.json 为准，只改这一处两边才一致。签名作业按锁文件取同一版 CLI，
       # 这里把装上的版本传过去对账。
       - name: 写入版本号
@@ -261,6 +279,10 @@ jobs:
           fi
           if ! grep -qF -e "$PETALFALL_CURSEFORGE_API_KEY" -- "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/Petalfall.exe"; then
             echo "::error::Petalfall.exe 里没有内嵌 CurseForge API key"
+            exit 1
+          fi
+          if ! grep -qF -e ".github/scripts/mod-names.mjs" -- "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/Petalfall.exe"; then
+            echo "::error::Petalfall.exe 里没有内嵌中文名对照表"
             exit 1
           fi
           # beta 包只问这一个清单地址。契约测试只核对工作流与 updater.rs 的文本，客户端编进去的 BETA_ENDPOINT 是不是它，

@@ -9,12 +9,12 @@
 // 拿到地址就照常下载、不再看认领过的副本；这里把两种受限夹具都当作探得到，预览不列受限文件、导入直接成功，
 // 认领状态不影响结果。探不到（401、403、404、410）仍要手动下载的那一支不在夹具里。
 // 导入成功时步骤表与后端同一规则；整合包自己那几步（拿包、读包、放文件、解覆盖文件、导入完成）推不推下载快照、报什么
-// 阶段文字也照后端。与后端不同的有三处：装原版与加载器那几步后端还有各自的阶段文字（开始安装原版、安装器执行完成之类），
+// 阶段文字也照后端。与后端不同的有三处：装原版与加载器后端还有各自的阶段文字（开始安装原版、安装器执行完成之类），
 // 这里只报步骤与快照；后端先拿包、读包（报过这几步、平台整合包还下载过本体）再查跳过的可选文件与实例名、再占住名字，
 // 本体受限没认领时也是进了拿包那一步才失败，这里在报任何步骤之前就查这些、占名字，跳过的不是可选文件、名字不合格、重名
 // 与本体没认领时一条事件都不推；默认设置不真的套，只按配置报那一步，后端套上了文件时的那句阶段文字没有。
 // 导出读 Mod mock 里的同一份 mods 目录与卷宗，额外项的文件数与体积用固定表（浏览器里没有磁盘）。
-// 导入成功时在整合包就地更新的假后端（handlers/modpack-sync）里建好整合包记录；就地更新的假任务借这里的节奏与装原版、加载器的假步骤。
+// 导入成功时在整合包就地更新的假后端（handlers/modpack-sync）里建好整合包记录；就地更新的假任务借这里的节奏与合并下载的假批次。
 
 import type { InstallPhase } from "../../../domain/types";
 import type { PlatformId } from "../../discover";
@@ -47,7 +47,7 @@ import { DISTRIBUTION_BLOCKED, EXPORT_EXTRAS, parseBlockedFiles } from "../../mo
 import { findMockSource, type MockPackManifest } from "../catalog";
 import type { MockArgs, MockHandlers } from "../types";
 import { ensureMockGameDir, MOCK_DATA_DIR, mockDownloadRestrictedCurseforgeFiles, mockNewInstanceTemplate, mockWatchDownloadsForCurseforgeFiles, tauriArgError } from "./config";
-import { MOCK_GAME_DIR, argReader, emitCoreEvent, parsePlatform, runMockTask } from "./discover";
+import { argReader, emitCoreEvent, mockVersionDir, parsePlatform, runMockTask } from "./discover";
 import { acquireMockInstance, acquireMockInstanceWithBases, addMockInstance, ensureMockSavesSettledForReading, handlers as instanceHandlers, markMockSavesRead, recordMockExport, mockInstanceFacts, mockInstanceIds, mockInstanceModpack, mockInstanceWorlds, mockNameProblem, MOCK_INSTALL_STEPS, MOCK_STEP_MS, phase, type MockInstanceHold } from "./instances";
 import { checkMockModpackUpdate, recordMockModpackImport } from "./modpack-sync";
 import { DISABLED_SUFFIX, ledgerKey, mockInstance, mockModsDir, placeMockPackMods } from "./mods";
@@ -476,29 +476,50 @@ export async function fakeBatch(taskId: string, batch: MockBatch): Promise<void>
   }
 }
 
-/** 装原版与加载器那几步。 */
-type RuntimeStep = "metadata" | "libraries" | "assets" | "natives" | "loader_profile" | "loader_queue" | "java" | "loader_installer" | "loader_libraries" | "loader_processors";
+/** 游戏本体要下的文件：版本 JSON 与客户端、库、资源。 */
+const GAME_FILES: MockBatch = { files: 2 + 40 + 1_200, bytes: 196_608 + 20_971_520 + 24_576_000 };
+
+/** 加载器要下的文件：Fabric、Quilt 只有加载器库；Forge、NeoForge 另有安装器。Java 按本机已有合适的版本走，不下载。 */
+function loaderFiles(loader: PackLoader | null): MockBatch {
+  if (loader === null) return { files: 0, bytes: 0 };
+  switch (loader.kind) {
+    case "fabric":
+    case "quilt":
+      return { files: 24, bytes: 7_864_320 };
+    case "forge":
+    case "neoforge":
+      return { files: 1 + 24, bytes: 6_291_456 + 7_864_320 };
+  }
+}
+
+/** 游戏本体与加载器合起来要下的文件，与整合包的文件同在「下载所需文件」那一批里。 */
+export function runtimeFiles(loader: PackLoader | null): MockBatch {
+  const extra = loaderFiles(loader);
+  return { files: GAME_FILES.files + extra.files, bytes: GAME_FILES.bytes + extra.bytes };
+}
+
+/** 合并的那一批比单独一批多推几倍快照：一次安装的下载都在这一步里，时长要看得出进度在走。 */
+const GROUPED_SCALE = 6;
 
 /**
- * 装原版与加载器各步的假下载，null 是这一步不报下载。同一次导入里任意两批的文件数与总字节不会都相同：前端按这两项认批次。
- * Java 按本机已有合适的版本走，不下载。
+ * 合并下载的一批假快照，全程同一个批次号。整合包自己的文件先排进这一批，游戏本体与加载器的文件要等版本 JSON 解析完才加进来，
+ * 头 MOCK_INSTALL_STEPS 条快照只有整合包文件的总量，之后总量变大；包里没有要下的文件时一开始就是合起来的总量。
+ * 字节与文件数只增不减，最后一条才全部下完（前端不认一出现就下完的批次）。
  */
-const RUNTIME_BATCHES: Readonly<Record<RuntimeStep, MockBatch | null>> = {
-  metadata: { files: 2, bytes: 196_608 },
-  libraries: { files: 40, bytes: 20_971_520 },
-  assets: { files: 1_200, bytes: 24_576_000 },
-  natives: null,
-  loader_profile: null,
-  // 假后端里没有别的 Forge 安装在跑，不用等
-  loader_queue: null,
-  java: null,
-  loader_installer: { files: 1, bytes: 6_291_456 },
-  loader_libraries: { files: 24, bytes: 7_864_320 },
-  loader_processors: null,
-};
-
-function isRuntimeStep(key: InstallPhase): key is RuntimeStep {
-  return key in RUNTIME_BATCHES;
+export async function fakeGroupedBatch(taskId: string, batch: number, pack: MockBatch, runtime: MockBatch): Promise<void> {
+  const snapshots = GROUPED_SCALE * MOCK_INSTALL_STEPS;
+  const joinAt = pack.files > 0 ? MOCK_INSTALL_STEPS : 0;
+  const whole = { files: pack.files + runtime.files, bytes: pack.bytes + runtime.bytes };
+  const speed = Math.round(whole.bytes / ((snapshots * MOCK_STEP_MS) / 1000));
+  for (let step = 1; step <= snapshots; step++) {
+    await paceTick(taskId);
+    const joined = step > joinAt;
+    const share = joined ? (step - joinAt) / (snapshots - joinAt) : 0;
+    const total = joined ? whole : pack;
+    const bytes = Math.round((pack.bytes * step) / snapshots + runtime.bytes * share);
+    const finished = step === snapshots ? total.files : Math.floor((pack.files * step) / snapshots + runtime.files * share);
+    emitCoreEvent({ task_id: taskId, kind: "download", batch, total: total.files, finished, bytes, total_bytes: total.bytes, transferred: bytes, speed });
+  }
 }
 
 /** 拿到包与读包：平台整合包先下载本体。读完包也改不了这两步，预排的表与确切的表都以它们开头。 */
@@ -506,52 +527,36 @@ function packSteps(source: ModpackSource): InstallPhase[] {
   return source.kind === "platform" ? ["modpack_download", "modpack_read"] : ["modpack_read"];
 }
 
-/** 与后端 import_prelude_plan 一致：读到包之前只知道来源，加载器、有没有远程文件与覆盖文件都不知道，按没有加载器、两样都有预排。 */
+/** 与后端 import_prelude_plan 一致：读到包之前只知道来源，加载器与有没有覆盖文件都不知道，按没有加载器、有覆盖文件预排。 */
 function preludePlan(source: ModpackSource): InstallPhase[] {
-  return [...packSteps(source), "metadata", "libraries", "assets", "natives", "modpack_files", "modpack_overrides"];
+  return [...packSteps(source), "downloads", "modpack_overrides"];
 }
 
-/** 与后端 install_reporting 同一顺序：Fabric、Quilt 先取 profile 再下库；Forge、NeoForge 先排队、再找 Java，再下安装器、下库、跑处理器。 */
-function loaderSteps(loader: PackLoader | null): InstallPhase[] {
+/** 加载器下完文件之后的几步：Forge、NeoForge 同一时刻只装一个，先排队再跑处理器；Fabric、Quilt 下完库就装好了。 */
+export function loaderTail(loader: PackLoader | null): InstallPhase[] {
   if (loader === null) return [];
   switch (loader.kind) {
     case "fabric":
     case "quilt":
-      return ["loader_profile", "loader_libraries"];
+      return [];
     case "forge":
     case "neoforge":
-      return ["loader_queue", "java", "loader_installer", "loader_libraries", "loader_processors"];
+      return ["loader_queue", "loader_processors"];
   }
 }
 
-/** 读完包之后的确切步骤表，与后端同一规则；claimedFiles 是要放入的手动下载的文件数。 */
-function exactPlan(source: ModpackSource, manifest: MockPackManifest, claimedFiles: number): InstallPhase[] {
-  const plan: InstallPhase[] = [...packSteps(source), "metadata", "libraries", "assets", "natives", ...loaderSteps(manifest.loader)];
-  if (claimedFiles > 0 || manifest.remoteFiles > 0) plan.push("modpack_files");
+/** 读完包之后的确切步骤表，与后端同一规则。游戏本体总要下，下载那一步总在。 */
+function exactPlan(source: ModpackSource, manifest: MockPackManifest): InstallPhase[] {
+  const plan: InstallPhase[] = [...packSteps(source), "downloads", ...loaderTail(manifest.loader)];
   if (manifest.overrideFiles > 0) plan.push("modpack_overrides");
   if (mockNewInstanceTemplate()) plan.push("template");
   return plan;
 }
 
-/** 进入一步：有假下载的推一批快照，没有的停 IDLE_STEPS 拍；期间被取消即以 cancelled 拒绝。 */
-async function walk(taskId: string, plan: readonly InstallPhase[], key: InstallPhase, batch: MockBatch | null): Promise<void> {
+/** 进入一个不报下载的步骤，停 IDLE_STEPS 拍；期间被取消即以 cancelled 拒绝。 */
+export async function walkIdle(taskId: string, plan: readonly InstallPhase[], key: InstallPhase): Promise<void> {
   phase(taskId, plan, key);
-  if (batch !== null) {
-    await fakeBatch(taskId, batch);
-    return;
-  }
   await idleStep(taskId);
-}
-
-/** 就地更新换了游戏版本或加载器版本时插进步骤表的那几步：原版四步加加载器各步，与导入同一口径。 */
-export function runtimeSteps(loader: PackLoader): InstallPhase[] {
-  return ["metadata", "libraries", "assets", "natives", ...loaderSteps(loader)];
-}
-
-/** 走一步装原版或加载器的假步骤，下载量与导入时同一张表。 */
-export async function walkRuntimeStep(taskId: string, plan: readonly InstallPhase[], key: InstallPhase): Promise<void> {
-  if (!isRuntimeStep(key)) throw new Error(`步骤 ${key} 不是装原版或加载器的步骤`);
-  await walk(taskId, plan, key, RUNTIME_BATCHES[key]);
 }
 
 function installModpack(args: MockArgs): Promise<ModpackInstallOutcomeDto> {
@@ -585,6 +590,8 @@ function installModpack(args: MockArgs): Promise<ModpackInstallOutcomeDto> {
     const { manifest } = pack;
     // 与后端一样，读到包之前先按来源预排一份步骤表，读完再把还没走到的步骤换成确切的
     const prelude = preludePlan(source);
+    // 批次号在这次命令里从 0 计：下载过整合包本体，合并的那一批就是第二批
+    let groupBatch = 0;
     if (source.kind === "platform") {
       // 与后端 download_platform_pack 一样先报一句再下载；本体受限、关着自动下载时用的是认领到的副本（没认领的上面已经拒了），
       // 只报这一句、不推下载快照
@@ -592,9 +599,12 @@ function installModpack(args: MockArgs): Promise<ModpackInstallOutcomeDto> {
       const fromClaim = pack.blockedBody !== null && !mockDownloadRestrictedCurseforgeFiles();
       emitCoreEvent({ task_id: taskId, kind: "stage", message: fromClaim ? `使用手动下载的整合包 ${pack.packFile}` : `下载整合包 ${pack.packFile}` });
       if (fromClaim) await idleStep(taskId);
-      else await fakeBatch(taskId, { files: 1, bytes: pack.packBytes });
+      else {
+        await fakeBatch(taskId, { files: 1, bytes: pack.packBytes });
+        groupBatch = 1;
+      }
     }
-    await walk(taskId, prelude, "modpack_read", null);
+    await walkIdle(taskId, prelude, "modpack_read");
     emitCoreEvent({ task_id: taskId, kind: "stage", message: `读取整合包 ${pack.name}：${manifest.remoteFiles} 个远程文件，${manifest.overrideFiles} 个覆盖文件` });
     // 开关打开时受限文件与其余远程文件一起下载，没有放入手动下载文件这一步
     let claimedFiles = 0;
@@ -609,25 +619,21 @@ function installModpack(args: MockArgs): Promise<ModpackInstallOutcomeDto> {
       claimedFiles = BLOCKED_FIXTURE.length;
       claimedBytes = BLOCKED_FIXTURE.reduce((sum, f) => sum + fixtureSize(f), 0);
     }
-    const plan = exactPlan(source, manifest, claimedFiles);
-    for (const key of plan) if (isRuntimeStep(key)) await walk(taskId, plan, key, RUNTIME_BATCHES[key]);
-    if (plan.includes("modpack_files")) {
-      phase(taskId, plan, "modpack_files");
-      if (claimedFiles > 0) emitCoreEvent({ task_id: taskId, kind: "stage", message: `放入 ${claimedFiles} 个手动下载的文件` });
-      // 认领到的文件从暂存位复制，与后端一样不算进下载的那一批
-      const downloads = manifest.remoteFiles - claimedFiles;
-      if (downloads > 0) {
-        emitCoreEvent({ task_id: taskId, kind: "stage", message: `下载 ${downloads} 个整合包文件` });
-        await fakeBatch(taskId, { files: downloads, bytes: manifest.remoteBytes - claimedBytes });
-      }
-    }
+    const plan = exactPlan(source, manifest);
+    phase(taskId, plan, "downloads");
+    if (claimedFiles > 0) emitCoreEvent({ task_id: taskId, kind: "stage", message: `放入 ${claimedFiles} 个手动下载的文件` });
+    // 认领到的文件从暂存位复制，与后端一样不算进下载的那一批
+    const downloads = manifest.remoteFiles - claimedFiles;
+    if (downloads > 0) emitCoreEvent({ task_id: taskId, kind: "stage", message: `下载 ${downloads} 个整合包文件` });
+    await fakeGroupedBatch(taskId, groupBatch, { files: downloads, bytes: manifest.remoteBytes - claimedBytes }, runtimeFiles(manifest.loader));
+    for (const key of loaderTail(manifest.loader)) await walkIdle(taskId, plan, key);
     if (plan.includes("modpack_overrides")) {
       phase(taskId, plan, "modpack_overrides");
       emitCoreEvent({ task_id: taskId, kind: "stage", message: `解压 ${manifest.overrideFiles} 个覆盖文件` });
       await idleStep(taskId);
     }
     // mock 不真的套默认设置，只按配置报这一步，步骤表与后端一致
-    if (plan.includes("template")) await walk(taskId, plan, "template", null);
+    if (plan.includes("template")) await walkIdle(taskId, plan, "template");
     const modpack = {
       platform: pack.platform,
       project_id: source.kind === "platform" ? source.project_id : null,
@@ -642,7 +648,7 @@ function installModpack(args: MockArgs): Promise<ModpackInstallOutcomeDto> {
     emitCoreEvent({ task_id: taskId, kind: "stage", message: `整合包已导入为实例 ${name}` });
     return {
       version_id: name,
-      version_dir: `${MOCK_GAME_DIR}/versions/${name}`,
+      version_dir: mockVersionDir(name),
       modpack: {
         schema: 1,
         format: pack.format,
@@ -850,7 +856,7 @@ function planExport(id: string): ModpackExportPreviewDto {
   const disabled: ExportBundledModDto[] = [];
   const byPath = [...mods.files].sort((a, b) => (a.file_name < b.file_name ? -1 : a.file_name > b.file_name ? 1 : 0));
   for (const file of byPath) {
-    const path = `${dir}/${file.file_name}`;
+    const path = `${dir}\\${file.file_name}`;
     // 只认 *.jar 与 *.jar.disabled：.old 备份与别的文件不进包
     if (file.file_name.endsWith(`.jar${DISABLED_SUFFIX}`)) {
       disabled.push({ file_name: file.file_name, path, size: file.size, reason: "disabled" });

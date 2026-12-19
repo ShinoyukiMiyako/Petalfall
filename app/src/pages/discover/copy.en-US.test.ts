@@ -1,7 +1,14 @@
 // 英文界面上按类型、数量挑句子的地方。
 import { expect, it } from "vitest";
-import { DETAIL_COPY, IMPORT_COPY, INSTALL_COPY, MODPACK_COPY, SEARCH_COPY } from "./copy";
+import { DETAIL_COPY, IMPORT_COPY, INSTALL_COPY, MODPACK_COPY, SEARCH_COPY, ZH_COPY } from "./copy";
 import { gameVersionSummary } from "./versions";
+import { showsZhName } from "./zh-names";
+
+it("英文界面保留平台原名，中文查询说明仍列出中英文候选名", () => {
+  expect(showsZhName()).toBe(false);
+  expect(ZH_COPY.searchedAs(ZH_COPY.nameWithEn("机械动力", "Create"))).toBe("Searched for “机械动力 (Create)”");
+  expect(ZH_COPY.pick(ZH_COPY.nameWithEn("钠", null))).toBe("Search for “钠”");
+});
 
 it("空结果的标题按类型各是一句，「全部」不写成某一类", () => {
   expect(SEARCH_COPY.emptyWithQuery("sodium", "mod")).toBe("No mods found for “sodium”");

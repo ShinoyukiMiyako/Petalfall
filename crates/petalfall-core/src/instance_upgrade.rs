@@ -1457,18 +1457,7 @@ mod tests {
 
         use InstallPhase::*;
         let (plan, indices) = phases(&drain(rx));
-        assert_eq!(
-            plan,
-            vec![
-                UpgradeBackup,
-                Metadata,
-                LoaderProfile,
-                Libraries,
-                Assets,
-                Natives,
-                UpgradeMods
-            ]
-        );
+        assert_eq!(plan, vec![UpgradeBackup, Metadata, Downloads, UpgradeMods]);
         assert_eq!(indices, (0..plan.len()).collect::<Vec<_>>());
     }
 

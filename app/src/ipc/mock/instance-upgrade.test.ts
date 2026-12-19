@@ -253,11 +253,11 @@ describe("升级", () => {
       failed: [
         {
           file_name: "handmade-1.0.jar",
-          reason: "文件 IO 失败: C:/Games/.minecraft/versions/1.20.1-Fabric/mods/handmade-1.0.jar：handmade-1.0.jar 没有平台来源记录，无法自动更新。请先检查更新以识别此文件",
+          reason: "文件 IO 失败: D:\\Games\\Launcher\\.minecraft\\versions\\1.20.1-Fabric\\mods\\handmade-1.0.jar：handmade-1.0.jar 没有平台来源记录，无法自动更新。请先检查更新以识别此文件",
         },
       ],
     });
-    const plan = ["upgrade_backup", "metadata", "loader_profile", "libraries", "assets", "natives", "upgrade_mods"];
+    const plan = ["upgrade_backup", "metadata", "downloads", "upgrade_mods"];
     expect(phases).toEqual(plan.map((_, index) => ({ plan, index })));
     expect(await listed(FABRIC)).toEqual({ mc_version: "1.21.1", loaders: [{ kind: "fabric", version: "0.16.10" }], activity: null });
     expect(await fileNames(FABRIC)).toEqual(["AANobbMI-0.6.5.jar", "P7dR8mSH-0.115.0.jar", "gvQqBUqZ-0.11.2.jar.disabled", "handmade-1.0.jar.disabled"]);
@@ -287,7 +287,7 @@ describe("升级", () => {
     const pending = upgradeInstance("t-forge", mockGameDir(), FABRIC, { mc_version: "1.20.1", loader: "forge", loader_version: "47.3.0" }, [], [], false);
     await vi.advanceTimersByTimeAsync(10 * PROGRESS_MS);
     expect(await pending).toMatchObject({ to: { mc_version: "1.20.1", loader: "forge", loader_version: "47.3.0" }, backed_up: [], migrated: [], disabled: [], failed: [] });
-    expect(phases.map((p) => p.plan[p.index])).toEqual(["metadata", "libraries", "assets", "natives", "loader_queue", "java", "loader_installer", "loader_libraries", "loader_processors", "verify"]);
+    expect(phases.map((p) => p.plan[p.index])).toEqual(["metadata", "downloads", "loader_queue", "loader_processors", "verify"]);
     expect(await fileNames(FABRIC)).toEqual(FABRIC_MODS);
   });
 

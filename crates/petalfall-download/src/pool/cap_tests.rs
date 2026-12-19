@@ -318,6 +318,7 @@ async fn chunks_of_concurrent_tasks_share_the_connection_cap() {
         chunk_size: 16 * KIB,
         max_chunks: 16,
         chunk_concurrency: 8,
+        split_below_requests: crate::chunk::SPLIT_BELOW_REQUESTS,
         excluded_hosts: Vec::new(),
     };
     let dir = tempfile::tempdir().unwrap();

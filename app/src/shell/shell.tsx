@@ -5,6 +5,7 @@
 // 装配：AppearanceProvider -> UiShapeProvider -> LauncherProvider -> ShellProvider -> 外壳布局。外壳布局把应用根元素交给 bindRoot、
 // 内容区滚动容器交给 bindPageScroll，并把 OverlayRoot 放在应用根元素的最后一个子位置。
 
+import { useReducedMotionConfig } from "framer-motion";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ACTION_ERROR, TOAST_COPY } from "../copy/flows";
 import { planLocalFiles, type IdentifiedFile, type PlaceRequest } from "../domain/local-files";
@@ -32,6 +33,7 @@ import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { NAV_ANCHOR_ATTR } from "../ui/Page";
 import type { ChromeApi } from "./chrome";
 import { FILE_KINDS, fileExtension, useFileDrop, type FileDropHint, type FileDropTarget, type FileKind, type JarDropTarget, type PackDropTarget } from "./file-drop";
+import { landBlock, leaveBlock, type BlockDeparture } from "./instance-flight";
 import { useJavaAutoUpdate } from "./java-auto-update";
 import { assertPageCombo, matchesCombo, useGlobalShortcuts, type KeyCombo, type Shortcut } from "./keys";
 import {
@@ -70,8 +72,8 @@ export type { ConfirmOptions } from "../launch/host";
 /** 选择文件夹对话框的用途，决定对话框标题。 */
 export type FolderKind = keyof typeof FOLDER_PICK_COPY;
 
-/** 最近一次导航是怎么来的：boot 应用启动后还没导航过，go 压入新项，back / forward 在历史里移动，replace 替换当前项。 */
-export type NavArrival = "boot" | "go" | "back" | "forward" | "replace";
+/** 最近一次导航是怎么来的：boot 应用启动后还没导航过，go 压入新项（card 从卡片交接方块），back / forward 在历史里移动，replace 替换当前项。 */
+export type NavArrival = "boot" | "go" | "card" | "back" | "forward" | "replace";
 
 export interface NavApi {
   /** 当前路由；指向已不存在的实例时已按实例库给出，页面拿不到不存在的 id。 */
@@ -81,7 +83,7 @@ export interface NavApi {
   canBack: boolean;
   canForward: boolean;
   /** 侧栏、卡片、链接、命令面板跳转：压入新历史项，回到顶部。与当前路由相同时什么都不做。 */
-  go(route: Route): void;
+  go(route: Route, origin?: "instance-card"): void;
   /**
    * 实例详情切 Tab、设置切分区、发现页改关键词：替换当前项，保留滚动位置；
    * 页面标了导航锚点（NAV_ANCHOR_ATTR）且锚点已滚出视口上方时，先瞬时滚回锚点。
@@ -343,25 +345,31 @@ function ShellCore({ children }: { children: ReactNode }) {
   const historyRef = useRef(history);
   const intentRef = useRef<NavIntent | null>(null);
   const scrollRef = useRef<HTMLElement | null>(null);
+  const reduced = useReducedMotionConfig() === true;
+  const departureRef = useRef<BlockDeparture | null>(null);
   /** 最近一次换标签、换分区留下的托底的滚动监听；摘掉它不动托底（见 lib/scroll-hold）。 */
   const scrollHoldRef = useRef<(() => void) | null>(null);
 
   /** 事件处理器里连续导航时读的是 ref 里的最新值，不等重渲染。intent 为 null 的提交（替换、剪除失效项）不动滚动位置。 */
   const commit = useCallback((next: NavHistory, intent: NavIntent | null) => {
     if (next === historyRef.current) return;
+    const scroller = scrollRef.current;
+    if (intent !== null) {
+      departureRef.current = !reduced && scroller ? leaveBlock(scroller, currentEntry(historyRef.current), currentEntry(next)) : null;
+    }
     historyRef.current = next;
     if (intent !== null) intentRef.current = intent;
     setHistoryState(next);
-    setArrival(intent === null ? "replace" : intent);
-  }, []);
+    setArrival(intent === null ? "replace" : intent === "go" && departureRef.current ? "card" : intent);
+  }, [reduced]);
 
   const scrollTop = () => (scrollRef.current === null ? 0 : scrollRef.current.scrollTop);
 
   const go = useCallback(
-    (route: Route) => {
+    (route: Route, origin?: "instance-card") => {
       const base = historyRef.current;
       if (navGo(base, route) === base) return;
-      commit(navGo(recordScroll(base, scrollTop()), route), "go");
+      commit(navGo(recordScroll(base, scrollTop()), route, origin), "go");
     },
     [commit],
   );
@@ -456,6 +464,13 @@ function ShellCore({ children }: { children: ReactNode }) {
     });
     return () => cancelAnimationFrame(frame);
   }, [current.seq, current.scrollTop, viewHistory.index]);
+
+  useLayoutEffect(() => {
+    const departure = departureRef.current;
+    departureRef.current = null;
+    if (reduced || !departure || !scrollRef.current) return;
+    return landBlock(scrollRef.current, departure);
+  }, [current.seq, pageKey, reduced]);
 
   // 打开该实例的崩溃诊断页即收起它的崩溃会话：诊断已经在页面上，状态岛不必再停着
   const crashRouteId = route.page === "instance" && route.tab === "crash" ? route.id : null;

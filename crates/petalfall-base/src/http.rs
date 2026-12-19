@@ -5,6 +5,7 @@
 //! 需要访问远端的模块自行注入 `base_url` 以便单测走本地 mock。
 
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use crate::dns_fallback::DnsFallback;
@@ -105,6 +106,124 @@ impl Default for HttpConfig {
             proxy: ProxySetting::default(),
             dns_fallback: DnsFallback::default(),
         }
+    }
+}
+
+/// 按并发名额选用的 HTTP 客户端。克隆后共用各通道的连接池。
+#[derive(Clone)]
+pub struct ClientLanes(Arc<ClientLanesInner>);
+
+enum ClientLanesInner {
+    Eager(Arc<[reqwest::Client]>),
+    Lazy {
+        slots: Box<[OnceLock<reqwest::Client>]>,
+        build: Box<dyn Fn() -> Result<reqwest::Client> + Send + Sync>,
+    },
+}
+
+impl From<Arc<[reqwest::Client]>> for ClientLanes {
+    fn from(clients: Arc<[reqwest::Client]>) -> Self {
+        Self(Arc::new(ClientLanesInner::Eager(clients)))
+    }
+}
+
+impl From<Vec<reqwest::Client>> for ClientLanes {
+    fn from(clients: Vec<reqwest::Client>) -> Self {
+        Self::from(Arc::<[reqwest::Client]>::from(clients))
+    }
+}
+
+impl<const N: usize> From<[reqwest::Client; N]> for ClientLanes {
+    fn from(clients: [reqwest::Client; N]) -> Self {
+        Self::from(Arc::<[reqwest::Client]>::from(clients))
+    }
+}
+
+impl ClientLanes {
+    /// 复用已按同一配置构建的首通道，其余通道首次使用时再建。
+    pub fn lazy_with_first(
+        first: reqwest::Client,
+        len: usize,
+        build: impl Fn() -> Result<reqwest::Client> + Send + Sync + 'static,
+    ) -> Self {
+        assert!(len >= 1, "按需构建的客户端组至少要一个通道");
+        Self::from_first(first, len, Box::new(build))
+    }
+
+    /// 先构建首通道，让代理或 TLS 配置错误在换配置时就能报出。
+    pub fn lazy(
+        len: usize,
+        build: impl Fn() -> Result<reqwest::Client> + Send + Sync + 'static,
+    ) -> Result<Self> {
+        assert!(len >= 1, "按需构建的客户端组至少要一个通道");
+        Ok(Self::from_first(build()?, len, Box::new(build)))
+    }
+
+    fn from_first(
+        first: reqwest::Client,
+        len: usize,
+        build: Box<dyn Fn() -> Result<reqwest::Client> + Send + Sync>,
+    ) -> Self {
+        let slots = std::iter::once(OnceLock::from(first))
+            .chain((1..len).map(|_| OnceLock::new()))
+            .collect();
+        Self(Arc::new(ClientLanesInner::Lazy { slots, build }))
+    }
+
+    /// 通道总数，包含尚未使用的通道。
+    pub fn len(&self) -> usize {
+        match self.0.as_ref() {
+            ClientLanesInner::Eager(clients) => clients.len(),
+            ClientLanesInner::Lazy { slots, .. } => slots.len(),
+        }
+    }
+
+    /// 空组表示未装入这类客户端。
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// 首通道的客户端，空组返回 None。
+    pub fn first(&self) -> Option<&reqwest::Client> {
+        self.get(0)
+    }
+
+    /// 按下标取客户端。新建失败时本次请求复用首通道，下次仍可重试。
+    pub fn get(&self, index: usize) -> Option<&reqwest::Client> {
+        match self.0.as_ref() {
+            ClientLanesInner::Eager(clients) => clients.get(index),
+            ClientLanesInner::Lazy { slots, build } => {
+                let slot = slots.get(index)?;
+                if let Some(client) = slot.get() {
+                    return Some(client);
+                }
+                match build() {
+                    Ok(client) => Some(slot.get_or_init(|| client)),
+                    Err(err) => {
+                        tracing::warn!(slot = index, error = %err, "按需构建并发下载客户端失败，回退复用首通道");
+                        slots[0].get()
+                    }
+                }
+            }
+        }
+    }
+
+    /// 已建好客户端的通道数。
+    pub fn initialized_count(&self) -> usize {
+        match self.0.as_ref() {
+            ClientLanesInner::Eager(clients) => clients.len(),
+            ClientLanesInner::Lazy { slots, .. } => {
+                slots.iter().filter(|slot| slot.get().is_some()).count()
+            }
+        }
+    }
+}
+
+impl std::ops::Index<usize> for ClientLanes {
+    type Output = reqwest::Client;
+
+    fn index(&self, index: usize) -> &Self::Output {
+        self.get(index).expect("客户端通道下标越界")
     }
 }
 
@@ -421,6 +540,39 @@ mod tests {
     use super::*;
     use wiremock::matchers::{header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[test]
+    fn lazy_lanes_share_clients_and_fall_back_to_the_first_on_failure() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let lanes = ClientLanes::lazy(4, {
+            let calls = calls.clone();
+            move || {
+                if calls.fetch_add(1, Ordering::Relaxed) == 2 {
+                    return build_client_with(&HttpConfig {
+                        user_agent: "\n".into(),
+                        ..HttpConfig::default()
+                    });
+                }
+                build_client()
+            }
+        })
+        .unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert_eq!(lanes.initialized_count(), 1);
+        assert!(lanes.get(4).is_none());
+
+        let client = &lanes[3];
+        assert_eq!(lanes.initialized_count(), 2);
+        assert!(!std::ptr::eq(client, &lanes[0]));
+        assert!(std::ptr::eq(client, &lanes.clone()[3]));
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+
+        assert!(std::ptr::eq(&lanes[1], &lanes[0]));
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+        assert_eq!(lanes.initialized_count(), 2);
+    }
 
     /// 手写一次应答后关闭连接。`headers` 不声明长度时响应体读到连接关闭为止，wiremock 造不出这种响应。
     fn raw_reply(headers: &str, body: &[u8]) -> String {

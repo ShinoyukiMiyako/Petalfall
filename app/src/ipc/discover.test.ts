@@ -23,6 +23,7 @@ const base: SearchArgs = {
   sort: "relevance",
   limit: 20,
   cursor: null,
+  zh: "auto",
 };
 
 beforeEach(() => {
@@ -67,6 +68,7 @@ describe("Tauri 里参数键与 Rust 形参一致", () => {
           sort: "relevance",
           limit: 20,
           cursor: null,
+          zh: "auto",
         },
       ],
       ["project_detail", { platform: "curseforge", projectId: "238222" }],
@@ -250,7 +252,7 @@ describe("发现 mock", () => {
     });
     expect(shader).toEqual({
       file_name: "HVnmMxH1-r5.3.zip",
-      path: "D:/Games/.minecraft/versions/1.21.1-Fabric/shaderpacks/HVnmMxH1-r5.3.zip",
+      path: "D:\\Games\\Launcher\\.minecraft\\versions\\1.21.1-Fabric\\shaderpacks\\HVnmMxH1-r5.3.zip",
       platform: "modrinth",
       resource_type: "shader",
       world: null,
@@ -267,7 +269,7 @@ describe("发现 mock", () => {
       projectId: "8oi3bsk5",
       fileVersionId: "tl-254",
     });
-    expect(datapack.path).toBe("D:/Games/.minecraft/versions/1.21.1-Fabric/saves/新的世界/datapacks/8oi3bsk5-2.5.4.zip");
+    expect(datapack.path).toBe("D:\\Games\\Launcher\\.minecraft\\versions\\1.21.1-Fabric\\saves\\新的世界\\datapacks\\8oi3bsk5-2.5.4.zip");
     expect(datapack.world).toBe("新的世界");
     const pack = await installResource({
       gameDir: mockGameDir(),

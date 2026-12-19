@@ -15,6 +15,7 @@ import {
   curseForgeSkipNote,
   DEFAULT_FILTERS,
   DISCOVER_KINDS,
+  dropStaleZh,
   fitCandidates,
   hasConditions,
   hitKey,
@@ -25,6 +26,7 @@ import {
   PAGE_SIZE,
   parsePlatformTime,
   partialFailure,
+  pickChoice,
   popoverFilterCount,
   projectOrigins,
   resetPopoverFilters,
@@ -39,6 +41,8 @@ import {
   withGameVersion,
   withKind,
   withLoader,
+  withZhChoice,
+  zhChoiceOf,
   type DiscoverFilters,
 } from "./model";
 
@@ -134,6 +138,7 @@ describe("搜索参数", () => {
       sort: "relevance",
       limit: PAGE_SIZE,
       cursor: null,
+      zh: "auto",
     });
     expect(searchArgsOf(DEFAULT_FILTERS, "   ", []).query).toBeNull();
     expect(PAGE_SIZE).toBe(24);
@@ -179,6 +184,7 @@ describe("搜索参数", () => {
         sort: "relevance",
         limit: PAGE_SIZE,
         cursor: null,
+        zh: "auto",
       });
       expect(searchArgsOf(fitMods(quilt), "", candidates).loaders).toEqual(["quilt", "fabric"]);
       expect(searchArgsOf(fitMods(neoNew), "", candidates).loaders).toEqual(["neoforge"]);
@@ -348,6 +354,48 @@ describe("筛选状态的变换", () => {
     expect(conditionParts(f, LABELS)).toEqual(["1.20.1", "Forge", "科技", "存储", "CurseForge"]);
     expect(conditionParts({ ...f, kind: "shader", categories: [] }, LABELS)).toEqual(["1.20.1", "CurseForge"]);
     expect(conditionParts(DEFAULT_FILTERS, LABELS)).toEqual([]);
+  });
+});
+
+describe("中文查询的改选", () => {
+  const searching: DiscoverFilters = { ...DEFAULT_FILTERS, query: "优化 ", kind: "mod" };
+  const picked = withZhChoice(searching, " 优化 ", "pick:mod:2292");
+
+  it("没改选过按 auto；改选记在生效的关键词（去空白）与类型上，随搜索参数发出", () => {
+    expect(searchArgsOf(searching, "优化", []).zh).toBe("auto");
+    expect(picked.zh).toEqual({ query: "优化", kind: "mod", choice: "pick:mod:2292" });
+    expect(searchArgsOf(picked, "优化 ", []).zh).toBe("pick:mod:2292");
+    expect(searchArgsOf(withZhChoice(searching, "优化", "raw"), "优化", []).zh).toBe("raw");
+  });
+
+  it("生效的关键词或类型变了回到 auto；分类、平台、版本、加载器、排序、清除筛选都不影响", () => {
+    expect(zhChoiceOf(picked, "钠")).toBe("auto");
+    expect(zhChoiceOf(withKind(picked, "modpack"), "优化")).toBe("auto");
+    expect(zhChoiceOf(withKind(picked, "mod"), "优化")).toBe("pick:mod:2292");
+    const filtered = toggleCategory(toggleCategory(picked, "magic"), "storage");
+    const busy = withLoader(withGameVersion({ ...filtered, platform: "modrinth", sort: "downloads" }, "1.20.1"), "forge");
+    expect(searchArgsOf(busy, "优化", [])).toMatchObject({ categories: ["magic", "storage"], zh: "pick:mod:2292" });
+    expect(searchArgsOf(clearFilters(busy), "优化", [])).toMatchObject({ categories: [], zh: "pick:mod:2292" });
+  });
+
+  it("只在防抖之后的关键词变了才算：搜索框里还在输入时照旧按改选的搜", () => {
+    expect(zhChoiceOf({ ...picked, query: "优化包" }, "优化")).toBe("pick:mod:2292");
+  });
+
+  it("改选不再适用时清掉，改回原来的关键词或类型也从 auto 开始；仍适用或没改选过时原样返回同一个对象", () => {
+    expect(dropStaleZh(picked, "优化")).toBe(picked);
+    expect(dropStaleZh(DEFAULT_FILTERS, "钠")).toBe(DEFAULT_FILTERS);
+    const otherQuery = dropStaleZh(picked, "钠");
+    expect(otherQuery).toEqual({ ...picked, zh: null });
+    expect(zhChoiceOf(otherQuery, "优化")).toBe("auto");
+    const otherKind = dropStaleZh(withKind(picked, "all"), "优化");
+    expect(otherKind.zh).toBeNull();
+    expect(zhChoiceOf(withKind(otherKind, "mod"), "优化")).toBe("auto");
+  });
+
+  it("候选对应的选择是 pick:种类:条目号", () => {
+    expect(pickChoice({ kind: "mod", mcmod_id: 2021 })).toBe("pick:mod:2021");
+    expect(pickChoice({ kind: "modpack", mcmod_id: 365 })).toBe("pick:modpack:365");
   });
 });
 
