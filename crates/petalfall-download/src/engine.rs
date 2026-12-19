@@ -55,7 +55,7 @@ use petalfall_base::PathLocks;
 use petalfall_base::dns_fallback::DnsFallback;
 use petalfall_base::error_with_causes;
 use petalfall_base::fs::{Md5Hasher, Sha1Hasher, Sha256Hasher};
-use petalfall_base::http::HttpConfig;
+use petalfall_base::http::{ClientLanes, HttpConfig};
 use petalfall_base::net_guard::HostPolicy;
 use petalfall_base::proxy::ProxySetting;
 use petalfall_base::retry::{RetryPolicy, retry_async, retry_async_until};
@@ -91,13 +91,13 @@ pub struct DownloadConfig {
 #[derive(Clone)]
 pub struct Downloader {
     /// 轮流发请求的客户端，至少一个，见 [`Downloader::with_lanes`]。
-    clients: Arc<[reqwest::Client]>,
+    clients: ClientLanes,
     /// 不自动跟随跳转的客户端，带凭据的任务全靠它们发请求；没装时带凭据的任务直接报错。
-    manual_clients: Option<Arc<[reqwest::Client]>>,
+    manual_clients: Option<ClientLanes>,
     /// 带主机策略（`allow_lan = false`）时轮流用的受守卫客户端；未显式装入时按 `guarded_http` 惰性构建一个。
-    guarded_public: Arc<OnceLock<Arc<[reqwest::Client]>>>,
+    guarded_public: Arc<OnceLock<ClientLanes>>,
     /// 带主机策略（`allow_lan = true`）时轮流用的受守卫客户端；未显式装入时按 `guarded_http` 惰性构建一个。
-    guarded_lan: Arc<OnceLock<Arc<[reqwest::Client]>>>,
+    guarded_lan: Arc<OnceLock<ClientLanes>>,
     /// 惰性构建受守卫客户端与判定代理兜底检查所用的 HTTP 配置。
     guarded_http: Arc<HttpConfig>,
     config: Arc<DownloadConfig>,
@@ -136,7 +136,7 @@ impl Downloader {
         health: Arc<SourceHealth>,
     ) -> Self {
         Self {
-            clients: Arc::from([client]),
+            clients: [client].into(),
             manual_clients: None,
             guarded_public: Arc::new(OnceLock::new()),
             guarded_lan: Arc::new(OnceLock::new()),
@@ -184,19 +184,19 @@ impl Downloader {
     /// 装上不自动跟随跳转的客户端，应由 [`petalfall_base::http::build_manual_redirect_client`] 构建。
     /// 共享客户端跟随跳转时会把自定义头原样带到下一跳，带凭据的任务因此只能走这个客户端。
     pub fn with_manual_redirect_client(mut self, client: reqwest::Client) -> Self {
-        self.manual_clients = Some(Arc::from([client]));
+        self.manual_clients = Some([client].into());
         self
     }
 
     /// 装入两组受守卫客户端（`public` 拒绝局域网解析结果，`lan` 放行局域网）与构建它们所用的
-    /// [`HttpConfig`]：复用外部预建的连接池，并按配置判定代理兜底行为。客户端应由
+    /// [`HttpConfig`]：与外部共用各通道的连接池，并按配置判定代理兜底行为。客户端应由
     /// [`petalfall_base::http::build_guarded_client_with`] 构建，两组都不能为空；请求按名额的号在组内选客户端，
     /// 要一组而不是一个的原因见 [`with_lanes`](Self::with_lanes)。
     pub fn with_guarded(
         mut self,
         http: Arc<HttpConfig>,
-        public: impl Into<Arc<[reqwest::Client]>>,
-        lan: impl Into<Arc<[reqwest::Client]>>,
+        public: impl Into<ClientLanes>,
+        lan: impl Into<ClientLanes>,
     ) -> Self {
         let (public, lan) = (public.into(), lan.into());
         assert!(
@@ -231,8 +231,8 @@ impl Downloader {
     /// `clients` 不能为空；`manual` 为空表示不装不跳转的客户端。
     pub fn with_lanes(
         mut self,
-        clients: impl Into<Arc<[reqwest::Client]>>,
-        manual: impl Into<Arc<[reqwest::Client]>>,
+        clients: impl Into<ClientLanes>,
+        manual: impl Into<ClientLanes>,
     ) -> Self {
         let clients = clients.into();
         assert!(!clients.is_empty(), "下载引擎至少要一个客户端");
@@ -1229,13 +1229,13 @@ impl Downloader {
         Ok(())
     }
 
-    fn manual_lanes(&self) -> Result<&Arc<[reqwest::Client]>> {
+    fn manual_lanes(&self) -> Result<&ClientLanes> {
         self.manual_clients.as_ref().ok_or(Error::Internal {
             what: "带下载凭据的任务需要不自动跳转的客户端",
         })
     }
 
-    fn guarded_lanes(&self, allow_lan: bool) -> Result<&Arc<[reqwest::Client]>> {
+    fn guarded_lanes(&self, allow_lan: bool) -> Result<&ClientLanes> {
         let slot = if allow_lan {
             &self.guarded_lan
         } else {
@@ -1245,7 +1245,7 @@ impl Downloader {
             return Ok(clients);
         }
         let built = petalfall_base::http::build_guarded_client_with(&self.guarded_http, allow_lan)?;
-        Ok(slot.get_or_init(|| Arc::from([built])))
+        Ok(slot.get_or_init(|| [built].into()))
     }
 
     /// 目标是否已存在且满足完整性契约：声明了大小先比大小，有 sha256 / sha1 则全部校验，
@@ -1528,17 +1528,17 @@ enum Via {
     /// 共享客户端，跳转由 reqwest 自动跟随。`manual` 是 Downloader 不自动跳转的那组（没装为 `None`），
     /// 解终点时要看某一跳自己回什么，见 [`probe_final_url`]。
     Auto {
-        clients: Arc<[reqwest::Client]>,
-        manual: Option<Arc<[reqwest::Client]>>,
+        clients: ClientLanes,
+        manual: Option<ClientLanes>,
     },
     /// 不自动跳转的客户端加凭据：跳转由引擎逐跳跟随，见 [`follow_redirects`]。
     Credentialed {
-        clients: Arc<[reqwest::Client]>,
+        clients: ClientLanes,
         credential: DownloadCredential,
     },
     /// 不自动跳转的受守卫客户端加主机策略：每一跳按 [`HostPolicy`] 与局域网规则核对，见 [`follow_guarded_redirects`]。
     Guarded {
-        clients: Arc<[reqwest::Client]>,
+        clients: ClientLanes,
         policy: Arc<HostPolicy>,
         /// 代理可能生效且不放行局域网时，发请求前先做一次尽力而为的本地解析判定，用这份公共 DNS 兜底的记录。
         check_local_dns: Option<DnsFallback>,
@@ -1693,7 +1693,7 @@ impl Route {
 impl Via {
     /// 这一组客户端，至少一个。`follow` 为假时是只发一跳用的那组：自动跳转的任务借 Downloader 不跳转的那组，
     /// 没装为 `None`；另两种本来就逐跳发，还是自己那组。
-    fn clients(&self, follow: bool) -> Option<&Arc<[reqwest::Client]>> {
+    fn clients(&self, follow: bool) -> Option<&ClientLanes> {
         match self {
             Via::Auto { clients, .. } if follow => Some(clients),
             Via::Auto { manual, .. } => manual.as_ref(),

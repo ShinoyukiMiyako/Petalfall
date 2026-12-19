@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use petalfall_auth::MsaEndpoints;
 use petalfall_base::fs::DataDirResolution;
+use petalfall_base::http::ClientLanes;
 use petalfall_base::retry::RetryPolicy;
 use petalfall_download::{
     CancellationToken, DownloadConfig, DownloadGate, DownloadGroup, DownloadPool, DownloadProgress,
@@ -55,7 +56,7 @@ fn http_config(
     }
 }
 
-/// 下载引擎每一组的客户端个数，也就是同一个 HTTP/2 主机上最多的连接数（见 `Downloader::with_lanes`）。
+/// 下载引擎每组的通道数，也是同一个 HTTP/2 主机上最多的连接数（见 `Downloader::with_lanes`）。
 ///
 /// 要多条连接：2026-11-28 在大陆家宽上直连实测（各约 50 个热门 Mod，64 路并发，每档 120 秒），Modrinth（Fastly）与
 /// CurseForge（CloudFront）的吞吐都随连接数上升。一条连接时 Modrinth 只有 0.02 MiB/s，32 条时 0.36，
@@ -64,10 +65,10 @@ fn http_config(
 /// 取 64 而不是 32：默认同时最多 64 个请求（文件并发 64，大文件多开分片也只到合计 64），引擎按请求在下载闸上占的
 /// 名额的号选客户端，64 个客户端时每个在途请求各占一条连接，新请求不落到正忙的连接上。落到正忙的连接上时，新响应
 /// 的头排在对方已缓冲的几 MB 数据后面，单条连接只有几十 KB/s 的线路上要等几十秒，等响应头超时。请求少时号都小，
-/// 只用到前几个客户端，不多建连接。
+/// 只用到前几个客户端。每组只预建第 0 个通道的客户端，其余通道等并发请求首次占到对应名额时再建。
 const DOWNLOAD_LANES: usize = 64;
 
-/// 门面上的几个共享客户端，一起建、一起换：漏掉一个，同一个应用就会发出两种 UA、走两套代理。
+/// 门面上的共享客户端与下载通道一起换：漏掉一个，同一个应用就会发出两种 UA、走两套代理。
 struct SharedClients {
     http_config: Arc<petalfall_base::http::HttpConfig>,
     http: reqwest::Client,
@@ -77,14 +78,14 @@ struct SharedClients {
     http_gate: reqwest::Client,
     /// 带主机策略的下载按名额的号选用的受守卫客户端（`guarded_public` 拒局域网、`guarded_lan` 放行局域网），与其余共享客户端
     /// 同配置同生命周期。
-    guarded_public: Arc<[reqwest::Client]>,
-    guarded_lan: Arc<[reqwest::Client]>,
+    guarded_public: ClientLanes,
+    guarded_lan: ClientLanes,
     /// 下载介绍与更新日志里的配图用：拒局域网的受守卫客户端，连同刚连不上的主机的记录（换了代理就清空）。
     body_image: crate::art::BodyImageNet,
     /// 下载引擎按名额的号选用的客户端，第一个就是 `http`。
-    download: Arc<[reqwest::Client]>,
+    download: ClientLanes,
     /// 带凭据的下载按名额的号选用的不跳转客户端，第一个就是 `http_manual`。
-    download_manual: Arc<[reqwest::Client]>,
+    download_manual: ClientLanes,
 }
 
 fn gate_http_config(
@@ -106,34 +107,38 @@ impl SharedClients {
             config,
             crate::pack_gate::GATE_FIRST_BYTE_BUDGET,
         ))?;
+        let http_update = petalfall_base::http::build_https_redirect_client_with(config)?;
+        let http_config = Arc::new(config.clone());
+        let download = ClientLanes::lazy_with_first(http.clone(), DOWNLOAD_LANES, {
+            let config = http_config.clone();
+            move || petalfall_base::http::build_client_with(&config)
+        });
+        let download_manual = ClientLanes::lazy_with_first(http_manual.clone(), DOWNLOAD_LANES, {
+            let config = http_config.clone();
+            move || petalfall_base::http::build_manual_redirect_client_with(&config)
+        });
         let guarded = |allow_lan| {
-            (0..DOWNLOAD_LANES)
-                .map(|_| petalfall_base::http::build_guarded_client_with(config, allow_lan))
-                .collect::<petalfall_base::Result<Arc<[reqwest::Client]>>>()
+            let config = http_config.clone();
+            ClientLanes::lazy(DOWNLOAD_LANES, move || {
+                petalfall_base::http::build_guarded_client_with(&config, allow_lan)
+            })
         };
-        let mut download = vec![http.clone()];
-        let mut download_manual = vec![http_manual.clone()];
-        for _ in 1..DOWNLOAD_LANES {
-            download.push(petalfall_base::http::build_client_with(config)?);
-            download_manual.push(petalfall_base::http::build_manual_redirect_client_with(
-                config,
-            )?);
-        }
         let guarded_public = guarded(false)?;
+        let guarded_lan = guarded(true)?;
         Ok(Self {
-            http_config: Arc::new(config.clone()),
+            http_config,
             http,
             http_manual,
-            http_update: petalfall_base::http::build_https_redirect_client_with(config)?,
+            http_update,
             http_gate,
             body_image: crate::art::BodyImageNet::new(
                 guarded_public[0].clone(),
                 config.dns_fallback.clone(),
             ),
             guarded_public,
-            guarded_lan: guarded(true)?,
-            download: download.into(),
-            download_manual: download_manual.into(),
+            guarded_lan,
+            download,
+            download_manual,
         })
     }
 
@@ -165,16 +170,16 @@ pub struct Petalfall {
     http_update: reqwest::Client,
     /// 启动前门禁与只为定个版本号的清单请求用的短连接/首字节超时客户端，不影响大文件下载与常规 15s/30s 客户端。
     http_gate: reqwest::Client,
-    /// 带主机策略的任务轮流用的受守卫客户端（拒绝局域网解析结果），与共享客户端一起建、一起换并复用连接池。
-    guarded_public: Arc<[reqwest::Client]>,
+    /// 带主机策略的任务轮流用的受守卫客户端（拒绝局域网解析结果），与共享客户端一起换。
+    guarded_public: ClientLanes,
     /// 带主机策略的任务轮流用的受守卫客户端（放行局域网地址）。
-    guarded_lan: Arc<[reqwest::Client]>,
+    guarded_lan: ClientLanes,
     /// 下载介绍与更新日志里的配图用的受守卫客户端与刚连不上的主机，与共享客户端一起建、一起换。
     body_image: crate::art::BodyImageNet,
-    /// 下载池轮流用的客户端（同一主机分摊到几条连接），第一个就是 `http`。与三个共享客户端一起建、一起换。
-    download_lanes: Arc<[reqwest::Client]>,
+    /// 下载池轮流用的客户端（同一主机分摊到几条连接），第一个就是 `http`。与共享客户端一起换。
+    download_lanes: ClientLanes,
     /// 带凭据的下载轮流用的不跳转客户端，第一个就是 `http_manual`。
-    download_manual_lanes: Arc<[reqwest::Client]>,
+    download_manual_lanes: ClientLanes,
     runtime: RuntimeContext,
     data_dir: PathBuf,
     game_dir: PathBuf,
@@ -368,7 +373,7 @@ impl Petalfall {
         })
     }
 
-    /// 以带应用版本的 User-Agent（`Petalfall/<应用版本> (<仓库地址>)`）重建三个共享 HTTP 客户端。
+    /// 以带应用版本的 User-Agent（`Petalfall/<应用版本> (<仓库地址>)`）重建共享 HTTP 客户端与下载通道。
     ///
     /// 构造时的客户端用的是 petalfall-base 自己的 crate 版本，发版只改应用版本时它不会跟着变；镜像站按 UA
     /// 统计与限流，一个永远不变的版本号让对方分不出新旧客户端。不自动跳转的与跳转只跟 https 的也得重建：带凭据的
@@ -381,7 +386,7 @@ impl Petalfall {
         Ok(self)
     }
 
-    /// 设置联网代理，并按新设置重建全部共享客户端：之后取客户端的请求立刻按新代理走，已经在跑的长任务拿的是
+    /// 设置联网代理，并按新设置重建共享客户端与下载通道：之后取客户端的请求立刻按新代理走，已经在跑的长任务拿的是
     /// 快照，照旧用开始时的客户端。下载源的测速结论一并作废：经旧线路测出的快慢对新线路不成立，留着的话接下来
     /// 十分钟里开始的任务仍照它排先后。落盘仍需调用 [`Petalfall::save_config`]。
     ///
@@ -1757,6 +1762,37 @@ mod tests {
         assert!(report.is_success(), "{:?}", report.failures);
         assert!(elapsed >= Duration::from_millis(1500), "耗时 {elapsed:?}");
         assert!(petalfall.download_gate().held() > Duration::ZERO);
+    }
+
+    #[test]
+    fn startup_and_proxy_changes_only_build_the_first_download_lane() {
+        fn groups(petalfall: &Petalfall) -> [&ClientLanes; 4] {
+            [
+                &petalfall.download_lanes,
+                &petalfall.download_manual_lanes,
+                &petalfall.guarded_public,
+                &petalfall.guarded_lan,
+            ]
+        }
+
+        let mut petalfall = test_petalfall();
+        for lanes in groups(&petalfall) {
+            assert_eq!(lanes.len(), DOWNLOAD_LANES);
+            assert_eq!(lanes.initialized_count(), 1);
+            // 先占用第二个通道，才能区分换了整组和沿用旧组。
+            assert!(!std::ptr::eq(&lanes[0], &lanes[1]));
+        }
+        petalfall
+            .set_proxy(
+                crate::config::ProxyMode::Http,
+                Some("127.0.0.1".into()),
+                Some(8080),
+            )
+            .unwrap();
+        for lanes in groups(&petalfall) {
+            assert_eq!(lanes.len(), DOWNLOAD_LANES);
+            assert_eq!(lanes.initialized_count(), 1);
+        }
     }
 
     /// 改成指定代理后三个共享客户端都经它走，带的仍是应用版本的 UA；改之前拿走的快照照旧直连。代理是一台本地 mock：
