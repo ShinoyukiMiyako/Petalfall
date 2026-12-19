@@ -1,16 +1,17 @@
-// 问候卡：日期、问候与当前账户、下载摘要、今天与连续游玩、当前账户的角色立绘（脚下是花瓣地面）。
+// 问候与生涯卡：日期、问候与当前账户、右上角半透明樱花枝、下载摘要、生涯累计与今日/常玩加载器、近 7 天花期、右侧角色立绘。
 //
-// 账户与游玩记录各自晚到：名字、账户标签、今天与连续两个数字各是加载区，骨架逐行与内容同高，到了叠放交叉淡化。
+// 账户、实例列表与游玩记录各自晚到：名字、账户标签与统计数字各是加载区，骨架逐行与内容同高，到了叠放交叉淡化。
 // 骨架一旦出现至少停留一段：停留期间名字、立绘与标签都不提前露出来，和骨架同一刻换上。
 // 问候语与数据无关，首帧就在，加载与出错期间也一直是这一页的 h1，读屏按标题导航找得到。
 
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useState } from "react";
 import { Icon, type IconName } from "../../art/Icon";
+import { BlossomBranch } from "../../art/illustrations/BlossomBranch";
 import { PetalGround } from "../../art/illustrations/PetalGround";
 import { AccountFigure } from "../../art/skin/AccountFigure";
-import { BOOT_SLICE_ERROR, accountKindLabel } from "../../copy/flows";
-import type { Account } from "../../domain/adapt";
+import { BOOT_SLICE_ERROR, LOADER_NAME, accountKindLabel } from "../../copy/flows";
+import type { Account, InstanceSummary } from "../../domain/adapt";
 import { formatPlaytime } from "../../domain/format";
 import type { Task } from "../../domain/types";
 import { useLoadingGate } from "../../lib/loading-gate";
@@ -34,9 +35,10 @@ import { ProgressBar } from "../../ui/ProgressBar";
 import { Skeleton } from "../../ui/Skeleton";
 import { Tag } from "../../ui/Tag";
 import { Tooltip } from "../../ui/Tooltip";
-import { minutesOn, streakDays } from "./activity";
+import { minutesOn, streakDays, topLoader, totalPlaytime, type PlayActivity } from "./activity";
 import { type DownloadCounts, HOME_COPY, downloadsLine, greeting } from "./copy";
-import { SKELETON_SIZE } from "./layout";
+import { GREET_BRANCH_SIZE, SKELETON_SIZE } from "./layout";
+import { WeekBloom, type InstancesView } from "./PlayCards";
 import type { PlayView } from "./play-view";
 import s from "./home.module.css";
 
@@ -45,15 +47,20 @@ const ACCOUNT_ICON: Readonly<Record<Account["kind"], IconName>> = { microsoft: "
 export interface GreetingCardProps {
   span: ResponsiveValue;
   play: PlayView;
+  instances: InstancesView;
+  today: string;
+  selected: string;
+  onPickDay: (date: string) => void;
 }
 
-export function GreetingCard({ span, play }: GreetingCardProps) {
+export function GreetingCard({ span, play, instances, today, selected, onPickDay }: GreetingCardProps) {
   const actions = useLauncherActions();
   const { go } = useNav();
   const { tier } = useShell();
   const run = useRunner();
   const now = useNow(60_000);
   const date = new Date(now);
+  const list = useLauncherSelector((s) => s.instances);
   const accounts = useLauncherSelector((s) => s.status.accounts);
   const account = useLauncherSelector((s) => (s.status.accounts.kind === "ready" ? activeAccount(s) : null));
   // 上一次落定的读取结果。读取出错后点重试的这一轮不开加载门：出错的那一行留在原处、重试按钮转圈，结果回来再原位换掉。
@@ -120,9 +127,11 @@ export function GreetingCard({ span, play }: GreetingCardProps) {
   };
 
   const hello = greeting(date);
+  const branch = tier === "wide" ? GREET_BRANCH_SIZE.wide : GREET_BRANCH_SIZE.compact;
 
   return (
     <Card span={span} padding="none" className={cx(s.rowOne, s.greet)}>
+      <BlossomBranch width={branch.width} height={branch.height} mirror dim className={s.greetBranch} />
       <div ref={bodyRef} className={s.greetBody}>
         <span className={s.greetDate}>{HOME_COPY.dateLine(date)}</span>
         <h1 className={s.greetTitle}>
@@ -167,7 +176,7 @@ export function GreetingCard({ span, play }: GreetingCardProps) {
       </div>
 
       <div className={cx(s.greetFoot, shown !== null && s.greetFootFigure)}>
-        {/* 下载开始时这一行淡入、全部结束时淡出；底栏贴底，下面的两个数字不动 */}
+        {/* 下载开始时这一行淡入、全部结束时淡出；底栏贴底，下面的统计与花期不动 */}
         <Appear>
           {downloadsTitle !== null && taskProgress !== null && (
             <List key="downloads">
@@ -181,13 +190,34 @@ export function GreetingCard({ span, play }: GreetingCardProps) {
             </List>
           )}
         </Appear>
-        {/* 游玩记录读取失败时日历与洞察两张卡原位报错并给重试，这里不重复报错：两个数字整块淡出，连同加载区一起离开，
-            不再在底栏里占一份行距；重试时随加载区回来 */}
+        {/* 游玩记录读取失败时日历原位报错并给重试，这里不重复报错：统计与近 7 天花期整块淡出，重试时随加载区回来 */}
         <Appear>
           {play.status !== "error" && (
-            <Loadable key="stats" view={play.status === "loading" ? play.gate.view : "content"} skeleton={<GreetingStatsSkeleton />}>
-              {() => <GreetingStats play={play} />}
-            </Loadable>
+            <div key="stats" className={s.greetCareer}>
+              <div className={s.greetStats}>
+                <Loadable view={instances.view} skeleton={<GreetingStatSkeleton />}>
+                  {() => (
+                    <Appear>
+                      {instances.failed ? (
+                        <span key="failed" className={s.greetStat}>
+                          <b className={s.greetStatValue}>{HOME_COPY.totalUnknown}</b>
+                          <span className={s.ellipsis}>{BOOT_SLICE_ERROR.instances}</span>
+                        </span>
+                      ) : (
+                        <TotalCareerStat key="listed" list={list} />
+                      )}
+                    </Appear>
+                  )}
+                </Loadable>
+                <Loadable view={play.status === "loading" ? play.gate.view : "content"} skeleton={<GreetingStatSkeleton />}>
+                  {() => {
+                    if (play.status === "loading") throw new Error("游玩记录还在加载，却要画问候卡的数字");
+                    return <RhythmStat activity={play.activity} instances={instances} list={list} />;
+                  }}
+                </Loadable>
+              </div>
+              <WeekBloom activity={play.status === "ready" ? play.activity : null} today={today} selected={selected} onPickDay={onPickDay} />
+            </div>
           )}
         </Appear>
       </div>
@@ -218,35 +248,66 @@ function downloadCounts(tasks: readonly Task[]): DownloadCounts {
   };
 }
 
-/** 今天与连续两个数字的骨架：每块照真实的数值行与说明行画，行高相同。 */
-function GreetingStatsSkeleton() {
+/** 单个统计项的骨架：照真实的数值行与说明行画，行高相同。 */
+function GreetingStatSkeleton() {
   return (
-    <div className={s.greetStats}>
-      {[0, 1].map((i) => (
-        <span key={i} className={cx(s.greetStat, s.greetStatSkeleton)}>
-          <span className={s.greetStatValue}>
-            <Skeleton shape="text" />
-          </span>
-          <Skeleton shape="text" width="60%" />
-        </span>
-      ))}
-    </div>
+    <span className={cx(s.greetStat, s.greetStatSkeleton)}>
+      <span className={s.greetStatValue}>
+        <Skeleton shape="text" width="75%" />
+      </span>
+      <Skeleton shape="text" width="60%" />
+    </span>
   );
 }
 
-function GreetingStats({ play }: { play: Exclude<PlayView, { status: "error" }> }) {
-  if (play.status === "loading") throw new Error("游玩记录还在加载，却要画问候卡的数字");
-  const today = minutesOn(play.activity, play.activity.today);
+function TotalCareerStat({ list }: { list: readonly InstanceSummary[] }) {
+  const total = totalPlaytime(list);
   return (
-    <div className={s.greetStats}>
+    <span className={s.greetStat}>
+      <b className={s.greetStatValue}>{total.hours === null ? HOME_COPY.totalUnknown : HOME_COPY.totalHours(total.hours)}</b>
+      <span className={s.ellipsis}>{HOME_COPY.totalInstances(total.count)}</span>
+    </span>
+  );
+}
+
+/**
+ * 第二格节奏指标：今天已游玩写今日时长（连续满 2 天时附连续天数）；今天还没玩但昨天接得上连续天数时写连续天数；
+ * 其余情况若近 30 天有常玩加载器则展示常玩加载器，避免打开启动器首屏先摆出「尚未开始 + 0 天」两项零值。
+ */
+function RhythmStat({ activity, instances, list }: { activity: PlayActivity; instances: InstancesView; list: readonly InstanceSummary[] }) {
+  const today = minutesOn(activity, activity.today);
+  const streak = streakDays(activity);
+  if (today > 0) {
+    return (
       <span className={s.greetStat}>
-        <b className={s.greetStatValue}>{today > 0 ? formatPlaytime(today) : HOME_COPY.todayNone}</b>
-        {HOME_COPY.today}
+        <b className={s.greetStatValue}>{formatPlaytime(today)}</b>
+        <span className={s.ellipsis}>{streak > 1 ? HOME_COPY.todayStreak(streak) : HOME_COPY.today}</span>
       </span>
+    );
+  }
+  if (streak > 0) {
+    return (
       <span className={s.greetStat}>
-        <b className={s.greetStatValue}>{HOME_COPY.days(streakDays(play.activity))}</b>
-        {HOME_COPY.streak}
+        <b className={s.greetStatValue}>{HOME_COPY.days(streak)}</b>
+        <span className={s.ellipsis}>{HOME_COPY.streak}</span>
       </span>
-    </div>
+    );
+  }
+  if (instances.view === "content" && !instances.failed) {
+    const top = topLoader(activity, list);
+    if (top !== null) {
+      return (
+        <span className={s.greetStat}>
+          <b className={s.greetStatValue}>{LOADER_NAME[top.loader]}</b>
+          <span className={s.ellipsis}>{HOME_COPY.topLoader}</span>
+        </span>
+      );
+    }
+  }
+  return (
+    <span className={s.greetStat}>
+      <b className={s.greetStatValue}>{HOME_COPY.todayNone}</b>
+      <span className={s.ellipsis}>{HOME_COPY.today}</span>
+    </span>
   );
 }

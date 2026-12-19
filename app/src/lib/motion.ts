@@ -188,6 +188,43 @@ export const stepPaneFade: Variants = {
 };
 
 /**
+ * 主页「继续游玩」卡槽滑替（Smart Stack Slot）：外框是带微凹底衬的端正圆角卡槽，
+ * 拨动滚轮或点右侧刻度时，相邻两张 100% 不透明的完整圆角卡片隔着 HERO_SLOT_GAP 卡缝在纵向连续轨道上滑替，
+ * 滑入/滑出途中轻微退远并带轻暗幕，落位后严丝合缝贴满外框；减少动画时一律不位移、不缩放，只做纯透明度交叉淡化。
+ */
+export const HERO_SLOT_GAP = 12;
+const HERO_SLOT_RECEDE_SCALE = 0.028;
+const HERO_SLOT_SCRIM = 0.22;
+
+export type HeroSlotPose = {
+  y: number;
+  scale: number;
+  opacity: number;
+  scrim: number;
+};
+
+function tidy(value: number): number {
+  return Math.round(value * 1000) / 1000 + 0;
+}
+
+export function heroSlotPose(delta: number, height: number, reduced: boolean): HeroSlotPose {
+  if (reduced) {
+    return { y: 0, scale: 1, opacity: tidy(Math.max(0, 1 - Math.abs(delta))), scrim: 0 };
+  }
+  const clamped = Math.min(1, Math.abs(delta));
+  return {
+    y: tidy(delta * (height + HERO_SLOT_GAP)),
+    scale: tidy(1 - HERO_SLOT_RECEDE_SCALE * clamped),
+    opacity: Math.abs(delta) > 1.08 ? 0 : 1,
+    scrim: tidy(HERO_SLOT_SCRIM * clamped),
+  };
+}
+
+/** 卡槽连续拨轮轴的临界阻尼物理弹簧：连续快拨时继承当前速度平滑加减速，落锁不回弹抖动。 */
+export const heroTrackSpring = twoParam(0.32, 0);
+export const heroTrackReduced = { duration: 0.16, ease: fade.in.ease } as const satisfies Transition;
+
+/**
  * 流内块的增删（列表行、提示条、校验错误、联动出现的选项）：新增淡入并从略小处落到位，删除淡出。
  * 只管这一块自己；它腾出或占掉的位置由 popLayout 加兄弟让位（lib/reflow）处理，不动 height / margin。
  */

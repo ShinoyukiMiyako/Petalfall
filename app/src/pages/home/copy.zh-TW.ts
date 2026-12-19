@@ -34,17 +34,21 @@ export const HOME_COPY = {
   downloadsProgress: "下載總進度",
   today: "今天",
   todayNone: "尚未開始",
+  todayStreak: (n: number) => `今天 · 連續 ${n} 天`,
   streak: "連續遊玩",
   days: (n: number) => `${n} 天`,
+  totalHours: (hours: number) => `${formatCount(hours)} 小時`,
+  totalInstances: (n: number) => `累計 · ${n} 個實例`,
 
   // ---- 继续游玩
   continueTag: "繼續遊玩",
   lastPlayed: (relative: string) => `上次遊玩 ${relative}`,
   neverPlayed: "尚未遊玩",
   lastPlayedUnknown: "無法讀取上次遊玩時間",
-  switchInstance: "換一個",
-  switchCurrent: "目前",
-  allInstances: "全部實例",
+  deckLabel: "切換實例",
+  deckHint: "捲動滑鼠滾輪或按方向鍵切換到其他實例",
+  deckPosition: (index: number, total: number) => `${index}/${total}`,
+  deckItem: (index: number, total: number, name: string) => `切換到「${name}」（第 ${index}/${total} 個）`,
   modCount: (n: number) => `${n} 個模組`,
   modpack: (name: string, version: string | null) => (version === null ? name : `${name} ${version}`),
   playtime: (minutes: number) => `累計 ${formatPlaytime(minutes)}`,
@@ -56,13 +60,7 @@ export const HOME_COPY = {
   createInstance: "建立實例",
   importModpack: "匯入整合包",
   retry: "重試",
-
-  // ---- 最近游玩
-  recentTitle: "最近遊玩",
-  recentHint: "點選卡片可檢視詳細資訊，點選右下角可直接啟動遊戲",
   openInstance: (name: string) => `開啟「${name}」`,
-  recentMeta: (relative: string, loader: string) => `${relative} · ${loader}`,
-  packHint: (label: string, hint: string) => `${label}：${hint}`,
 
   // ---- 游玩日历
   calendarTitle: "遊玩日曆",
@@ -72,6 +70,7 @@ export const HOME_COPY = {
   nextMonth: "下個月",
   dayLabel: (month: number, day: number, weekday: number) => `${month}月${day}日 · 週${WEEKDAY_CHAR[weekday]}`,
   dayNoPlay: "當天未遊玩",
+  monthTopTitle: "當月常玩",
   dayDeleted: "當天遊玩的實例已被刪除",
   noRecords: "尚無遊玩記錄",
   statsError: "無法讀取遊玩記錄",

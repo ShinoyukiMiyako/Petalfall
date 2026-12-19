@@ -1,20 +1,35 @@
-// 「继续游玩」大卡：当前实例的代码绘制封面、名称与信息、本页唯一的主按钮（启动胶囊）、右侧的等距方块。
-// 「换一个」切换当前实例时整块内容交叉淡入；被删除的实例在淡出期间直接不画（它的启动入口已不存在）。
+// 「继续游玩」大卡：默认停在最晚启动的实例上；多实例时指针在大卡内拨滚轮（或触控板滑动、点右侧纵向刻度、聚焦后按方向键）
+// 即可在全部实例之间顺滑切换，无需二级下拉菜单。
 //
-// 加载、出错、没有实例与实例大卡始终是同一张卡片，只换卡里的内容：卡片不重挂，页面入场就不会重播。
-// 骨架逐行照真实内容画（顶行、标题区三行、胶囊行同高），加载完叠放交叉淡化，不位移。
+// 外框作为带微凹底衬（--sk-bg-2）的端正圆角卡槽：平时静止就是一张严整贴边的单卡；拨滚轮时，当前与目标两张 100% 不透明的
+// 完整圆角实心卡（各自带独立的圆角裁切与满版封面）隔着真实卡缝在纵向连续轨道上滑替，落锁后严丝合缝贴满外框，
+// 不歪斜越界、底图不脱离卡框、两层文字绝不半透明叠影。减少动画时退化为无位移的纯透明度交叉淡化。
+//
+// 加载、出错、没有实例与实例卡槽始终在同一个卡片节点里，只换里面的内容：卡片不重挂，页面入场就不会重播。
 
-import { AnimatePresence, motion, useIsPresent } from "framer-motion";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
+import { AnimatePresence, animate, motion, useIsPresent, useMotionValue, useReducedMotionConfig, useTransform, type AnimationPlaybackControls, type MotionValue } from "framer-motion";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+} from "react";
 import { Icon } from "../../art/Icon";
 import { InstanceBlock } from "../../art/iso/InstanceBlock";
-import { ACTION_ERROR, BOOT_SLICE_ERROR, GAME_DIR_SWITCH_COPY, gameDirSwitchReason, SLOW_LOADING_HINT } from "../../copy/flows";
+import type { InstanceCover } from "../../art/iso/covers";
+import { BOOT_SLICE_ERROR, GAME_DIR_SWITCH_COPY, gameDirSwitchReason, SLOW_LOADING_HINT } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatRelative } from "../../domain/format";
-import { useCoverBackdrop, useInstanceCover } from "../../launch/cover";
+import { useCoverBackdrop, useInstanceCover, type CoverBackdropProps } from "../../launch/cover";
 import { LaunchCapsule } from "../../launch/LaunchCapsule";
 import { useLoadingGate } from "../../lib/loading-gate";
-import { fade } from "../../lib/motion";
+import { fade, heroSlotPose, heroTrackReduced, heroTrackSpring } from "../../lib/motion";
 import { useReflow } from "../../lib/reflow";
 import { useMounted } from "../../lib/useMounted";
 import { cssVars, cx } from "../../lib/util";
@@ -24,6 +39,7 @@ import { describeError } from "../../state/errors";
 import { useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
 import { useGameDirectories } from "../../state/queries/catalog";
 import { useInstanceContent } from "../../state/queries/instance";
+import { useScreenshots } from "../../state/screenshots";
 import { findInstance, gameDirInUse } from "../../state/selectors";
 import type { SliceStatus } from "../../state/store";
 import { Button } from "../../ui/Button";
@@ -32,54 +48,54 @@ import { Cover } from "../../ui/Cover";
 import { EmptyState } from "../../ui/EmptyState";
 import { Loadable } from "../../ui/Loadable";
 import { LoaderTag } from "../../ui/LoaderTag";
-import type { MenuEntry } from "../../ui/Menu";
-import { MenuButton } from "../../ui/MenuButton";
 import { Skeleton } from "../../ui/Skeleton";
 import { Tag } from "../../ui/Tag";
 import { switchSuggestion } from "../shared/switch-suggestion";
 import { useSwitchDirectory } from "../shared/useSwitchDirectory";
 import { HOME_COPY } from "./copy";
-import { heroTags, latestWorld, switchOptions, worldName, type HeroTag } from "./instances";
+import { createWheelAccumulator, heroTags, latestWorld, wheelStep, worldName, wrapDeckIndex, type HeroTag } from "./instances";
 import { SKELETON_SIZE } from "./layout";
 import { useReportOnce } from "./report";
 import s from "./home.module.css";
 
+const RAIL_MAX_DOTS = 7;
+const FALLBACK_STAGE_HEIGHT = 272;
+
 export interface ContinueCardProps {
   span: ResponsiveValue;
-  /** 大卡指向的实例；实例列表与设置都读完、且一个实例都没有时为 null（读完之前的 null 不会被画出来）。 */
-  target: InstanceSummary | null;
+  /** 按最晚启动排好序的实例序列；实例列表读完且一个实例都没有时为空数组。 */
+  deck: readonly InstanceSummary[];
 }
 
-/** 一轮读取落定后画在卡里的结论：列表读取出错，或列表与设置都已读完。 */
+/** 一轮读取落定后画在卡里的结论：列表读取出错，或列表已读完。 */
 type Outcome = Exclude<SliceStatus, { kind: "loading" }>;
 
-/** 卡里这一面是什么：出错、没有实例，或某个实例的大卡（换实例由大卡自己交叉淡化）。 */
-function faceOf(outcome: Outcome, target: InstanceSummary | null): "error" | "empty" | "hero" {
+/** 卡里这一面是什么：出错、没有实例，或实例卡槽（实例之间切换由 HeroFrame 内部处理）。 */
+function faceOf(outcome: Outcome, deck: readonly InstanceSummary[]): "error" | "empty" | "hero" {
   if (outcome.kind === "error") return "error";
-  return target === null ? "empty" : "hero";
+  return deck.length === 0 ? "empty" : "hero";
 }
 
-export function ContinueCard({ span, target }: ContinueCardProps) {
+export function ContinueCard({ span, deck }: ContinueCardProps) {
   const status = useLauncherSelector((s) => s.status.instances);
-  // 实例列表先到、设置还在读时继续占着骨架：大卡指向谁要等设置里的当前实例（主页按同一条件才算 target），
-  // 不先画最近玩的那个再换。列表读取出错时与设置无关，错误面照常出来
-  const settingsLoading = useLauncherSelector((s) => s.status.settings.kind === "loading");
-  const outcome: Outcome | null = status.kind === "error" ? status : status.kind === "ready" && !settingsLoading ? status : null;
+  const outcome: Outcome | null = status.kind === "loading" ? null : status;
   // 上一次落定的结论。读取出错后点重试的这一轮不开加载门：错误面留在原处、重试按钮转圈，结果回来再原位换掉。
-  // 不这样做的话错误面一点就淡出、换成不可见的骨架，300 ms 内又失败时再淡入，整块闪一下
   const [settled, setSettled] = useState<Outcome | null>(outcome);
   if (outcome !== null && outcome !== settled) setSettled(outcome);
   const retryingFrom = outcome === null && settled !== null && settled.kind === "error" ? settled : null;
   const gate = useLoadingGate(outcome === null && retryingFrom === null);
+  const shown = outcome !== null ? outcome : retryingFrom;
+  const stage = gate.view === "content" && shown !== null && faceOf(shown, deck) === "hero";
+
   return (
-    <Card span={span} padding="none" clip className={s.rowOne}>
+    <Card span={span} padding="none" clip className={cx(s.rowOne, stage && s.slotStage)}>
       <Loadable view={gate.view} skeleton={<HeroSkeleton />} className={s.heroLoadable} contentClassName={s.heroLoaded}>
         {() => {
           const drawn = outcome !== null ? outcome : retryingFrom;
-          if (drawn === null) throw new Error("实例列表或设置还在加载，却要画大卡内容");
+          if (drawn === null) throw new Error("实例列表还在加载，却要画大卡内容");
           return (
-            <FaceSwap face={faceOf(drawn, target)} className={s.heroLayer}>
-              {drawn.kind === "error" ? <HeroError error={drawn.error} retrying={retryingFrom !== null} /> : target === null ? <NoInstances /> : <HeroFrame instanceId={target.id} />}
+            <FaceSwap face={faceOf(drawn, deck)} className={s.heroLayer}>
+              {drawn.kind === "error" ? <HeroError error={drawn.error} retrying={retryingFrom !== null} /> : deck.length === 0 ? <NoInstances /> : <HeroFrame deck={deck} />}
             </FaceSwap>
           );
         }}
@@ -98,9 +114,8 @@ interface FaceSwapProps {
 }
 
 /**
- * 卡里整面换内容（出错、没有实例、实例大卡，以及换一个实例）：新面淡入，旧面抽出布局、原地淡出，淡出期间不可交互。
- * 挂载时就在的那一面不单独淡入，跟着页面入场或骨架换内容的淡入走。这件事不交给 AnimatePresence 的 initial={false}：
- * 它会让这一面里之后才挂载的动画元素（晚到的存档名）也永远跳过入场。
+ * 卡里大状态互换（出错、没有实例、实例大卡）：新面淡入，旧面抽出布局、原地淡出，淡出期间不可交互。
+ * 挂载时就在的那一面不单独淡入，跟着页面入场或骨架换内容的淡入走。
  */
 function FaceSwap({ face, className, children }: FaceSwapProps) {
   const mounted = useMounted();
@@ -114,7 +129,6 @@ function FaceSwap({ face, className, children }: FaceSwapProps) {
 }
 
 interface FaceLayerProps {
-  /** popLayout 量尺寸、把旧面抽出布局要用这一层，由 AnimatePresence 递进来。 */
   ref?: Ref<HTMLDivElement>;
   enter: boolean;
   className: string;
@@ -140,7 +154,6 @@ function FaceLayer({ ref, enter, className, children }: FaceLayerProps) {
 function HeroError({ error, retrying }: { error: Error; retrying: boolean }) {
   const actions = useLauncherActions();
   const run = useRunner();
-  // 紧凑空状态：落在第一排的最小高度之内，出错时不把整排撑高
   return (
     <div className={s.heroCentered}>
       <EmptyState
@@ -160,7 +173,6 @@ function HeroError({ error, retrying }: { error: Error; retrying: boolean }) {
 
 /**
  * 主页上只有这一面订阅目录列表：探测目录要摸盘，有实例时主页用不到它，也就不在回到主页时重读。
- * 外壳在主界面出来后预取过一次（实例库的工具条要用），缓存还在时这一面首帧就有数据，下面只在后台重读。
  */
 function NoInstances() {
   const { openCreateInstance } = useShell();
@@ -168,10 +180,8 @@ function NoInstances() {
   const busy = useLauncherSelector(gameDirInUse);
   const dirs = useGameDirectories();
   const switchTo = useSwitchDirectory();
-  // 说法取决于目录列表：等它回来再定，不先闪一下「暂无可继续的实例」
   const gate = useLoadingGate(dirs.status === "loading");
 
-  // 目录列表是缓存的，盘上的版本却可能被别的启动器改过：回到主页时后台重读一次
   const refreshDirs = dirs.refresh;
   useEffect(() => refreshDirs(), [refreshDirs]);
 
@@ -179,9 +189,7 @@ function NoInstances() {
     <>
       <Loadable view={gate.view} skeleton={<HeroSkeleton />} className={s.heroLoadable} contentClassName={s.heroLoaded}>
         {() => {
-          // 目录列表读不出时这里只是少一个切换入口，错误由设置页的游戏目录卡片原位呈现
           const suggestion = dirs.data === undefined ? null : switchSuggestion(dirs.data);
-          // 紧凑空状态：正文折成两行也落在第一排的最小高度之内，不把整排撑高
           return (
             <div className={s.heroCentered}>
               <EmptyState
@@ -204,7 +212,6 @@ function NoInstances() {
                     <Button variant={suggestion === null ? "primary" : "secondary"} icon="plus" onClick={() => openCreateInstance()}>
                       {HOME_COPY.createInstance}
                     </Button>
-                    {/* 正文写着「或在发现页导入整合包」时才给：切换目录的建议那一面不提整合包 */}
                     {suggestion === null && (
                       <Button variant="secondary" icon="compass" onClick={() => go({ page: "discover", kind: "modpack" })}>
                         {HOME_COPY.importModpack}
@@ -222,19 +229,12 @@ function NoInstances() {
   );
 }
 
-/**
- * 「比平时慢一些」：画在骨架顶行实例「上次游玩」那一格上，但不放进骨架层（骨架层整层对读屏隐藏，放在里面读屏就读不到）。
- * 绝对定位，以卡片（没有实例时以外层加载区，两者同一块）为基准，出现时不占流内高度，不把标题与胶囊往上顶。
- * 内容的顶行在同一格里画「上次游玩」，所以提示不挂退场：跟着骨架淡出就会与淡入的「上次游玩」叠字。
- * slow 在加载结束的那次渲染就变回假；能到 slow 的加载早已让骨架停满最短停留，同一轮同步刷新里就换成内容，
- * 提示在内容开始淡入的那一帧之前已经离开 DOM。
- */
 function HeroSlowHint({ slow }: { slow: boolean }) {
   if (!slow) return null;
   return (
     <span
       className={s.heroSlowHint}
-      style={cssVars({ "--hero-hint-start": `${SKELETON_SIZE.continueTag}px`, "--hero-hint-end": `${SKELETON_SIZE.switchButton}px`, "--hero-hint-height": `${SKELETON_SIZE.buttonSm}px` })}
+      style={cssVars({ "--hero-hint-start": `${SKELETON_SIZE.continueTag}px`, "--hero-hint-end": `${SKELETON_SIZE.deckBadge}px`, "--hero-hint-height": `${SKELETON_SIZE.buttonSm}px` })}
     >
       <motion.span className={cx(s.slowHint, s.ellipsis)} initial={{ opacity: 0 }} animate={{ opacity: 1, transition: fade.in }}>
         {SLOW_LOADING_HINT}
@@ -244,9 +244,8 @@ function HeroSlowHint({ slow }: { slow: boolean }) {
 }
 
 /**
- * 大卡骨架，逐行对着 HeroContent 画：顶行是标签加「换一个」的小按钮（行高由按钮撑到 30）；底部的标题区是名称、标签、信息行三行；
+ * 大卡骨架，逐行对着实心卡面画：顶行是「继续游玩」标签加右上角的序号（行高 30）；底部的标题区是名称、标签、信息行三行；
  * 再下面是胶囊。标题区与胶囊靠 margin-top: auto 压在底边，骨架与内容在同一张卡里的落点一致。
- * 顶行标签与按钮之间那一格留给慢提示（HeroSlowHint），它不在骨架层里。
  */
 function HeroSkeleton() {
   const { tier } = useShell();
@@ -257,7 +256,7 @@ function HeroSkeleton() {
         <div className={s.heroTop}>
           <Skeleton shape="block" width={SKELETON_SIZE.continueTag} height={SKELETON_SIZE.tagSm} radius="pill" />
           <span className={s.grow} />
-          <Skeleton shape="block" width={SKELETON_SIZE.switchButton} height={SKELETON_SIZE.buttonSm} radius="sm" />
+          <Skeleton shape="block" width={SKELETON_SIZE.deckBadge} height={SKELETON_SIZE.tagSm} radius="pill" />
         </div>
         <div className={s.heroTitle}>
           <Skeleton shape="block" width="60%" height={tier === "wide" ? SKELETON_SIZE.heroNameWide : SKELETON_SIZE.heroName} radius="sm" />
@@ -288,7 +287,6 @@ function HeroTagView({ tag, inst }: { tag: HeroTag; inst: InstanceSummary }) {
     case "loader":
       return <LoaderTag loader={inst.loader} version={inst.loaderVersion} size="sm" />;
     case "modpack":
-      // 整合包名可能很长：标签随卡宽收缩，名字单行截断，不把卡撑宽
       return (
         <Tag tone="outline" size="sm" icon="layers" className={s.heroPack}>
           <span className={s.ellipsis}>{HOME_COPY.modpack(tag.name, tag.version)}</span>
@@ -303,15 +301,17 @@ function HeroTagView({ tag, inst }: { tag: HeroTag; inst: InstanceSummary }) {
   }
 }
 
-/** 量出卡面实际高度交给 Cover：大卡随内容变高（名称折两行、标签换行），底图要铺满。 */
-function useFrameHeight(ref: RefObject<HTMLDivElement | null>): number {
+function useStageHeight(ref: RefObject<HTMLDivElement | null>): number {
   const [height, setHeight] = useState(0);
   useLayoutEffect(() => {
     const el = ref.current;
-    if (el === null) throw new Error("继续游玩大卡尚未挂载");
+    if (el === null) throw new Error("继续游玩卡槽尚未挂载");
     setHeight(el.getBoundingClientRect().height);
     const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) setHeight(entry.contentRect.height);
+      for (const entry of entries) {
+        const next = entry.contentRect.height;
+        setHeight((prev) => (prev === next ? prev : next));
+      }
     });
     observer.observe(el);
     return () => observer.disconnect();
@@ -319,44 +319,287 @@ function useFrameHeight(ref: RefObject<HTMLDivElement | null>): number {
   return height;
 }
 
-function HeroFrame({ instanceId }: { instanceId: string }) {
-  const frameRef = useRef<HTMLDivElement>(null);
-  const height = useFrameHeight(frameRef);
-  // 方块只在悬停整张大卡时上浮：大卡里有胶囊与按钮，整卡不能是按钮，所以由框体标记为悬停宿主
+/**
+ * 卡槽连续拨轮舞台：单条连续 MotionValue（progress）驱动当前及在途实心卡，
+ * 连续快拨时从当前位置与瞬时速度平滑加减速，半路反向立即折返，落定后收掉离屏卡片。
+ */
+function HeroFrame({ deck }: { deck: readonly InstanceSummary[] }) {
+  const stageRef = useRef<HTMLDivElement>(null);
+  const measuredHeight = useStageHeight(stageRef);
+  const reduced = useReducedMotionConfig() === true;
+  const ids = useMemo(() => deck.map((item) => item.id), [deck]);
+  const idsRef = useRef(ids);
+  idsRef.current = ids;
+
+  const [step, setStep] = useState(0);
+  const stepRef = useRef(0);
+  const progressMv = useMotionValue(0);
+  const animRef = useRef<AnimationPlaybackControls | null>(null);
+  const [range, setRange] = useState<readonly [number, number]>([0, 0]);
+
+  const topId = ids[0];
+  const pinnedTopIdRef = useRef(topId);
+  const activeIndex = wrapDeckIndex(step, 0, ids.length);
+  const viewedIdRef = useRef(ids[activeIndex]);
+
+  const goToStep = useCallback(
+    (nextStep: number) => {
+      const list = idsRef.current;
+      if (list.length <= 1 || nextStep === stepRef.current) return;
+      let cur = progressMv.get();
+      // 极快连续飞轮（一次滚过 4 张以上）时把落后太远的尾迹收近到 3 张之内，保持高速手感同时限制在途 DOM 卡片数量
+      if (nextStep - cur > 3.5) {
+        cur = nextStep - 3;
+        progressMv.set(cur);
+      } else if (cur - nextStep > 3.5) {
+        cur = nextStep + 3;
+        progressMv.set(cur);
+      }
+      const lo = Math.floor(Math.min(cur, nextStep));
+      const hi = Math.ceil(Math.max(cur, nextStep));
+      stepRef.current = nextStep;
+      viewedIdRef.current = list[wrapDeckIndex(nextStep, 0, list.length)];
+      setStep(nextStep);
+      setRange((prev) => (prev[0] === lo && prev[1] === hi ? prev : [lo, hi]));
+
+      animRef.current = animate(progressMv, nextStep, {
+        ...(reduced ? heroTrackReduced : heroTrackSpring),
+        onComplete: () => {
+          if (stepRef.current !== nextStep) return;
+          setRange([nextStep, nextStep]);
+        },
+      });
+    },
+    [progressMv, reduced],
+  );
+
+  // 外部启动新会话使榜首实例改变时平滑切回新榜首；仅增删其他实例时维持正在查看的那张不跳动（被删则回落榜首）
+  useEffect(() => {
+    if (ids.length === 0) return;
+    if (topId !== pinnedTopIdRef.current) {
+      pinnedTopIdRef.current = topId;
+      viewedIdRef.current = topId;
+      const curIdx = wrapDeckIndex(stepRef.current, 0, ids.length);
+      if (ids[curIdx] !== topId) {
+        const backOffset = curIdx <= ids.length / 2 ? -curIdx : ids.length - curIdx;
+        goToStep(stepRef.current + (backOffset === 0 ? -1 : backOffset));
+      }
+      return;
+    }
+    const desired = viewedIdRef.current;
+    const curIdx = wrapDeckIndex(stepRef.current, 0, ids.length);
+    if (ids[curIdx] !== desired) {
+      const nextIdx = Math.max(0, ids.indexOf(desired));
+      viewedIdRef.current = ids[nextIdx];
+      animRef.current?.stop();
+      stepRef.current = nextIdx;
+      setStep(nextIdx);
+      progressMv.set(nextIdx);
+      setRange([nextIdx, nextIdx]);
+    }
+  }, [goToStep, ids, progressMv, topId]);
+
+  useEffect(() => () => animRef.current?.stop(), []);
+
+  const multiple = ids.length > 1;
+
+  // 非被动 wheel 监听：指针在卡槽内拨滚轮时拦截外层页面滚动并切换卡片；单实例时不拦截滚轮
+  useEffect(() => {
+    const el = stageRef.current;
+    if (el === null || !multiple) return;
+    const acc = createWheelAccumulator();
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey) return;
+      if (event.deltaX === 0 && event.deltaY === 0) return;
+      event.preventDefault();
+      const delta = wheelStep(event, acc, performance.now());
+      if (delta !== 0) goToStep(stepRef.current + delta);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [goToStep, multiple]);
+
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return;
+    const n = ids.length;
+    if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+      event.preventDefault();
+      goToStep(stepRef.current + 1);
+    } else if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      goToStep(stepRef.current - 1);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      const curIdx = wrapDeckIndex(stepRef.current, 0, n);
+      if (curIdx !== 0) goToStep(stepRef.current - curIdx);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      const curIdx = wrapDeckIndex(stepRef.current, 0, n);
+      if (curIdx !== n - 1) goToStep(stepRef.current + (n - 1 - curIdx));
+    }
+  };
+
+  const slots: number[] = [];
+  for (let k = range[0]; k <= range[1]; k++) slots.push(k);
+
   return (
-    <div ref={frameRef} className={s.heroFrame} data-sk-hover-host="">
-      <FaceSwap face={instanceId} className={s.heroFace}>
-        <HeroFace instanceId={instanceId} height={height} />
-      </FaceSwap>
+    <div
+      ref={stageRef}
+      className={s.heroFrame}
+      data-sk-hover-host=""
+      data-hero-deck={multiple ? "" : undefined}
+      role={multiple ? "group" : undefined}
+      aria-label={multiple ? HOME_COPY.deckLabel : undefined}
+      aria-description={multiple ? HOME_COPY.deckHint : undefined}
+      aria-keyshortcuts={multiple ? "ArrowUp ArrowDown Home End" : undefined}
+      tabIndex={multiple ? 0 : undefined}
+      onKeyDown={multiple ? onKeyDown : undefined}
+    >
+      {slots.map((k) => {
+        const idx = wrapDeckIndex(k, 0, ids.length);
+        return (
+          <SlotCardView
+            key={k}
+            slotIndex={k}
+            targetStep={step}
+            progressMv={progressMv}
+            measuredHeight={measuredHeight}
+            reduced={reduced}
+            instanceId={ids[idx]}
+            position={idx + 1}
+            total={ids.length}
+          />
+        );
+      })}
+      {multiple && <SlotRail deck={deck} activeIndex={activeIndex} currentStep={step} onStepTo={goToStep} />}
     </div>
   );
 }
 
-function HeroFace({ instanceId, height }: { instanceId: string; height: number }) {
-  const inst = useLauncherSelector((s) => findInstance(s, instanceId));
-  // 淡出中的旧面：实例在这期间被删除时不再画它
-  if (inst === undefined) return null;
-  return <HeroContent inst={inst} height={height} />;
+function SlotRail({
+  deck,
+  activeIndex,
+  currentStep,
+  onStepTo,
+}: {
+  deck: readonly InstanceSummary[];
+  activeIndex: number;
+  currentStep: number;
+  onStepTo: (nextStep: number) => void;
+}) {
+  const total = deck.length;
+  const count = Math.min(total, RAIL_MAX_DOTS);
+  const half = Math.floor(count / 2);
+  const start = total <= RAIL_MAX_DOTS ? 0 : Math.max(0, Math.min(total - count, activeIndex - half));
+  const indices = Array.from({ length: count }, (_, i) => start + i);
+  return (
+    <div className={s.slotRail}>
+      {indices.map((idx) => (
+        <button
+          key={deck[idx].id}
+          type="button"
+          className={s.slotDot}
+          data-active={idx === activeIndex ? "true" : undefined}
+          aria-label={HOME_COPY.deckItem(idx + 1, total, deck[idx].name)}
+          aria-current={idx === activeIndex ? "true" : undefined}
+          onClick={() => onStepTo(currentStep + (idx - activeIndex))}
+        />
+      ))}
+    </div>
+  );
 }
 
-function HeroContent({ inst, height }: { inst: InstanceSummary; height: number }) {
-  const instances = useLauncherSelector((s) => s.instances);
-  const actions = useLauncherActions();
+interface SlotCardViewProps {
+  slotIndex: number;
+  targetStep: number;
+  progressMv: MotionValue<number>;
+  measuredHeight: number;
+  reduced: boolean;
+  instanceId: string;
+  position: number;
+  total: number;
+}
+
+function SlotCardView(props: SlotCardViewProps) {
+  const inst = useLauncherSelector((s) => findInstance(s, props.instanceId));
+  if (inst === undefined) return null;
+  return <SlotCardBody {...props} inst={inst} />;
+}
+
+function SlotCardBody({
+  inst,
+  slotIndex,
+  targetStep,
+  progressMv,
+  measuredHeight,
+  reduced,
+  position,
+  total,
+}: SlotCardViewProps & { inst: InstanceSummary }) {
+  const cover = useInstanceCover(inst);
+  const isTarget = slotIndex === targetStep;
+  const backdrop = useHeroBackdrop(inst);
+  const trackHeight = measuredHeight > 0 ? measuredHeight : FALLBACK_STAGE_HEIGHT;
+
+  const y = useTransform(progressMv, (p) => heroSlotPose(slotIndex - p, trackHeight, reduced).y);
+  const scale = useTransform(progressMv, (p) => heroSlotPose(slotIndex - p, trackHeight, reduced).scale);
+  const opacity = useTransform(progressMv, (p) => heroSlotPose(slotIndex - p, trackHeight, reduced).opacity);
+  const scrimOpacity = useTransform(progressMv, (p) => heroSlotPose(slotIndex - p, trackHeight, reduced).scrim);
+
+  return (
+    <motion.div
+      className={s.slotCard}
+      data-slot-card=""
+      data-role={isTarget ? "front" : "leaving"}
+      data-flow={isTarget ? "true" : undefined}
+      inert={!isTarget}
+      aria-hidden={!isTarget ? true : undefined}
+      style={{ zIndex: isTarget ? 20 : 10, y, scale, opacity }}
+    >
+      <div className={s.slotClip}>
+        <Cover hue={cover.hue} seed={inst.id} height={measuredHeight} {...backdrop} shade="left" className={s.heroCover} />
+        <motion.span className={s.slotScrim} aria-hidden="true" style={{ opacity: scrimOpacity }} />
+        <HeroDetails inst={inst} cover={cover} position={position} total={total} />
+      </div>
+    </motion.div>
+  );
+}
+
+/**
+ * 大卡底图：玩家为该实例显式指定了背景（渐变花瓣、材质平铺或自定义图片）时照实例设置画；
+ * 保持「跟随默认」时优先取最新一张游戏截图铺作宽屏剧照，尚未截图时回落渐变花瓣，避免把 16×16 材质贴图直接拉满八列大卡。
+ */
+function useHeroBackdrop(inst: InstanceSummary): CoverBackdropProps {
+  const backdrop = useCoverBackdrop(inst);
+  const skipShots =
+    inst.background !== "follow" ||
+    inst.placeholder ||
+    inst.status === "installing" ||
+    inst.status === "broken" ||
+    (inst.lastPlayedAt === null && (inst.playtimeMin === null || inst.playtimeMin === 0));
+  const shots = useScreenshots(skipShots ? null : inst.id);
+  if (inst.background !== "follow") return backdrop;
+  if (!skipShots && shots.status === "ready" && shots.data.length > 0) {
+    return { remoteUrl: shots.data[0].url, texture: null };
+  }
+  return { remoteUrl: null, texture: null };
+}
+
+interface HeroDetailsProps {
+  inst: InstanceSummary;
+  cover: InstanceCover;
+  position: number;
+  total: number;
+}
+
+function HeroDetails({ inst, cover, position, total }: HeroDetailsProps) {
   const { go } = useNav();
   const { tier } = useShell();
-  const run = useRunner();
   const now = useNow(30_000);
-  const cover = useInstanceCover(inst);
-  const backdrop = useCoverBackdrop(inst);
   const mounted = useMounted();
-  // 胶囊换面时按 morph 伸缩：「详情」用同一条弹簧让位，和胶囊的右缘一起走，中间不裂缝也不叠。
-  // 让位在胶囊的形变起步时当场补跑（onMorphStart）：等尺寸观察报上来要晚一帧以上，变宽一大截时右缘先压到按钮上
+  // 胶囊换面时按 morph 伸缩：「详情」用同一条弹簧让位，和胶囊的右缘一起走，中间不裂缝也不叠
   const actionsRef = useReflow<HTMLDivElement>("morph");
 
-  // 游戏退出后状态层作废这个实例的存档缓存，这里订阅着就会重取，信息行里的存档名才是刚玩的那个。
-  // 实例列表已数过 saves/：一个存档都没有就不必读目录（信息行本来就省略这一段）；数不出来时照常去读。
-  // 版本 JSON 坏了或缺失时例外：工作目录解析不出来，读也只会报错，首页每回来一次就多弹一条通知，而大卡上已经写着要修复。
-  // 安装中（新建、导入、订阅、补全、升级）同样不读：新实例的目录先建好、版本 JSON 最后才写，升级途中版本 JSON 正在换；装好后状态一变就照常读
   const skipWorlds = inst.placeholder || inst.status === "installing" || inst.worldCount === 0 || (inst.worldCount === null && inst.status === "broken");
   const content = useInstanceContent(skipWorlds ? null : inst.id);
   useReportOnce(content.status === "error" ? content.error : null, HOME_COPY.worldsError);
@@ -364,41 +607,19 @@ function HeroContent({ inst, height }: { inst: InstanceSummary; height: number }
 
   const when = inst.playError !== null ? HOME_COPY.lastPlayedUnknown : inst.lastPlayedAt === null ? HOME_COPY.neverPlayed : HOME_COPY.lastPlayed(formatRelative(inst.lastPlayedAt, now));
 
-  const switchItems: MenuEntry[] = [
-    ...switchOptions(instances, inst.id).map((o): MenuEntry => {
-      const hint = o.current ? HOME_COPY.switchCurrent : o.mcVersion;
-      return {
-        label: o.name,
-        icon: o.current ? "check" : undefined,
-        hint: hint === null ? undefined : hint,
-        disabled: o.current,
-        onSelect: () => void run(() => actions.selectInstance(o.id), ACTION_ERROR.selectInstance),
-      };
-    }),
-    { kind: "separator" },
-    { label: HOME_COPY.allInstances, icon: "library", onSelect: () => go({ page: "library" }) },
-  ];
-
   return (
-    <>
-      {/* 名称与信息压在大卡左侧，右侧是等距方块 */}
-      <Cover hue={cover.hue} seed={inst.id} height={height} {...backdrop} shade="left" className={s.heroCover} />
+    <div className={s.heroFace}>
       <div className={s.heroInner}>
         <div className={s.heroTop}>
           <Tag tone="accent" size="sm" icon="play" className={s.heroTag}>
             {HOME_COPY.continueTag}
           </Tag>
-          <span className={s.heroWhen}>{when}</span>
-          <span className={s.grow} />
-          <MenuButton
-            items={switchItems}
-            placement="bottom-end"
-            trigger={(props) => (
-              <Button {...props} size="sm" variant="secondary" icon="layers" iconRight="chevron-down">
-                {HOME_COPY.switchInstance}
-              </Button>
-            )}
-          />
+          <span className={cx(s.heroWhen, s.ellipsis)}>{when}</span>
+          {total > 1 && (
+            <Tag tone="outline" size="sm" icon="layers" className={s.deckBadge}>
+              {HOME_COPY.deckPosition(position, total)}
+            </Tag>
+          )}
         </div>
 
         <div className={s.heroTitle}>
@@ -411,7 +632,6 @@ function HeroContent({ inst, height }: { inst: InstanceSummary; height: number }
           <p className={s.heroLine}>
             <Icon name="clock" size={16} />
             <span>{inst.playtimeMin === null ? HOME_COPY.playtimeUnknown : HOME_COPY.playtime(inst.playtimeMin)}</span>
-            {/* 存档名常比大卡晚到（要读存档目录），追加在行尾不挤别人：到了淡入；换成新存档也淡入。挂载时就有的跟着大卡走 */}
             {world !== null && (
               <motion.span
                 key={worldName(world)}
@@ -429,7 +649,6 @@ function HeroContent({ inst, height }: { inst: InstanceSummary; height: number }
 
         <div ref={actionsRef} className={s.heroActions}>
           <LaunchCapsule instanceId={inst.id} size="lg" onMorphStart={actionsRef.sync} />
-          {/* 外面提示气泡的包裹是 display: contents，让位会越过它直接移动按钮，不必再垫一层盒子 */}
           <Button size="lg" variant="ghost" className={s.heroDetails} iconRight="arrow-right" onClick={() => go({ page: "instance", id: inst.id, tab: "overview" })}>
             {HOME_COPY.details}
           </Button>
@@ -438,6 +657,6 @@ function HeroContent({ inst, height }: { inst: InstanceSummary; height: number }
       <span className={s.heroBlock}>
         <InstanceBlock instanceId={inst.id} cover={cover} width={tier === "compact" ? 96 : 128} lift />
       </span>
-    </>
+    </div>
   );
 }

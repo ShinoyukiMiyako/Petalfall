@@ -38,17 +38,21 @@ export const HOME_COPY = {
   downloadsProgress: "下载总进度",
   today: "今天",
   todayNone: "尚未开始",
+  todayStreak: (n: number) => `今天 · 连续 ${n} 天`,
   streak: "连续游玩",
   days: (n: number) => `${n} 天`,
+  totalHours: (hours: number) => `${formatCount(hours)} 小时`,
+  totalInstances: (n: number) => `累计 · ${n} 个实例`,
 
   // ---- 继续游玩
   continueTag: "继续游玩",
   lastPlayed: (relative: string) => `上次 ${relative}`,
   neverPlayed: "尚未游玩",
   lastPlayedUnknown: "无法读取上次游玩时间",
-  switchInstance: "换一个",
-  switchCurrent: "当前",
-  allInstances: "全部实例",
+  deckLabel: "切换实例",
+  deckHint: "滚动鼠标滚轮或按方向键切换到其他实例",
+  deckPosition: (index: number, total: number) => `${index}/${total}`,
+  deckItem: (index: number, total: number, name: string) => `切换到「${name}」（第 ${index}/${total} 个）`,
   modCount: (n: number) => `${n} 个 Mod`,
   modpack: (name: string, version: string | null) => (version === null ? name : `${name} ${version}`),
   playtime: (minutes: number) => `累计 ${formatPlaytime(minutes)}`,
@@ -60,14 +64,7 @@ export const HOME_COPY = {
   createInstance: "新建实例",
   importModpack: "导入整合包",
   retry: "重试",
-
-  // ---- 最近游玩
-  recentTitle: "最近游玩",
-  recentHint: "点击卡片查看详情，点击右下角直接启动游戏",
   openInstance: (name: string) => `打开「${name}」`,
-  recentMeta: (relative: string, loader: string) => `${relative} · ${loader}`,
-  /** 整合包提示那一行的读屏名称，label 是提示的统称。 */
-  packHint: (label: string, hint: string) => `${label}：${hint}`,
 
   // ---- 游玩日历
   calendarTitle: "游玩日历",
@@ -77,6 +74,7 @@ export const HOME_COPY = {
   nextMonth: "下个月",
   dayLabel: (month: number, day: number, weekday: number) => `${month}月${day}日 · 周${WEEKDAY_CHAR[weekday]}`,
   dayNoPlay: "当天未游玩",
+  monthTopTitle: "当月常玩",
   dayDeleted: "当天游玩的实例已被删除",
   noRecords: "暂无游玩记录",
   statsError: "游玩记录读取失败",

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ambientFade, fade, faceSwap, insertItem, insertItemFade, lineSwap, lineSwapFade, pageItem, popMark, rootTransition, shake, SPRING_PARAMS, springAt, springs, stepPane, stepPaneFade, successMark, tabPanel, TOOLTIP_TIMING, tweenAt, twoParam, type PanelFrom, type SpringName } from "./motion";
+import { ambientFade, fade, faceSwap, HERO_SLOT_GAP, heroSlotPose, heroTrackReduced, heroTrackSpring, insertItem, insertItemFade, lineSwap, lineSwapFade, pageItem, popMark, rootTransition, shake, SPRING_PARAMS, springAt, springs, stepPane, stepPaneFade, successMark, tabPanel, TOOLTIP_TIMING, tweenAt, twoParam, type PanelFrom, type SpringName } from "./motion";
 
 const TOKENS = readFileSync(new URL("../styles/tokens.css", import.meta.url), "utf8");
 
@@ -312,5 +312,49 @@ describe("变体与时机", () => {
 
   it("提示气泡时机", () => {
     expect(TOOLTIP_TIMING).toEqual({ delay: 280, sidebarDelay: 120, warmWindow: 400, linger: 120 });
+  });
+});
+
+describe("继续游玩卡槽：连续轨道实心滑替姿态与临界阻尼弹簧", () => {
+  const HEIGHT = 300;
+
+  it("落位静止时严丝合缝贴满卡槽，无位移、无缩放、无暗幕", () => {
+    expect(heroSlotPose(0, HEIGHT, false)).toEqual({ y: 0, scale: 1, opacity: 1, scrim: 0 });
+  });
+
+  it("相邻两张实心卡隔着 HERO_SLOT_GAP 卡缝在纵向轨道上全程 100% 不透明滑替，途中微缩并压轻暗幕，离屏后隐藏", () => {
+    const incoming = heroSlotPose(1, HEIGHT, false);
+    const outgoing = heroSlotPose(-1, HEIGHT, false);
+    expect(HERO_SLOT_GAP).toBe(12);
+    expect(incoming).toEqual({ y: 312, scale: 0.972, opacity: 1, scrim: 0.22 });
+    expect(outgoing).toEqual({ y: -312, scale: 0.972, opacity: 1, scrim: 0.22 });
+    expect(incoming.y - outgoing.y).toBe(2 * (HEIGHT + HERO_SLOT_GAP));
+
+    // 半途任意时刻两张卡的中心距恒为 HEIGHT + HERO_SLOT_GAP，永不交叠产生重影
+    const midOut = heroSlotPose(-0.4, HEIGHT, false);
+    const midIn = heroSlotPose(0.6, HEIGHT, false);
+    expect(midIn.y - midOut.y).toBe(HEIGHT + HERO_SLOT_GAP);
+    expect(midOut.opacity).toBe(1);
+    expect(midIn.opacity).toBe(1);
+    expect(heroSlotPose(1.2, HEIGHT, false).opacity).toBe(0);
+    expect(heroSlotPose(-1.2, HEIGHT, false).opacity).toBe(0);
+  });
+
+  it("减少动画开启时一律不位移、不缩放、不压暗，只按轨道距离做纯透明度交叉淡化", () => {
+    expect(heroSlotPose(0, HEIGHT, true)).toEqual({ y: 0, scale: 1, opacity: 1, scrim: 0 });
+    expect(heroSlotPose(0.4, HEIGHT, true)).toEqual({ y: 0, scale: 1, opacity: 0.6, scrim: 0 });
+    expect(heroSlotPose(-0.4, HEIGHT, true)).toEqual({ y: 0, scale: 1, opacity: 0.6, scrim: 0 });
+    expect(heroSlotPose(1, HEIGHT, true)).toEqual({ y: 0, scale: 1, opacity: 0, scrim: 0 });
+    expect(heroTrackReduced).toEqual({ duration: 0.16, ease: fade.in.ease });
+  });
+
+  it("轨道弹簧用 stiffness / damping 表达临界阻尼物理弹簧：连续拨轮继承速度且落锁零回弹", () => {
+    expect(heroTrackSpring.type).toBe("spring");
+    expect(heroTrackSpring).not.toHaveProperty("duration");
+    expect(heroTrackSpring).not.toHaveProperty("bounce");
+    const solved = inverse(heroTrackSpring);
+    expect(solved.mass).toBe(1);
+    expect(solved.duration).toBeCloseTo(0.32, 5);
+    expect(solved.bounce).toBeCloseTo(0, 5);
   });
 });

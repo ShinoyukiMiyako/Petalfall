@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 // @module-tag heavy-page
-// 「继续游玩」大卡读取出错后的重试：这一轮不开加载门，错误面留在原处、重试按钮转圈，结果回来再原位换掉。
-// jsdom 不跑完动画，这里断言节点是否同一个、是否带 inert、加载区是否标着忙，以及挂载那一刻的 initial 样式。
-// 以及启动胶囊变宽时「实例详情」的让位与胶囊的形变同一刻起步。
+// 「继续游玩」大卡（卡槽实心滑替）：读取出错后的原地重试、默认固定显示最晚启动实例、卡槽内实心圆角卡隔缝连续滑替、
+// 右侧纵向刻度轨点选与键盘翻卡（含减少动画回退）、单实例不拦滚轮、截图底图回落，以及启动胶囊变宽时「实例详情」的同刻让位。
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
@@ -10,15 +9,17 @@ import { LAUNCH_COPY } from "../../copy/flows";
 import { LOADING_DELAY_MS } from "../../domain/limits";
 import type { InstanceDto } from "../../ipc/instances";
 import { IpcError } from "../../ipc/errors";
+import type { ScreenshotDto } from "../../ipc/screenshots";
+import { HERO_SLOT_GAP } from "../../lib/motion";
 import type { PlayDayDto } from "../../state/queries/home";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import { DEFAULT_UI_SHAPE, UiShapeProvider } from "../../state/ui-shape";
-import { fakeAnimate, render, stubMatchMedia, stubResizeObserver, type ResizeObserverStub, type StubAnimation } from "../../test/dom";
+import { fakeAnimate, render, setRect, stepFrames, stubMatchMedia, stubResizeObserver, type ResizeObserverStub, type StubAnimation } from "../../test/dom";
 import type { IpcArgs, IpcRecorder } from "../../test/fake-bridge";
-import { bootOverrides, configDto, instanceDto, resetRecorder, settle } from "../../test/launcher";
+import { bootOverrides, callsOf, configDto, instanceDto, resetRecorder, settle } from "../../test/launcher";
 import { RemoteImageProvider } from "../../ui/remote-image";
 import { HOME_COPY } from "./copy";
 import HomePage from "./index";
@@ -28,6 +29,7 @@ const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }))
 vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
 
 const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 /** 2026-10-30 是星期五，下午三点。 */
 const NOW = new Date(2026, 9, 30, 15, 0, 0).getTime();
 
@@ -64,9 +66,9 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-async function mount() {
+async function mount(appearance = DEFAULT_APPEARANCE) {
   render(
-    <AppearanceProvider initial={DEFAULT_APPEARANCE}>
+    <AppearanceProvider initial={appearance}>
       <UiShapeProvider initial={DEFAULT_UI_SHAPE}>
         <LauncherProvider>
           <ShellProvider>
@@ -100,6 +102,7 @@ beforeEach(() => {
   listInstances = () => Promise.reject(new IpcError("io", "versions 目录读不出来"));
   bootOverrides(ipc, { instances, config: configDto({ selected_version: "生存" }) });
   ipc.overrides.set("list_instances", () => listInstances());
+  ipc.overrides.set("list_screenshots", () => []);
   ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
   ipc.overrides.set("skin_info", () => null);
   ipc.overrides.set("play_stats", (args: IpcArgs) => {
@@ -155,12 +158,10 @@ describe("继续游玩大卡：读取出错后重试", () => {
     const { card, face, retry } = await retryAfterFailure();
     await flush();
     expect(launcher.state.status.instances.kind).toBe("loading");
-    // 点下去的这一刻：没有开加载门，错误面不淡出、加载区不标忙
     expect(liveFaces(card)).toEqual([face]);
     expect(card.querySelector('div[aria-busy="true"]')).toBeNull();
     expect(retryButton(face).getAttribute("aria-busy")).toBe("true");
 
-    // 过了骨架该出现的时刻也一样：不换成骨架
     await advance(LOADING_DELAY_MS * 2);
     expect(liveFaces(card)).toEqual([face]);
     expect(card.querySelector('div[aria-busy="true"]')).toBeNull();
@@ -190,31 +191,211 @@ describe("继续游玩大卡：读取出错后重试", () => {
     expect(hero.style.opacity).toBe("0");
     expect(card.querySelector('div[aria-busy="true"]')).toBeNull();
   });
+});
 
-  it("重试读到列表时设置还在读：错误面接着转圈等设置，不在中间退回骨架；设置到了直接换成实例大卡", async () => {
-    const config = deferred<unknown>();
-    ipc.overrides.set("get_config", () => config.promise);
-    const { card, face, retry } = await retryAfterFailure();
-    await flush();
-    retry.resolve(instances);
-    await flush();
-    expect(launcher.state.status.instances.kind).toBe("ready");
-    expect(launcher.state.status.settings.kind).toBe("loading");
-    await advance(LOADING_DELAY_MS * 2);
-    expect(liveFaces(card)).toEqual([face]);
-    expect(card.querySelector('div[aria-busy="true"]')).toBeNull();
-    expect(retryButton(face).getAttribute("aria-busy")).toBe("true");
+describe("继续游玩卡槽：实心卡隔缝滑替、纵向刻度轨与滚轮切换", () => {
+  beforeEach(() => {
+    instances = [
+      instanceDto("较早", { mc_version: "1.20.1", playtime_min: 60, last_played_at: NOW - 3 * HOUR, world_count: 0 }),
+      instanceDto("最新", { mc_version: "1.21.1", playtime_min: 2480, last_played_at: NOW - 2 * MINUTE, world_count: 0 }),
+      instanceDto("最早", { mc_version: "1.19.2", playtime_min: 15, last_played_at: NOW - 8 * HOUR, world_count: 0 }),
+    ];
+    // 配置里的 selected_version 停在旧实例上，卡槽仍固定以最晚启动的「最新」开场
+    bootOverrides(ipc, { instances, config: configDto({ selected_version: "最早" }) });
+    listInstances = () => Promise.resolve(instances);
+    ipc.overrides.set("list_instances", () => listInstances());
+  });
 
-    config.resolve(configDto({ selected_version: "生存" }));
+  function dispatchWheel(target: Element, deltaY: number, extra: WheelEventInit = {}): boolean {
+    const event = new WheelEvent("wheel", { deltaY, deltaMode: 0, bubbles: true, cancelable: true, ...extra });
+    let notCancelled = true;
+    act(() => {
+      notCancelled = target.dispatchEvent(event);
+    });
+    return !notCancelled;
+  }
+
+  function stageOf(card: HTMLElement): HTMLElement {
+    const stage = card.querySelector<HTMLElement>(`.${s.heroFrame}`);
+    if (stage === null) throw new Error("卡槽舞台不在");
+    return stage;
+  }
+
+  const slotCards = (card: HTMLElement) => [...card.querySelectorAll<HTMLElement>(`.${s.slotCard}`)];
+  function frontOf(card: HTMLElement): HTMLElement {
+    const fronts = [...card.querySelectorAll<HTMLElement>(`.${s.slotCard}[data-role="front"]`)];
+    if (fronts.length !== 1) throw new Error(`当前目标卡应有 1 张，实际 ${fronts.length} 张`);
+    return fronts[0];
+  }
+  const titleOf = (card: HTMLElement) => frontOf(card).querySelector("h2")?.textContent;
+  const badgeOf = (card: HTMLElement) => frontOf(card).querySelector(`.${s.deckBadge}`)?.textContent;
+  const railDots = (card: HTMLElement) => [...card.querySelectorAll<HTMLButtonElement>(`.${s.slotDot}`)];
+
+  it("忽略过期的 selected_version 以最晚启动的实例开场；外框保持端正裁切，静止时只挂载当前一张实心卡并配右侧纵向刻度轨", async () => {
+    await mount();
+    const card = continueCard();
+    expect(card.classList.contains(s.slotStage)).toBe(true);
+    expect(card.hasAttribute("data-clip")).toBe(true);
+    const stage = stageOf(card);
+    expect(stage.getAttribute("role")).toBe("group");
+    expect(stage.getAttribute("aria-label")).toBe(HOME_COPY.deckLabel);
+
+    expect(titleOf(card)).toBe("最新");
+    expect(badgeOf(card)).toBe("1/3");
+    expect([...card.querySelectorAll("button")].some((b) => b.textContent?.includes("换一个"))).toBe(false);
+    expect(slotCards(card)).toHaveLength(1);
+    const front = frontOf(card);
+    expect(front.querySelector(`:scope > .${s.slotClip} > .${s.heroCover}`)).not.toBeNull();
+    expect(front.querySelector(`:scope > .${s.slotClip} > .${s.heroFace}`)).not.toBeNull();
+    expect(railDots(card)).toHaveLength(3);
+    expect(railDots(card)[0].getAttribute("aria-current")).toBe("true");
+    expect(callsOf(ipc, "list_screenshots").map((args) => args.id)).toEqual(["最新"]);
+  });
+
+  it("向下拨一格：拦下页面滚动、不写回配置；旧卡带 inert 向上滑出，新卡全程不透明隔着卡缝从下方滑入，落定后收掉离屏旧卡", async () => {
+    await mount();
+    const card = continueCard();
+    const stage = stageOf(card);
+    setRect(stage, { left: 0, top: 0, width: 760, height: 280 });
+    const oldFront = frontOf(card);
+
+    expect(dispatchWheel(stage, 100)).toBe(true);
+    expect(callsOf(ipc, "update_config")).toEqual([]);
+    expect(titleOf(card)).toBe("较早");
+    expect(badgeOf(card)).toBe("2/3");
+    expect(railDots(card)[1].getAttribute("aria-current")).toBe("true");
+
+    // 切换途中两张实心卡同时在轨：旧卡带 inert 不可交互，新卡从下方 +(height + HERO_SLOT_GAP) 起步且不透明
+    expect(slotCards(card)).toHaveLength(2);
+    expect(oldFront.dataset.role).toBe("leaving");
+    expect(oldFront.hasAttribute("inert")).toBe(true);
+    const incoming = frontOf(card);
+    expect(incoming.style.opacity).toBe("1");
+    expect(incoming.style.transform).toContain(`translateY(${272 + HERO_SLOT_GAP}px)`);
+
+    // 推进帧循环直至临界阻尼弹簧落定：两张卡在轨道上全程保持 100% 不透明，落定后离屏旧卡卸载
+    await stepFrames(60);
     await flush();
-    expect(face.closest("[inert]")).not.toBeNull();
-    expect(liveFaces(card).map((el) => el.querySelector("h2")?.textContent)).toEqual(["生存"]);
-    expect(card.querySelector('div[aria-busy="true"]')).toBeNull();
+    expect(slotCards(card)).toHaveLength(1);
+    expect(frontOf(card)).toBe(incoming);
+    expect(titleOf(card)).toBe("较早");
+  });
+
+  it("向上拨一格与半途反拨：上一张从上方卡缝滑入，半路反拨直接复用在轨同一个卡片节点折返", async () => {
+    await mount();
+    const card = continueCard();
+    const stage = stageOf(card);
+    const first = frontOf(card);
+
+    dispatchWheel(stage, -100);
+    const prevCard = frontOf(card);
+    expect(titleOf(card)).toBe("最早");
+    expect(badgeOf(card)).toBe("3/3");
+    expect(prevCard.style.transform).toContain(`translateY(-${272 + HERO_SLOT_GAP}px)`);
+
+    // 半途还没落定就反拨回来：原卡仍在轨道上，直接复用同一个 DOM 节点折返
+    await stepFrames(3);
+    dispatchWheel(stage, 100);
+    expect(frontOf(card)).toBe(first);
+    expect(first.hasAttribute("inert")).toBe(false);
+    expect(titleOf(card)).toBe("最新");
+  });
+
+  it("点击右侧纵向刻度直达对应实例；舞台聚焦时方向键与 Home/End 翻卡，焦点在卡内按钮上时不误触", async () => {
+    await mount();
+    const card = continueCard();
+    const stage = stageOf(card);
+
+    act(() => {
+      railDots(card)[2].click();
+    });
+    expect(titleOf(card)).toBe("最早");
+    expect(badgeOf(card)).toBe("3/3");
+
+    act(() => {
+      stage.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(titleOf(card)).toBe("最新");
+
+    const details = [...frontOf(card).querySelectorAll("button")].find((b) => b.textContent?.includes(HOME_COPY.details)) as HTMLButtonElement;
+    act(() => {
+      details.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(titleOf(card)).toBe("最新");
+
+    act(() => {
+      stage.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }));
+    });
+    expect(titleOf(card)).toBe("最早");
+    act(() => {
+      stage.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }));
+    });
+    expect(titleOf(card)).toBe("最新");
+  });
+
+  it("减少动画开启时：切换过程无任何纵向位移与缩放，只做纯透明度交叉淡化", async () => {
+    await mount({ ...DEFAULT_APPEARANCE, reduceMotion: true });
+    const card = continueCard();
+    const stage = stageOf(card);
+
+    dispatchWheel(stage, 100);
+    const incoming = frontOf(card);
+    expect(titleOf(card)).toBe("较早");
+    expect(incoming.style.opacity).toBe("0");
+    expect(["", "none"]).toContain(incoming.style.transform);
+  });
+
+  it("只有一个实例时：只画一张卡，不显示序号与纵向刻度轨，不拦截滚轮且舞台不拿焦点", async () => {
+    instances = [instances[1]];
+    await mount();
+    const card = continueCard();
+    const stage = stageOf(card);
+    expect(slotCards(card)).toHaveLength(1);
+    expect(card.querySelector(`.${s.deckBadge}`)).toBeNull();
+    expect(card.querySelector(`.${s.slotRail}`)).toBeNull();
+    expect(stage.hasAttribute("role")).toBe(false);
+    expect(stage.hasAttribute("tabindex")).toBe(false);
+    expect(dispatchWheel(stage, 100)).toBe(false);
+  });
+
+  it("跟随默认背景时：有截图优先铺最新截图，无截图回落渐变花瓣（art）而不拉大材质贴图；切到对应实例才按需查截图", async () => {
+    const shot: ScreenshotDto = {
+      file_name: "2026-10-30_14.55.00.png",
+      size_bytes: 2_000_000,
+      taken_at: NOW - 5 * MINUTE,
+      key: "a".repeat(40),
+      width: 1920,
+      height: 1080,
+    };
+    ipc.overrides.set("list_screenshots", (args: IpcArgs) => (args.id === "较早" ? [shot] : []));
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(private cb: IntersectionObserverCallback) {}
+        observe(target: Element) {
+          this.cb([{ isIntersecting: true, target } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+        }
+        disconnect() {}
+      },
+    );
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, blob: async () => new Blob(["png"]) })));
+    vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ width: 1920, height: 1080, close() {} })));
+    await mount();
+    const card = continueCard();
+    const coverFirst = frontOf(card).querySelector<HTMLElement>(`.${s.heroCover}`) as HTMLElement;
+    expect(coverFirst.dataset.source).toBe("art");
+    expect(callsOf(ipc, "list_screenshots").map((args) => args.id)).toEqual(["最新"]);
+
+    dispatchWheel(stageOf(card), 100);
+    await flush();
+    const coverSecond = frontOf(card).querySelector<HTMLElement>(`.${s.heroCover}`) as HTMLElement;
+    sizes.resize(coverSecond, 720);
+    await flush();
+    expect(coverSecond.dataset.source).toBe("remote");
   });
 });
 
 describe("继续游玩大卡：胶囊变宽时「实例详情」让位", () => {
-  /** 就绪面胶囊的宽度，与它和「实例详情」之间的间距。 */
   const READY_WIDTH = 148;
   const GAP = 10;
 
@@ -225,11 +406,9 @@ describe("继续游玩大卡：胶囊变宽时「实例详情」让位", () => {
   }
 
   it("胶囊的形变一起步，让位就当场补跑、起步时刻钉在这一刻，不等尺寸观察；尺寸观察随后报到时不再起第二段", async () => {
-    // 展开后的宽度随机取：让位的起点位移就是两者之差。尺寸观察报到之前假时钟走多少也随机
     const expandedWidth = 200 + Math.round(Math.random() * 200);
     const resizeAfter = 1 + Math.round(Math.random() * 14);
     const played: { el: Element; frames: Keyframe[]; animation: StubAnimation }[] = [];
-    // jsdom 没有 Web Animations，装上之后让位才开始观察，所以要在挂载之前装
     Object.defineProperty(HTMLElement.prototype, "animate", {
       configurable: true,
       value: fakeAnimate((el, frames, _options, animation) => played.push({ el, frames, animation })),
@@ -238,7 +417,6 @@ describe("继续游玩大卡：胶囊变宽时「实例详情」让位", () => {
       delete (HTMLElement.prototype as { animate?: unknown }).animate;
     });
     listInstances = () => Promise.resolve(instances);
-    // 启动一直不返回：胶囊停在加载面
     ipc.overrides.set("launch_game", () => new Promise(() => undefined));
     await mount();
 
@@ -247,7 +425,6 @@ describe("继续游玩大卡：胶囊变宽时「实例详情」让位", () => {
     const capsule = row?.querySelector<HTMLElement>('[role="group"]');
     const host = details.parentElement;
     if (row === null || row === undefined || capsule === null || capsule === undefined || host === null) throw new Error("动作行里应有启动胶囊与「实例详情」");
-    // jsdom 不做布局：胶囊外框的宽度（布局动画据此认出它变宽）与按钮在动作行里的位置，都按胶囊展开与否给出
     const width = () => (capsule.hasAttribute("data-expanded") ? expandedWidth : READY_WIDTH);
     capsule.getBoundingClientRect = () => {
       const w = width();
@@ -259,16 +436,13 @@ describe("继续游玩大卡：胶囊变宽时「实例详情」让位", () => {
     vi.spyOn(HTMLElement.prototype, "offsetLeft", "get").mockImplementation(function (this: HTMLElement) {
       return this === details ? width() + GAP : 0;
     });
-    // 提示气泡的包裹层在模块样式里是 display: contents，jsdom 读不到模块样式
     host.style.display = "contents";
-    // 尺寸观察开始观察时先报一次：让位记下起点
     sizes.resize(row, 0);
     const slides = () => played.filter((p) => p.el === details);
     expect(slides()).toEqual([]);
 
     act(() => buttonIn(capsule, LAUNCH_COPY.launch).click());
     expect(capsule.hasAttribute("data-expanded")).toBe(true);
-    // 布局在提交后的微任务里冲刷，形变在那时起步；这之前假时钟不走、一帧也没走，尺寸观察也还没报
     const morphAt = performance.now();
     await act(async () => {
       await Promise.resolve();
@@ -278,7 +452,6 @@ describe("继续游玩大卡：胶囊变宽时「实例详情」让位", () => {
     expect(String(slide.frames[0].translate)).toBe(`${READY_WIDTH - expandedWidth}px 0px`);
     expect([slide.animation.startTime, slide.animation.fill, slide.animation.playState]).toEqual([morphAt, "backwards", "running"]);
 
-    // 尺寸观察要到下一帧的渲染步骤才报：位置已在形变起步时记过，不再起一段，起步时刻也不挪
     await act(async () => {
       await vi.advanceTimersByTimeAsync(resizeAfter);
     });

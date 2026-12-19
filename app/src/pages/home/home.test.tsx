@@ -3,11 +3,9 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
-import { AVATAR_LINE, LAUNCH_COPY } from "../../copy/flows";
 import type { InstanceDto } from "../../ipc/instances";
 import { IpcError } from "../../ipc/errors";
 import { GAME_EXIT_EVENT, type GameExitEvent } from "../../ipc/launch";
-import { CORE_EVENT } from "../../ipc/tasks";
 import { APP_NAME } from "../../lib/app-info";
 import { TOOLTIP_TIMING } from "../../lib/motion";
 import type { KnownServerDto, NewsItemDto, PinnedServerDto, PlayDayDto, ServerStatusDto } from "../../state/queries/home";
@@ -15,7 +13,7 @@ import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav, useShell, type NavApi, type ShellApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE, useAppearance, type AppearanceApi } from "../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
-import { DEFAULT_UI_SHAPE, UI_SHAPE_WRITE_DELAY_MS, UiShapeProvider, type UiShape } from "../../state/ui-shape";
+import { DEFAULT_UI_SHAPE, UiShapeProvider, type UiShape } from "../../state/ui-shape";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcArgs, IpcRecorder } from "../../test/fake-bridge";
 import { accountDto, bootOverrides, callsOf, configDto, deferred, emit, instanceDto, resetRecorder, runningGameInfo, settle } from "../../test/launcher";
@@ -136,6 +134,7 @@ beforeEach(() => {
   pinned = [{ name: "晨星", address: "play.example", instance: null }];
   bootOverrides(ipc, { instances, config: configDto({ selected_version: "生存" }) });
   ipc.overrides.set("list_instances", () => instances);
+  ipc.overrides.set("list_screenshots", () => []);
   ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
   ipc.overrides.set("skin_info", () => null);
   ipc.overrides.set("play_stats", (args: IpcArgs) => {
@@ -220,11 +219,6 @@ function typeInto(input: HTMLInputElement, value: string) {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
-const statLabel = (prefix: string) => {
-  const el = [...document.querySelectorAll<HTMLElement>('[role="group"][aria-label]')].find((g) => g.getAttribute("aria-label")?.startsWith(prefix));
-  if (el === undefined) throw new Error(`找不到数据块 ${prefix}`);
-  return el.getAttribute("aria-label");
-};
 /** 近 7 天花期的七个日位，按页面上的先后。 */
 const weekDays = () => [...document.querySelectorAll<HTMLButtonElement>('[aria-label="近 7 天每日游玩时长"] button')];
 const weekDay = (datePrefix: string) => {
@@ -252,13 +246,16 @@ const dayValue = (day: HTMLElement): string => {
 };
 
 describe("主页：问候与继续游玩", () => {
-  it("问候当前账户，底栏是今天的时长与连续天数", async () => {
+  it("问候当前账户，右上垫半透明樱花枝，底栏展示生涯累计、今日连续时长与近 7 天花期", async () => {
     await mount();
     expect(document.querySelector("h1")?.textContent).toBe("下午好，Steve");
     expect(text()).toContain("10月30日 · 星期五");
     expect(text()).toContain("离线账户");
-    expect(text()).toContain("1 小时 35 分钟今天");
-    expect(text()).toContain("3 天连续游玩");
+    expect(text()).toContain("43 小时");
+    expect(text()).toContain("累计 · 4 个实例");
+    expect(text()).toContain("1 小时 35 分钟");
+    expect(text()).toContain("今天 · 连续 3 天");
+    expect(document.querySelector(`.${s.greetBranch}[data-mirror][data-dim]`)).not.toBeNull();
   });
 
   it("继续游玩的「实例详情」保留大号点击区域，透明底，点击打开当前实例的概览", async () => {
@@ -399,17 +396,36 @@ describe("主页：问候与继续游玩", () => {
     expect(text()).not.toContain("78 个 Mod");
   });
 
-  it("换一个：当前项禁用并标「当前」，选另一个写入配置并就地换成它", async () => {
+  it("大卡固定显示最晚启动的实例（忽略旧的 selected_version），去掉「换一个」，支持点右侧纵向刻度与键盘方向键切换，序号印在每张卡自己的右上角", async () => {
+    bootOverrides(ipc, { instances, config: configDto({ selected_version: "红石" }) });
+    ipc.overrides.set("list_instances", () => instances);
     await mount();
-    await openMenu(buttonByText("换一个"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["生存当前", "创造1.20.1", "空岛1.21.1", "红石1.19.2", "全部实例"]);
-    expect(menuItem("生存").getAttribute("aria-disabled")).toBe("true");
-    click(menuItem("创造"));
+    const card = document.querySelector(`.${s.heroLoadable}`)?.closest<HTMLElement>("[data-span]") as HTMLElement;
+    const front = () => card.querySelector<HTMLElement>(`.${s.slotCard}[data-role="front"]`) as HTMLElement;
+    const liveTitle = () => front().querySelector("h2")?.textContent;
+    const badge = () => front().querySelector(`.${s.deckBadge}`)?.textContent;
+    expect(liveTitle()).toBe("生存");
+    expect([...card.querySelectorAll("button")].some((b) => b.textContent?.includes("换一个"))).toBe(false);
+    expect(badge()).toBe("1/4");
+    const dots = [...card.querySelectorAll<HTMLButtonElement>(`.${s.slotDot}`)];
+    expect(dots).toHaveLength(4);
+    expect(dots[0].dataset.active).toBe("true");
+
+    // 点右侧纵向刻度轨的第 2 个刻度直接滑到「创造」，不写回全局配置
+    click(dots[1]);
     await flush();
-    expect(callsOf(ipc, "update_config")).toContainEqual({ selectedVersion: "创造" });
-    expect(launcher.state.selectedInstanceId).toBe("创造");
-    // 旧面在淡出期间还留在文档里（jsdom 不跑完退场），新面已经挂上
-    expect([...document.querySelectorAll("h2")].map((h) => h.textContent)).toContain("创造");
+    expect(callsOf(ipc, "update_config")).toEqual([]);
+    expect(liveTitle()).toBe("创造");
+    expect(badge()).toBe("2/4");
+
+    // 卡槽舞台聚焦时 ArrowDown 切到第 3 个「红石」（已启动过的排在从未启动过的「空岛」前面）
+    const stage = card.querySelector<HTMLElement>(`.${s.heroFrame}`) as HTMLElement;
+    expect(stage.tabIndex).toBe(0);
+    act(() => {
+      stage.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(liveTitle()).toBe("红石");
+    expect(badge()).toBe("3/4");
   });
 
   it("没有账户：写「尚未登录账户」，「添加账户」去账户页；没有实例：空状态的主按钮打开新建流程", async () => {
@@ -419,8 +435,6 @@ describe("主页：问候与继续游玩", () => {
     expect(document.querySelector("h1")?.textContent).toBe("下午好");
     expect(text()).toContain("尚未登录账户");
     expect(text()).toContain("暂无可继续的实例");
-    // 最近游玩在加载期间占过位，列表到了一个都没有就整段退场；退场中的那一段还在文档里淡出（带 inert），不算
-    expect([...document.querySelectorAll('section[aria-labelledby="home-recent-title"]')].filter((el) => el.closest("[inert]") === null)).toEqual([]);
     click(buttonByText("新建实例"));
     expect(shell.createInstance).toEqual({ open: true, preset: null });
     click(buttonByText("添加账户"));
@@ -501,357 +515,76 @@ describe("主页：当前目录没有实例", () => {
   });
 });
 
-describe("主页：最近游玩", () => {
-  it("排除大卡上的实例与没玩过的，按上次游玩倒序；点卡片进详情", async () => {
+describe("主页：大卡滚轮多实例与自动跟随最新启动", () => {
+  it("滚轮翻到其他实例后，一旦从别处启动了新局，大卡自动回到新启动的实例；重新进入主页也固定回到最晚启动的实例", async () => {
+    ipc.overrides.set("launch_game", () => ({ pid: 4242 }));
     await mount();
-    const titles = [...document.querySelectorAll<HTMLButtonElement>('section[aria-labelledby="home-recent-title"] button[aria-label^="打开「"]')].map((b) => b.textContent);
-    expect(titles).toEqual(["创造", "红石"]);
-    expect(text()).toContain("2 小时前 · 原版");
-    click(buttonByLabel("打开「红石」"));
-    expect(nav.route).toEqual({ page: "instance", id: "红石", tab: "overview" });
-  });
+    const card = document.querySelector(`.${s.heroLoadable}`)?.closest<HTMLElement>("[data-span]") as HTMLElement;
+    const frame = card.querySelector<HTMLElement>(`.${s.heroFrame}`) as HTMLElement;
+    const liveTitle = () =>
+      [...card.querySelectorAll<HTMLElement>(`.${s.heroFace}`)].find((el) => el.closest("[inert]") === null)?.querySelector("h2")?.textContent;
+    expect(liveTitle()).toBe("生存");
 
-  /** 在场的最近游玩段：退场中的那一段（包在带 inert 的层里）不算。 */
-  const recentSection = () =>
-    [...document.querySelectorAll<HTMLElement>('section[aria-labelledby="home-recent-title"]')].find((el) => el.closest("[inert]:not(section)") === null) ?? null;
-  /** 推迟实例列表的读取，返回放行函数。 */
-  const holdInstances = () => {
-    let release: () => void = () => {
-      throw new Error("实例列表的读取还没发出");
-    };
-    ipc.overrides.set("list_instances", () => new Promise<InstanceDto[]>((resolve) => (release = () => resolve(instances))));
-    return () =>
-      act(async () => {
-        release();
-        await settle();
-      });
-  };
-
-  /** 在场段落里骨架层（整层 aria-hidden）中的骨架卡数。 */
-  const skeletonCards = () => {
-    const grid = recentSection()?.querySelector(`[aria-hidden="true"] > .${s.recentGrid}`);
-    if (grid === null || grid === undefined) throw new Error("最近游玩没有骨架网格");
-    return grid.children.length;
-  };
-  const advance = (ms: number) =>
-    act(async () => {
-      await vi.advanceTimersByTimeAsync(ms);
-    });
-
-  // 段落夹在两排卡片之间：加载期间不占位的话，列表一到整段插进来，下面一排被一帧顶下去
-  it("实例列表晚到：加载期间整段原位占着（前 300 ms 隐身、不可交互），读出来后在同一个段落里换成卡片", async () => {
-    shape = { recentCards: 2, repairBanner: false };
-    const release = holdInstances();
-    await mount();
-    const held = recentSection();
-    if (held === null) throw new Error("实例列表还在读，最近游玩却没有占位");
-    expect(held.hasAttribute("data-pending")).toBe(true);
-    expect(held.hasAttribute("inert")).toBe(true);
-    expect(held.querySelector('[aria-busy="true"]')).not.toBeNull();
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(300);
-    });
-    expect(held.hasAttribute("data-pending")).toBe(false);
-    expect(held.hasAttribute("inert")).toBe(false);
-
-    await release();
-    // 骨架出现后至少停留 300 ms
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(300);
-    });
-    expect(recentSection()).toBe(held);
-    const titles = [...held.querySelectorAll<HTMLButtonElement>('button[aria-label^="打开「"]')].map((b) => b.textContent);
-    expect(titles).toEqual(["创造", "红石"]);
-  });
-
-  it("换一个：成了大卡的那张原地淡出（带 inert），原来的大卡加入，留下的卡是同一个节点、滑到新位置", async () => {
-    await mount();
-    const cardOf = (name: string) => buttonByLabel(`打开「${name}」`).closest<HTMLElement>("[class]:not(button)");
-    const kept = cardOf("红石");
-    await openMenu(buttonByText("换一个"));
-    click(menuItem("创造"));
-    await flush();
-    const section = recentSection() as HTMLElement;
-    const cards = [...section.querySelectorAll<HTMLButtonElement>('button[aria-label^="打开「"]')];
-    expect(cards.filter((b) => b.closest("[inert]") === null).map((b) => b.textContent)).toEqual(["生存", "红石"]);
-    expect(cards.filter((b) => b.closest("[inert]") !== null).map((b) => b.textContent)).toEqual(["创造"]);
-    expect(cardOf("红石")).toBe(kept);
-  });
-
-  it("实例列表晚到且除大卡外一个都没玩过：照记下的形状占位的段落退场让出位置，不留空白，记下 0 张", async () => {
-    shape = { recentCards: 2, repairBanner: false };
-    instances = instances.map((i) => (i.id === "生存" ? i : { ...i, last_played_at: null }));
-    const release = holdInstances();
-    await mount();
-    expect(recentSection()).not.toBeNull();
-    await release();
-    expect(recentSection()).toBeNull();
-    await advance(UI_SHAPE_WRITE_DELAY_MS);
-    expect(callsOf(ipc, "set_ui_shape")).toEqual([{ patch: { recent_cards: 0 } }]);
-  });
-
-  it("记下 3 张、实例列表还在读：首帧就按 3 张骨架占位，不按这一档的上限 5 张", async () => {
-    vi.stubGlobal("innerWidth", 1280);
-    shape = { recentCards: 3, repairBanner: false };
-    holdInstances();
-    await mount();
-    expect(shell.tier).toBe("regular");
-    expect(skeletonCards()).toBe(3);
-  });
-
-  it("记下的张数比这一档放得下的多：按这一档的上限占位", async () => {
-    // jsdom 默认 1024 宽，落在 compact 档，上限 4 张
-    shape = { recentCards: 6, repairBanner: false };
-    holdInstances();
-    await mount();
-    expect(skeletonCards()).toBe(4);
-  });
-
-  it("记下 0 张：实例列表还在读时首帧不画这一段，过了隐身期也不补；读到有卡再出现", async () => {
-    const release = holdInstances();
-    await mount();
-    expect(document.querySelector('section[aria-labelledby="home-recent-title"]')).toBeNull();
-    await advance(300);
-    expect(document.querySelector('section[aria-labelledby="home-recent-title"]')).toBeNull();
-    await release();
-    // 加载门已过了隐身期，按骨架的最短停留再等一拍才算读完
-    await advance(300);
-    const titles = [...(recentSection() as HTMLElement).querySelectorAll<HTMLButtonElement>('button[aria-label^="打开「"]')].map((b) => b.textContent);
-    expect(titles).toEqual(["创造", "红石"]);
-  });
-
-  it("列表落定后记下这次的张数：攒 1 秒写一次，与记下的不同才写", async () => {
-    shape = { recentCards: 3, repairBanner: false };
-    const release = holdInstances();
-    await mount();
-    await release();
-    await advance(UI_SHAPE_WRITE_DELAY_MS - 1);
-    expect(callsOf(ipc, "set_ui_shape")).toEqual([]);
-    await advance(1);
-    expect(callsOf(ipc, "set_ui_shape")).toEqual([{ patch: { recent_cards: 2 } }]);
-  });
-
-  it("记下的就是这次的张数：不写", async () => {
-    shape = { recentCards: 2, repairBanner: false };
-    await mount();
-    await advance(5 * UI_SHAPE_WRITE_DELAY_MS);
-    expect(callsOf(ipc, "set_ui_shape")).toEqual([]);
-  });
-
-  it("记下的是最宽一档的张数：compact 档只列 4 张，玩过的有 6 个就记 6", async () => {
-    instances = [
-      instanceDto("生存", { last_played_at: NOW - MINUTE }),
-      ...["一", "二", "三", "四", "五", "六", "七"].map((name, i) => instanceDto(name, { last_played_at: NOW - (i + 2) * HOUR })),
-    ];
-    await mount();
-    const titles = [...(recentSection() as HTMLElement).querySelectorAll<HTMLButtonElement>('button[aria-label^="打开「"]')].map((b) => b.textContent);
-    expect(titles).toEqual(["一", "二", "三", "四"]);
-    await advance(UI_SHAPE_WRITE_DELAY_MS);
-    expect(callsOf(ipc, "set_ui_shape")).toEqual([{ patch: { recent_cards: 6 } }]);
-  });
-
-  it("实例列表读取失败：不把失败记成 0 张", async () => {
-    shape = { recentCards: 2, repairBanner: false };
-    ipc.overrides.set("list_instances", () => {
-      throw new IpcError("io_failed", "versions 目录读不出来");
-    });
-    await mount();
-    expect(launcher.state.status.instances.kind).toBe("error");
-    await advance(5 * UI_SHAPE_WRITE_DELAY_MS);
-    expect(callsOf(ipc, "set_ui_shape")).toEqual([]);
-  });
-
-  it("实例列表读取失败后重试：不在的段落不为重读先插进隐身占位，读到有卡再出现", async () => {
-    let failing = true;
-    let release: () => void = () => {
-      throw new Error("重读还没发出");
-    };
-    ipc.overrides.set("list_instances", () => {
-      if (failing) throw new IpcError("io_failed", "versions 目录读不出来");
-      return new Promise<InstanceDto[]>((resolve) => (release = () => resolve(instances)));
-    });
-    await mount();
-    expect(launcher.state.status.instances.kind).toBe("error");
-    expect(recentSection()).toBeNull();
-
-    failing = false;
-    // 洞察的累计时长与当日详情也写「无法读取实例列表」：按大卡自己的加载区找到大卡，不按文字找
-    const heroError = document.querySelector(`.${s.heroLoadable}`)?.closest<HTMLElement>("[data-span]");
-    if (heroError === null || heroError === undefined) throw new Error("找不到继续游玩大卡");
-    expect(heroError.textContent).toContain("无法读取实例列表");
-    click(buttonByText("重试", heroError));
-    await flush();
-    expect(launcher.state.status.instances.kind).toBe("loading");
-    expect(recentSection()).toBeNull();
-    // 过了隐身期也不补一块骨架：这一段读完之前是什么样就还是什么样
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(300);
-    });
-    expect(recentSection()).toBeNull();
-
-    await act(async () => {
-      release();
-      await settle();
-    });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(300);
-    });
-    const titles = [...(recentSection() as HTMLElement).querySelectorAll<HTMLButtonElement>('button[aria-label^="打开「"]')].map((b) => b.textContent);
-    expect(titles).toEqual(["创造", "红石"]);
-  });
-
-  it("设置晚于实例列表：大卡指向谁定下来之前最近游玩不出卡，不先排除错的实例再改", async () => {
-    let releaseConfig: () => void = () => {
-      throw new Error("设置的读取还没发出");
-    };
-    ipc.overrides.set("get_config", () => new Promise((resolve) => (releaseConfig = () => resolve(configDto({ selected_version: "创造" })))));
-    shape = { recentCards: 2, repairBanner: false };
-    await mount();
-    const held = recentSection();
-    if (held === null) throw new Error("设置还在读，记下 2 张的最近游玩却没有占位");
-    expect(held.querySelector('button[aria-label^="打开「"]')).toBeNull();
-    await act(async () => {
-      releaseConfig();
-      await settle();
-    });
-    const titles = [...(recentSection() as HTMLElement).querySelectorAll<HTMLButtonElement>('button[aria-label^="打开「"]')].map((b) => b.textContent);
-    expect(titles).toEqual(["生存", "红石"]);
-  });
-
-  it("修复连跑两批下载：卡片上的进度环第二批从当批进度重新走，不停在上一批的满格", async () => {
-    ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
-    await mount();
-    await act(async () => {
-      await launcher.actions.repairInstance("创造");
-      await settle();
-    });
-    const [task] = launcher.state.tasks;
-    const ring = () => {
-      const el = document.querySelector<HTMLElement>('section[aria-labelledby="home-recent-title"] [role="progressbar"]');
-      if (el === null) throw new Error("最近游玩里没有进度环");
-      return el;
-    };
-    act(() => emit(CORE_EVENT, { kind: "download", task_id: `${task.id}#1`, total: 3, finished: 3, bytes: 3_000, total_bytes: 3_000, speed: 1_000 }));
-    await flush();
-    expect(ring().getAttribute("aria-valuenow")).toBe("100");
-    act(() => emit(CORE_EVENT, { kind: "download", task_id: `${task.id}#1`, total: 40, finished: 2, bytes: 5_000, total_bytes: 100_000, speed: 1_000 }));
-    await flush();
-    expect(ring().getAttribute("aria-valuenow")).toBe("5");
-  });
-
-  it("最近卡换面：开始修复后进度环在同一角接手，换下来的启动钮带 inert 留在原处淡出，点不到", async () => {
-    ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
-    await mount();
-    const card = buttonByLabel("打开「创造」").closest<HTMLElement>("[data-clip]");
-    if (card === null) throw new Error("找不到「创造」的最近卡");
-    const faces = () => [...card.querySelectorAll<HTMLElement>('[class*="recentFace"]')];
-    expect(faces()).toHaveLength(1);
-    await act(async () => {
-      await launcher.actions.repairInstance("创造");
-      await settle();
-    });
-    const live = faces().filter((f) => !f.hasAttribute("inert"));
-    const leaving = faces().filter((f) => f.hasAttribute("inert"));
-    expect(live).toHaveLength(1);
-    expect(live[0].querySelector('[role="progressbar"]')).not.toBeNull();
-    expect(leaving).toHaveLength(1);
-    expect(leaving[0].querySelector("button")).not.toBeNull();
-  });
-
-  it("最近卡上的实例无法通过补全修复：角上的修复按钮带原因禁用，提示第二行是后端给的原因，点了不发补全", async () => {
-    const reason = "缺少版本 JSON，且未记录原先安装的内容";
-    instances = instances.map((i) => (i.id === "创造" ? { ...i, status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null, world_count: null, mod_count: null } : i));
-    await mount();
-    const card = buttonByLabel("打开「创造」").closest<HTMLElement>("[data-clip]");
-    if (card === null) throw new Error("找不到「创造」的最近卡");
-    const fix = card.querySelector<HTMLButtonElement>(`button[aria-label="${LAUNCH_COPY.repairAndLaunch}"]`);
-    if (fix === null) throw new Error("最近卡角上没有修复按钮");
-    expect(fix.getAttribute("aria-disabled")).toBe("true");
+    // 滚轮向下拨一格浏览「创造」
     act(() => {
-      fix.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+      frame.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, deltaMode: 0, bubbles: true, cancelable: true }));
     });
+    expect(liveTitle()).toBe("创造");
+
+    // 玩家启动了「红石」：它跃升为最晚启动的实例，卡槽立即切回「红石」，序号是 1/4
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1000);
+      await launcher.actions.launch("红石");
+      await settle();
     });
-    const tipId = fix.getAttribute("aria-describedby");
-    if (tipId === null) throw new Error("悬停后没有关联提示气泡");
-    expect(document.getElementById(tipId)?.lastElementChild?.textContent).toBe(reason);
-    const errorsBefore = launcher.state.toasts.filter((t) => t.tone === "error");
-    click(fix);
-    await flush();
-    expect(callsOf(ipc, "repair_instance")).toEqual([]);
-    expect(launcher.state.tasks).toEqual([]);
-    // 点击漏到状态容器的话，启动拦截同样不排补全，却会报一条错：没有新的错误通知才说明点击在入口就被拦下了
-    expect(launcher.state.toasts.filter((t) => t.tone === "error")).toEqual(errorsBefore);
+    expect(liveTitle()).toBe("红石");
+    expect(card.querySelector(`.${s.slotCard}[data-role="front"] .${s.deckBadge}`)?.textContent).toBe("1/4");
   });
 
-  describe("最近卡的进度环：整合包的更新与回滚借安装中的占用，名称按任务换说法；补全照旧", () => {
-    const PACK = { instanceId: "创造", packName: "Fabulously Optimized" };
-    const starts: [string, string, () => Promise<void>, (pct: string) => string][] = [
-      [
-        "更新",
-        "update_modpack",
-        () =>
-          launcher.actions.updateModpack({
-            ...PACK,
-            fromVersion: "6.4.1",
-            target: { versionId: "fo-650", versionNumber: "6.5.0" },
-            planDigest: "digest-1",
-            confirmed: [],
-            choices: { restore_missing: [], keep_missing: [], adopt_pack: [] },
-          }),
-        AVATAR_LINE.updating,
-      ],
-      ["回滚", "rollback_modpack", () => launcher.actions.rollbackModpack({ ...PACK, fromVersion: "6.5.0", toVersion: "6.4.1", backupId: "bk-641", allowUnlisted: false }), AVATAR_LINE.rollingBack],
-      ["继续完成中断的更新", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), AVATAR_LINE.updating],
-      ["回到中断前的版本", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), AVATAR_LINE.rollingBack],
-      ["中断的改用配置回到中断前：写恢复配置，不写回滚", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "adopt", pendingFrom: "6.4.1", pendingTo: "6.4.1" }), AVATAR_LINE.restoringConfig],
-      ["继续完成中断的回滚：写回滚", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingKind: "rollback", pendingFrom: "6.5.0", pendingTo: "6.4.1" }), AVATAR_LINE.rollingBack],
-      ["中断的回滚回到中断前：写更新", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "rollback", pendingFrom: "6.5.0", pendingTo: "6.4.1" }), AVATAR_LINE.updating],
-      ["不知道中断的是哪种操作：不分方向", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "unknown", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), AVATAR_LINE.processing],
-      ["补全", "repair_instance", () => launcher.actions.repairInstance("创造"), AVATAR_LINE.installing],
-    ];
+  it("实例很多时：右侧纵向刻度轨最多显示 7 个窗口化刻度，序号到两位数；方向键与滚轮仍能遍历全部实例并循环", async () => {
+    instances = Array.from({ length: 10 }, (_, i) =>
+      instanceDto(`实例${i + 1}`, { mc_version: "1.21.1", playtime_min: 10, last_played_at: NOW - (i + 1) * MINUTE }),
+    );
+    bootOverrides(ipc, { instances });
+    ipc.overrides.set("list_instances", () => instances);
+    await mount();
+    const card = document.querySelector(`.${s.heroLoadable}`)?.closest<HTMLElement>("[data-span]") as HTMLElement;
+    const stage = card.querySelector<HTMLElement>(`.${s.heroFrame}`) as HTMLElement;
+    const liveTitle = () => card.querySelector<HTMLElement>(`.${s.slotCard}[data-role="front"] h2`)?.textContent;
+    const badge = () => card.querySelector(`.${s.slotCard}[data-role="front"] .${s.deckBadge}`)?.textContent;
+    const key = (name: string) =>
+      act(() => {
+        stage.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
+      });
+    expect(liveTitle()).toBe("实例1");
+    expect(badge()).toBe("1/10");
+    expect(card.querySelectorAll(`.${s.slotDot}`)).toHaveLength(7);
 
-    it.each(starts)("%s", async (_name, command, start, line) => {
-      ipc.overrides.set(command, () => new Promise(() => undefined));
-      await mount();
-      await act(async () => {
-        await start();
-        await settle();
-      });
-      const [task] = launcher.state.tasks;
-      expect([task.spec.command, task.status]).toEqual([command, "running"]);
-      act(() => emit(CORE_EVENT, { kind: "download", task_id: `${task.id}#1`, total: 10, finished: 0, bytes: 40_000, total_bytes: 100_000, speed: 1_000 }));
-      await flush();
-      const card = buttonByLabel("打开「创造」").closest<HTMLElement>("[data-clip]");
-      const ring = card?.querySelector<HTMLElement>('[role="progressbar"]');
-      if (ring === null || ring === undefined) throw new Error("「创造」的最近卡上没有进度环");
-      expect(ring.getAttribute("aria-label")).toBe(line("40%"));
+    act(() => {
+      stage.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, deltaMode: 0, bubbles: true, cancelable: true }));
     });
+    expect(liveTitle()).toBe("实例2");
+    expect(badge()).toBe("2/10");
 
-    it("暂停着：进度环写已暂停，换成 warn 色调", async () => {
-      ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
-      await mount();
-      await act(async () => {
-        await launcher.actions.repairInstance("创造");
-        await settle();
-      });
-      const [task] = launcher.state.tasks;
-      act(() => emit(CORE_EVENT, { kind: "download", task_id: `${task.id}#1`, total: 10, finished: 0, bytes: 40_000, total_bytes: 100_000, speed: 1_000 }));
-      await act(async () => {
-        await launcher.actions.pauseTask(task.id);
-        await settle();
-      });
-      await flush();
-      const ring = buttonByLabel("打开「创造」").closest<HTMLElement>("[data-clip]")?.querySelector<HTMLElement>('[role="progressbar"]');
-      if (ring === null || ring === undefined) throw new Error("「创造」的最近卡上没有进度环");
-      expect([ring.getAttribute("aria-label"), ring.dataset.tone]).toEqual(["已暂停 · 40%", "warn"]);
-    });
+    key("ArrowUp");
+    expect(liveTitle()).toBe("实例1");
+    key("ArrowUp");
+    expect(liveTitle()).toBe("实例10");
+    expect(badge()).toBe("10/10");
+    expect(card.querySelectorAll(`.${s.slotDot}`)).toHaveLength(7);
   });
 });
 
-describe("主页：游玩日历与洞察", () => {
+describe("主页：游玩日历与近 7 天花期", () => {
+  it("两排五卡布局：第一排 4:8 双大卡，wide 档第二排 5:4:3 三卡，无最近游玩条与独立洞察卡", async () => {
+    vi.stubGlobal("innerWidth", 1440);
+    await mount();
+    expect(document.querySelector('section[aria-labelledby="home-recent-title"]')).toBeNull();
+    const cards = [...document.querySelectorAll<HTMLElement>("[data-span]")];
+    expect(cards).toHaveLength(5);
+    expect(cards.map((c) => c.style.getPropertyValue("--card-span-wide"))).toEqual(["4", "8", "5", "4", "3"]);
+    expect(cards.map((c) => c.style.getPropertyValue("--card-span-compact"))).toEqual(["4", "8", "12", "7", "5"]);
+  });
+
   it("副标题是当月天数与合计；当日详情列出当天玩的实例", async () => {
     await mount();
     expect(text()).toContain("2026年10月 · 5 天 · 共 5 小时");
@@ -859,45 +592,28 @@ describe("主页：游玩日历与洞察", () => {
     expect(document.querySelector('[aria-label="打开「生存」"]')).not.toBeNull();
   });
 
-  it("洞察：近 7 天、连续天数、常玩加载器与累计时长", async () => {
-    await mount();
-    expect(statLabel("近 7 天")).toBe("近 7 天 4.8 小时，较前 7 天 +1800%");
-    expect(statLabel("连续游玩")).toBe("连续游玩 3 天，继续保持");
-    expect(statLabel("常玩加载器")).toBe("常玩加载器 Fabric，近 30 天占 80%");
-    expect(statLabel("累计时长")).toBe("累计时长 43 小时，4 个实例");
-  });
-
-  it("连续游玩断了：只写 0 天，没有可以「继续保持」的；接上一天又写回来", async () => {
+  it("今天与昨天都未游玩时：问候卡改显近 30 天常玩加载器，避免摆出双零值；游戏退出有了今日记录后立即切回今日时长", async () => {
     let days = [day("2026-10-26", [["生存", 120]])];
     ipc.overrides.set("play_stats", (args: IpcArgs) => {
       const range = args.range as { from: string; to: string };
       return { from: range.from, to: range.to, days, total_minutes: 120, instances: [] };
     });
     await mount();
-    expect(statLabel("连续游玩")).toBe("连续游玩 0 天");
-    expect(text()).not.toContain("继续保持");
+    const greetCard = document.querySelector("h1")?.closest<HTMLElement>("[data-span]") as HTMLElement;
+    expect(greetCard.textContent).toContain("43 小时");
+    expect(greetCard.textContent).toContain("Fabric");
+    expect(greetCard.textContent).toContain("常玩加载器");
 
     days = [...days, day("2026-10-30", [["生存", 30]])];
     act(() => emit(GAME_EXIT_EVENT, { session_id: "reattach-4242-133000000000000000", version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 30 * MINUTE } satisfies GameExitEvent));
     await flush();
-    expect(statLabel("连续游玩")).toBe("连续游玩 1 天，继续保持");
+    expect(greetCard.textContent).toContain("30 分钟");
+    expect(greetCard.textContent).toContain("今天");
   });
 
-  it("wide 档：洞察并进第一排，与问候、继续游玩同排，跨 3 列", async () => {
-    vi.stubGlobal("innerWidth", 1440);
-    await mount();
-    const insights = document.querySelector('[aria-label="近 7 天每日游玩时长"]')?.closest<HTMLElement>("[data-span]");
-    const greeting = document.querySelector("h1")?.closest<HTMLElement>("[data-span]");
-    if (!insights || !greeting) throw new Error("找不到洞察卡或问候卡");
-    expect(insights.parentElement).toBe(greeting.parentElement);
-    expect(insights.style.getPropertyValue("--card-span-wide")).toBe("3");
-    expect(document.querySelector("h2")?.textContent).toBe("生存");
-  });
-
-  it("点近 7 天里的一天在日历里选中那天：选中标记跟着走，实例已删除与没玩的日子各有说明", async () => {
+  it("点近 7 天里的一天在日历里选中那天：没玩的日子除写「当天未游玩」外，顺带列出当月常玩实例并可点击直达", async () => {
     await mount();
     const picked = () => weekDays().flatMap((b) => (b.hasAttribute("data-picked") ? [b.getAttribute("aria-label")] : []));
-    // 打开主页时选中的是今天
     expect(picked()).toEqual(["10月30日 周五，游玩 1 小时 35 分钟，今天"]);
     click(weekDay("10月28日"));
     expect(picked()).toEqual(["10月28日 周三，游玩 30 分钟"]);
@@ -905,9 +621,16 @@ describe("主页：游玩日历与洞察", () => {
     expect(text()).toContain("10月28日 · 周三");
     expect(text()).toContain("30 分钟");
     expect(text()).toContain("当天游玩的实例已被删除");
+
     click(weekDay("10月27日"));
     expect(picked()).toEqual(["10月27日 周二，未游玩"]);
-    expect(text()).toContain("当天未游玩");
+    const detail = document.querySelector<HTMLElement>(`.${s.dayDetail}`) as HTMLElement;
+    expect(detail.textContent).toContain("当天未游玩");
+    expect(detail.textContent).toContain("当月常玩");
+    expect(detail.textContent).toContain("3 小时 35 分钟");
+    expect(detail.textContent).toContain("55 分钟");
+    click(buttonByLabel("打开「创造」"));
+    expect(nav.route).toEqual({ page: "instance", id: "创造", tab: "overview" });
   });
 
   it("近 7 天花期：今天是月初时点上个月的那天，日历选中它并翻到上个月", async () => {
@@ -922,7 +645,6 @@ describe("主页：游玩日历与洞察", () => {
   });
 
   it("近 7 天花期：七个日位从左到右排到今天，档位按当天分钟数取、各档边界与日历一致，没玩的日子是圆点、不写时长", async () => {
-    // 10-24 在第一条记录之前（无记录），其余六天依次压在各档的上下边界上
     const days = [
       day("2026-10-25", [["生存", 1]]),
       day("2026-10-26", [["生存", 59]]),
@@ -947,10 +669,8 @@ describe("主页：游玩日历与洞察", () => {
       "10月30日 周五，游玩 3 小时 20 分钟，今天",
     ]);
     expect(week.map(bloomLevel)).toEqual([0, 1, 1, 2, 2, 3, 4]);
-    // 图形区上方是当天时长的短写：不足 1 小时写分钟，满 1 小时写一位小数的小时、整点不写 .0、只舍不入（119 分钟写 1.9h，不进位）；无记录那天空着
     expect(week.map(dayValue)).toEqual(["", "1m", "59m", "1h", "1.9h", "2h", "3.3h"]);
     for (const b of week) expect([...b.children].map((el) => el.className)).toEqual([s.weekValue, s.weekSlot, s.weekLabel]);
-    // 只有今天带今天标记，星期写「今」；其余写星期
     expect(week.map((b) => b.hasAttribute("data-today"))).toEqual([false, false, false, false, false, false, true]);
     expect(week.map((b) => b.querySelector(`.${s.weekLabel}`)?.textContent)).toEqual(["六", "日", "一", "二", "三", "四", "今"]);
   });
@@ -958,7 +678,6 @@ describe("主页：游玩日历与洞察", () => {
   it("夜樱下日历格、图例与近 7 天的花期图形都按夜樱画，切回日樱一起换回来", async () => {
     ipc.overrides.set("set_appearance", (args: IpcArgs) => ({ mode: "night", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture", performance_mode: false, ui_scale: "100", ...(args.patch as object) }));
     await mount({ ...DEFAULT_APPEARANCE, mode: "night" });
-    // 带 data-level 又带 data-mode 的只有花期图形：日历里玩过的 5 天、图例 4 枚、近 7 天里玩过的 4 天
     const modes = () => [...document.querySelectorAll<HTMLElement>("[data-level][data-mode]")].map((el) => el.dataset.mode);
     expect(modes()).toEqual(Array(13).fill("night"));
     expect(weekDays().map(bloomLevel)).toEqual([0, 0, 3, 0, 1, 1, 2]);
@@ -972,7 +691,6 @@ describe("主页：游玩日历与洞察", () => {
 
   it("近 7 天花期：随机的时长下每个日位的档位都与日历的分档一致", async () => {
     const dates = ["2026-10-24", "2026-10-25", "2026-10-26", "2026-10-27", "2026-10-28", "2026-10-29", "2026-10-30"];
-    // 约四分之一的日子没玩；玩了的在 1 到 400 分钟之间，四档都落得到
     const minutes = dates.map(() => (Math.random() < 0.25 ? 0 : 1 + Math.floor(Math.random() * 400)));
     const days = dates.flatMap((date, i) => (minutes[i] === 0 ? [] : [day(date, [["生存", minutes[i]]])]));
     ipc.overrides.set("play_stats", (args: IpcArgs) => {
@@ -997,18 +715,14 @@ describe("主页：游玩日历与洞察", () => {
     expect(tip.textContent).toBe("10月28日 周三，游玩 30 分钟");
   });
 
-  it("停在主页时重扫因数据格式被拒：常玩加载器、累计时长与当日实例换成无法读取，淡出中的旧层留着最后一次的值，不按清空的列表重算", async () => {
+  it("停在主页时重扫因数据格式被拒：问候卡累计时长与当日实例换成无法读取，淡出中的旧层留着最后一次的值，不按清空的列表重算", async () => {
     await mount();
-    const tiles = (prefix: string, leaving: boolean) =>
-      [...document.querySelectorAll<HTMLElement>('[role="group"][aria-label]')]
-        .filter((g) => g.getAttribute("aria-label")?.startsWith(prefix) && (g.closest("[inert]") !== null) === leaving)
-        .map((g) => g.getAttribute("aria-label"));
+    const greetCard = document.querySelector("h1")?.closest<HTMLElement>("[data-span]") as HTMLElement;
     const dayDetail = document.querySelector<HTMLElement>(`.${s.dayDetail}`);
     if (dayDetail === null) throw new Error("找不到当日详情");
-    expect(tiles("常玩加载器", false)).toEqual(["常玩加载器 Fabric，近 30 天占 80%"]);
-    expect(tiles("累计时长", false)).toEqual(["累计时长 43 小时，4 个实例"]);
+    expect(greetCard.textContent).toContain("43 小时");
+    expect(greetCard.textContent).toContain("累计 · 4 个实例");
 
-    // 同一次提交里实例列表清空、切片置为出错（store 的 adoptScanRefusal）
     ipc.overrides.set("list_instances", () => {
       throw new IpcError("game_dir_data_too_new", "游戏目录的数据格式 3 比这一版认得的 2 新", { path: "D:\\Games\\.minecraft", found: 3, supported: 2, written_by: "1.1.0-dev.57", written_by_channel: "dev" });
     });
@@ -1019,16 +733,13 @@ describe("主页：游玩日历与洞察", () => {
     expect(launcher.state.status.instances.kind).toBe("error");
     expect(launcher.state.instances).toEqual([]);
 
-    // 在场的换成无法读取；淡出中的旧层还在文档里（带 inert），写的仍是出错前的值，不是「暂无」「0 个实例」「已被删除」
-    expect(tiles("常玩加载器", false)).toEqual(["常玩加载器 未知"]);
-    expect(tiles("常玩加载器", true)).toEqual(["常玩加载器 Fabric，近 30 天占 80%"]);
-    expect(tiles("累计时长", false)).toEqual(["累计时长 未知，无法读取实例列表"]);
-    expect(tiles("累计时长", true)).toEqual(["累计时长 43 小时，4 个实例"]);
+    const leavingStats = [...greetCard.querySelectorAll<HTMLElement>("[inert]")].map((el) => el.textContent);
+    expect(leavingStats.some((t) => t?.includes("43 小时") && t.includes("累计 · 4 个实例"))).toBe(true);
+    expect(greetCard.textContent).toContain("无法读取实例列表");
     const leavingRows = [...dayDetail.querySelectorAll<HTMLElement>("[inert] [aria-label]")].map((el) => el.getAttribute("aria-label"));
     expect(leavingRows).toEqual(["打开「生存」"]);
     expect(dayDetail.textContent).toContain("无法读取实例列表");
     expect(dayDetail.textContent).not.toContain("当天游玩的实例已被删除");
-    expect(text()).not.toContain("暂无");
     expect(text()).not.toContain("0 个实例");
   });
 
@@ -1055,22 +766,24 @@ describe("主页：游玩日历与洞察", () => {
     expect(text()).toContain("存档「山顶小屋」");
   });
 
-  it("游玩记录读不出但统计读得出：大卡与洞察写无法读取，不写尚未游玩与 0 分钟", async () => {
+  it("游玩记录读不出但统计读得出：大卡与问候卡写无法读取，不写尚未游玩与 0 分钟", async () => {
     instances = instances.map((i) => ({ ...i, playtime_min: null, last_played_at: null, play_error: { kind: "play_records", path: "playtime.json", error: "EOF" } }));
     await mount();
     expect(text()).toContain("无法读取上次游玩时间");
     expect(text()).toContain("无法读取累计时长");
     expect(text()).not.toContain("尚未游玩");
     expect(text()).not.toContain("累计 0 分钟");
-    expect(document.querySelector('[aria-label^="累计时长 未知，"]')?.textContent).toContain("累计时长未知");
+    const greetCard = document.querySelector("h1")?.closest<HTMLElement>("[data-span]") as HTMLElement;
+    expect(greetCard.textContent).toContain("未知");
+    expect(greetCard.textContent).toContain("累计 · 4 个实例");
   });
 
-  it("游玩记录读取失败：两张卡原位报错，重试再请求一次", async () => {
+  it("游玩记录读取失败：日历原位报错，重试再请求一次", async () => {
     ipc.overrides.set("play_stats", () => {
       throw new IpcError("io", "playtime.json 读不出来");
     });
     await mount();
-    expect(text().match(/游玩记录读取失败/g)).toHaveLength(2);
+    expect(text().match(/游玩记录读取失败/g)).toHaveLength(1);
     expect(text()).toContain("playtime.json 读不出来");
     const before = callsOf(ipc, "play_stats").length;
     click(buttonByText("重试"));
