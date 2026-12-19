@@ -136,12 +136,12 @@ describe("执行", () => {
     expect(sourceMods.map((m) => m.file_name).sort()).toEqual(["AANobbMI-0.5.3.jar", "P7dR8mSH-0.92.2.jar", "gvQqBUqZ-0.11.2.jar.disabled", "handmade-1.0.jar"]);
     // 除了路径换到副本的 mods 目录下，逐项一致
     const copyMods = await listMods(COPY);
-    expect(copyMods.map((m) => ({ ...m, path: m.path.replace(`/${COPY}/`, `/${FABRIC}/`) }))).toEqual(sourceMods);
-    expect(copyMods.every((m) => m.path.includes(`/versions/${COPY}/mods/`))).toBe(true);
+    expect(copyMods.map((m) => ({ ...m, path: m.path.replace(`\\${COPY}\\`, `\\${FABRIC}\\`) }))).toEqual(sourceMods);
+    expect(copyMods.every((m) => m.path.includes(`\\versions\\${COPY}\\mods\\`))).toBe(true);
     expect(await listHistory(COPY)).toEqual(await listHistory(FABRIC));
     expect(await listHistory(COPY)).toHaveLength(1);
 
-    expect(await setModEnabled(COPY, "AANobbMI-0.5.3.jar", false)).toMatch(`/versions/${COPY}/mods/AANobbMI-0.5.3.jar.disabled`);
+    expect(await setModEnabled(COPY, "AANobbMI-0.5.3.jar", false)).toContain(`\\versions\\${COPY}\\mods\\AANobbMI-0.5.3.jar.disabled`);
     expect((await listMods(COPY)).map((m) => m.file_name)).toContain("AANobbMI-0.5.3.jar.disabled");
     expect((await listMods(FABRIC)).map((m) => m.file_name)).toContain("AANobbMI-0.5.3.jar");
     expect((await listMods(FABRIC)).map((m) => m.file_name)).not.toContain("AANobbMI-0.5.3.jar.disabled");

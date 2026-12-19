@@ -154,7 +154,7 @@ describe("整合包 mock", () => {
     const outcome = await installModpack("t-1", mockGameDir(), { ...platform, version_id: "fo-641" }, null, []);
     off();
     expect(outcome.version_id).toBe("Fabulously Optimized");
-    expect(outcome.version_dir).toBe("D:/Games/.minecraft/versions/Fabulously Optimized");
+    expect(outcome.version_dir).toBe("D:\\Games\\Launcher\\.minecraft\\versions\\Fabulously Optimized");
     expect(outcome.modpack).toMatchObject({ format: "modrinth", platform: "modrinth", project_id: "1KVo5zza", version_id: "fo-641", name: "Fabulously Optimized", version: "6.4.1" });
     // 导入的实例出现在实例列表里，设置为强制隔离。
     expect((await listInstances()).map((i) => i.id)).toContain("Fabulously Optimized");
@@ -891,7 +891,7 @@ describe("导出整合包 mock", () => {
       ["AANobbMI-0.5.3.jar", "AANobbMI", "sodium-053", "Sodium", "ledger"],
       ["P7dR8mSH-0.92.2.jar", "P7dR8mSH", "fapi-0922", "Fabric API", "ledger"],
     ]);
-    expect(preview.bundled).toEqual([{ file_name: "handmade-1.0.jar", path: "C:/Games/.minecraft/versions/1.20.1-Fabric/mods/handmade-1.0.jar", size: 4096, reason: "unlisted" }]);
+    expect(preview.bundled).toEqual([{ file_name: "handmade-1.0.jar", path: "D:\\Games\\Launcher\\.minecraft\\versions\\1.20.1-Fabric\\mods\\handmade-1.0.jar", size: 4096, reason: "unlisted" }]);
     expect(preview.disabled.map((m) => [m.file_name, m.size, m.reason])).toEqual([["gvQqBUqZ-0.11.2.jar.disabled", 524_288, "disabled"]]);
     expect(preview.extras.map((e) => e.extra)).toEqual([...EXPORT_EXTRAS]);
     expect(preview.extras.map((e) => [e.extra, e.files, e.default_selected])).toEqual([
@@ -1037,7 +1037,7 @@ describe("导出整合包 mock", () => {
     const running = exportModpack("t-mods", mockGameDir(), FABRIC, base);
     await reached;
     expect(await setModsEnabled(FABRIC, ["AANobbMI-0.5.3.jar"], false)).toEqual([
-      { status: "ok", file_name: "AANobbMI-0.5.3.jar", path: "C:/Games/.minecraft/versions/1.20.1-Fabric/mods/AANobbMI-0.5.3.jar.disabled" },
+      { status: "ok", file_name: "AANobbMI-0.5.3.jar", path: "D:\\Games\\Launcher\\.minecraft\\versions\\1.20.1-Fabric\\mods\\AANobbMI-0.5.3.jar.disabled" },
     ]);
     await setModUpdateHold(FABRIC, "P7dR8mSH-0.92.2.jar", { kind: "ignored" });
     expect((await running).path).toBe(DEST);
