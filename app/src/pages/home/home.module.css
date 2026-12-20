@@ -357,6 +357,12 @@
   flex: 1;
 }
 
+/* 有截图或自定义背景的离屏常驻卡：垫在底层隐藏保活，已画好的高清 <canvas> 与位图不随翻卡卸载重解 */
+.slotCard[data-role="resident"] {
+  box-shadow: none;
+  pointer-events: none;
+}
+
 /* 每张实心卡自己的内裁切层：底图铺满整张卡，随整张卡一起滑动，绝不脱离卡框露出顶边缝隙 */
 .slotClip {
   position: relative;
@@ -419,7 +425,7 @@
   opacity: 1;
 }
 
-.heroFrame:has(.heroCover:is([data-source="texture"], [data-source="remote"])) .slotDot:not([data-active="true"]) {
+.heroFrame:has(.slotCard[data-role="front"] .heroCover:is([data-source="texture"], [data-source="remote"])) .slotDot:not([data-active="true"]) {
   background: var(--sk-on-media);
 }
 

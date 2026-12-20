@@ -39,7 +39,7 @@ import { describeError } from "../../state/errors";
 import { useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
 import { useGameDirectories } from "../../state/queries/catalog";
 import { useInstanceContent } from "../../state/queries/instance";
-import { useScreenshots } from "../../state/screenshots";
+import { readScreenshots, useScreenshots } from "../../state/screenshots";
 import { findInstance, gameDirInUse } from "../../state/selectors";
 import type { SliceStatus } from "../../state/store";
 import { Button } from "../../ui/Button";
@@ -60,6 +60,40 @@ import s from "./home.module.css";
 
 const RAIL_MAX_DOTS = 7;
 const FALLBACK_STAGE_HEIGHT = 272;
+/** 卡槽内同时常驻保活的图片底图（截图或自定义背景）卡片上限，兼顾零卡顿切换与显存预算。 */
+const DECK_RESIDENT_MEDIA_LIMIT = 12;
+/** 首张大卡挂稳后再逐个后台探测其余实例是否有截图并预热画布，不抢首屏挂载帧。 */
+export const HERO_PREWARM_DELAY_MS = 120;
+const EMPTY_SLOTS: readonly number[] = [];
+
+function skipHeroShots(inst: InstanceSummary): boolean {
+  return (
+    inst.background !== "follow" ||
+    inst.placeholder ||
+    inst.status === "installing" ||
+    inst.status === "broken" ||
+    (inst.lastPlayedAt === null && (inst.playtimeMin === null || inst.playtimeMin === 0))
+  );
+}
+
+function hasConfiguredHeroImage(inst: InstanceSummary): boolean {
+  return inst.background === "image" && inst.backgroundImage !== null;
+}
+
+function nearestCandidateSlot(slots: readonly number[], p: number): number | null {
+  if (slots.length === 0) return null;
+  if (slots.length === 1) return slots[0];
+  let best = slots[0];
+  let bestDist = Math.abs(best - p);
+  for (let i = 1; i < slots.length; i++) {
+    const dist = Math.abs(slots[i] - p);
+    if (dist < bestDist) {
+      best = slots[i];
+      bestDist = dist;
+    }
+  }
+  return best;
+}
 
 export interface ContinueCardProps {
   span: ResponsiveValue;
@@ -336,6 +370,42 @@ function HeroFrame({ deck }: { deck: readonly InstanceSummary[] }) {
   const progressMv = useMotionValue(0);
   const animRef = useRef<AnimationPlaybackControls | null>(null);
   const [range, setRange] = useState<readonly [number, number]>([0, 0]);
+  const [shotMediaIds, setShotMediaIds] = useState<ReadonlySet<string>>(() => new Set());
+
+  const markShotMedia = useCallback((id: string, hasShot: boolean) => {
+    setShotMediaIds((prev) => {
+      if (prev.has(id) === hasShot) return prev;
+      const next = new Set(prev);
+      if (hasShot) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+
+  // 后台闲时预探测卡组中「跟随默认」的实例是否真有截图：有截图的提前挂载常驻层把大图解码画好，滚入滚出都不现解不卸载
+  useEffect(() => {
+    const candidates = deck.filter((inst, idx) => idx > 0 && !skipHeroShots(inst)).slice(0, DECK_RESIDENT_MEDIA_LIMIT);
+    if (candidates.length === 0) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void (async () => {
+        for (const inst of candidates) {
+          if (cancelled) return;
+          try {
+            const shots = await readScreenshots(inst.id);
+            if (cancelled) return;
+            markShotMedia(inst.id, shots.length > 0);
+          } catch {
+            // 后台预热只探测是否有截图可常驻；读取失败不打扰当前卡面
+          }
+        }
+      })();
+    }, HERO_PREWARM_DELAY_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [deck, markShotMedia]);
 
   const topId = ids[0];
   const pinnedTopIdRef = useRef(topId);
@@ -439,8 +509,27 @@ function HeroFrame({ deck }: { deck: readonly InstanceSummary[] }) {
     }
   };
 
-  const slots: number[] = [];
-  for (let k = range[0]; k <= range[1]; k++) slots.push(k);
+  const slotsByIdx = new Map<number, number[]>();
+  for (let k = range[0]; k <= range[1]; k++) {
+    const idx = wrapDeckIndex(k, 0, ids.length);
+    const list = slotsByIdx.get(idx);
+    if (list === undefined) slotsByIdx.set(idx, [k]);
+    else list.push(k);
+  }
+
+  const residentIdxSet = new Set<number>();
+  for (let offset = 0; offset < deck.length && residentIdxSet.size < DECK_RESIDENT_MEDIA_LIMIT; offset++) {
+    const idx = (activeIndex + offset) % deck.length;
+    const inst = deck[idx];
+    if (hasConfiguredHeroImage(inst) || (inst.background === "follow" && shotMediaIds.has(inst.id))) {
+      residentIdxSet.add(idx);
+    }
+  }
+
+  const renderedIndices: number[] = [];
+  for (let idx = 0; idx < ids.length; idx++) {
+    if (slotsByIdx.has(idx) || residentIdxSet.has(idx)) renderedIndices.push(idx);
+  }
 
   return (
     <div
@@ -455,22 +544,20 @@ function HeroFrame({ deck }: { deck: readonly InstanceSummary[] }) {
       tabIndex={multiple ? 0 : undefined}
       onKeyDown={multiple ? onKeyDown : undefined}
     >
-      {slots.map((k) => {
-        const idx = wrapDeckIndex(k, 0, ids.length);
-        return (
-          <SlotCardView
-            key={k}
-            slotIndex={k}
-            targetStep={step}
-            progressMv={progressMv}
-            measuredHeight={measuredHeight}
-            reduced={reduced}
-            instanceId={ids[idx]}
-            position={idx + 1}
-            total={ids.length}
-          />
-        );
-      })}
+      {renderedIndices.map((idx) => (
+        <SlotCardView
+          key={ids[idx]}
+          candidateSlots={slotsByIdx.get(idx) ?? EMPTY_SLOTS}
+          targetStep={step}
+          progressMv={progressMv}
+          measuredHeight={measuredHeight}
+          reduced={reduced}
+          instanceId={ids[idx]}
+          position={idx + 1}
+          total={ids.length}
+          onShotMediaChange={markShotMedia}
+        />
+      ))}
       {multiple && <SlotRail deck={deck} activeIndex={activeIndex} currentStep={step} onStepTo={goToStep} />}
     </div>
   );
@@ -510,7 +597,7 @@ function SlotRail({
 }
 
 interface SlotCardViewProps {
-  slotIndex: number;
+  candidateSlots: readonly number[];
   targetStep: number;
   progressMv: MotionValue<number>;
   measuredHeight: number;
@@ -518,6 +605,7 @@ interface SlotCardViewProps {
   instanceId: string;
   position: number;
   total: number;
+  onShotMediaChange: (id: string, hasShot: boolean) => void;
 }
 
 function SlotCardView(props: SlotCardViewProps) {
@@ -528,36 +616,51 @@ function SlotCardView(props: SlotCardViewProps) {
 
 function SlotCardBody({
   inst,
-  slotIndex,
+  candidateSlots,
   targetStep,
   progressMv,
   measuredHeight,
   reduced,
   position,
   total,
+  onShotMediaChange,
 }: SlotCardViewProps & { inst: InstanceSummary }) {
   const cover = useInstanceCover(inst);
-  const isTarget = slotIndex === targetStep;
-  const backdrop = useHeroBackdrop(inst);
+  const isTarget = candidateSlots.includes(targetStep);
+  const isParked = candidateSlots.length === 0;
+  const role = isTarget ? "front" : isParked ? "resident" : "leaving";
+  const backdrop = useHeroBackdrop(inst, onShotMediaChange);
   const trackHeight = measuredHeight > 0 ? measuredHeight : FALLBACK_STAGE_HEIGHT;
 
-  const y = useTransform(progressMv, (p) => heroSlotPose(slotIndex - p, trackHeight, reduced).y);
-  const scale = useTransform(progressMv, (p) => heroSlotPose(slotIndex - p, trackHeight, reduced).scale);
-  const opacity = useTransform(progressMv, (p) => heroSlotPose(slotIndex - p, trackHeight, reduced).opacity);
-  const scrimOpacity = useTransform(progressMv, (p) => heroSlotPose(slotIndex - p, trackHeight, reduced).scrim);
+  const y = useTransform(progressMv, (p) => {
+    const slot = nearestCandidateSlot(candidateSlots, p);
+    return slot === null ? 0 : heroSlotPose(slot - p, trackHeight, reduced).y;
+  });
+  const scale = useTransform(progressMv, (p) => {
+    const slot = nearestCandidateSlot(candidateSlots, p);
+    return slot === null ? 1 : heroSlotPose(slot - p, trackHeight, reduced).scale;
+  });
+  const opacity = useTransform(progressMv, (p) => {
+    const slot = nearestCandidateSlot(candidateSlots, p);
+    return slot === null ? 0 : heroSlotPose(slot - p, trackHeight, reduced).opacity;
+  });
+  const scrimOpacity = useTransform(progressMv, (p) => {
+    const slot = nearestCandidateSlot(candidateSlots, p);
+    return slot === null ? 0 : heroSlotPose(slot - p, trackHeight, reduced).scrim;
+  });
 
   return (
     <motion.div
       className={s.slotCard}
       data-slot-card=""
-      data-role={isTarget ? "front" : "leaving"}
+      data-role={role}
       data-flow={isTarget ? "true" : undefined}
       inert={!isTarget}
       aria-hidden={!isTarget ? true : undefined}
-      style={{ zIndex: isTarget ? 20 : 10, y, scale, opacity }}
+      style={{ zIndex: isTarget ? 20 : isParked ? 0 : 10, y, scale, opacity }}
     >
       <div className={s.slotClip}>
-        <Cover hue={cover.hue} seed={inst.id} height={measuredHeight} {...backdrop} shade="left" className={s.heroCover} />
+        <Cover hue={cover.hue} seed={inst.id} height={measuredHeight} {...backdrop} retainBitmap shade="left" className={s.heroCover} />
         <motion.span className={s.slotScrim} aria-hidden="true" style={{ opacity: scrimOpacity }} />
         <HeroDetails inst={inst} cover={cover} position={position} total={total} />
       </div>
@@ -569,17 +672,20 @@ function SlotCardBody({
  * 大卡底图：玩家为该实例显式指定了背景（渐变花瓣、材质平铺或自定义图片）时照实例设置画；
  * 保持「跟随默认」时优先取最新一张游戏截图铺作宽屏剧照，尚未截图时回落渐变花瓣，避免把 16×16 材质贴图直接拉满八列大卡。
  */
-function useHeroBackdrop(inst: InstanceSummary): CoverBackdropProps {
+function useHeroBackdrop(inst: InstanceSummary, onShotMediaChange: (id: string, hasShot: boolean) => void): CoverBackdropProps {
   const backdrop = useCoverBackdrop(inst);
-  const skipShots =
-    inst.background !== "follow" ||
-    inst.placeholder ||
-    inst.status === "installing" ||
-    inst.status === "broken" ||
-    (inst.lastPlayedAt === null && (inst.playtimeMin === null || inst.playtimeMin === 0));
+  const skipShots = skipHeroShots(inst);
   const shots = useScreenshots(skipShots ? null : inst.id);
+  const settledFollowShots = !skipShots && shots.status === "ready";
+  const hasFollowShot = settledFollowShots && shots.data.length > 0;
+
+  useEffect(() => {
+    if (!settledFollowShots) return;
+    onShotMediaChange(inst.id, hasFollowShot);
+  }, [hasFollowShot, inst.id, onShotMediaChange, settledFollowShots]);
+
   if (inst.background !== "follow") return backdrop;
-  if (!skipShots && shots.status === "ready" && shots.data.length > 0) {
+  if (hasFollowShot) {
     return { remoteUrl: shots.data[0].url, texture: null };
   }
   return { remoteUrl: null, texture: null };

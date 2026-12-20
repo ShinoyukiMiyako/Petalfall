@@ -48,6 +48,8 @@ export interface CoverProps {
   identity?: { instanceId: string; cover: InstanceCover } | null;
   /** 远程图或材质平铺上放文字时的压暗区：下方 42% 或左侧 55%。 */
   shade?: "bottom" | "left" | null;
+  /** 解码后的远程位图是否保留在常驻缓存（反复切换的大卡用，重挂或切页回来直接同步命中、不再重解与闪回）。 */
+  retainBitmap?: boolean;
   /** 叠在卡面上的内容（标题等）。 */
   children?: ReactNode;
   className?: string;
@@ -66,7 +68,7 @@ export interface CoverProps {
  * 新的形态垫到最下面，旧的一层留在上面淡出，淡完才卸下，身份方块随之淡入。
  * 首帧就有的形态（平铺材质已在缓存里）不播淡入，跟着所在页面的入场走。
  */
-export function Cover({ hue, seed, height, remoteUrl = null, texture = null, identity = null, shade = null, children, className }: CoverProps) {
+export function Cover({ hue, seed, height, remoteUrl = null, texture = null, identity = null, shade = null, retainBitmap = false, children, className }: CoverProps) {
   const ref = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dpr = useDevicePixelRatio();
@@ -87,9 +89,9 @@ export function Cover({ hue, seed, height, remoteUrl = null, texture = null, ide
     return () => observer.disconnect();
   }, []);
 
-  // 宽度量出来之前不加载：解码尺寸按卡面最长边 × dpr × 2 封顶，再向上取整到档位
+  // 宽度量出来之前不加载：解码尺寸按卡面最长边 × dpr × 2 封顶，再向上取整到档位；常驻卡面不等待视口观察器异步回报
   const maxEdge = Math.ceil((Math.max(width, height) * dpr * 2) / DECODE_EDGE_STEP_PX) * DECODE_EDGE_STEP_PX;
-  const image = useRemoteImage(remoteUrl, near && width > 0, maxEdge);
+  const image = useRemoteImage(remoteUrl, (retainBitmap || near) && width > 0, maxEdge, "thumb", retainBitmap);
   const remote = image.status === "ready";
   const textured = !remote && tile !== null;
   const target: LayerFace =
