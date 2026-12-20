@@ -1981,7 +1981,7 @@ describe("设置页：游戏", () => {
       const titles = all('[role="region"] h3').map((h) => h.textContent);
       expect(titles.slice(titles.indexOf("版本隔离"), titles.indexOf("游戏目录") + 1)).toEqual(["版本隔离", "新实例", "游戏目录"]);
       expect(section("新实例").textContent).toContain(
-        "新建实例与导入整合包时，将实例设置中保存的默认设置（键位、视距、服务器列表）补充到新实例，实例中已有的文件保持不变。关闭后一律不沿用，已保存的默认设置仍保留。",
+        "新建实例与导入整合包时，自动补充已保存的默认设置（options.txt 键位与视距、servers.dat 服务器列表，以及 OptiFine 设置文件），实例中已有的文件保持不变。关闭后一律不沿用，已保存的默认设置仍保留。",
       );
     });
 

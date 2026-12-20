@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoJavaDesc, DISK_USAGE_COPY, HIDDEN_VERSIONS_COPY } from "./copy";
+import { autoJavaDesc, DISK_USAGE_COPY, HIDDEN_VERSIONS_COPY, NEW_INSTANCE_COPY } from "./copy";
 
 describe("繁体界面的 Java 与依赖版本文案", () => {
   it("自动选择的说明按自动下载的开关换句尾，还没有实例时不列主版本", () => {
@@ -20,5 +20,14 @@ describe("繁体界面的 Java 与依赖版本文案", () => {
       "「fabric-loader-0.16.10-1.20.1」：繼承的版本遺失，請在實例庫中修復或刪除繼承它的實例",
     );
     expect(DISK_USAGE_COPY.unresolvedLine({ id: "共用", reason: "version_json", kind: "linked" })).toBe("「共用」：無法讀取版本 JSON。此版本是 versions 資料夾中的目錄連接點，實例庫中不會顯示，請在該資料夾中修復或移除");
+  });
+
+  it("新实例默认设置使用台湾惯用语，来源与文件清单插值准确", () => {
+    const now = 1_700_000_000_000;
+    expect(NEW_INSTANCE_COPY.template).toBe("沿用預設設定");
+    expect(NEW_INSTANCE_COPY.templateDesc).toContain("伺服器清單");
+    expect(NEW_INSTANCE_COPY.source(now - 180_000, now)).toEqual({ before: "取自「", after: "」，3 分鐘前儲存" });
+    expect(NEW_INSTANCE_COPY.source(null, now)).toEqual({ before: "取自「", after: "」" });
+    expect(NEW_INSTANCE_COPY.files(["options.txt", "servers.dat"])).toBe("包含檔案：options.txt、servers.dat");
   });
 });

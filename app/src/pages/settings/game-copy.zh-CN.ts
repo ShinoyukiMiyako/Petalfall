@@ -132,11 +132,34 @@ export const ISOLATION_LEVEL = {
   all: { label: "全部隔离", desc: "每个实例使用独立的 .minecraft，互不影响，占用空间最多" },
 } as const;
 
-/** 新实例的默认设置在实例设置里保存，这里只管新建与导入整合包时沿不沿用。 */
-export const NEW_INSTANCE_COPY = {
+/** 新实例默认设置的沿用开关，以及在全局设置中直接查看、从实例提取保存与清除。 */
+export const NEW_INSTANCE_TEXT = {
   title: "新实例",
   template: "沿用默认设置",
-  templateDesc: "新建实例与导入整合包时，将实例设置中保存的默认设置（键位、视距、服务器列表）补充到新实例，实例中已有的文件保持不变。关闭后一律不沿用，已保存的默认设置仍保留。",
+  templateDesc:
+    "新建实例与导入整合包时，自动补充已保存的默认设置（options.txt 键位与视距、servers.dat 服务器列表，以及 OptiFine 设置文件），实例中已有的文件保持不变。关闭后一律不沿用，已保存的默认设置仍保留。",
+  manageTitle: "当前默认设置",
+  sourceSaved: (relative: string) => ({ before: "取自「", after: `」，${relative}保存` }),
+  sourceUnsaved: { before: "取自「", after: "」" },
+  unknownSource: "已保存默认设置文件（来自数据目录）",
+  files: (names: readonly string[]) => `包含文件：${names.join("、")}`,
+  absent: "暂无默认设置，可从已有实例提取保存。",
+  noInstancesHint: "当前游戏目录中暂无实例，新建或导入并启动一次游戏后即可提取。",
+  noReadyInstancesHint: "现有实例正在安装，完成后即可提取。",
+  readFailed: "无法读取默认设置",
+  instanceLabel: "用于提取默认设置的实例",
+  noInstancesPlaceholder: "暂无可用实例",
+  noInstancesReason: "当前游戏目录中暂无实例",
+  noReadyInstancesReason: "现有实例正在安装，完成后才能提取",
+  save: "保存为默认",
+  clear: "清除",
+  busy: {
+    installing: "安装任务正在写入该实例的文件夹，完成后才能保存",
+    renaming: "正在重命名该实例，完成后才能保存",
+    deleting: "正在删除该实例",
+    moving: "该实例正在移动到其他游戏目录，完成后才能保存",
+    cloning: "正在复制该实例，完成后才能保存",
+  },
 } as const;
 
 export const GAME_DIR_COPY = {

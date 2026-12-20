@@ -129,11 +129,34 @@ export const ISOLATION_LEVEL = {
   all: { label: "全部隔離", desc: "每個實例使用獨立的 .minecraft，互不影響，佔用空間最多" },
 } satisfies Copy<typeof zh.ISOLATION_LEVEL>;
 
-export const NEW_INSTANCE_COPY = {
+export const NEW_INSTANCE_TEXT = {
   title: "新實例",
   template: "沿用預設設定",
-  templateDesc: "建立實例與匯入整合包時，將實例設定中儲存的預設設定（按鍵設定、顯示距離、伺服器清單）補充到新實例，實例中既有的檔案保持不變。關閉後一律不沿用，已儲存的預設設定仍會保留。",
-} satisfies Copy<typeof zh.NEW_INSTANCE_COPY>;
+  templateDesc:
+    "建立實例與匯入整合包時，自動補充已儲存的預設設定（options.txt 按鍵設定與顯示距離、servers.dat 伺服器清單，以及 OptiFine 設定檔），實例中既有的檔案保持不變。關閉後一律不沿用，已儲存的預設設定仍會保留。",
+  manageTitle: "目前的預設設定",
+  sourceSaved: (relative: string) => ({ before: "取自「", after: `」，${relative}儲存` }),
+  sourceUnsaved: { before: "取自「", after: "」" },
+  unknownSource: "已儲存預設設定檔（來自資料目錄）",
+  files: (names: readonly string[]) => `包含檔案：${names.join("、")}`,
+  absent: "尚無預設設定，可從既有實例擷取並儲存。",
+  noInstancesHint: "目前遊戲目錄中尚無實例，建立或匯入並啟動一次遊戲後即可擷取。",
+  noReadyInstancesHint: "既有實例正在安裝，完成後即可擷取。",
+  readFailed: "無法讀取預設設定",
+  instanceLabel: "用於擷取預設設定的實例",
+  noInstancesPlaceholder: "尚無可用實例",
+  noInstancesReason: "目前遊戲目錄中尚無實例",
+  noReadyInstancesReason: "既有實例正在安裝，完成後才能擷取",
+  save: "儲存為預設",
+  clear: "清除",
+  busy: {
+    installing: "安裝任務正在寫入該實例的資料夾，完成後才能儲存",
+    renaming: "正在重新命名該實例，完成後才能儲存",
+    deleting: "正在刪除該實例",
+    moving: "該實例正在移動到其他遊戲目錄，完成後才能儲存",
+    cloning: "正在複製該實例，完成後才能儲存",
+  },
+} satisfies Copy<typeof zh.NEW_INSTANCE_TEXT>;
 
 export const GAME_DIR_COPY = {
   title: "遊戲目錄",

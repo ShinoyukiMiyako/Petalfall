@@ -12,7 +12,7 @@ import { stubCanvas } from "../../../art/illustrations/test-canvas";
 import { LOADING_DELAY_MS } from "../../../domain/limits";
 import type { GameDirectoryDto } from "../../../ipc/config";
 import { IpcError } from "../../../ipc/errors";
-import type { InstanceDto } from "../../../ipc/instances";
+import type { InstanceDto, TemplateInfoDto } from "../../../ipc/instances";
 import { mockInvoke, resetMocks } from "../../../ipc/mock";
 import type { MemoryAdviceDto } from "../../../ipc/system";
 import { OverlayRoot } from "../../../shell/overlay";
@@ -378,6 +378,173 @@ describe("游戏 · 其他文件夹", () => {
   });
 });
 
+describe("游戏 · 新实例默认设置管理", () => {
+  function instancePicker(root: HTMLElement): HTMLButtonElement {
+    const found = [...root.querySelectorAll<HTMLButtonElement>('[role="combobox"]')].find(
+      (el) => el.getAttribute("aria-label") === "用于提取默认设置的实例",
+    );
+    if (found === undefined) throw new Error("找不到实例选择下拉框");
+    return found;
+  }
+
+  async function pickInstance(root: HTMLElement, label: string) {
+    await click(instancePicker(root));
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) => el.textContent === label);
+    if (option === undefined) throw new Error(`下拉列表中没有实例「${label}」`);
+    await click(option);
+  }
+
+  it("全局选择实例保存为默认设置、展示来源与已含文件，清除后恢复空状态并将焦点从「清除」移交到「保存为默认」", async () => {
+    await mountGame();
+    const newInst = card("新实例");
+    expect(newInst.textContent).toContain("暂无默认设置，可从已有实例提取保存。");
+
+    const clear = buttonIn(newInst, "清除");
+    const save = buttonIn(newInst, "保存为默认");
+    const slot = clear.closest<HTMLElement>(`.${s.templateClearSlot}`);
+    if (slot === null) throw new Error("「清除」不在常驻占位槽里");
+    expect(slot.hasAttribute("inert")).toBe(true);
+    expect(slot.hasAttribute("data-hidden")).toBe(true);
+
+    // 选择游玩过的实例「1.21」并保存为默认设置
+    await pickInstance(newInst, "1.21");
+    expect(instancePicker(newInst).textContent).toBe("1.21");
+    await click(save);
+    expect(callsOf(ipc, "save_instance_as_template")).toEqual([{ id: "1.21" }]);
+    expect(newInst.textContent).toContain("取自「1.21」，");
+    expect(newInst.textContent).toContain("保存");
+    expect(newInst.textContent).toContain("包含文件：options.txt、servers.dat");
+    expect(slot.hasAttribute("inert")).toBe(false);
+    expect(slot.hasAttribute("data-hidden")).toBe(false);
+
+    // 焦点在「清除」上时点击清除：按钮仍挂在槽里占宽，进入 inert 隐藏态，焦点平滑移交到「保存为默认」
+    act(() => clear.focus());
+    expect(document.activeElement).toBe(clear);
+    await click(clear);
+    expect(callsOf(ipc, "clear_template")).toHaveLength(1);
+    expect(newInst.contains(clear)).toBe(true);
+    expect(slot.hasAttribute("inert")).toBe(true);
+    expect(slot.hasAttribute("data-hidden")).toBe(true);
+    expect(newInst.textContent).toContain("暂无默认设置，可从已有实例提取保存。");
+    expect(document.activeElement).toBe(save);
+  });
+
+  it("来源实例为空（手放进数据目录的文件）时写出数据目录来源并列出实际文件；默认选中按 source_instance 回退，过滤安装中的实例", async () => {
+    const listed = await mockInvoke<InstanceDto[]>("list_instances");
+    // 第一个实例正在安装（应被过滤），第二个与第三个就绪
+    const [first, second, third] = listed;
+    ipc.overrides.set("list_instances", () =>
+      listed.map((i) => (i.id === first.id ? { ...i, activity: "installing" } : i)),
+    );
+    let currentTemplate: TemplateInfoDto = {
+      present: true,
+      files: [
+        { name: "options.txt", size: 2048 },
+        { name: "servers.dat", size: 512 },
+        { name: "optionsof.txt", size: 1024 },
+      ],
+      source_instance: third.id,
+      saved_at: Date.now() - 180_000,
+      enabled: true,
+    };
+    ipc.overrides.set("template_info", () => currentTemplate);
+
+    await mountGame();
+    const newInst = card("新实例");
+    // 默认选中优先取 source_instance（third.id）
+    expect(instancePicker(newInst).textContent).toBe(third.id);
+    expect(newInst.textContent).toContain(`取自「${third.id}」，3 分钟前保存`);
+    expect(newInst.textContent).toContain("包含文件：options.txt、servers.dat、optionsof.txt");
+
+    // 打开下拉：正在安装的 first.id 不在列表中
+    await click(instancePicker(newInst));
+    const optionNames = [...document.querySelectorAll<HTMLElement>('[role="option"]')].map((el) => el.textContent);
+    expect(optionNames).not.toContain(first.id);
+    expect(optionNames).toContain(second.id);
+    expect(optionNames).toContain(third.id);
+    await click(instancePicker(newInst));
+
+    // 换成手放进数据目录的无来源模板
+    currentTemplate = {
+      present: true,
+      files: [{ name: "options.txt", size: 1024 }],
+      source_instance: null,
+      saved_at: null,
+      enabled: true,
+    };
+    await act(async () => {
+      invalidate("template");
+      await settle(20);
+    });
+    expect(newInst.textContent).toContain("已保存默认设置文件（来自数据目录）");
+    expect(newInst.textContent).toContain("包含文件：options.txt");
+  });
+
+  it("空实例列表与全部实例安装中时：下拉框与「保存为默认」均禁用并给出清晰说明，点击不触发保存", async () => {
+    ipc.overrides.set("list_instances", () => []);
+    await mountGame();
+    const newInst = card("新实例");
+    const picker = instancePicker(newInst);
+    const save = buttonIn(newInst, "保存为默认");
+
+    expect(picker.disabled).toBe(true);
+    expect(picker.textContent).toBe("暂无可用实例");
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    expect(newInst.textContent).toContain("当前游戏目录中暂无实例，新建或导入并启动一次游戏后即可提取。");
+
+    await click(save);
+    expect(callsOf(ipc, "save_instance_as_template")).toEqual([]);
+  });
+
+  it("目标实例正处于移动或改名忙碌态时「保存为默认」软禁用；默认设置读取出错时展示原因并可重试恢复", async () => {
+    const listed = await mockInvoke<InstanceDto[]>("list_instances");
+    const [target] = listed;
+    await mockInvoke("update_config", { selectedVersion: target.id });
+    ipc.overrides.set("list_instances", () => listed.map((i) => (i.id === target.id ? { ...i, activity: "moving" } : i)));
+    ipc.overrides.set("template_info", () => {
+      throw new Error("模板目录拒绝访问");
+    });
+
+    await mountGame();
+    const newInst = card("新实例");
+    expect(newInst.textContent).toContain("无法读取默认设置");
+    expect(newInst.textContent).toContain("模板目录拒绝访问");
+
+    const save = buttonIn(newInst, "保存为默认");
+    expect(instancePicker(newInst).textContent).toBe(target.id);
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    await click(save);
+    expect(callsOf(ipc, "save_instance_as_template")).toEqual([]);
+
+    ipc.overrides.delete("template_info");
+    const retry = buttonIn(newInst, "重试");
+    expect([retry.dataset.variant, retry.dataset.size]).toEqual(["ghost", "sm"]);
+    await click(retry);
+    expect(newInst.textContent).toContain("暂无默认设置，可从已有实例提取保存。");
+  });
+
+  it("默认设置慢加载：300 ms 内保持不可见占位，超时后显示两行骨架，到达后同一刻切换为内容", async () => {
+    const pending = deferred<TemplateInfoDto>();
+    ipc.overrides.set("template_info", () => pending.promise);
+    await mountGame();
+    const newInst = card("新实例");
+    expect(newInst.querySelectorAll('[aria-busy="true"]')).toHaveLength(1);
+    expect(newInst.querySelectorAll("[data-pending]")).toHaveLength(1);
+
+    await wait(LOADING_DELAY_MS);
+    expect(newInst.querySelectorAll("[data-pending]")).toHaveLength(0);
+    expect(newInst.querySelectorAll('[aria-busy="true"]')).toHaveLength(1);
+
+    await act(async () => {
+      pending.resolve({ present: false, files: [], source_instance: null, saved_at: null, enabled: true });
+      await settle(20);
+    });
+    await wait(LOADING_DELAY_MS);
+    expect(newInst.querySelector('[aria-busy="true"]')).toBeNull();
+    expect(newInst.textContent).toContain("暂无默认设置，可从已有实例提取保存。");
+  });
+});
+
 describe("游戏 · 样式约定", () => {
   const strip = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "");
   // jsdom 环境里 import.meta.url 不是 file: 地址，按本文件所在目录拼路径
@@ -416,5 +583,12 @@ describe("游戏 · 样式约定", () => {
     expect(settingsCss).toContain(".dirRow:not([inert]) ~ .dirRow:not([inert])");
     expect(settingsCss).not.toMatch(/\.dirRow\s*\+\s*\.dirRow/);
     expect(decl(settingsCss, ".dirList", "position")).toBe("relative");
+  });
+
+  it("新实例默认设置的状态槽常驻至少两行高，来源一句单行截断实例名而不折行", () => {
+    expect(decl(settingsCss, ".templateStatus", "min-height")).toBe("calc(var(--sk-lh-small) * 2)");
+    expect(decl(settingsCss, ".templateSource", "display")).toBe("flex");
+    expect(decl(settingsCss, ".templateSource", "white-space")).toBe("nowrap");
+    expect(decl(settingsCss, ".templateSourceName", "text-overflow")).toBe("ellipsis");
   });
 });

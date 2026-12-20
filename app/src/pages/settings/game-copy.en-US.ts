@@ -143,12 +143,34 @@ export const ISOLATION_LEVEL = {
   all: { label: "Full isolation", desc: "Each instance uses its own .minecraft. Instances never affect each other, but this uses the most space" },
 } satisfies Copy<typeof zh.ISOLATION_LEVEL>;
 
-export const NEW_INSTANCE_COPY = {
+export const NEW_INSTANCE_TEXT = {
   title: "New instances",
   template: "Use default settings",
   templateDesc:
-    "When you create an instance or import a modpack, the default settings saved from an instance's settings (key binds, render distance, and server list) are added to the new instance. Files already in the instance stay unchanged. When this is off, default settings are never applied, but the saved ones are kept.",
-} satisfies Copy<typeof zh.NEW_INSTANCE_COPY>;
+    "When you create an instance or import a modpack, automatically adds your saved default settings (key binds and render distance in options.txt, the server list in servers.dat, and OptiFine option files) to the new instance. Files already in the instance stay unchanged. When this is off, default settings are never applied, but the saved ones are kept.",
+  manageTitle: "Current default settings",
+  sourceSaved: (relative: string) => ({ before: "From “", after: `”, saved ${relative}` }),
+  sourceUnsaved: { before: "From “", after: "”" },
+  unknownSource: "Default setting files saved in the data folder",
+  files: (names: readonly string[]) => `${names.length === 1 ? "Included file" : "Included files"}: ${names.join(", ")}`,
+  absent: "No default settings yet. Save them from an existing instance.",
+  noInstancesHint: "No instances in this game directory yet. Launch a game once to save its settings.",
+  noReadyInstancesHint: "Existing instances are still installing. Wait for installation to finish.",
+  readFailed: "Couldn't read the default settings",
+  instanceLabel: "Instance to save default settings from",
+  noInstancesPlaceholder: "No instances available",
+  noInstancesReason: "No instances in the current game directory",
+  noReadyInstancesReason: "Existing instances are still installing",
+  save: "Save as default",
+  clear: "Clear",
+  busy: {
+    installing: "Can't save while an installation is writing to this instance's folder",
+    renaming: "Can't save while this instance is being renamed",
+    deleting: "This instance is being deleted",
+    moving: "Can't save while this instance is being moved to another game directory",
+    cloning: "Can't save while this instance is being duplicated",
+  },
+} satisfies Copy<typeof zh.NEW_INSTANCE_TEXT>;
 
 export const GAME_DIR_COPY = {
   title: "Game directory",

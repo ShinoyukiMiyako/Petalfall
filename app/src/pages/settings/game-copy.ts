@@ -1,5 +1,6 @@
 // 设置页的文案：Java 与显卡、游戏、依赖版本与插件。按界面语言选表；挑句子的逻辑与选项的取值只写这一份。
 
+import { formatRelative } from "../../domain/format";
 import { selectCopy } from "../../lib/i18n";
 import type { UnresolvedVersionDto } from "../../state/disk-usage";
 import * as enUS from "./game-copy.en-US";
@@ -8,7 +9,14 @@ import * as zhTW from "./game-copy.zh-TW";
 
 const copy = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
 
-export const { JAVA_COPY, GPU_COPY, MEMORY_COPY, ISOLATION_COPY, NEW_INSTANCE_COPY, GAME_DIR_COPY, WORLD_BACKUP_COPY, PLUGINS_COPY } = copy;
+export const { JAVA_COPY, GPU_COPY, MEMORY_COPY, ISOLATION_COPY, GAME_DIR_COPY, WORLD_BACKUP_COPY, PLUGINS_COPY } = copy;
+
+export const NEW_INSTANCE_COPY = {
+  ...copy.NEW_INSTANCE_TEXT,
+  /** 默认设置取自哪个实例的前后两段；没有保存时刻时不写相对时间。 */
+  source: (savedAt: number | null, now: number): { before: string; after: string } =>
+    savedAt === null ? copy.NEW_INSTANCE_TEXT.sourceUnsaved : copy.NEW_INSTANCE_TEXT.sourceSaved(formatRelative(savedAt, now)),
+} as const;
 
 export const DISK_USAGE_COPY = {
   ...copy.DISK_USAGE_TEXT,

@@ -1,7 +1,7 @@
 // 游戏：全局内存（推荐值全部来自后端的内存建议）、版本隔离档位、新实例沿不沿用默认设置、游戏目录与其他文件夹、依赖版本、存档备份。
 
 import { AnimatePresence, motion, useIsPresent } from "framer-motion";
-import { useState, type ReactNode, type Ref } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import type { InstanceSummary, Settings, WorldBackup } from "../../../domain/adapt";
 import { formatMemory } from "../../../domain/format";
 import { COPY_FEEDBACK_MS } from "../../../domain/limits";
@@ -12,13 +12,15 @@ import { useLoadingGate } from "../../../lib/loading-gate";
 import { useReflow } from "../../../lib/reflow";
 import { useInsertItem } from "../../../lib/useInsertItem";
 import { useMounted } from "../../../lib/useMounted";
+import { cx } from "../../../lib/util";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
 import { ACTION_ERROR, gameDirSwitchReason, GAME_DIR_SWITCH_COPY } from "../../../copy/flows";
 import { MEMORY_BASIS_COPY } from "../../../copy/memory";
 import { errorText } from "../../../state/errors";
-import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
+import { useLauncherActions, useLauncherSelector, useNow } from "../../../state/launcher";
 import { useDiscoveredGameDirectories, useGameDirectories, useMemoryAdvice, type GameDirectoryDto } from "../../../state/queries/catalog";
+import { useTemplateInfo } from "../../../state/queries/starter";
 import { invalidate } from "../../../state/resource";
 import { gameDirInUse } from "../../../state/selectors";
 import { Appear } from "../../../ui/Appear";
@@ -257,16 +259,183 @@ function IsolationCard() {
 
 // ---------------------------------------------------------------- 新实例
 
+/** 可从中提取默认设置的实例：还在安装或排队的占位项尚未落盘，排除在外；文件不完整的实例仍可能留着 options.txt 与服务器列表，照列。 */
+function extractableInstances(instances: readonly InstanceSummary[]): InstanceSummary[] {
+  return instances.filter((i) => i.status !== "installing" && !i.placeholder);
+}
+
+/** 默认选中的实例：用户选过的仍在列表里就留着；否则依次取当前默认设置的来源实例、主页当前实例、第一个可用实例。 */
+function pickTemplateTarget(
+  available: readonly InstanceSummary[],
+  pickedId: string | null,
+  sourceInstance: string | null,
+  selectedInstanceId: string | null,
+): string | null {
+  const has = (id: string | null): id is string => id !== null && available.some((i) => i.id === id);
+  if (has(pickedId)) return pickedId;
+  if (has(sourceInstance)) return sourceInstance;
+  if (has(selectedInstanceId)) return selectedInstanceId;
+  return available[0]?.id ?? null;
+}
+
+/** 目标实例此刻不能提取保存的原因：与后端 save_instance_as_template 的 Modifying 占用一致，游戏运行中照常可保存。 */
+function templateBusyReason(inst: Pick<InstanceSummary, "status" | "activity">): string | undefined {
+  if (inst.status === "installing" || inst.activity === "installing" || inst.activity === "repairing" || inst.activity === "upgrading") {
+    return NEW_INSTANCE_COPY.busy.installing;
+  }
+  if (inst.activity === "renaming" || inst.activity === "deleting" || inst.activity === "moving" || inst.activity === "cloning") {
+    return NEW_INSTANCE_COPY.busy[inst.activity];
+  }
+  return undefined;
+}
+
+function TemplateSourceLine({ source, savedAt, now }: { source: string; savedAt: number | null; now: number }) {
+  const { before, after } = NEW_INSTANCE_COPY.source(savedAt, now);
+  return (
+    <span className={s.templateSource}>
+      <span>{before}</span>
+      <span className={s.templateSourceName} title={source}>
+        {source}
+      </span>
+      <span>{after}</span>
+    </span>
+  );
+}
+
 function NewInstanceCard() {
   const settings = useLoadedSettings();
+  const instances = useLauncherSelector((st) => st.instances);
+  const selectedInstanceId = useLauncherSelector((st) => st.selectedInstanceId);
   const actions = useLauncherActions();
+  const run = useRunner();
+  const now = useNow(60_000);
+  const template = useTemplateInfo();
+  const gate = useLoadingGate(template.status === "loading");
+  const stack = useReflow<HTMLDivElement>();
   const write = useSettingWrite(settings.newInstanceTemplate, NEW_INSTANCE_COPY.template, (newInstanceTemplate: boolean) => actions.updateSettings({ newInstanceTemplate }));
+
+  const [pickedId, setPickedId] = useState<string | null>(null);
+  const [busy, setBusy] = useState<"save" | "clear" | null>(null);
+
+  const shown = gate.view === "content";
+  const info = shown && template.status === "ready" ? template.data : null;
+  const present = info !== null && info.present;
+
+  const available = extractableInstances(instances);
+  if (pickedId !== null && !available.some((i) => i.id === pickedId)) setPickedId(null);
+  const targetId = pickTemplateTarget(available, pickedId, info === null ? null : info.source_instance, selectedInstanceId);
+  const target = targetId === null ? undefined : available.find((i) => i.id === targetId);
+  const noInstanceReason = available.length > 0 ? undefined : instances.length === 0 ? NEW_INSTANCE_COPY.noInstancesReason : NEW_INSTANCE_COPY.noReadyInstancesReason;
+  const saveLocked = target === undefined ? noInstanceReason : templateBusyReason(target);
+
+  // 清除后「清除」进入不可交互的透明占位层：焦点还在它身上或已落回 body 时，交给同一行的「保存为默认」
+  const saveRef = useRef<HTMLButtonElement>(null);
+  const clearSlot = useRef<HTMLSpanElement>(null);
+  const hadClear = useRef(present);
+  useLayoutEffect(() => {
+    const removed = hadClear.current && !present;
+    hadClear.current = present;
+    if (!removed) return;
+    if (clearSlot.current === null || saveRef.current === null) throw new Error("默认设置操作按钮尚未挂载");
+    const active = document.activeElement;
+    if (active !== document.body && !clearSlot.current.contains(active)) return;
+    saveRef.current.focus();
+  }, [present]);
+
+  const save = () => {
+    if (targetId === null) return;
+    setBusy("save");
+    void run(() => actions.saveInstanceAsTemplate(targetId), ACTION_ERROR.saveTemplate).then(() => setBusy(null));
+  };
+  const clear = () => {
+    setBusy("clear");
+    void run(() => actions.clearTemplate(), ACTION_ERROR.clearTemplate).then(() => setBusy(null));
+  };
+
   return (
     <Card>
       <CardHeader title={NEW_INSTANCE_COPY.title} icon="plus" />
-      <SettingRow title={NEW_INSTANCE_COPY.template} description={NEW_INSTANCE_COPY.templateDesc}>
-        <Toggle checked={write.value} onChange={write.set} ariaLabel={NEW_INSTANCE_COPY.template} />
-      </SettingRow>
+      <div ref={stack} className={s.slideStack}>
+        <SettingRow title={NEW_INSTANCE_COPY.template} description={NEW_INSTANCE_COPY.templateDesc}>
+          <Toggle checked={write.value} onChange={write.set} ariaLabel={NEW_INSTANCE_COPY.template} />
+        </SettingRow>
+        <SettingRow
+          stackOnCompact
+          title={NEW_INSTANCE_COPY.manageTitle}
+          description={
+            <Loadable as="span" view={gate.view} skeleton={<Skeleton shape="text" lines={2} />} className={s.templateStatus} contentClassName={s.templateStatusBody}>
+              {() => {
+                if (template.status === "error") {
+                  return (
+                    <span className={s.templateError}>
+                      <span className={s.templateErrorHead}>
+                        <span className={s.calloutTitle}>{NEW_INSTANCE_COPY.readFailed}</span>
+                        <Button size="sm" variant="ghost" onClick={() => template.reload()}>
+                          {LOAD_COPY.retry}
+                        </Button>
+                      </span>
+                      <span className={s.errorText}>{errorText(template.error)}</span>
+                    </span>
+                  );
+                }
+                if (info === null) throw new Error("加载门放行且未报错时默认设置必定已读到");
+                if (!info.present) {
+                  return (
+                    <>
+                      <span>{NEW_INSTANCE_COPY.absent}</span>
+                      {available.length === 0 && (
+                        <span>{instances.length === 0 ? NEW_INSTANCE_COPY.noInstancesHint : NEW_INSTANCE_COPY.noReadyInstancesHint}</span>
+                      )}
+                    </>
+                  );
+                }
+                return (
+                  <>
+                    {info.source_instance === null ? (
+                      <span>{NEW_INSTANCE_COPY.unknownSource}</span>
+                    ) : (
+                      <TemplateSourceLine source={info.source_instance} savedAt={info.saved_at} now={now} />
+                    )}
+                    <span>{NEW_INSTANCE_COPY.files(info.files.map((f) => f.name))}</span>
+                  </>
+                );
+              }}
+            </Loadable>
+          }
+        >
+          <div className={s.templateControls}>
+            <span ref={clearSlot} className={s.templateClearSlot} data-hidden={!present || undefined} inert={!present}>
+              <Button size="sm" variant="ghost" loading={busy === "clear"} disabled={busy !== null} focusableWhenDisabled onClick={clear}>
+                {NEW_INSTANCE_COPY.clear}
+              </Button>
+            </span>
+            <ReasonHost reason={noInstanceReason} className={s.templateSelectHost}>
+              <Select<string>
+                className={s.templateSelect}
+                size="sm"
+                listMaxWidth="window"
+                ariaLabel={NEW_INSTANCE_COPY.instanceLabel}
+                placeholder={NEW_INSTANCE_COPY.noInstancesPlaceholder}
+                value={targetId}
+                disabled={available.length === 0}
+                onChange={setPickedId}
+                options={available.map((i) => ({ value: i.id, label: i.name }))}
+              />
+            </ReasonHost>
+            <Button
+              ref={saveRef}
+              size="sm"
+              loading={busy === "save"}
+              disabled={busy !== null && saveLocked === undefined}
+              focusableWhenDisabled
+              disabledReason={saveLocked}
+              onClick={save}
+            >
+              {NEW_INSTANCE_COPY.save}
+            </Button>
+          </div>
+        </SettingRow>
+      </div>
     </Card>
   );
 }
@@ -502,10 +671,10 @@ function countOptions(presets: readonly number[], current: number, label: (n: nu
 }
 
 /** 禁用的下拉没有 disabledReason：外面包一层可聚焦的宿主，悬停与聚焦时说明原因。宿主常驻，开关切换时下拉不重挂。 */
-function ReasonHost({ reason, children }: { reason: string | undefined; children: ReactNode }) {
+function ReasonHost({ reason, className, children }: { reason: string | undefined; className?: string; children: ReactNode }) {
   return (
     <Tooltip content={reason} disabled={reason === undefined}>
-      <span className={s.tagHost} tabIndex={reason === undefined ? undefined : 0}>
+      <span className={cx(s.tagHost, className)} tabIndex={reason === undefined ? undefined : 0}>
         {children}
       </span>
     </Tooltip>

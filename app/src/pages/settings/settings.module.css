@@ -397,6 +397,83 @@
   line-height: var(--sk-lh-caption);
 }
 
+/* ---------------------------------------------------------------- 新实例默认设置 */
+
+/* 默认设置现状的槽：读取中（两行文字骨架）、已保存（来源一行 + 包含文件一行）、未保存都至少占两行高，读完与存清时不跳 */
+.templateStatus {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: calc(var(--sk-lh-small) * 2);
+}
+
+.templateStatusBody {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* 来源一句整行排开：只让最长 32 字的实例名按单行省略（悬停看全名），前后两段写全，不折成两行 */
+.templateSource {
+  display: flex;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.templateSourceName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.templateError {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sk-space-2);
+  min-width: 0;
+}
+
+.templateErrorHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+/* 「清除」、实例下拉与「保存为默认」：包成一组，compact 档折到说明下方时整组靠右排开 */
+.templateControls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+/* 「清除」常驻占位：无默认设置时透明且带 inert 不可交互，存下或清除时右侧下拉与保存按钮不横移 */
+.templateClearSlot {
+  display: inline-flex;
+  flex: none;
+  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
+}
+
+.templateClearSlot[data-hidden] {
+  opacity: 0;
+  transition: opacity var(--sk-dur-out) var(--sk-ease-in);
+}
+
+.templateSelectHost {
+  display: inline-flex;
+  flex: 0 1 180px;
+  min-width: 0;
+}
+
+.templateSelect {
+  width: 180px;
+  max-width: 100%;
+}
+
 /* ---------------------------------------------------------------- Java */
 
 /* 「自动选择」在两列时也独占一整行 */
