@@ -14,6 +14,11 @@ fn default_config_has_expected_values() {
     assert_eq!(c.after_launch, AfterLaunch::Minimize);
     assert!(c.check_updates);
     assert!(c.default_java.is_none(), "默认 Java 默认为自动选择");
+    assert_eq!(c.default_resolution, None);
+    assert!(!c.default_fullscreen);
+    assert!(c.global_jvm_args.is_empty());
+    assert!(c.global_env_vars.is_empty());
+    assert!(!c.shared_screenshots);
     assert!(c.pinned_servers.is_empty());
     assert!(c.extra_game_directories.is_empty());
     assert!(!c.first_run_completed, "新配置必须进首次启动向导");
@@ -2179,4 +2184,42 @@ fn proxy_mode_maps_to_the_client_setting() {
             "{host:?} {port:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn old_config_inherits_launch_defaults_and_invalid_launch_settings_fail_to_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::at(dir.path().join("config.json"));
+    let (old, _) = store.parse(br#"{"check_updates":false}"#).unwrap();
+    assert_eq!(old.default_resolution, None);
+    assert!(!old.default_fullscreen);
+    assert!(old.global_jvm_args.is_empty());
+    assert!(old.global_env_vars.is_empty());
+    assert!(!old.shared_screenshots);
+
+    for invalid in [
+        r#"{"default_resolution":{"width":319,"height":720}}"#,
+        r#"{"default_resolution":{"width":7680,"height":4321}}"#,
+        r#"{"global_jvm_args":["-Dtest=one\n-Dtest=two"]}"#,
+        r#"{"global_env_vars":[{"name":"pAtH","value":"foo"}]}"#,
+        r#"{"global_env_vars":[{"name":"Test","value":"a"},{"name":"TEST","value":"b"}]}"#,
+        r#"{"global_env_vars":[{"name":"Test","value":"a\u0000b"}]}"#,
+    ] {
+        assert!(
+            matches!(
+                store.parse(invalid.as_bytes()),
+                Err(CoreError::ConfigParse { .. })
+            ),
+            "{invalid}"
+        );
+    }
+    let invalid = PetalfallConfig {
+        global_jvm_args: vec!["-Dfoo=\tbar".into()],
+        ..old
+    };
+    assert!(matches!(
+        store.save(&invalid).await,
+        Err(CoreError::ConfigSerialize(_))
+    ));
+    assert!(!dir.path().join("config.json").exists());
 }

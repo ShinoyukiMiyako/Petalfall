@@ -35,6 +35,7 @@ export function sidebarSelection(route: Route, pinIds: readonly string[]): Sideb
     case "home":
     case "library":
     case "discover":
+    case "resources":
     case "tasks":
     case "settings":
       return route.page;
@@ -99,8 +100,8 @@ export function pinLine(view: LaunchView, inst: InstanceSummary, now: number): s
   }
 }
 
-/** 一个固定实例占的纵向距离：按钮 44 + 间距 6（头像 40 居中在按钮里）。样式表里的行距由 sidebar-layout 测试钉在这个数上。 */
-export const PIN_STEP = 50;
+/** 一个固定实例占的纵向距离：按钮 42 + 间距 4（头像 40 居中在按钮里）。样式表里的行距由 sidebar-layout 测试钉在这个数上。 */
+export const PIN_STEP = 46;
 /** 按下后移动超过这么多才算拖动，免得手抖把点击变成排序。 */
 export const DRAG_THRESHOLD = 4;
 
@@ -299,6 +300,10 @@ const PinMenuItems = memo(function PinMenuItems({
     pinLaunchItem(entry),
     ...pinCheckItems(entry),
     { label: SIDEBAR_COPY.openDetail, icon: "arrow-right", onSelect: () => go({ page: "instance", id: instance.id, tab: "overview" }) },
+    ...(instance.loader !== "vanilla"
+      ? [{ label: SIDEBAR_COPY.openMods, icon: "mod" as const, onSelect: () => go({ page: "instance", id: instance.id, tab: "mods" }) }]
+      : []),
+    { label: SIDEBAR_COPY.openSettings, icon: "sliders", onSelect: () => go({ page: "instance", id: instance.id, tab: "settings" }) },
     { label: SIDEBAR_COPY.openFolder, icon: "folder-open", onSelect: () => void run(() => actions.openFolder("instance", instance.id), ACTION_ERROR.openFolder) },
     { kind: "separator" },
     { label: SIDEBAR_COPY.moveUp, icon: "arrow-up", disabled: index <= 0, onSelect: () => onReorder(moveItem(saved, index, index - 1)) },

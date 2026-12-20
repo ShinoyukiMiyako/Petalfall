@@ -95,6 +95,25 @@ pub struct RecoverableWorlds {
     pub unreadable: Vec<PathBuf>,
 }
 
+/// 当前游戏目录下各来源的备份，同名存档按来源分开。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AllWorldBackups {
+    pub backups_dir: PathBuf,
+    pub worlds: Vec<SourceWorldBackups>,
+    pub unreadable: Vec<PathBuf>,
+}
+
+/// 一个来源名下的一个存档，备份按创建时间倒序排列。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceWorldBackups {
+    pub world: String,
+    pub source: WorldScope,
+    /// 共用存档不依赖实例，始终为真。
+    pub source_exists: bool,
+    pub backups: Vec<WorldBackup>,
+    pub total_bytes: u64,
+}
+
 /// 一次备份的结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupOutcome {
@@ -235,6 +254,75 @@ impl Petalfall {
             backups,
             total_bytes,
         })
+    }
+
+    /// 设置页不依赖当前实例，空游戏目录也交回备份根路径。
+    pub async fn list_all_world_backups(&self) -> Result<AllWorldBackups> {
+        let mut found = AllWorldBackups {
+            backups_dir: self.world_backups_root(),
+            worlds: Vec::new(),
+            unreadable: Vec::new(),
+        };
+        if self.guard_game_dir(GuardMode::Use).await? == crate::data_format::GameDirCheck::Absent {
+            return Ok(found);
+        }
+        if !check_backup_path(self.game_dir(), &found.backups_dir, false).await? {
+            return Ok(found);
+        }
+        let mut scan = petalfall_instance::discover_versions(self.game_dir()).await?;
+        crate::instances::hide_base_versions(self.game_dir(), &mut scan).await;
+        let ids: HashSet<_> = scan
+            .versions
+            .iter()
+            .map(|v| v.id.to_lowercase())
+            .chain(scan.broken.iter().map(|v| v.id.to_lowercase()))
+            .collect();
+        for stored in stored_worlds(&found.backups_dir).await? {
+            let index = match stored.index {
+                Ok(index) => index,
+                Err(err) => {
+                    tracing::error!(dir = %stored.dir.display(), error = %err, "存档备份清单读不懂，没有列出这个存档");
+                    found.unreadable.push(stored.dir);
+                    continue;
+                }
+            };
+            if index.entries.is_empty() {
+                continue;
+            }
+            let source_exists = match &stored.scope {
+                WorldScope::Instance(id) => ids.contains(&id.to_lowercase()),
+                WorldScope::Shared => true,
+            };
+            let (backups, total_bytes) = newest_first(index.entries);
+            found.worlds.push(SourceWorldBackups {
+                world: stored.world,
+                source: stored.scope,
+                source_exists,
+                backups,
+                total_bytes,
+            });
+        }
+        found
+            .worlds
+            .sort_by_key(|w| std::cmp::Reverse(w.backups[0].created_at));
+        Ok(found)
+    }
+
+    /// 只在玩家要求打开文件夹时建目录，浏览列表不建空目录。
+    pub async fn ensure_world_backups_dir(&self) -> Result<PathBuf> {
+        if self.guard_game_dir(GuardMode::Use).await? == crate::data_format::GameDirCheck::Absent {
+            crate::folders::ensure_game_dir(self.game_dir()).await?;
+            self.guard_game_dir(GuardMode::Use).await?;
+        }
+        let root = self.world_backups_root();
+        check_backup_path(self.game_dir(), &root, false).await?;
+        tokio::fs::create_dir_all(&root)
+            .await
+            .map_err(|source| petalfall_base::Error::Io {
+                path: root.clone(),
+                source,
+            })?;
+        Ok(root)
     }
 
     /// 实例 `id` 能从备份找回的全部存档：它自己的存档里文件夹已经不在的，加上别的实例（含已经删除的）与共用存档
@@ -442,22 +530,86 @@ impl Petalfall {
     ) -> Result<()> {
         self.guard_game_dir(GuardMode::Use).await?;
         let paths = self.world_paths(id, world).await?;
+        self.delete_indexed_backup(id, &paths.backup_dir, world, file, disposer)
+            .await
+    }
+
+    /// 按备份原有归属删除，不重新解析实例当前的隔离设置。
+    pub async fn delete_source_world_backup(
+        &self,
+        source: &WorldScope,
+        world: &str,
+        file: &str,
+        disposer: impl Disposer + 'static,
+    ) -> Result<()> {
+        let id = backup_owner(source, world)?;
+        self.guard_game_dir(GuardMode::Use).await?;
+        let dir = self.backup_layout().world_dir(source, world);
+        self.delete_indexed_backup(id, &dir, world, file, disposer)
+            .await
+    }
+
+    async fn delete_indexed_backup(
+        &self,
+        id: &str,
+        dir: &Path,
+        world: &str,
+        file: &str,
+        disposer: impl Disposer + 'static,
+    ) -> Result<()> {
         check_backup_file(file)?;
-        let _world = acquire(&WORLD_LOCKS, &paths.backup_dir, self.cancel_token()).await?;
-        let root = self.backup_layout().root().to_path_buf();
-        let _root = acquire(&ROOT_LOCKS, &root, self.cancel_token()).await?;
-        let mut index = read_backup_index(&paths.backup_dir).await?;
+        let _world = acquire(&WORLD_LOCKS, dir, self.cancel_token()).await?;
+        let _root = acquire(&ROOT_LOCKS, &self.world_backups_root(), self.cancel_token()).await?;
+        check_backup_path(
+            self.game_dir(),
+            &dir.join(petalfall_instance::BACKUP_INDEX_FILE),
+            true,
+        )
+        .await?;
+        let mut index = read_backup_index(dir).await?;
         if index.find(file).is_none() {
             return Err(backup_not_found(id, world, file));
         }
-        let zip = paths.backup_dir.join(file);
-        if path_exists(&zip).await? {
+        let zip = dir.join(file);
+        if check_backup_path(self.game_dir(), &zip, true).await? {
             tracing::info!(id, world, file, "删除存档备份：移入回收站");
             blocking(move || disposer.dispose(&zip)).await?;
         }
         index.entries.retain(|entry| entry.file != file);
-        write_backup_index(&paths.backup_dir, &index).await?;
+        write_backup_index(dir, &index).await?;
         Ok(())
+    }
+
+    /// 原样复制一份已登记的压缩包，导出位置不得覆盖备份区内的任何文件。
+    pub async fn export_world_backup_archive(
+        &self,
+        source: &WorldScope,
+        world: &str,
+        file: &str,
+        destination: &Path,
+    ) -> Result<ExportOutcome> {
+        let id = backup_owner(source, world)?;
+        check_backup_file(file)?;
+        self.guard_game_dir(GuardMode::Use).await?;
+        let root = self.world_backups_root();
+        check_export_dest(destination, &root).await?;
+        let dir = self.backup_layout().world_dir(source, world);
+        let zip = dir.join(file);
+        let _world = acquire(&WORLD_LOCKS, &dir, self.cancel_token()).await?;
+        let _root = acquire(&ROOT_LOCKS, &root, self.cancel_token()).await?;
+        check_backup_path(
+            self.game_dir(),
+            &dir.join(petalfall_instance::BACKUP_INDEX_FILE),
+            true,
+        )
+        .await?;
+        if read_backup_index(&dir).await?.find(file).is_none()
+            || !check_backup_path(self.game_dir(), &zip, true).await?
+        {
+            return Err(backup_not_found(id, world, file));
+        }
+        let dest = destination.to_owned();
+        tokio::task::spawn_blocking(move || copy_archive(&zip, &dest, &root)).await?
     }
 
     /// 把存档打成 zip 导出到 `dest`，结构与备份相同，解压进 saves 就能直接用。`dest` 必须是绝对路径、扩展名
@@ -564,13 +716,7 @@ impl Petalfall {
     }
 
     pub(crate) async fn world_paths(&self, id: &str, world: &str) -> Result<WorldPaths> {
-        if !is_safe_instance_id(world) {
-            return Err(InstanceError::InvalidBackupArgument {
-                field: "world",
-                reason: BackupArgumentProblem::UnsafeWorldName(world.to_owned()),
-            }
-            .into());
-        }
+        check_world_name(world)?;
         let resolved = self.resolve_working_dir(id).await?;
         let scope = scope_of(id, &resolved);
         let saves_dir = resolved.working_dir.join("saves");
@@ -730,6 +876,99 @@ fn backup_not_found(id: &str, world: &str, file: &str) -> CoreError {
         version_id: id.to_owned(),
         world: world.to_owned(),
         file: file.to_owned(),
+    }
+}
+
+fn check_world_name(world: &str) -> Result<()> {
+    if !is_safe_instance_id(world) {
+        return Err(InstanceError::InvalidBackupArgument {
+            field: "world",
+            reason: BackupArgumentProblem::UnsafeWorldName(world.to_owned()),
+        }
+        .into());
+    }
+    Ok(())
+}
+
+fn backup_owner<'a>(source: &'a WorldScope, world: &str) -> Result<&'a str> {
+    check_world_name(world)?;
+    match source {
+        WorldScope::Instance(id) => {
+            check_instance_id(id)?;
+            Ok(id)
+        }
+        WorldScope::Shared => Ok("shared"),
+    }
+}
+
+/// 逐级检查游戏目录下的路径，拒绝目录联接、符号链接和冒充压缩包的目录。
+async fn check_backup_path(game: &Path, path: &Path, file: bool) -> Result<bool> {
+    let mut current = game.to_owned();
+    for part in path.strip_prefix(game).expect("备份路径由当前游戏目录构造") {
+        current.push(part);
+        let meta = match tokio::fs::symlink_metadata(&current).await {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(source) => {
+                return Err(petalfall_base::Error::Io {
+                    path: current,
+                    source,
+                }
+                .into());
+            }
+        };
+        let valid = if file && current == path {
+            meta.is_file()
+        } else {
+            meta.is_dir()
+        };
+        if !valid {
+            return Err(petalfall_base::Error::Io {
+                path: current,
+                source: std::io::Error::other("备份路径含链接或文件类型不符"),
+            }
+            .into());
+        }
+    }
+    Ok(true)
+}
+
+/// 大存档按流复制，完整落盘后才替换玩家选定的旧文件。
+fn copy_archive(zip: &Path, dest: &Path, root: &Path) -> Result<ExportOutcome> {
+    use std::fs::File;
+    let io = |path: &Path, source| petalfall_base::Error::Io {
+        path: path.to_owned(),
+        source,
+    };
+    let real = |path: &Path| std::fs::canonicalize(path).map_err(|err| io(path, err));
+    let parent = dest.parent().expect("导出路径已核对父目录");
+    if is_within(
+        &real(parent)?.join(dest.file_name().expect("已核对 zip 扩展名")),
+        &real(root)?,
+    ) {
+        return Err(InstanceError::InvalidBackupArgument {
+            field: "dest",
+            reason: BackupArgumentProblem::DestInsideWorld,
+        }
+        .into());
+    }
+    let mut input = File::open(zip).map_err(|err| io(zip, err))?;
+    let temp = parent.join(format!(".petalfall-{:016x}.part", fastrand::u64(..)));
+    let mut output = File::create_new(&temp).map_err(|err| io(&temp, err))?;
+    let copied =
+        std::io::copy(&mut input, &mut output).and_then(|size| output.sync_all().map(|()| size));
+    drop(output);
+    match copied.and_then(|size| std::fs::rename(&temp, dest).map(|()| size)) {
+        Ok(size_bytes) => Ok(ExportOutcome {
+            path: dest.to_owned(),
+            size_bytes,
+        }),
+        Err(err) => {
+            if let Err(cleanup) = std::fs::remove_file(&temp) {
+                tracing::warn!(path = %temp.display(), error = %cleanup, "清理导出临时文件失败");
+            }
+            Err(io(dest, err).into())
+        }
     }
 }
 

@@ -20,7 +20,9 @@ use std::path::{Path, PathBuf};
 
 use chrono::{Datelike, Local, Timelike};
 use petalfall_base::mirror::MirrorSource;
-use petalfall_instance::IsolationPolicy;
+use petalfall_instance::{
+    EnvVar, IsolationPolicy, LaunchHooks, Resolution, SettingsViolation, VersionSettings,
+};
 use petalfall_java::detect::normalize_separators;
 pub use petalfall_release::ui_language::UiLanguage;
 use serde::de::DeserializeOwned;
@@ -213,6 +215,21 @@ pub struct PetalfallConfig {
     pub check_updates: bool,
     /// 全局默认 Java：`None` 为按版本自动选择，否则固定用这个 java 可执行文件。
     pub default_java: Option<PathBuf>,
+    /// 实例沿用默认窗口时的尺寸；未设置时保留原来的游戏窗口大小。
+    #[serde(default)]
+    pub default_resolution: Option<Resolution>,
+    /// 实例沿用默认窗口时是否全屏启动。
+    #[serde(default)]
+    pub default_fullscreen: bool,
+    /// 已分好的 JVM 参数，排在实例追加的参数之前。
+    #[serde(default)]
+    pub global_jvm_args: Vec<String>,
+    /// 实例可以按变量名覆盖的游戏进程环境变量。
+    #[serde(default)]
+    pub global_env_vars: Vec<EnvVar>,
+    /// 隔离实例也把截图写到游戏目录下。
+    #[serde(default)]
+    pub shared_screenshots: bool,
     /// 主页固定的服务器，按固定的先后排列。
     pub pinned_servers: Vec<PinnedServer>,
     /// 与当前游戏目录并存的其它游戏目录（不含当前目录）。
@@ -318,6 +335,11 @@ impl Default for PetalfallConfig {
             after_launch: AfterLaunch::default(),
             check_updates: true,
             default_java: None,
+            default_resolution: None,
+            default_fullscreen: false,
+            global_jvm_args: Vec::new(),
+            global_env_vars: Vec::new(),
+            shared_screenshots: false,
             pinned_servers: Vec::new(),
             extra_game_directories: Vec::new(),
             parked_directories: Vec::new(),
@@ -346,7 +368,53 @@ impl Default for PetalfallConfig {
     }
 }
 
+/// 命令补丁与磁盘配置共用实例的尺寸、环境变量校验，报错时指向全局配置的字段名。
+pub fn validate_launch_defaults(
+    resolution: Option<Resolution>,
+    jvm_args: &[String],
+    env: &[EnvVar],
+) -> std::result::Result<(), SettingsViolation> {
+    if let Some(resolution) = resolution {
+        VersionSettings {
+            resolution,
+            ..Default::default()
+        }
+        .validate()
+        .map_err(|e| SettingsViolation {
+            field: "default_resolution",
+            reason: e.reason,
+        })?;
+    }
+    if let Some(index) = jvm_args
+        .iter()
+        .position(|arg| arg.contains(char::is_control))
+    {
+        return Err(SettingsViolation {
+            field: "global_jvm_args",
+            reason: format!("第 {} 个 JVM 参数含有控制字符", index + 1),
+        });
+    }
+    LaunchHooks {
+        env: env.to_vec(),
+        ..Default::default()
+    }
+    .validate()
+    .map_err(|e| SettingsViolation {
+        field: "global_env_vars",
+        reason: e.reason,
+    })
+}
+
 impl PetalfallConfig {
+    fn check_launch_defaults(&self) -> serde_json::Result<()> {
+        validate_launch_defaults(
+            self.default_resolution,
+            &self.global_jvm_args,
+            &self.global_env_vars,
+        )
+        .map_err(|e| serde::de::Error::custom(format!("{}：{}", e.field, e.reason)))
+    }
+
     /// 共享客户端该装的代理设置。
     ///
     /// 指定代理却没填全、或主机拼不成代理地址，只会出现在手改的配置里（设置页与命令层不放行）：这时按跟随系统联网并
@@ -552,6 +620,31 @@ pub fn system_ui_language() -> UiLanguage {
 }
 
 impl Petalfall {
+    /// 修改全局窗口尺寸，传入 None 恢复默认尺寸。
+    pub fn set_default_resolution(&mut self, resolution: Option<Resolution>) {
+        self.config_mut().default_resolution = resolution;
+    }
+
+    /// 设置默认全屏启动。
+    pub fn set_default_fullscreen(&mut self, enabled: bool) {
+        self.config_mut().default_fullscreen = enabled;
+    }
+
+    /// 替换全局追加的 JVM 参数。
+    pub fn set_global_jvm_args(&mut self, args: Vec<String>) {
+        self.config_mut().global_jvm_args = args;
+    }
+
+    /// 替换传给游戏进程的全局环境变量。
+    pub fn set_global_env_vars(&mut self, env: Vec<EnvVar>) {
+        self.config_mut().global_env_vars = env;
+    }
+
+    /// 设置隔离实例是否共用截图目录。
+    pub fn set_shared_screenshots(&mut self, enabled: bool) {
+        self.config_mut().shared_screenshots = enabled;
+    }
+
     /// 本次生效的界面语言：选过的照用，没选过按系统显示语言推出。
     pub fn ui_language(&self) -> UiLanguage {
         match self.config().language {
@@ -718,6 +811,7 @@ impl ConfigStore {
                 (config, resets)
             }
         };
+        config.check_launch_defaults().map_err(parse_error)?;
         let mut carried_over = CarriedOver::collect(&tree).map_err(parse_error)?;
         carried_over
             .note_fallbacks(&config, &resets)
@@ -826,6 +920,9 @@ impl ConfigStore {
 
     /// 落盘，交回这次换回了原值的枚举字段。
     async fn write(&self, config: &PetalfallConfig) -> Result<Vec<&'static str>> {
+        config
+            .check_launch_defaults()
+            .map_err(CoreError::ConfigSerialize)?;
         let mut tree = serde_json::to_value(config).map_err(CoreError::ConfigSerialize)?;
         let restored = config
             .carried_over

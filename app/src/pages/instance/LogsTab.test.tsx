@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @module-tag heavy-page
 // 日志与历史标签的加载与换数据：控制台在会话结束、留底读回的交接里不闪骨架、不重挂；加载占位与控制台同一框架；
 // 变更历史两份查询落定后一起换，新条目从入场起点出现。
 import { readFileSync } from "node:fs";
@@ -7,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { act, type ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
-import { SLOW_LOADING_HINT } from "../../copy/flows";
+import { DIAG_BUNDLE_COPY, SLOW_LOADING_HINT } from "../../copy/flows";
 import type { LaunchLogDto, LaunchSessionDto } from "../../ipc/diagnostics";
 import { clock, formatRelativeLabel } from "../../domain/format";
 import { IpcError } from "../../ipc/errors";
@@ -15,6 +16,8 @@ import type { RollbackBlockDto } from "../../ipc/backend-reasons";
 import type { HistoryEvent, RollbackCheck } from "../../ipc/history";
 import type { InstanceSettingsDto } from "../../ipc/instances";
 import { GAME_EXIT_EVENT, GAME_LOG_EVENT } from "../../ipc/launch";
+import { APP_NAME_EN } from "../../lib/app-info";
+import { pickSaveFile } from "../../shell/platform";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
@@ -26,11 +29,16 @@ import { keydown, render, stubMatchMedia, stubResizeObserver, type Rendered } fr
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, deferred, emit, instanceDto, memoryAdviceDto, resetRecorder, settle, type Deferred } from "../../test/launcher";
 import { RemoteImageProvider } from "../../ui/remote-image";
+import { LOGS_COPY } from "./copy";
 import InstancePage from "./index";
 import styles from "./instance.module.css";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
+vi.mock("../../shell/platform", async (orig) => {
+  const actual = await orig<typeof import("../../shell/platform")>();
+  return { ...actual, pickSaveFile: vi.fn(actual.pickSaveFile) };
+});
 // 让位挂到了哪些容器上：jsdom 不做布局，让位本身在这里测不了，只核对它挂对了地方；挂载照常交给真实现
 const reflowed = vi.hoisted(() => new Set<Element>());
 vi.mock("../../lib/reflow", async (orig) => {
@@ -261,6 +269,46 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+describe("日志控制台：导出诊断包", () => {
+  it("使用当前实例生成默认文件名，导出期间防止重复操作，成功后提示保存路径", async () => {
+    const dest = "D:/exports/logs.zip";
+    const exported = deferred<{ path: string; size_bytes: number; skipped: string[] }>();
+    ipc.overrides.set("export_diagnostic_bundle", () => exported.promise);
+    vi.mocked(pickSaveFile).mockClear().mockResolvedValueOnce(dest);
+    await open();
+    const action = button(DIAG_BUNDLE_COPY.action);
+    expect(consoleCard().contains(action)).toBe(true);
+    click(action);
+    await flush();
+    expect(pickSaveFile).toHaveBeenCalledWith({
+      title: DIAG_BUNDLE_COPY.dialogTitle,
+      filter: { name: DIAG_BUNDLE_COPY.filter, extensions: ["zip"] },
+      defaultPath: `${APP_NAME_EN}-diagnostics-${ID}-20261031-120000.zip`,
+    });
+    expect(action.getAttribute("aria-busy")).toBe("true");
+    click(action);
+    await flush();
+    expect(pickSaveFile).toHaveBeenCalledTimes(1);
+    expect(callsOf(ipc, "export_diagnostic_bundle")).toEqual([{ versionId: ID, dest }]);
+    exported.resolve({ path: dest, size_bytes: 2048, skipped: [] });
+    await flush();
+    expect(action.getAttribute("aria-busy")).toBeNull();
+    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["success", DIAG_BUNDLE_COPY.exported(dest, 0).title, dest]);
+  });
+
+  it("暂无日志时也能选择诊断包保存位置，取消后不发起导出", async () => {
+    ipc.overrides.set("last_launch_log", () => null);
+    ipc.overrides.set("list_launch_logs", () => []);
+    vi.mocked(pickSaveFile).mockClear().mockResolvedValueOnce(null);
+    await open();
+    expect(consoleCard().textContent).toContain(LOGS_COPY.emptyTitle);
+    click(button(DIAG_BUNDLE_COPY.action));
+    await flush();
+    expect(pickSaveFile).toHaveBeenCalledTimes(1);
+    expect(callsOf(ipc, "export_diagnostic_bundle")).toEqual([]);
+  });
 });
 
 describe("日志控制台：会话结束与留底的交接", () => {

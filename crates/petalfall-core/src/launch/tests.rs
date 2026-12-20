@@ -2356,6 +2356,74 @@ fn memory_follows_instance_then_global_and_drops_impossible_min() {
 }
 
 #[test]
+fn launch_defaults_respect_instance_window_and_argument_order() {
+    let mut config = PetalfallConfig {
+        default_resolution: Some(Resolution {
+            width: 1600,
+            height: 900,
+        }),
+        global_jvm_args: vec!["-Dname=a b".into(), "-Xmx2G".into()],
+        ..Default::default()
+    };
+    let instance = VersionSettings {
+        jvm_args: "-Xmx4G -Dname=local".into(),
+        ..Default::default()
+    };
+    let settings = effective_settings(instance.clone(), &config);
+    assert_eq!(settings.resolution, Some((1600, 900)));
+    assert!(!settings.fullscreen);
+    assert_eq!(
+        settings.jvm_args,
+        ["-Dname=a b", "-Xmx2G", "-Xmx4G", "-Dname=local"]
+    );
+
+    let fullscreen = effective_settings(
+        VersionSettings {
+            fullscreen: true,
+            ..instance.clone()
+        },
+        &config,
+    );
+    assert!(fullscreen.fullscreen);
+    assert_eq!(fullscreen.resolution, None);
+
+    config.default_fullscreen = true;
+    let inherited = effective_settings(instance.clone(), &config);
+    assert!(inherited.fullscreen);
+    assert_eq!(inherited.resolution, None);
+    let custom = effective_settings(
+        VersionSettings {
+            resolution: Resolution {
+                width: 1920,
+                height: 1080,
+            },
+            ..instance
+        },
+        &config,
+    );
+    assert!(!custom.fullscreen);
+    assert_eq!(custom.resolution, Some((1920, 1080)));
+    assert_eq!(
+        effective_settings(VersionSettings::default(), &PetalfallConfig::default()).resolution,
+        Some((1280, 720))
+    );
+}
+
+#[test]
+fn instance_env_replaces_global_case_insensitively_even_with_empty_value() {
+    let var = |name: &str, value: &str| EnvVar {
+        name: name.into(),
+        value: value.into(),
+    };
+    let global = [var("FIRST", "1"), var("Test", "global")];
+    let instance = vec![var("TEST", ""), var("Last", "3")];
+    assert_eq!(
+        merged_env(&global, instance),
+        [var("FIRST", "1"), var("TEST", ""), var("Last", "3")]
+    );
+}
+
+#[test]
 fn instance_settings_map_every_launch_field() {
     let windowed = InstanceLaunchSettings::from_settings(VersionSettings {
         description: Some("周末生存".into()),

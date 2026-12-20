@@ -8,6 +8,7 @@ import { formatDate, formatRelative, formatRelativeLabel } from "../../domain/fo
 import type { Account } from "../../domain/adapt";
 import { COPY_FEEDBACK_MS } from "../../domain/limits";
 import { tabPanel } from "../../lib/motion";
+import { canChangeSkin } from "../../state/account-intent";
 import { useNow } from "../../state/launcher";
 import { useSkinChanging } from "../../state/skin-change";
 import { Button } from "../../ui/Button";
@@ -19,7 +20,6 @@ import { Tag } from "../../ui/Tag";
 import styles from "./accounts.module.css";
 import { ACCOUNTS_COPY, SKIN_COPY } from "./copy";
 import { displayUuid, isCredential, KIND_ICON, kindLine, verifyMethod } from "./model";
-import { canChangeSkin } from "./SkinDialog";
 import { Stage } from "./Stage";
 import type { AccountActions } from "./useAccountActions";
 

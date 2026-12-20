@@ -616,6 +616,8 @@ export interface LauncherActions {
   togglePinServer(server: PinnedServerDto): Promise<void>;
   /** 固定手动输入的一台；同一地址已经固定时不动，不像 togglePinServer 那样变成取消固定。 */
   pinServer(server: PinnedServerDto): Promise<void>;
+  /** 整份更新固定服务器列表（用于编辑名称与地址、调整排序），与固定的读改写排在同一条链上。 */
+  setPinnedServers(servers: readonly PinnedServerDto[]): Promise<void>;
   /** 记住（instance 为 id）或忘掉（null）某台固定服务器「加入」时用的实例；与固定的读改写排在同一条链上。 */
   setPinnedServerInstance(address: string, instance: string | null): Promise<void>;
   reload(slice: Slice): Promise<void>;

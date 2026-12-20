@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // @module-tag heavy-page
-// 设置页游戏分区的「磁盘占用」卡：三组占用与各组合计、实例按占用排列；不再使用的文件写出个数与大小，确认后清理并重新
+// 设置页存储分区的「磁盘占用」卡：三组占用与各组合计、实例按占用排列；不再使用的文件写出个数与大小，确认后清理并重新
 // 计算，通知写出清理结果；有版本推不出用到的文件时列出这些版本与各自的去处、「清理」不可用。
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +16,7 @@ import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../..
 import type { IpcRecorder } from "../../../test/fake-bridge";
 import { callsOf, resetRecorder, settle } from "../../../test/launcher";
 import kvStyles from "../../../ui/KV.module.css";
+import { DISK_USAGE_COPY as c } from "../copy";
 import SettingsPage from "../index";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -42,7 +43,7 @@ const flush = () =>
     await settle(20);
   });
 
-async function mountGame() {
+async function mountStorage() {
   view = render(
     <AppearanceProvider initial={DEFAULT_APPEARANCE}>
       <LauncherProvider>
@@ -55,7 +56,7 @@ async function mountGame() {
     </AppearanceProvider>,
   );
   await flush();
-  act(() => nav.go({ page: "settings", section: "game" }));
+  act(() => nav.go({ page: "settings", section: "storage" }));
   await flush();
 }
 
@@ -154,9 +155,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("设置 · 游戏：磁盘占用", () => {
+describe("设置 · 存储与目录：磁盘占用", () => {
   it("游戏目录、实例与启动器自身的文件三组，各组写出合计；实例按后端给的顺序列出", async () => {
-    await mountGame();
+    await mountStorage();
     expect(group("游戏目录")).toEqual({
       head: "游戏目录共 2.0 GB",
       rows: [
@@ -185,7 +186,7 @@ describe("设置 · 游戏：磁盘占用", () => {
   it("实例多于 5 个时只列占用最大的 5 个，其余收起，展开后按原顺序列出全部", async () => {
     const ids = ["甲", "乙", "丙", "丁", "戊", "己", "庚"];
     usage = usageOf({ instances: ids.map((id, i) => ({ id, bytes: (70 - i * 10) * MB })) });
-    await mountGame();
+    await mountStorage();
     expect(group("游戏目录").rows[0]).toEqual(["实例（7 个）", "280 MB"]);
     expect(group("实例").rows.map(([id]) => id)).toEqual(["甲", "乙", "丙", "丁", "戊"]);
     const toggle = card().querySelector<HTMLButtonElement>('section[aria-label="实例"] button[aria-expanded]');
@@ -199,14 +200,32 @@ describe("设置 · 游戏：磁盘占用", () => {
   });
 
   it("「重新计算」再统计一次", async () => {
-    await mountGame();
+    await mountStorage();
     const reads = callsOf(ipc, "disk_usage").length;
     await click(buttonIn(card(), "重新计算"));
     expect(callsOf(ipc, "disk_usage")).toHaveLength(reads + 1);
   });
 
+  it("清理缓存须先确认，重读占用后禁用按钮，按实际释放量通知", async () => {
+    ipc.overrides.set("clean_launcher_cache", () => {
+      usage = usageOf({ cache_bytes: 0 });
+      return { files: 2, bytes: 11 * MB };
+    });
+    await mountStorage();
+    await click(buttonIn(card(), c.cleanCache));
+    expect(dialog().textContent).toContain(c.cacheBody(12 * MB));
+    expect(callsOf(ipc, "clean_launcher_cache")).toEqual([]);
+    const reads = callsOf(ipc, "disk_usage").length;
+    await click(buttonIn(dialog(), c.cacheConfirm));
+    expect(callsOf(ipc, "clean_launcher_cache")).toHaveLength(1);
+    expect(callsOf(ipc, "clean_unused_files")).toEqual([]);
+    expect(callsOf(ipc, "disk_usage")).toHaveLength(reads + 1);
+    expect(toasts()).toContainEqual(["success", c.cacheDone, c.cleanedBody(11 * MB)]);
+    expect(await tooltipOf(buttonIn(card(), c.cleanCache))).toBe(c.cacheEmpty);
+  });
+
   it("确认框写出个数、大小、不经回收站与联接共用的目录同样受影响；确认后清理、重新计算，通知写出清理了几个、释放多少", async () => {
-    await mountGame();
+    await mountStorage();
     await click(buttonIn(card(), "清理"));
     const box = dialog();
     expect(box.textContent).toContain("清理不再使用的文件？");
@@ -226,7 +245,7 @@ describe("设置 · 游戏：磁盘占用", () => {
 
   it("有文件删不掉：警告通知写出跳过了几个", async () => {
     outcome = { deleted_files: 1198, deleted_bytes: 299 * MB, failed_files: 2, unresolved: [] };
-    await mountGame();
+    await mountStorage();
     await click(buttonIn(card(), "清理"));
     await click(buttonIn(dialog(), "清理 1200 个文件"));
     expect(toasts()).toContainEqual(["warning", "已清理 1198 个文件", "已释放 299 MB。2 个文件无法删除，已跳过"]);
@@ -241,7 +260,7 @@ describe("设置 · 游戏：磁盘占用", () => {
         { id: "成环", reason: "files", kind: "instance" },
       ],
     });
-    await mountGame();
+    await mountStorage();
     const warn = card().querySelector<HTMLElement>('[data-tone="warn"]');
     expect(warn?.textContent).toBe(
       "无法判断哪些文件不再使用「坏的」：版本 JSON 无法读取，请在实例库中修复或删除此实例「缺前置」：继承的版本缺失，请先在「依赖版本」中清理此版本「成环」：继承的版本无法读取或资源索引已损坏，请在实例库中修复或删除此实例请修复或删除这些版本后重新计算。",
@@ -262,7 +281,7 @@ describe("设置 · 游戏：磁盘占用", () => {
         { id: "联接缺前置", reason: "missing_parent", kind: "linked" },
       ],
     });
-    await mountGame();
+    await mountStorage();
     const lines = [...card().querySelectorAll<HTMLElement>('[data-tone="warn"] span')].map((line) => line.textContent);
     expect(lines.slice(1, 4)).toEqual([
       "「外部」：版本 JSON 无法读取。此版本是 versions 文件夹中的目录联接，实例库中不显示，请在该文件夹中修复或移除",
@@ -279,7 +298,7 @@ describe("设置 · 游戏：磁盘占用", () => {
         { id: "PCL 生存", reason: "missing_parent", kind: "instance" },
       ],
     });
-    await mountGame();
+    await mountStorage();
     const lines = [...card().querySelectorAll<HTMLElement>('[data-tone="warn"] span')].map((line) => line.textContent);
     expect(lines.slice(1, 3)).toEqual(["「fabric-loader-0.16.10-1.20.1」：继承的版本缺失，请在实例库中修复或删除继承它的实例", "「PCL 生存」：继承的版本缺失，请在实例库中修复或删除此实例"]);
   });
@@ -288,7 +307,7 @@ describe("设置 · 游戏：磁盘占用", () => {
     ipc.overrides.set("disk_usage", () => {
       throw new Error("拒绝访问 libraries");
     });
-    await mountGame();
+    await mountStorage();
     const alert = card().querySelector<HTMLElement>('[data-tone="danger"]');
     expect(alert?.textContent).toBe("无法统计磁盘占用拒绝访问 libraries重试");
     ipc.overrides.set("disk_usage", () => usage);

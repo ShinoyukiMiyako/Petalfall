@@ -14,7 +14,12 @@
     "auto_download_java": false,
     "cache_directory": "D:/PetalfallCache",
     "check_updates": false,
+    "default_fullscreen": true,
     "default_java": "C:/Java/jdk-21/bin/javaw.exe",
+    "default_resolution": {
+      "height": 1080,
+      "width": 1920
+    },
     "download_concurrency": 32,
     "download_restricted_curseforge_files": true,
     "download_source": "auto",
@@ -35,6 +40,15 @@
       "level": 3
     },
     "game_directory": "D:/Games/.minecraft",
+    "global_env_vars": [
+      {
+        "name": "GAME_PROFILE",
+        "value": "survival"
+      }
+    ],
+    "global_jvm_args": [
+      "-Dfile.encoding=UTF-8"
+    ],
     "isolation_policy": "disabled",
     "language": "zh-CN",
     "limit_download_speed": true,
@@ -77,6 +91,7 @@
       }
     },
     "selected_version": "1.21.1-Fabric",
+    "shared_screenshots": true,
     "sidebar_pins": [
       "1.21.1-Fabric",
       "樱花生存"
@@ -115,7 +130,12 @@
     "auto_download_java": false,
     "cache_directory": "D:/PetalfallCache",
     "check_updates": false,
+    "default_fullscreen": true,
     "default_java": "C:/Java/jdk-21/bin/javaw.exe",
+    "default_resolution": {
+      "height": 1080,
+      "width": 1920
+    },
     "download_concurrency": 32,
     "download_restricted_curseforge_files": true,
     "download_source": "official_first",
@@ -136,6 +156,15 @@
       "level": 3
     },
     "game_directory": "D:/Games/.minecraft",
+    "global_env_vars": [
+      {
+        "name": "GAME_PROFILE",
+        "value": "survival"
+      }
+    ],
+    "global_jvm_args": [
+      "-Dfile.encoding=UTF-8"
+    ],
     "isolation_policy": "mod_loaders_only",
     "language": "en-US",
     "limit_download_speed": true,
@@ -178,6 +207,7 @@
       }
     },
     "selected_version": "1.21.1-Fabric",
+    "shared_screenshots": true,
     "sidebar_pins": [
       "1.21.1-Fabric",
       "樱花生存"
@@ -216,7 +246,12 @@
     "auto_download_java": false,
     "cache_directory": "D:/PetalfallCache",
     "check_updates": false,
+    "default_fullscreen": true,
     "default_java": "C:/Java/jdk-21/bin/javaw.exe",
+    "default_resolution": {
+      "height": 1080,
+      "width": 1920
+    },
     "download_concurrency": 32,
     "download_restricted_curseforge_files": true,
     "download_source": "mirror_first",
@@ -237,6 +272,15 @@
       "level": 3
     },
     "game_directory": "D:/Games/.minecraft",
+    "global_env_vars": [
+      {
+        "name": "GAME_PROFILE",
+        "value": "survival"
+      }
+    ],
+    "global_jvm_args": [
+      "-Dfile.encoding=UTF-8"
+    ],
     "isolation_policy": "non_release_only",
     "language": "zh-TW",
     "limit_download_speed": true,
@@ -279,6 +323,7 @@
       }
     },
     "selected_version": "1.21.1-Fabric",
+    "shared_screenshots": true,
     "sidebar_pins": [
       "1.21.1-Fabric",
       "樱花生存"
@@ -317,7 +362,12 @@
     "auto_download_java": false,
     "cache_directory": "D:/PetalfallCache",
     "check_updates": false,
+    "default_fullscreen": true,
     "default_java": "C:/Java/jdk-21/bin/javaw.exe",
+    "default_resolution": {
+      "height": 1080,
+      "width": 1920
+    },
     "download_concurrency": 32,
     "download_restricted_curseforge_files": true,
     "download_source": "auto",
@@ -338,6 +388,15 @@
       "level": 3
     },
     "game_directory": "D:/Games/.minecraft",
+    "global_env_vars": [
+      {
+        "name": "GAME_PROFILE",
+        "value": "survival"
+      }
+    ],
+    "global_jvm_args": [
+      "-Dfile.encoding=UTF-8"
+    ],
     "isolation_policy": "mod_loaders_and_non_release",
     "language": "zh-CN",
     "limit_download_speed": true,
@@ -380,6 +439,7 @@
       }
     },
     "selected_version": "1.21.1-Fabric",
+    "shared_screenshots": true,
     "sidebar_pins": [
       "1.21.1-Fabric",
       "樱花生存"
@@ -418,7 +478,12 @@
     "auto_download_java": false,
     "cache_directory": "D:/PetalfallCache",
     "check_updates": false,
+    "default_fullscreen": true,
     "default_java": "C:/Java/jdk-21/bin/javaw.exe",
+    "default_resolution": {
+      "height": 1080,
+      "width": 1920
+    },
     "download_concurrency": 32,
     "download_restricted_curseforge_files": true,
     "download_source": "official_first",
@@ -439,6 +504,15 @@
       "level": 3
     },
     "game_directory": "D:/Games/.minecraft",
+    "global_env_vars": [
+      {
+        "name": "GAME_PROFILE",
+        "value": "survival"
+      }
+    ],
+    "global_jvm_args": [
+      "-Dfile.encoding=UTF-8"
+    ],
     "isolation_policy": "all",
     "language": "en-US",
     "limit_download_speed": true,
@@ -481,6 +555,7 @@
       }
     },
     "selected_version": "1.21.1-Fabric",
+    "shared_screenshots": true,
     "sidebar_pins": [
       "1.21.1-Fabric",
       "樱花生存"

@@ -396,7 +396,7 @@ export const WORLD_BACKUP_COPY = {
   remove: "Delete",
   removeLabel: (moment) => `Delete the backup from ${moment}`,
   autoOnNote: (keep) => `Worlds you've played are backed up automatically after the game exits. Each world keeps up to ${count(keep, "automatic backup", "automatic backups")}.`,
-  autoOffNote: `Automatic backups are off. You can turn them on in Settings > ${SETTINGS_SECTION_LABEL.game}.`,
+  autoOffNote: `Automatic backups are off. You can turn them on in Settings > ${SETTINGS_SECTION_LABEL.storage}.`,
   autoSkippedNote: `${APP_NAME_EN} closes after the game starts, so worlds aren't backed up automatically. Change this in Settings > ${SETTINGS_SECTION_LABEL.general}.`,
   goSettings: "Open Settings",
   openFolder: "Open backup folder",

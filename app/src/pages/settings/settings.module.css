@@ -998,3 +998,34 @@
 .switchRow {
   border-bottom: 1px solid var(--sk-line);
 }
+
+.inlineActions,
+.backupLine {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+.backupLine {
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+
+.backupGroup {
+  display: grid;
+  gap: var(--sk-space-12);
+  border-top: thin solid var(--sk-line);
+  padding-top: var(--sk-space-12);
+  min-width: 0;
+}
+
+.dimension {
+  width: 9ch;
+}
+
+.envField {
+  flex: 1 1 15ch;
+  min-width: 0;
+}

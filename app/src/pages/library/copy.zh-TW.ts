@@ -3,7 +3,7 @@
 import { joinMixed, LOADER_NAME } from "../../copy/common";
 import { PACK_CHECK_COPY } from "../../copy/pack-follow";
 import { sentence } from "../../copy/session";
-import { formatPlaytime } from "../../domain/format";
+import { formatCount, formatPlaytime } from "../../domain/format";
 import type { LoaderKind } from "../../domain/types";
 import type { Copy } from "../../lib/i18n";
 import type * as zh from "./copy.zh-CN";
@@ -13,6 +13,9 @@ export const LIBRARY_COPY = {
     `共 ${count} 個實例 · ${pinned} 個已釘選 · ${minutes === null ? "無法讀取累計時間" : `累計 ${formatPlaytime(minutes)}`}`,
   subtitleEmpty: "尚無實例",
   importModpack: "匯入整合包",
+  settingsAvailable: (count: number) => `目前目錄中有 ${formatCount(count)} 個實例可匯入 PCL 或 HMCL 的版本設定（記憶體、Java 等）。`,
+  reviewSettings: "檢視並匯入",
+  dismissSettings: "略過",
   importLauncher: "從其他啟動器匯入",
   create: "建立實例",
 
@@ -52,6 +55,7 @@ export const LIBRARY_COPY = {
   unpinned: (name: string) => `已從側邊欄取消釘選「${name}」`,
 
   menu: {
+    exportModpack: "匯出整合包…",
     open: "開啟詳細資訊",
     select: "設為目前實例",
     selected: "已是目前實例",
@@ -85,7 +89,7 @@ export const LIBRARY_COPY = {
 
   emptyTitle: "實例庫是空的",
   emptyBody: "請建立實例並選擇版本、載入器與封面，或在探索頁將整合包匯入為實例。",
-  emptyAction: "前往探索頁匯入整合包",
+  emptyAction: "前往探索頁尋找整合包",
 
   noMatchTitle: "沒有符合條件的實例",
   noMatchQuery: (query: string, loader: LoaderKind | null) =>

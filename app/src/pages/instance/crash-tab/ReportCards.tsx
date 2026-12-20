@@ -185,7 +185,7 @@ function LaunchWarnings({ warnings, ops, onTab, onRename }: { warnings: CrashRep
   const act = (kind: LaunchWarningActionKind) => {
     switch (kind) {
       case "change_game_dir":
-        go({ page: "settings", section: "game" });
+        go({ page: "settings", section: "storage" });
         return;
       case "rename_instance":
         onRename();

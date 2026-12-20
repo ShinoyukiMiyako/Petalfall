@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @module-tag heavy-page
 // 实例页「资源」标签：整页挂上实例详情，经替身 IPC 断言资源包的显示顺序、发给后端的加载顺序、光影只启用一个、
 // 设置文件不在时的说明，以及拖进窗口的 .zip 交给添加命令。
 import { act, type ReactNode } from "react";
@@ -20,7 +21,7 @@ import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, emit, instanceDto, resetRecorder, settle } from "../../test/launcher";
 import { MORE_MENU_LABEL } from "../../ui/MoreMenu";
 import { RemoteImageProvider } from "../../ui/remote-image";
-import { PAGE_COPY, RESOURCES_COPY } from "./copy";
+import { DATA_PACK_COPY, OVERVIEW_COPY, PAGE_COPY, RESOURCES_COPY } from "./copy";
 import InstancePage from "./index";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -149,6 +150,7 @@ beforeEach(() => {
     shader_settings: true,
   };
   // 后端照写进去的设置重读：启用列表按加载顺序记位置，光影只留一个
+  ipc.overrides.set("list_instance_content", () => ({ worlds: [], resource_packs: [], shader_packs: [] }));
   ipc.overrides.set("list_packs", () => structuredClone(packs));
   ipc.overrides.set("set_resource_packs", (args) => {
     const enabled = args.enabled as string[];
@@ -164,6 +166,37 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe("存档数据包", () => {
+  it("无存档时说明如何创建，发现页仍会选中本实例和数据包分类", async () => {
+    await open();
+    expect(document.body.textContent).toContain(RESOURCES_COPY.noWorldsBody);
+    await click(control(RESOURCES_COPY.findDataPacks));
+    expect(nav.route).toMatchObject({ page: "discover", kind: "datapack", forInstance: ID });
+  });
+
+  it("按最近游玩排序，展开后用同名存档各自的文件夹打开管理弹窗", async () => {
+    const worlds = Array.from({ length: 6 }, (_, index) => ({
+      dir_name: `save-${index}`, name: "Island", level_status: "ok", level_error: null, mode: "survival",
+      last_played: 1000 + index, game_version: null, size_bytes: 1024, modified_at: null,
+    }));
+    ipc.overrides.set("list_instance_content", () => ({ worlds, resource_packs: [], shader_packs: [] }));
+    ipc.overrides.set("list_data_packs", () => ({ recorded: true, packs: [] }));
+    await open();
+    expect(callsOf(ipc, "list_instance_content")).toEqual([{ id: ID }]);
+    const rows = list(RESOURCES_COPY.dataPackTitle);
+    expect(rows.children).toHaveLength(5);
+    expect(rows.firstElementChild?.textContent).toContain("save-5");
+    expect(rows.textContent).not.toContain("save-0");
+    expect(callsOf(ipc, "list_data_packs")).toEqual([]);
+
+    await click(control(OVERVIEW_COPY.expandWorlds(1)));
+    expect(rows.children).toHaveLength(6);
+    await click(control(RESOURCES_COPY.manageDataPacksLabel("save-0"), rows));
+    expect(callsOf(ipc, "list_data_packs")).toEqual([{ id: ID, world: "save-0" }]);
+    expect(document.querySelector('[role="dialog"]:not([inert]) h2')?.textContent).toBe(DATA_PACK_COPY.modalTitle("Island"));
+  });
 });
 
 describe("资源包", () => {

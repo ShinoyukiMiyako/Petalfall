@@ -702,7 +702,7 @@ export function createLaunch(store: StoreRuntime) {
       case "rename_instance":
         return { to: { page: "instance", id: instanceId, tab: "overview", open: "rename" } };
       case "change_game_dir":
-        return { to: { page: "settings", section: "game" } };
+        return { to: { page: "settings", section: "storage" } };
     }
   }
 

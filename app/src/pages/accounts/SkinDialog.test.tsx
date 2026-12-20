@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // @module-tag heavy-page
-// 「更换皮肤」弹窗：从账户页聚光卡打开，选图（或拖入）做成草稿与预览、选体型，上传与恢复默认的各种结局，
+// 「皮肤与披风」弹窗：从账户页聚光卡打开，选图（或拖入）做成草稿与预览、选体型，上传与恢复默认的各种结局，
 // 成功通知上的「换回上一张」，以及限流之后的冷却。
 // 系统选择文件对话框按发现页的写法桩掉，窗口拖放经替身窗口端口发；换皮肤的四条命令都由用例改写，
 // 不落到假后端（它按自己的账户表校验）。
@@ -26,6 +26,7 @@ import type { Toast } from "../../state/toasts";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { accountDto, bootOverrides, callsOf, deferred, resetRecorder, settle } from "../../test/launcher";
+import { SKIN_COPY } from "./copy";
 import AccountsPage from "./index";
 import { skinFileProblem } from "./SkinDialog";
 
@@ -112,8 +113,8 @@ function dialogTitled(title: string): HTMLElement {
   if (found === undefined) throw new Error(`没有开着的弹窗「${title}」，现有：${liveDialogs().map((d) => d.querySelector("h2")?.textContent).join("、")}`);
   return found;
 }
-const skinDialog = () => dialogTitled("更换皮肤");
-const skinDialogOpen = () => liveDialogs().some((d) => d.querySelector("h2")?.textContent === "更换皮肤");
+const skinDialog = () => dialogTitled(SKIN_COPY.title);
+const skinDialogOpen = () => liveDialogs().some((d) => d.querySelector("h2")?.textContent === SKIN_COPY.title);
 
 function buttonIn(root: ParentNode, text: string): HTMLButtonElement {
   const el = [...root.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.closest("[inert]") === null).find((b) => b.textContent === text);
@@ -142,7 +143,7 @@ async function reasonOf(el: HTMLElement): Promise<string | null | undefined> {
 }
 
 async function openFromSpotlight() {
-  await click(buttonIn(spot(), "更换皮肤"));
+  await click(buttonIn(spot(), SKIN_COPY.entry));
   return skinDialog();
 }
 
@@ -283,13 +284,13 @@ describe("更换皮肤弹窗：结局", () => {
     const skinReads = callsOf(ipc, "skin_info").length;
     await click(buttonIn(skinDialog(), "上传"));
     expect(buttonIn(skinDialog(), "上传").getAttribute("aria-busy")).toBe("true");
-    expect(buttonIn(spot(), "更换皮肤").getAttribute("aria-busy")).toBe("true");
+    expect(buttonIn(spot(), SKIN_COPY.entry).getAttribute("aria-busy")).toBe("true");
     reply.resolve(CHANGED);
     await flush();
     expect(skinDialogOpen()).toBe(false);
     expect(toasts()).toEqual([["success", "皮肤已更换", "游戏中需重新进入世界或服务器后才能显示新皮肤"]]);
     expect(callsOf(ipc, "skin_info").slice(skinReads)).toContainEqual({ accountUuid: hanami.uuid });
-    expect(buttonIn(spot(), "更换皮肤").hasAttribute("aria-busy")).toBe(false);
+    expect(buttonIn(spot(), SKIN_COPY.entry).hasAttribute("aria-busy")).toBe(false);
   });
 
   it("恢复默认先二次确认：取消不发请求，确认后发一次，弹成功通知", async () => {
@@ -322,7 +323,7 @@ describe("更换皮肤弹窗：结局", () => {
     expect(skinDialogOpen()).toBe(false);
     expect(callsOf(ipc, "list_accounts").length).toBeGreaterThan(reads);
     expect(buttonIn(spot(), "重新登录")).toBeDefined();
-    expect(() => buttonIn(spot(), "更换皮肤")).toThrow();
+    expect(() => buttonIn(spot(), SKIN_COPY.entry)).toThrow();
     expect(launcher.state.toasts).toEqual([]);
   });
 

@@ -1,4 +1,4 @@
-// 「更换皮肤」弹窗：左边是此账户当前的皮肤，右边是新皮肤（没选图片时仍是当前皮肤），下面选图片与体型，
+// 「皮肤与披风」弹窗：左边是此账户当前的皮肤，右边是新皮肤（没选图片时仍是当前皮肤），下面选图片与体型，
 // 底栏上传与恢复默认，最下方常驻上传须知。图片字节只在后端：选好的文件先做成草稿，预览按草稿键经材质协议取，上传也只交草稿键。
 // 账户页在 act.skinDialog 指向的账户还在列表里时挂上它（AnimatePresence 包着），关闭即卸载。
 //
@@ -74,11 +74,6 @@ export interface SkinDialogProps {
   account: Account;
   online: boolean;
   onClose(): void;
-}
-
-/** 能不能更换皮肤：微软与外置登录账户，且登录有效。离线账户不允许自定义皮肤，已失效的要先重新登录。入口与弹窗共用这一条。 */
-export function canChangeSkin(account: Account): boolean {
-  return account.kind !== "offline" && account.status === "ok";
 }
 
 /** 图片本身不能用时写在选择区下方的原因；别的失败为 null，交给外层统一报错。 */

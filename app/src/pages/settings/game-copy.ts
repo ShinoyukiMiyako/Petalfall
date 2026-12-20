@@ -9,7 +9,7 @@ import * as zhTW from "./game-copy.zh-TW";
 
 const copy = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
 
-export const { JAVA_COPY, GPU_COPY, MEMORY_COPY, ISOLATION_COPY, GAME_DIR_COPY, WORLD_BACKUP_COPY, PLUGINS_COPY } = copy;
+export const { JAVA_COPY, GPU_COPY, MEMORY_COPY, ISOLATION_COPY, GAME_DIR_COPY, LAUNCH_DEFAULTS_COPY, GLOBAL_BACKUPS_COPY, WORLD_BACKUP_COPY, PLUGINS_COPY } = copy;
 
 export const NEW_INSTANCE_COPY = {
   ...copy.NEW_INSTANCE_TEXT,

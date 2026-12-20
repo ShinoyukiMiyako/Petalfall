@@ -8,10 +8,12 @@ import { useRunner } from "../../../shell/useRunner";
 import { useLauncherActions } from "../../../state/launcher";
 import type { ModDependencyReport } from "../../../state/queries/instance";
 import { Button } from "../../../ui/Button";
+import { IconButton } from "../../../ui/IconButton";
 import { LabelSlot } from "../../../ui/LabelSlot";
 import { SearchInput } from "../../../ui/SearchInput";
 import { SegmentedControl } from "../../../ui/SegmentedControl";
 import { LOCK_REASON, MODS_COPY } from "../copy";
+import { useHasBisectRecord } from "../crash-tab/useHasBisectRecord";
 import { dependentsOf } from "../deps-model";
 import styles from "../instance.module.css";
 import {
@@ -171,6 +173,9 @@ export function ModsToolbar({ id, queryId, ops, list, report, openPreview }: Mod
   }, [batchShown]);
 
   const updateLabel = counts.outdated > 0 ? MODS_COPY.updateAll(counts.outdated) : MODS_COPY.checkUpdates;
+  const hasBisectRecord = useHasBisectRecord(id);
+  // 排查期间和查看结论时，即使原实例的 Mod 已被停用，也要能回到排查卡。
+  const bisectReason = modsData !== null && counts.enabled < 2 && !hasBisectRecord ? MODS_COPY.bisectRequiresMods : undefined;
   const batchLabel = MODS_COPY.batchSelected(selectedRows.length);
 
   // 吸顶容器常驻并持有底色，两条互换时只有里面的内容淡入，滚过的表格不会从条下透出来。
@@ -234,6 +239,7 @@ export function ModsToolbar({ id, queryId, ops, list, report, openPreview }: Mod
             ]}
           />
           <div className={styles.toolRight}>
+            <IconButton icon="bug" variant="secondary" label={MODS_COPY.bisect} disabledReason={bisectReason} onClick={() => go({ page: "instance", id, tab: "crash" })} />
             <FolderButton ops={ops} target="mods" label={MODS_COPY.openFolder} variant="secondary" />
             {/* 「检查更新」与「全部更新 · N」是同一个按钮换文案：按两位数留宽，查到更新时左边的文件夹按钮不被挤动；名称直接给当前这条 */}
             <Button

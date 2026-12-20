@@ -840,6 +840,17 @@ fn config_samples() -> Vec<PetalfallConfig> {
             after_launch: pick(&AFTER_LAUNCHES, i),
             check_updates: false,
             default_java: Some(PathBuf::from(JAVA_PATH)),
+            default_resolution: Some(petalfall_instance::Resolution {
+                width: 1920,
+                height: 1080,
+            }),
+            default_fullscreen: true,
+            global_jvm_args: vec!["-Dfile.encoding=UTF-8".into()],
+            global_env_vars: vec![petalfall_instance::EnvVar {
+                name: "GAME_PROFILE".into(),
+                value: "survival".into(),
+            }],
+            shared_screenshots: true,
             pinned_servers: vec![PinnedServer {
                 name: "樱花服务器".into(),
                 address: "mc.example.invalid:25565".into(),

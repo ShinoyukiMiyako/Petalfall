@@ -12,10 +12,11 @@ import { COPY_FEEDBACK_MS } from "../../../domain/limits";
 import { APP_LICENSE, APP_NAME_EN, ASSET_LICENSE, buildInfo, DOCS_URL, ISSUES_URL, REPO_URL, type BuildInfo } from "../../../lib/app-info";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
-import { useLauncherActions } from "../../../state/launcher";
+import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
 import { useAdditionalTerms, useAssetLicense, useLicenseText, usePrivacyNotice, useThirdPartyLicenses, useUsageNotice, type ThirdPartyPackage } from "../../../state/queries/about";
 import { useRevocationStatus, type RevocationStatusDto } from "../../../state/queries/pack-follow";
 import type { ResourceResult } from "../../../state/resource";
+import { Appear } from "../../../ui/Appear";
 import { Button } from "../../../ui/Button";
 import { Card } from "../../../ui/Card";
 import { CardHeader } from "../../../ui/CardHeader";
@@ -24,6 +25,7 @@ import { Inset } from "../../../ui/Inset";
 import { LoadedBody } from "../../../ui/LoadedBody";
 import { Modal } from "../../../ui/Modal";
 import { NoticeDialog } from "../../../ui/NoticeDialog";
+import { Select } from "../../../ui/Select";
 import { SettingRow } from "../../../ui/SettingRow";
 import { Skeleton } from "../../../ui/Skeleton";
 import { Tag } from "../../../ui/Tag";
@@ -231,6 +233,43 @@ function PrivacyNoticeDialog({ open, onClose }: { open: boolean; onClose: () => 
   return <NoticeDialog open={open} onClose={onClose} notice={usePrivacyNotice(open)} copy={NOTICE_DIALOG_COPY.privacy} />;
 }
 
+const launcherOnly = { value: "__none__", label: ABOUT_COPY.launcherOnly, instanceId: null };
+
+function DiagnosticExportRow() {
+  const diagnostics = useExportDiagnosticBundle();
+  const instances = useLauncherSelector((state) => state.instances);
+  const [picked, setPicked] = useState(launcherOnly.value);
+  // 实例本身也可能叫 __none__，给实例选项加前缀，导出时仍用原始 id。
+  const available = instances
+    .filter((i) => i.status !== "installing" && !i.placeholder)
+    .map((i) => ({ value: `instance:${i.id}`, label: ABOUT_COPY.includeInstance(i.name), instanceId: i.id }));
+  const selected = available.find((option) => option.value === picked) ?? launcherOnly;
+  const hasInstances = available.length > 0;
+  return (
+    <SettingRow title={DIAG_BUNDLE_COPY.action} description={hasInstances ? ABOUT_COPY.diagnosticsHint : DIAG_BUNDLE_COPY.launcherHint} stackOnCompact={hasInstances}>
+      <div className={s.templateControls}>
+        <Appear itemClassName={s.templateSelectHost}>
+          {hasInstances && (
+            <Select<string>
+              size="sm"
+              block
+              listMaxWidth="window"
+              ariaLabel={ABOUT_COPY.diagnosticsScope}
+              options={[launcherOnly, ...available]}
+              value={selected.value}
+              onChange={setPicked}
+              disabled={diagnostics.busy}
+            />
+          )}
+        </Appear>
+        <Button size="sm" variant="ghost" icon="archive" loading={diagnostics.busy} onClick={() => void diagnostics.start(selected.instanceId)}>
+          {ABOUT_COPY.exportDiagnostics}
+        </Button>
+      </div>
+    </SettingRow>
+  );
+}
+
 /** 支持卡上能打开的弹窗；同一时刻只开一个。 */
 type SupportDialog = "usage-notice" | "privacy-notice" | "license-text" | "additional-terms" | "asset-license" | "third-party";
 
@@ -238,7 +277,6 @@ function SupportCard() {
   const run = useRunner();
   const actions = useLauncherActions();
   const commands = useSettingsCommands();
-  const diagnostics = useExportDiagnosticBundle();
   const [dialog, setDialog] = useState<SupportDialog | null>(null);
   const close = () => setDialog(null);
   return (
@@ -249,12 +287,7 @@ function SupportCard() {
           {ABOUT_COPY.open}
         </Button>
       </SettingRow>
-      {/* 不选实例：关于页只收落樱自身的日志与环境，实例的部分从实例的崩溃诊断页导出 */}
-      <SettingRow title={DIAG_BUNDLE_COPY.action} description={DIAG_BUNDLE_COPY.launcherHint}>
-        <Button size="sm" variant="ghost" icon="archive" loading={diagnostics.busy} onClick={() => void diagnostics.start(null)}>
-          {ABOUT_COPY.exportDiagnostics}
-        </Button>
-      </SettingRow>
+      <DiagnosticExportRow />
       <SettingRow title={ABOUT_COPY.openLogs} description={ABOUT_COPY.openLogsDesc}>
         <Button size="sm" variant="ghost" icon="folder-open" onClick={() => void run(() => commands.openLauncherLogs(), ABOUT_COPY.openLogsFailed)}>
           {ABOUT_COPY.open}

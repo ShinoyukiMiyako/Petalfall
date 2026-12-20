@@ -11,8 +11,11 @@ export const INSTANCE_TABS = ["overview", "mods", "resources", "settings", "logs
 export type InstanceTab = (typeof INSTANCE_TABS)[number];
 
 /** plugins 只在含插件系统的构建（预览版与本机构建）里列出。 */
-export const SETTINGS_SECTIONS = ["general", "download", "java", "game", "appearance", "plugins", "about"] as const;
+export const SETTINGS_SECTIONS = ["general", "download", "java", "game", "storage", "appearance", "plugins", "about"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+
+export const RESOURCE_HUB_TABS = ["screenshots", "resourcepacks", "shaders"] as const;
+export type ResourceHubTab = (typeof RESOURCE_HUB_TABS)[number];
 
 export type DiscoverKind = "all" | "mod" | "modpack" | "resourcepack" | "shader" | "datapack";
 
@@ -66,6 +69,7 @@ export type Route =
       /** 经平台链接订阅进入详情时携带的上下文。 */
       subscribe?: DiscoverSubscribe;
     }
+  | { page: "resources"; tab?: ResourceHubTab }
   /** filter：多个下载失败合并成一条通知时，「查看」直接切到「失败与取消」。 */
   | { page: "tasks"; filter?: TaskFilter }
   | { page: "accounts" }
@@ -75,7 +79,7 @@ export type Route =
 export type PageId = Route["page"];
 
 /** 页面目录名与 page 字段一一对应：app/src/pages/<PageId>/index.tsx。 */
-export const PAGE_IDS: readonly PageId[] = ["home", "library", "instance", "discover", "tasks", "accounts", "settings"];
+export const PAGE_IDS: readonly PageId[] = ["home", "library", "instance", "discover", "resources", "tasks", "accounts", "settings"];
 
 export type RouteOf<P extends PageId> = Extract<Route, { page: P }>;
 
@@ -142,6 +146,8 @@ export function sameRoute(a: Route, b: Route): boolean {
         a.importFile === b.importFile &&
         sameDiscoverSubscribe(a.subscribe, b.subscribe)
       );
+    case "resources":
+      return b.page === "resources" && (a.tab ?? "screenshots") === (b.tab ?? "screenshots");
     case "tasks":
       return b.page === "tasks" && a.filter === b.filter;
     case "settings":

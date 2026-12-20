@@ -1,10 +1,16 @@
-// 实例详情页「资源」标签（资源包与光影）的简体中文源表。只放文字：字符串，或只做插值的函数。
+// 实例详情页「资源」标签（资源包、光影与存档数据包）的简体中文源表。只放文字：字符串，或只做插值的函数。
 
 import type { WorkLock } from "./model";
 
 export const RESOURCES_COPY = {
   resourceTitle: "资源包",
   shaderTitle: "光影",
+  dataPackTitle: "存档数据包",
+  dataPackSubtitle: "数据包仅在安装它的存档中生效。",
+  findDataPacks: "去发现页找数据包",
+  noWorldsBody: "在游戏中创建存档后，即可在此管理数据包。也可先前往发现页浏览数据包。",
+  manageDataPacks: "管理数据包…",
+  manageDataPacksLabel: (dir: string) => `管理数据包…（存档文件夹：${dir}）`,
   resourceSubtitle: (total: number, enabled: number) => (total === 0 ? "未添加资源包" : `共 ${total} 个，已启用 ${enabled} 个`),
   shaderSubtitle: (total: number, active: boolean) => (total === 0 ? "未添加光影" : active ? `共 ${total} 个，已启用 1 个` : `共 ${total} 个，未启用光影`),
   openResourceFolder: "打开资源包文件夹",

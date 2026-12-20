@@ -17,6 +17,7 @@ const otherFiles = (n: number) => (n === 2 ? "1 other file" : `${n - 1} other fi
 
 export const LOGS_COPY = {
   consoleTitle: "Launch log",
+  exportHint: "Exports this instance's redacted logs, crash reports, and mod list regardless of the current filters. Review the contents before sharing.",
   live: (phase) => `Live · ${phase}`,
   sessionEnded: "This session · Ended",
   lastLaunch: (relative) => `Last launch · ${relative}`,

@@ -65,8 +65,8 @@ export const ACCOUNTS_COPY = {
 } satisfies Copy<typeof zh.ACCOUNTS_COPY>;
 
 export const SKIN_COPY = {
-  entry: "Change skin",
-  title: "Change skin",
+  entry: "Skin & Cape",
+  title: "Skin & Cape",
   current: "Current skin",
   next: "New skin",
   pick: "Choose image",

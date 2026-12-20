@@ -11,6 +11,7 @@ import { ACTION_ERROR, GAME_DIR_SWITCH_COPY, gameDirSwitchReason, LOADER_NAME, l
 import { PACK_LINK_COPY } from "../../copy/pack-follow";
 import type { InstanceSummary } from "../../domain/adapt";
 import { locksOf } from "../../domain/instance-locks";
+import { gameDirKey, sameGameDir } from "../../domain/paths";
 import { instanceNameError } from "../../domain/rules";
 import { useMounted } from "../../lib/useMounted";
 import { useLoadingGate, type LoadingView } from "../../lib/loading-gate";
@@ -21,12 +22,15 @@ import { useRunner } from "../../shell/useRunner";
 import { describeError, gameDirDataRejectionOf } from "../../state/errors";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
 import { useGameDirectories, type GameDirectoryDto } from "../../state/queries/catalog";
+import { LAUNCHER_SETTINGS_RESOURCE, useLauncherSettingsPreview } from "../../state/queries/foreign";
+import { invalidate } from "../../state/resource";
 import type { PageProps } from "../../state/route";
 import { activeSessions, gameDirInUse } from "../../state/selectors";
 import { useUiShape } from "../../state/ui-shape";
 import { Appear } from "../../ui/Appear";
 import { Banner, BannerSlot } from "../../ui/Banner";
 import { Button } from "../../ui/Button";
+import { Callout } from "../../ui/Callout";
 import { Card } from "../../ui/Card";
 import { EmptyState } from "../../ui/EmptyState";
 import { Loadable } from "../../ui/Loadable";
@@ -36,8 +40,10 @@ import { SearchInput } from "../../ui/SearchInput";
 import { SegmentedControl, type SegmentOption } from "../../ui/SegmentedControl";
 import { Select } from "../../ui/Select";
 import { Skeleton } from "../../ui/Skeleton";
+import { IMPORT_COPY } from "../discover/copy";
 import { HERO_COPY } from "../instance/copy";
 import { useDeleteInstance } from "../instance/delete";
+import { LauncherSettingsModal, pendingIds } from "../settings/LauncherSettingsModal";
 import { switchSuggestion } from "../shared/switch-suggestion";
 import { isSignedSubscriptionLink } from "../shared/subscribe-signed/model";
 import { SubscribeSigned } from "../shared/subscribe-signed/SubscribeSigned";
@@ -102,7 +108,7 @@ export default function LibraryPage({ route }: Partial<PageProps<"library">> = {
   const { route: navRoute, go, replace } = useNav();
   const activeRoute = route ?? (navRoute.page === "library" ? navRoute : undefined);
   const routeSubscribe = activeRoute?.subscribe;
-  const { tier, openCreateInstance, registerFind } = useShell();
+  const { tier, createInstance, openCreateInstance, pickFile, registerFind } = useShell();
   const run = useRunner();
   const now = useNow(30_000);
   const titleId = useId();
@@ -115,6 +121,17 @@ export default function LibraryPage({ route }: Partial<PageProps<"library">> = {
   const [rescanning, setRescanning] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [importingLauncher, setImportingLauncher] = useState(false);
+  const [readingSettings, setReadingSettings] = useState(false);
+  const showSettings = () => {
+    invalidate(LAUNCHER_SETTINGS_RESOURCE);
+    setReadingSettings(true);
+  };
+  // 同页打开向导再返回时，路由本身不会变化。只在向导关掉后接手一次，避免前进、后退时重开。
+  useEffect(() => {
+    if (activeRoute === undefined || createInstance.open || sessionStorage.getItem("petalfall:import-launcher") !== "open") return;
+    sessionStorage.removeItem("petalfall:import-launcher");
+    setImportingLauncher(true);
+  }, [activeRoute, createInstance.open]);
   const [subscribeDialog, setSubscribeDialog] = useState<{ open: boolean; initialUrl: string | null }>(() =>
     routeSubscribe === undefined || isSignedSubscriptionLink(routeSubscribe)
       ? { open: false, initialUrl: null }
@@ -277,6 +294,12 @@ export default function LibraryPage({ route }: Partial<PageProps<"library">> = {
     throw new Error("修复横幅没有按钮可给，却占着按钮位");
   };
 
+  const importModpack = () =>
+    void run(async () => {
+      const path = await pickFile("modpack");
+      if (path !== null) go({ page: "discover", kind: "modpack", importFile: path });
+    }, IMPORT_COPY.pickFailed);
+
   const clearFilter = () => setView({ loader: "all", query: "" });
   const switchDirectory = (dir: GameDirectoryDto) => void switchTo(dir.path, dir.name);
 
@@ -297,7 +320,7 @@ export default function LibraryPage({ route }: Partial<PageProps<"library">> = {
             <Button variant="ghost" icon="link" onClick={() => setSubscribeDialog({ open: true, initialUrl: null })}>
               {PACK_LINK_COPY.entryButton}
             </Button>
-            <Button variant="ghost" icon="compass" onClick={() => go({ page: "discover", kind: "modpack" })}>
+            <Button variant="ghost" icon="folder-open" onClick={importModpack}>
               {LIBRARY_COPY.importModpack}
             </Button>
             <Button variant="ghost" icon="upload" onClick={() => setImportingLauncher(true)}>
@@ -385,6 +408,8 @@ export default function LibraryPage({ route }: Partial<PageProps<"library">> = {
         )}
       </BannerSlot>
 
+      <SettingsHint enabled={ready && all.length > 0 && gate.view === "content"} onReview={showSettings} />
+
       {/* 骨架与内容共用这一个一级区块：页面入场只播一次，换成内容时在块里交叉淡化，不再整块重挂、重播入场 */}
       <EntranceBlock>
         <Loadable view={gate.view} skeleton={<SkeletonGrid count={SKELETON_CARDS[tier]} />} busyLabel={LIBRARY_COPY.loadingLabel}>
@@ -402,7 +427,7 @@ export default function LibraryPage({ route }: Partial<PageProps<"library">> = {
                   action={
                     <>
                       {blocked && (
-                        <Button variant="primary" icon="switch" onClick={() => go({ page: "settings", section: "game" })}>
+                        <Button variant="primary" icon="switch" onClick={() => go({ page: "settings", section: "storage" })}>
                           {LIBRARY_COPY.changeGameDir}
                         </Button>
                       )}
@@ -467,7 +492,8 @@ export default function LibraryPage({ route }: Partial<PageProps<"library">> = {
         )}
       </Appear>
       {/* 弹窗经浮层根画在页面之外，放在最后：不挤占前面各区块的入场序号 */}
-      <ImportLauncherDialog open={importingLauncher} onClose={() => setImportingLauncher(false)} />
+      <ImportLauncherDialog open={importingLauncher} onClose={() => setImportingLauncher(false)} onReadSettings={showSettings} />
+      <LauncherSettingsModal open={readingSettings} onClose={() => setReadingSettings(false)} />
       <SubscribeDialog
         open={subscribeDialog.open}
         initialUrl={subscribeDialog.initialUrl}
@@ -501,6 +527,52 @@ function DirectorySelect({ dirs, busy, instanceCount, onPick }: { dirs: readonly
       ariaLabel={LIBRARY_COPY.directoryLabel}
       className={styles.directory}
     />
+  );
+}
+
+/** 忽略只影响当前目录本次会话的提示，手动读取仍可用。 */
+function SettingsHint({ enabled, onReview }: { enabled: boolean; onReview: () => void }) {
+  const gameDir = useLauncherSelector((s) => s.settings?.gameDir);
+  const key = gameDir === undefined ? null : `petalfall:launcher-settings:${gameDirKey(gameDir)}`;
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const ignored = useMemo(() => key === null || key === dismissed || sessionStorage.getItem(key) !== null, [key, dismissed]);
+  const check = enabled && !ignored;
+  const preview = useLauncherSettingsPreview(check);
+  const refresh = preview.refresh;
+  // 其他启动器可以在离开实例库期间修改设置，重新进页时刷新缓存，首次读取与在途请求共用。
+  useEffect(() => {
+    if (check) refresh();
+  }, [check, key, refresh]);
+  const count = preview.status === "ready" && gameDir !== undefined && sameGameDir(preview.data.game_dir, gameDir) ? pendingIds(preview.data).length : 0;
+  const dismiss = () => {
+    if (key === null) throw new Error("当前游戏目录尚未加载");
+    sessionStorage.setItem(key, "dismissed");
+    setDismissed(key);
+  };
+
+  return (
+    <Appear>
+      {count > 0 && (
+        <Callout
+          key={key}
+          tone="info"
+          icon="sliders"
+          fullText
+          action={
+            <>
+              <Button size="sm" variant="ghost" onClick={onReview}>
+                {LIBRARY_COPY.reviewSettings}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={dismiss}>
+                {LIBRARY_COPY.dismissSettings}
+              </Button>
+            </>
+          }
+        >
+          {LIBRARY_COPY.settingsAvailable(count)}
+        </Callout>
+      )}
+    </Appear>
   );
 }
 

@@ -468,13 +468,18 @@ export const IMPORT_COPY = {
 } as const;
 
 export const BLOCKED_COPY = {
+  enableRetry: "开启自动下载并重试",
+  autoEnabled: "已开启自动下载",
+  retryHint: "再次点击安装或导入时，将自动尝试直接下载。",
+  enableWatch: "开启下载文件夹自动识别",
+  openDownloads: "打开系统下载文件夹",
   title: "需要手动下载的文件",
   intro: (n: number) => `这 ${n} 个文件的作者不允许启动器直接下载。请从 CurseForge 网页下载后，返回此处重新检查。`,
   /** 自动识别开着时替换 intro。 */
   introWatching: (n: number) => `这 ${n} 个文件的作者不允许启动器直接下载。请从 CurseForge 网页下载。文件保存到系统的下载文件夹后将自动识别。`,
   /**
    * 按「自动下载受限的 CurseForge 文件」的当前取值给的一句提示：开关默认关着，碰到这类文件时在这里让人知道有它。
-   * 关着时只说在哪打开，不给跳转：从清单跳去设置会丢掉正在进行的导入。
+   * 关着时可以在清单里直接打开，避免跳去设置丢掉正在进行的导入。
    * 开着时按入口说：失败任务的清单可能是打开这一项之前留下的，底栏另给「重新安装」再试；导入时的清单来自刚读的预览，已经试过直接下载。
    */
   restrictedSetting: {

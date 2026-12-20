@@ -306,6 +306,10 @@ export function createSettingsActions(store: StoreRuntime) {
       if ("newInstanceTemplate" in patch) invalidateResources("template");
       // 平台整合包的摘要按这个开关决定本体受限时报不报 distribution_blocked：缓存里的是切换前的结论
       if ("downloadRestrictedCurseforgeFiles" in patch) invalidateResources(MODPACK_SUMMARY_RESOURCE);
+      if ("sharedScreenshots" in patch) {
+        invalidateResources("resource-hub");
+        invalidateResources("screenshots");
+      }
       await store.fetchSettings();
     },
     async addJavaPath(path) {
@@ -360,6 +364,9 @@ export function createSettingsActions(store: StoreRuntime) {
         if (current.some((s) => s.address === server.address)) return;
         await setPinnedServers([...current, { name: server.name, address: server.address, instance: null }]);
       });
+    },
+    async setPinnedServers(servers) {
+      await store.account.queueServerPins(() => setPinnedServers([...servers]));
     },
     async setPinnedServerInstance(address, instance) {
       await store.account.queueServerPins(() => setPinnedServerInstance(address, instance));

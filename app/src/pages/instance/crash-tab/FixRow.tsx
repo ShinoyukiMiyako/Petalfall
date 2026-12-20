@@ -273,7 +273,7 @@ export function FixRow({
       extra = (
         <>
           {fix.changeGameDir && (
-            <Button variant="ghost" size="sm" onClick={() => go({ page: "settings", section: "game" })}>
+            <Button variant="ghost" size="sm" onClick={() => go({ page: "settings", section: "storage" })}>
               {CRASH_PAGE_COPY.changeGameDir}
             </Button>
           )}

@@ -1,0 +1,527 @@
+.tabBar {
+  scroll-margin-top: var(--sk-space-4);
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-gap);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-gap);
+}
+
+/* ---- 工具栏与统计行 ---- */
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sk-space-12);
+}
+
+.toolbarLeft,
+.toolbarRight {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-8);
+}
+
+.filterSelect {
+  width: 210px;
+}
+
+.searchInput {
+  width: 280px;
+  max-width: 100%;
+}
+
+.summaryText {
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.errorBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+}
+
+.errorTitle {
+  font-weight: var(--sk-w-medium);
+}
+
+.errorDetail {
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+/* ---- 截图时间轴与画廊卡片 ---- */
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-20);
+}
+
+.dayGroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-10);
+}
+
+.dayHeader {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sk-space-8);
+}
+
+.dayTitle {
+  margin: 0;
+  color: var(--sk-text);
+  font-size: var(--sk-fs-section);
+  line-height: var(--sk-lh-section);
+  font-weight: var(--sk-w-title);
+}
+
+.dayCount {
+  color: var(--sk-text-3);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.shotGrid {
+  display: grid;
+  gap: var(--sk-space-10);
+}
+
+.shotCard {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--sk-line);
+  border-radius: var(--sk-r);
+  background: var(--sk-bg-2);
+  box-shadow: var(--sk-shadow-sm);
+  transition:
+    border-color var(--sk-dur-hover) var(--sk-ease),
+    transform var(--sk-spring-tap-dur) var(--sk-spring-tap),
+    box-shadow var(--sk-dur-hover) var(--sk-ease);
+}
+
+.shotCard:hover {
+  border-color: var(--sk-line-2);
+  box-shadow: var(--sk-shadow);
+}
+
+.shotCard[data-selected] {
+  border-color: var(--sk-accent);
+  box-shadow: var(--sk-focus);
+}
+
+.shotHit {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  outline: none;
+}
+
+.shotHit:focus-visible {
+  box-shadow: var(--sk-focus);
+}
+
+.shotOverlay {
+  position: absolute;
+  inset: auto 0 0 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--sk-space-8);
+  padding: var(--sk-space-20) var(--sk-space-10) var(--sk-space-8);
+  background: var(--sk-shade-bottom);
+  pointer-events: none;
+}
+
+.shotMeta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+  min-width: 0;
+}
+
+.shotOwner {
+  overflow: hidden;
+  color: var(--sk-on-media);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  font-weight: var(--sk-w-medium);
+  text-overflow: ellipsis;
+  text-shadow: var(--sk-media-text-shadow);
+  white-space: nowrap;
+}
+
+.shotName {
+  overflow: hidden;
+  color: var(--sk-on-media-2);
+  font-family: var(--sk-mono);
+  font-size: var(--sk-fs-mono-sm);
+  line-height: var(--sk-lh-mono-sm);
+  text-overflow: ellipsis;
+  text-shadow: var(--sk-media-text-shadow);
+  white-space: nowrap;
+}
+
+.shotQuickActions {
+  position: absolute;
+  top: var(--sk-space-8);
+  right: var(--sk-space-8);
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-4);
+  padding: var(--sk-space-2);
+  border: 1px solid var(--sk-line);
+  border-radius: var(--sk-r-sm);
+  background: var(--sk-card);
+  box-shadow: var(--sk-shadow-sm);
+  opacity: 0;
+  transition: opacity var(--sk-dur-hover) var(--sk-ease);
+}
+
+.shotCard:hover .shotQuickActions,
+.shotCard:focus-within .shotQuickActions {
+  opacity: 1;
+}
+
+.shotCheckWrap {
+  position: absolute;
+  top: var(--sk-space-8);
+  left: var(--sk-space-8);
+  display: grid;
+  place-items: center;
+  padding: var(--sk-space-4);
+  border-radius: var(--sk-r-xs);
+  background: var(--sk-card);
+  box-shadow: var(--sk-shadow-sm);
+}
+
+/* ---- 截图大图预览弹窗 ---- */
+.viewerStage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 360px;
+  padding: var(--sk-space-12);
+  border-radius: var(--sk-r);
+  background: var(--sk-media-ink);
+  overflow: hidden;
+}
+
+.viewerNavPrev,
+.viewerNavNext {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  border-radius: var(--sk-r-pill);
+  background: var(--sk-card);
+  box-shadow: var(--sk-shadow-sm);
+}
+
+.viewerNavPrev {
+  left: var(--sk-space-12);
+}
+
+.viewerNavNext {
+  right: var(--sk-space-12);
+}
+
+.viewerMetaRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sk-space-10);
+  margin-top: var(--sk-space-12);
+}
+
+.viewerFacts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-8);
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+.viewerOwners {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-6);
+}
+
+.viewerFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sk-space-8);
+  width: 100%;
+}
+
+.viewerFooterGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-8);
+}
+
+/* ---- 资源包与光影列表 ---- */
+.packList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-10);
+}
+
+.packRow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sk-space-14);
+  padding: var(--sk-space-14) var(--sk-space-16);
+  border: 1px solid var(--sk-line);
+  border-radius: var(--sk-r);
+  background: var(--sk-surface);
+  transition:
+    border-color var(--sk-dur-hover) var(--sk-ease),
+    background-color var(--sk-dur-hover) var(--sk-ease);
+}
+
+.packRow:hover {
+  border-color: var(--sk-line-2);
+  background: var(--sk-card-hover);
+}
+
+.packMain {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  min-width: 0;
+}
+
+.packTitleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-8);
+}
+
+.packName {
+  overflow: hidden;
+  color: var(--sk-text);
+  font-size: var(--sk-fs-body);
+  line-height: var(--sk-lh-body);
+  font-weight: var(--sk-w-title);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.packSize {
+  color: var(--sk-text-3);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.packDesc {
+  margin: 0;
+  overflow: hidden;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mountsRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-6);
+  margin-top: var(--sk-space-2);
+}
+
+.mountChip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-6);
+  padding: var(--sk-space-2) var(--sk-space-8) var(--sk-space-2) var(--sk-space-4);
+  border: 1px solid var(--sk-line);
+  border-radius: var(--sk-r-pill);
+  background: var(--sk-bg-2);
+  color: var(--sk-text);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  cursor: pointer;
+  transition:
+    border-color var(--sk-dur-hover) var(--sk-ease),
+    background-color var(--sk-dur-hover) var(--sk-ease);
+}
+
+.mountChip:hover {
+  border-color: var(--sk-accent-line);
+  background: var(--sk-accent-soft);
+}
+
+.mountChip:focus-visible {
+  outline: none;
+  box-shadow: var(--sk-focus);
+}
+
+.mountChip[data-active] {
+  border-color: var(--sk-ok);
+  background: var(--sk-ok-soft);
+}
+
+.mountSub {
+  color: var(--sk-text-2);
+}
+
+.unmountedNote {
+  color: var(--sk-text-3);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+}
+
+.packActions {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+}
+
+/* ---- 挂载与移除弹窗 ---- */
+.modalBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-14);
+}
+
+.modalHint {
+  margin: 0;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+.modalSectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sk-space-8);
+}
+
+.modalSectionTitle {
+  color: var(--sk-text);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  font-weight: var(--sk-w-medium);
+}
+
+.modalSectionButtons {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-4);
+}
+
+.instanceChecklist {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-6);
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.instanceCheckRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sk-space-10);
+  padding: var(--sk-space-8) var(--sk-space-12);
+  border: 1px solid var(--sk-line);
+  border-radius: var(--sk-r-sm);
+  background: var(--sk-bg-2);
+}
+
+.instanceCheckLeft {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-10);
+  min-width: 0;
+}
+
+.instanceCheckMeta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.instanceCheckName {
+  overflow: hidden;
+  color: var(--sk-text);
+  font-size: var(--sk-fs-body);
+  line-height: var(--sk-lh-body);
+  font-weight: var(--sk-w-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.instanceCheckSub {
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+}
+
+.instanceCheckTags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-6);
+}
+
+.modalFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sk-space-8);
+}
+
+/* ---- 骨架屏 ---- */
+.shotSkeletonGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sk-space-10);
+}
+
+.packSkeletonList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-10);
+}
+
+:global([data-sk-tier="compact"]) .shotSkeletonGrid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+:global([data-sk-reduced]) .shotCard {
+  transition: border-color var(--sk-dur-hover) var(--sk-ease);
+}

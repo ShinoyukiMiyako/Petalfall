@@ -16,7 +16,7 @@ export interface KeyCombo {
   shift?: boolean;
 }
 
-export type ShortcutPage = "home" | "library" | "discover" | "tasks";
+export type ShortcutPage = "home" | "library" | "discover" | "resources" | "tasks";
 
 export type Shortcut =
   | { kind: "palette" }
@@ -28,8 +28,8 @@ export type Shortcut =
   | { kind: "settings" }
   | { kind: "find" };
 
-/** Ctrl+1…4 依次对应的主导航页。 */
-export const SHORTCUT_PAGES: readonly ShortcutPage[] = ["home", "library", "discover", "tasks"];
+/** Ctrl+1…5 依次对应的主导航页。 */
+export const SHORTCUT_PAGES: readonly ShortcutPage[] = ["home", "library", "discover", "resources", "tasks"];
 
 /** Alt+1…5 打开侧栏第 1 至 5 个固定实例。 */
 export const PIN_SHORTCUT_COUNT = 5;

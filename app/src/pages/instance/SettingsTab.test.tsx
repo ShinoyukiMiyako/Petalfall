@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @module-tag heavy-page
 // 实例设置标签的动效与布局稳定：加载占位、横幅出入、卡内切换与提示出没。
 // jsdom 不做布局、不派发动画结束：这里断言挂载那一刻的入场起点（内联的 opacity / scale）、退场层的 inert，
 // 以及占位槽的结构与样式规则；滑动本身由 lib/reflow 负责，有它自己的测试。
@@ -25,9 +26,14 @@ import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../..
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, deferred, emit, instanceDto, memoryAdviceDto, resetRecorder, settle } from "../../test/launcher";
 import { RemoteImageProvider } from "../../ui/remote-image";
-import { SETTINGS_COPY } from "./copy";
+import { MORE_MENU_LABEL } from "../../ui/MoreMenu";
+import { HERO_COPY, SETTINGS_COPY } from "./copy";
 import InstancePage from "./index";
 import { ISOLATION_SWITCH_COPY } from "./isolation-copy";
+import { MANAGE_COPY } from "./manage-copy";
+import { REVERT_COPY } from "./revert-copy";
+import { SHARE_SETTINGS_COPY } from "./share-settings-copy";
+import { UPGRADE_COPY } from "./upgrade-copy";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
@@ -218,6 +224,8 @@ beforeEach(() => {
   ipc.overrides.set("list_history", () => []);
   ipc.overrides.set("rollback_checks", () => []);
   ipc.overrides.set("template_info", () => NO_TEMPLATE);
+  ipc.overrides.set("get_upgrade_record", () => null);
+  ipc.overrides.set("game_settings_backup", () => null);
   ipc.overrides.set("launch_game", () => ({ pid: 42 }));
 });
 
@@ -486,9 +494,9 @@ describe("实例设置：比平时慢一些", () => {
 });
 
 describe("实例设置：实例管理卡", () => {
-  function typeName(value: string) {
-    const input = row(SETTINGS_COPY.nameTitle).querySelector("input");
-    if (input === null) throw new Error("没有名称输入框");
+  function typeInput(title: string, value: string) {
+    const input = row(title).querySelector("input");
+    if (input === null) throw new Error(`没有「${title}」输入框`);
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
     if (setter === undefined) throw new Error("取不到 value 的 setter");
     act(() => {
@@ -497,16 +505,96 @@ describe("实例设置：实例管理卡", () => {
     });
   }
 
+  it("介绍预填，保存去掉两端空白并刷新实例库，清空写入 null", async () => {
+    settings.description = "Survival";
+    await openSettings();
+    const line = row(MANAGE_COPY.description);
+    expect(row(SETTINGS_COPY.nameTitle).nextElementSibling).toBe(line);
+    const save = button(MANAGE_COPY.save, line);
+    expect(line.querySelector("input")?.value).toBe("Survival");
+    expect(save.disabled).toBe(true);
+    typeInput(MANAGE_COPY.description, " Survival ");
+    expect(save.disabled).toBe(true);
+    const reads = callsOf(ipc, "list_instances").length;
+    const original = settings;
+    typeInput(MANAGE_COPY.description, "  Creative  ");
+    act(() => save.click());
+    await flush();
+    expect(callsOf(ipc, "set_instance_settings")).toEqual([{ id: ID, settings: { ...original, description: "Creative" } }]);
+    expect(callsOf(ipc, "list_instances")).toHaveLength(reads + 1);
+    expect(line.querySelector("input")?.value).toBe("Creative");
+    expect(save.disabled).toBe(true);
+    typeInput(MANAGE_COPY.description, "   ");
+    act(() => save.click());
+    await flush();
+    expect(settings.description).toBeNull();
+    expect(line.querySelector("input")?.value).toBe("");
+    expect(save.disabled).toBe(true);
+  });
+
+  it.each([
+    [MANAGE_COPY.share, SHARE_SETTINGS_COPY.title],
+    [MANAGE_COPY.upgrade, UPGRADE_COPY.title],
+    [MANAGE_COPY.restore, SHARE_SETTINGS_COPY.restoreTitle(ID)],
+    [MANAGE_COPY.revert, REVERT_COPY.title(ID)],
+  ])("从管理卡打开「%s」对应的弹窗，头图和管理卡共用查询", async (label, title) => {
+    ipc.overrides.set("game_settings_plan", () => ({ parts: ["keys"], servers_unreadable: false, targets: [] }));
+    ipc.overrides.set("game_settings_backup", () => ({ source: "Creative", applied_at: Date.now() }));
+    ipc.overrides.set("get_upgrade_record", () => ({
+      started_at: Date.now(),
+      from: { mc_version: "1.20.1", loader: null, loader_version: null, optifine: null },
+      to: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null },
+      stage: "done",
+      migrated: 0,
+      disabled: 0,
+      world_backups: [],
+    }));
+    await openSettings();
+    expect(callsOf(ipc, "get_upgrade_record")).toHaveLength(1);
+    expect(callsOf(ipc, "game_settings_backup")).toHaveLength(1);
+    act(() => button(label, card(SETTINGS_COPY.manageTitle)).click());
+    await flush();
+    expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe(title);
+  });
+
+  it("无记录时隐藏两项恢复操作，补全期间禁止编辑、同步和升级", async () => {
+    instances = [instanceDto(ID, { activity: "repairing" })];
+    await openSettings();
+    const controls = [...card(SETTINGS_COPY.manageTitle).querySelectorAll("button:not([inert] button)")].map(textOf);
+    expect(controls).not.toContain(MANAGE_COPY.restore);
+    expect(controls).not.toContain(MANAGE_COPY.revert);
+    expect(row(MANAGE_COPY.description).querySelector("input")?.disabled).toBe(true);
+    for (const label of [MANAGE_COPY.share, MANAGE_COPY.upgrade]) {
+      const entry = button(label);
+      expect(entry.getAttribute("aria-disabled")).toBe("true");
+      act(() => entry.click());
+    }
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("头图菜单将文件操作、迁移导出、快捷方式和维护操作分隔开", async () => {
+    await openSettings();
+    const more = document.querySelector<HTMLButtonElement>(`button[aria-label="${MORE_MENU_LABEL}"]`);
+    if (more === null) throw new Error("未找到头图菜单按钮");
+    act(() => more.click());
+    const entries = [...document.querySelectorAll('[role="menu"] [role="menuitem"], [role="menu"] [role="separator"]')];
+    const groups = entries.map((entry) => entry.getAttribute("role") === "separator" ? null : textOf(entry));
+    expect(groups[groups.indexOf(HERO_COPY.openFolder) + 1]).toBeNull();
+    expect(groups[groups.indexOf(HERO_COPY.exportModpack) - 1]).toBeNull();
+    expect(groups[groups.indexOf(HERO_COPY.repair) - 1]).toBeNull();
+    expect(groups.slice(-2)).toEqual([null, HERO_COPY.delete]);
+  });
+
   it("名称校验错误换进说明槽：原来的说明留作占位，这一行不变高；错误用危险色，改对后说明换回来", async () => {
     await openSettings();
     const slot = description(row(SETTINGS_COPY.nameTitle)).firstElementChild as HTMLElement;
     expect(textOf(slot)).toBe(SETTINGS_COPY.nameNote);
     expect(slot.hasAttribute("data-tone")).toBe(false);
-    typeName("");
+    typeInput(SETTINGS_COPY.nameTitle, "");
     expect(textOf(slot)).toBe(INSTANCE_NAME_ERROR.empty);
     expect(slot.dataset.reserveA).toBe(SETTINGS_COPY.nameNote);
     expect(slot.dataset.tone).toBe("danger");
-    typeName(ID);
+    typeInput(SETTINGS_COPY.nameTitle, ID);
     expect(textOf(slot)).toBe(SETTINGS_COPY.nameNote);
     expect(slot.hasAttribute("data-tone")).toBe(false);
   });

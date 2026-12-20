@@ -1,5 +1,4 @@
-// 设置 → 游戏分区的磁盘占用卡：当前游戏目录里实例、依赖版本、库文件、资源文件与其他文件各占多少，落樱自身的 Java、
-// 存档备份与缓存各占多少；没有任何版本使用的库文件与资源文件可在确认后直接删除。
+// 存储与目录：分别统计游戏文件与启动器文件，缓存和未使用的依赖独立清理。
 
 import { useEffect, useState, type ReactNode } from "react";
 import { formatBytes } from "../../../domain/format";
@@ -7,7 +6,7 @@ import { useLoadingGate } from "../../../lib/loading-gate";
 import { useReflow } from "../../../lib/reflow";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
-import { cleanUnusedFiles, useDiskUsage, type DiskUsageDto, type UnresolvedVersionDto } from "../../../state/disk-usage";
+import { cleanLauncherCache, cleanUnusedFiles, useDiskUsage, type DiskUsageDto, type UnresolvedVersionDto } from "../../../state/disk-usage";
 import { errorText } from "../../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
 import { unusedCleanupBusy } from "../../../state/selectors";
@@ -95,7 +94,7 @@ function UnresolvedCallout({ versions }: { versions: readonly UnresolvedVersionD
   );
 }
 
-function UsageBody({ usage, cleanButton }: { usage: DiskUsageDto; cleanButton: ReactNode }) {
+function UsageBody({ usage, cleanButton, cacheButton }: { usage: DiskUsageDto; cleanButton: ReactNode; cacheButton: ReactNode }) {
   const instancesBytes = sum(usage.instances.map((instance) => instance.bytes));
   const gameDirRows: KVRow[] = [
     { label: c.instances(usage.instances.length), value: formatBytes(instancesBytes) },
@@ -120,7 +119,14 @@ function UsageBody({ usage, cleanButton }: { usage: DiskUsageDto; cleanButton: R
         <p className={s.mutedText}>{c.otherNote}</p>
       </div>
       {usage.instances.length > 0 && <InstancesGroup instances={usage.instances} />}
-      <Group title={c.launcherTitle} total={usage.java_bytes + usage.world_backups_bytes + usage.cache_bytes} rows={launcherRows} />
+      <Group title={c.launcherTitle} total={usage.java_bytes + usage.world_backups_bytes + usage.cache_bytes} rows={launcherRows}>
+        <div className={s.subsectionHead}>
+          <span className={s.subsectionText}>
+            <span className={s.mutedText}>{c.cacheDesc}</span>
+          </span>
+          {cacheButton}
+        </div>
+      </Group>
       <div className={styles.group}>
         <div className={s.subsectionHead}>
           <span className={s.subsectionText}>
@@ -164,15 +170,25 @@ export function DiskUsageCard(): ReactNode {
   const run = useRunner();
   const actions = useLauncherActions();
   const { confirm } = useShell();
-  const [cleaning, setCleaning] = useState(false);
+  const [cleaning, setCleaning] = useState<"cache" | "unused" | null>(null);
+
+  const cleanCache = async (bytes: number) => {
+    const ok = await confirm({ title: c.cacheTitle, body: c.cacheBody(bytes), confirmLabel: c.cacheConfirm, tone: "danger" });
+    if (!ok) return;
+    setCleaning("cache");
+    const result = await run(cleanLauncherCache, c.cacheFailed);
+    reload();
+    setCleaning(null);
+    if (result.ok) actions.toast("success", c.cacheDone, c.cleanedBody(result.value.bytes));
+  };
 
   const clean = async (files: number, bytes: number) => {
     const ok = await confirm({ title: c.confirmTitle, tone: "danger", confirmLabel: c.confirmLabel(files), body: c.confirmBody(files, bytes) });
     if (!ok) return;
-    setCleaning(true);
+    setCleaning("unused");
     const result = await run(cleanUnusedFiles, c.cleanFailed);
     reload();
-    setCleaning(false);
+    setCleaning(null);
     if (!result.ok) return;
     const outcome = result.value;
     if (outcome.unresolved.length > 0) actions.toast("warning", c.notCleaned, c.notCleanedBody);
@@ -184,7 +200,7 @@ export function DiskUsageCard(): ReactNode {
     const unused = data.unused;
     const reason = unused === null ? c.unresolvedReason : unused.files === 0 ? c.nothingToClean : busy ? c.busyReason : undefined;
     return (
-      <Button size="sm" icon="trash" loading={cleaning} disabledReason={reason} onClick={() => unused !== null && void clean(unused.files, unused.bytes)}>
+      <Button size="sm" icon="trash" loading={cleaning === "unused"} disabled={cleaning === "cache"} disabledReason={reason} onClick={() => unused !== null && void clean(unused.files, unused.bytes)}>
         {c.clean}
       </Button>
     );
@@ -208,7 +224,19 @@ export function DiskUsageCard(): ReactNode {
       );
     }
     if (usage.status === "loading") throw new Error("磁盘占用仍在统计，不能画结果");
-    return <UsageBody usage={usage.data} cleanButton={cleanButton(usage.data)} />;
+    const bytes = usage.data.cache_bytes;
+    const cacheButton = (
+      <Button
+        size="sm"
+        loading={cleaning === "cache"}
+        disabled={cleaning === "unused"}
+        disabledReason={bytes === 0 ? c.cacheEmpty : busy ? c.busyReason : undefined}
+        onClick={() => void cleanCache(bytes)}
+      >
+        {c.cleanCache}
+      </Button>
+    );
+    return <UsageBody usage={usage.data} cleanButton={cleanButton(usage.data)} cacheButton={cacheButton} />;
   };
 
   return (

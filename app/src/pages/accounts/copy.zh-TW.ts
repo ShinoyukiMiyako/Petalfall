@@ -64,8 +64,8 @@ export const ACCOUNTS_COPY = {
 } satisfies Copy<typeof zh.ACCOUNTS_COPY>;
 
 export const SKIN_COPY = {
-  entry: "更換皮膚",
-  title: "更換皮膚",
+  entry: "皮膚與披風",
+  title: "皮膚與披風",
   current: "目前皮膚",
   next: "新皮膚",
   pick: "選擇圖片",

@@ -9,7 +9,7 @@ import { APP_NOT_APPROVED, MSA_CLIENT_ID_MISSING } from "./session";
 
 const tables = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
 
-export const { MICROSOFT_LOGIN_COPY, AUTHLIB_COPY, NO_ACCOUNT_COPY } = tables;
+export const { MICROSOFT_LOGIN_COPY, AUTHLIB_COPY, NO_ACCOUNT_COPY, SKIN_DIALOG_SHORTCUT } = tables;
 
 const { ACCOUNT_KIND_COPY, MICROSOFT_FAILURE_COPY: FAILURE } = tables;
 

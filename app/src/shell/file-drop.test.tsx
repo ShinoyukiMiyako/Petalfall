@@ -141,13 +141,18 @@ describe("窗口级拖放：外壳自己处理", () => {
     expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toEqual([["warning", DROP_COPY.notImportable.title, DROP_COPY.notImportable.body]]);
   });
 
-  it("没有页面收 .jar 时拖进 .jar：不显示提示；松开后不导航，说明要到实例的 Mod 页，不再说它不是整合包", async () => {
+  it("没有页面收 .jar 时拖进 .jar：有可用实例时提示添加 Mod，松开后导航到实例页选择目标实例", async () => {
     await mount();
     fire({ type: "enter", content: { kind: "files", paths: [JAR] } });
-    expect(shell.fileDropHint).toBeNull();
+    expect(shell.fileDropHint).toBe("mods");
     fire({ type: "drop", content: { kind: "files", paths: [JAR, JAR_B] } });
-    expect(nav.route).toEqual({ page: "home" });
-    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toEqual([["warning", DROP_COPY.jarElsewhere.title, DROP_COPY.jarElsewhere.body]]);
+    expect(nav.route).toEqual({
+      page: "instance",
+      id: expect.any(String),
+      tab: "mods",
+      place: { kind: "mods", paths: [JAR, JAR_B] },
+    });
+    expect(launcher.state.toasts).toEqual([]);
   });
 
   it("没有页面收 .jar 时 .jar 和整合包一起拖进来：照常导入整合包", async () => {
@@ -482,7 +487,12 @@ describe("窗口级拖放：页面收 .jar", () => {
     fire({ type: "drop", content: { kind: "files", paths: [JAR] } });
     expect(inner.onDrop).toHaveBeenCalledTimes(1);
     expect(outer.onDrop).toHaveBeenCalledTimes(1);
-    expect(toastsNow()).toEqual([["warning", DROP_COPY.jarElsewhere.title, DROP_COPY.jarElsewhere.body]]);
+    expect(nav.route).toEqual({
+      page: "instance",
+      id: expect.any(String),
+      tab: "mods",
+      place: { kind: "mods", paths: [JAR] },
+    });
   });
 });
 

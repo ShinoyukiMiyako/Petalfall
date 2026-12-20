@@ -9,6 +9,7 @@ import { ICON_PATHS } from "../../art/icon-paths";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { SLOW_LOADING_HINT } from "../../copy/flows";
 import { getConfig, updateConfig } from "../../ipc/config";
+import { CRASH_BISECT_EVENT } from "../../ipc/crash-bisect";
 import { lastCrash, type CrashClueDto, type CrashReportDto } from "../../ipc/diagnostics";
 import { IpcError } from "../../ipc/errors";
 import type { InstanceDto } from "../../ipc/instances";
@@ -17,11 +18,13 @@ import type { DependencyRepairPlan, InstalledMod } from "../../ipc/mods";
 import { mockInvoke, resetMocks } from "../../ipc/mock";
 import { setMockGpuAdapters } from "../../ipc/mock/handlers/java";
 import { endMockGame, mockCrashReport, setMockLaunchWarnings } from "../../ipc/mock/handlers/launch";
+import { MOCK_MOD_INSTANCE } from "../../ipc/mock/handlers/mods";
 import { APP_NAME_EN } from "../../lib/app-info";
 import { OverlayRoot } from "../../shell/overlay";
 import { pickSaveFile } from "../../shell/platform";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
+import { disposeCrashBisect } from "../../state/crash-bisect";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import { routeKey, type InstanceTab } from "../../state/route";
 import { sessionOf } from "../../state/selectors";
@@ -29,6 +32,7 @@ import { render, stubMatchMedia, stubResizeObserver, stubSpanAnimations, type Re
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { callsOf, deferred, emit, memoryAdviceDto, resetRecorder, settle } from "../../test/launcher";
 import { RemoteImageProvider } from "../../ui/remote-image";
+import { BISECT_COPY, CRASH_PAGE_COPY, MODS_COPY } from "./copy";
 import InstancePage from "./index";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -154,9 +158,42 @@ beforeEach(() => {
 afterEach(() => {
   view?.unmount();
   view = undefined;
+  disposeCrashBisect();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+describe(BISECT_COPY.title, () => {
+  it(`${CRASH_PAGE_COPY.emptyTitle} · ${BISECT_COPY.start}`, async () => {
+    await open("crash", MOCK_MOD_INSTANCE);
+    expect(text()).toContain(CRASH_PAGE_COPY.emptyTitle);
+    expect(text()).toContain(MODS_COPY.bisectWithoutReport);
+    expect(text()).toContain(BISECT_COPY.estimate(3, 7));
+    expect(text()).not.toContain(BISECT_COPY.lateCrash);
+    click(button(BISECT_COPY.start));
+    await flush();
+    expect(text()).toContain(BISECT_COPY.confirmCopy);
+    expect(callsOf(ipc, "start_crash_bisect")).toEqual([]);
+  });
+
+  it(`vanilla · ${BISECT_COPY.notReproducedTitle}`, async () => {
+    await open("crash");
+    expect(text()).not.toContain(BISECT_COPY.title);
+    const finished = (dir: string) => act(() => emit(CRASH_BISECT_EVENT, {
+      state: "finished",
+      task_id: "bisect-finished",
+      report: {
+        game_dir: dir, version_id: ID, candidates: 2, trials: [],
+        conclusion: { kind: "not_reproduced" }, logs_dir: `${dir}/.petalfall/bisect/trials`,
+      },
+    }));
+    finished("D:/Other/.minecraft");
+    expect(text()).not.toContain(BISECT_COPY.title);
+    finished((await getConfig()).game_dir);
+    await flush();
+    expect(text()).toContain(BISECT_COPY.notReproducedTitle);
+  });
 });
 
 describe("崩溃诊断：停在本页重新运行", () => {
@@ -653,8 +690,8 @@ describe("概览的崩溃横幅", () => {
 describe("崩溃诊断：手动触发的崩溃", () => {
   beforeEach(async () => {
     await crashWith(1);
-    ipc.overrides.set("last_crash", (args) => {
-      const base = mockCrashReport(String(args.versionId));
+    ipc.overrides.set("last_crash", () => {
+      const base = mockCrashReport(ID);
       if (base === null) throw new Error("mock 里应有崩溃报告");
       const report: CrashReportDto = {
         ...base,
@@ -674,6 +711,13 @@ describe("崩溃诊断：手动触发的崩溃", () => {
       };
       return report;
     });
+  });
+
+  it(`F3+C · ${BISECT_COPY.start}`, async () => {
+    await open("crash", MOCK_MOD_INSTANCE);
+    expect(text()).toContain("F3+C");
+    expect(text()).not.toContain(BISECT_COPY.lateCrash);
+    expect(button(BISECT_COPY.start).getAttribute("aria-disabled")).not.toBe("true");
   });
 
   it("页头写彩蛋，不画线索卡和一键尝试", async () => {
@@ -990,7 +1034,7 @@ describe("崩溃诊断：本次启动时的提醒", () => {
     expect(textOf(warnings)).toContain("OneDrive 同步时会占用或替换正在读写的文件，存档与 Mod 可能无法完整读取。请更换为不在 OneDrive 中的游戏目录。");
     click(button("更换游戏目录"));
     await flush();
-    expect(nav.route).toEqual({ page: "settings", section: "game" });
+    expect(nav.route).toEqual({ page: "settings", section: "storage" });
   });
 
   it("只有实例名含中文：按钮是「重命名实例」，点了就地改名，不去设置的游戏分区", async () => {

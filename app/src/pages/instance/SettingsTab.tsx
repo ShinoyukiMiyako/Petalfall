@@ -1,5 +1,5 @@
 // 实例设置：外观、内存、Java、JVM 参数、版本隔离与窗口、启动前后命令与环境变量、实例管理。
-// 除 JVM 参数外都是改了立即保存：JVM 参数是自由文本，留一个显式的保存，免得半句参数被存下来。
+// 实例名称、介绍与 JVM 参数等自由文本显式保存，免得输入到一半就写回。
 // 保存是乐观的：控件先显示新值，失败时统一错误处理报错、控件回到磁盘上的值。
 
 import { Banner, BannerSlot } from "../../ui/Banner";
@@ -42,7 +42,7 @@ export function SettingsTab({ inst, queryId, ops }: SettingsTabProps) {
         <JvmCard editor={editor} java={java} view={gate.view} slow={gate.slow} onPress={press} />
         <WindowCard inst={inst} editor={editor} view={gate.view} ops={ops} />
         <LaunchHooksCards id={inst.id} hooks={hooks} locked={ops.settingsReason} view={gate.view} />
-        <ManageCard inst={inst} ops={ops} />
+        <ManageCard inst={inst} ops={ops} editor={editor} view={gate.view} />
       </div>
     </div>
   );

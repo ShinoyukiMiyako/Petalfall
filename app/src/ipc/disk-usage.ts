@@ -58,8 +58,16 @@ export interface CleanupOutcomeDto {
   unresolved: UnresolvedVersionDto[];
 }
 
+export interface CleanCacheResultDto {
+  files: number;
+  bytes: number;
+}
+
 /** 统计当前游戏目录与落樱自己的文件的占用；要遍历整个游戏目录，大的目录需要几秒。 */
 export const getDiskUsage = (): Promise<DiskUsageDto> => invoke<DiskUsageDto>("disk_usage");
 
 /** 直接删除（不移至回收站）当前游戏目录里没有任何版本在用的库文件与资源文件。 */
 export const cleanUnusedFiles = (): Promise<CleanupOutcomeDto> => invoke<CleanupOutcomeDto>("clean_unused_files");
+
+/** 清理落樱自身的临时缓存文件（下载重试暂存、过期清单与材质缓存等），不动实例、存档、备份与托管 Java。 */
+export const cleanLauncherCache = (): Promise<CleanCacheResultDto> => invoke<CleanCacheResultDto>("clean_launcher_cache");

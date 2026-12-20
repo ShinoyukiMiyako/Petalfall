@@ -1,4 +1,4 @@
-// 實例詳細資訊頁「資源」分頁（資源包與光影）的繁體中文譯表。
+// 實例詳細資訊頁「資源」分頁（資源包、光影與存檔資料包）的繁體中文譯表。
 
 import type { Copy } from "../../lib/i18n";
 import type { WorkLock } from "./model";
@@ -7,6 +7,12 @@ import type * as zh from "./resources-copy.zh-CN";
 export const RESOURCES_COPY = {
   resourceTitle: "資源包",
   shaderTitle: "光影",
+  dataPackTitle: "存檔資料包",
+  dataPackSubtitle: "資料包只會套用至安裝該資料包的存檔。",
+  findDataPacks: "前往探索頁尋找資料包",
+  noWorldsBody: "在遊戲中建立存檔後，即可在這裡管理資料包。也可以先到探索頁瀏覽資料包。",
+  manageDataPacks: "管理資料包…",
+  manageDataPacksLabel: (dir) => `管理資料包…（存檔資料夾：${dir}）`,
   resourceSubtitle: (total: number, enabled: number) => (total === 0 ? "未新增資源包" : `共 ${total} 個，已啟用 ${enabled} 個`),
   shaderSubtitle: (total: number, active: boolean) => (total === 0 ? "未新增光影" : active ? `共 ${total} 個，已啟用 1 個` : `共 ${total} 個，未啟用光影`),
   openResourceFolder: "開啟資源包資料夾",

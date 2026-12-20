@@ -3,7 +3,7 @@
 import { joinMixed, LOADER_NAME } from "../../copy/common";
 import { PACK_CHECK_COPY } from "../../copy/pack-follow";
 import { sentence } from "../../copy/session";
-import { formatPlaytime } from "../../domain/format";
+import { formatCount, formatPlaytime } from "../../domain/format";
 import type { LoaderKind } from "../../domain/types";
 import type { SortKey } from "./model";
 
@@ -12,6 +12,9 @@ export const LIBRARY_COPY = {
     `共 ${count} 个实例 · ${pinned} 个固定在侧栏 · ${minutes === null ? "无法读取累计时长" : `累计 ${formatPlaytime(minutes)}`}`,
   subtitleEmpty: "暂无实例",
   importModpack: "导入整合包",
+  settingsAvailable: (count: number) => `当前目录有 ${formatCount(count)} 个实例可导入 PCL 或 HMCL 的版本设置（内存、Java 等）。`,
+  reviewSettings: "查看并导入",
+  dismissSettings: "忽略",
   importLauncher: "从其他启动器导入",
   create: "新建实例",
 
@@ -61,6 +64,7 @@ export const LIBRARY_COPY = {
   unpinned: (name: string) => `已从侧栏取消固定「${name}」`,
 
   menu: {
+    exportModpack: "导出整合包…",
     open: "打开详情",
     select: "设为当前实例",
     selected: "已是当前实例",
@@ -95,7 +99,7 @@ export const LIBRARY_COPY = {
 
   emptyTitle: "实例库为空",
   emptyBody: "请新建实例并选择版本、加载器与封面，或在发现页将整合包导入为实例。",
-  emptyAction: "去发现导入整合包",
+  emptyAction: "去发现页查找整合包",
 
   noMatchTitle: "暂无符合条件的实例",
   noMatchQuery: (query: string, loader: LoaderKind | null) =>

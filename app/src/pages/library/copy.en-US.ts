@@ -3,7 +3,7 @@
 import { LOADER_NAME } from "../../copy/common";
 import { PACK_CHECK_COPY } from "../../copy/pack-follow";
 import { sentence } from "../../copy/session";
-import { formatPlaytime } from "../../domain/format";
+import { formatCount, formatPlaytime } from "../../domain/format";
 import type { LoaderKind } from "../../domain/types";
 import type { Copy } from "../../lib/i18n";
 import type * as zh from "./copy.zh-CN";
@@ -15,6 +15,9 @@ export const LIBRARY_COPY = {
     `${instances(count)} · ${pinned} pinned · ${minutes === null ? "total playtime unavailable" : `${formatPlaytime(minutes)} played`}`,
   subtitleEmpty: "No instances yet",
   importModpack: "Import modpack",
+  settingsAvailable: (count: number) => `PCL or HMCL settings, such as memory and Java, are available for ${formatCount(count)} ${count === 1 ? "instance" : "instances"} in this directory.`,
+  reviewSettings: "Review and import",
+  dismissSettings: "Dismiss",
   importLauncher: "Import from launcher",
   create: "New instance",
 
@@ -54,6 +57,7 @@ export const LIBRARY_COPY = {
   unpinned: (name: string) => `Unpinned “${name}” from the sidebar`,
 
   menu: {
+    exportModpack: "Export modpack…",
     open: "Open details",
     select: "Set as current instance",
     selected: "Already the current instance",
@@ -87,7 +91,7 @@ export const LIBRARY_COPY = {
 
   emptyTitle: "The Library is empty",
   emptyBody: "Create an instance by choosing a version, loader, and cover, or import a modpack from Discover as an instance.",
-  emptyAction: "Import a modpack from Discover",
+  emptyAction: "Browse modpacks in Discover",
 
   noMatchTitle: "No matching instances",
   noMatchQuery: (query: string, loader: LoaderKind | null) => `No ${loader === null ? "" : `${LOADER_NAME[loader]} `}instances match “${query}”.`,

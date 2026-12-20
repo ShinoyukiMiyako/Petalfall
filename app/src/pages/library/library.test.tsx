@@ -5,11 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { ACTION_ERROR, CONFIRM_COPY, DELETE_INSTANCE_COPY, GAME_DIR_SWITCH_COPY, REPAIR_EXIT_COPY, SLOW_LOADING_HINT, TOAST_COPY } from "../../copy/flows";
 import { PACK_LINK_COPY } from "../../copy/pack-follow";
+import { gameDirKey } from "../../domain/paths";
 import { INSTANCE_RESCAN_MIN_MS } from "../../domain/limits";
 import type { GameDirectoryDto } from "../../ipc/config";
 import { IpcError } from "../../ipc/errors";
+import type { RawLauncherSettingsPreview } from "../../ipc/foreign";
 import type { InstanceDto, WorldDto } from "../../ipc/instances";
 import { APP_NAME } from "../../lib/app-info";
+import { pickFile } from "../../shell/platform";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav, useShell, type NavApi, type ShellApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
@@ -22,8 +25,12 @@ import { emulateFocusFixup } from "../../test/focus-fixup";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { CORE_EVENT } from "../../ipc/tasks";
 import { REFLOW_PAUSED_ATTR } from "../../lib/reflow";
-import { bootOverrides, callsOf, deferred, emit, instanceDto, resetRecorder, settle, unreadableJson } from "../../test/launcher";
+import { bootOverrides, callsOf, configDto, deferred, emit, instanceDto, resetRecorder, settle, unreadableJson } from "../../test/launcher";
 import bannerStyles from "../../ui/Banner.module.css";
+import { CLONE_COPY } from "../instance/clone-copy";
+import { EXPORT_COPY, HERO_COPY } from "../instance/copy";
+import { LAUNCHER_SETTINGS_COPY } from "../settings/launcher-settings-copy";
+import { IMPORT_LAUNCHER_COPY } from "./import-launcher-copy";
 import { LIBRARY_COPY } from "./copy";
 import LibraryPage from "./index";
 import styles from "./library.module.css";
@@ -37,6 +44,11 @@ vi.hoisted(() => {
 });
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
+
+vi.mock("../../shell/platform", async (orig) => {
+  const actual = await orig<typeof import("../../shell/platform")>();
+  return { ...actual, pickFile: vi.fn(actual.pickFile) };
+});
 
 let view: Rendered | undefined;
 let nav: NavApi;
@@ -187,6 +199,7 @@ beforeEach(() => {
   instances = sample();
   bootOverrides(ipc, { instances, pins: ["樱花生存"] });
   ipc.overrides.set("list_instances", () => instances);
+  ipc.overrides.set("preview_launcher_settings", () => ({ game_dir: "D:/Games/.minecraft", entries: [], broken: [] }));
   ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
   ipc.overrides.set("set_sidebar_pins", (args) => args.pins);
   // 空实例库要等目录列表才定说法，假后端的命令又带模拟延迟：默认立即给回只有当前目录的列表
@@ -304,7 +317,7 @@ describe("实例库：列表与页头", () => {
     expect(nav.arrival).toBe("card");
   });
 
-  it("新建实例：页头主按钮与新建卡都打开新建流程；导入整合包跳发现页的整合包", async () => {
+  it("新建实例：页头主按钮与新建卡都打开新建流程", async () => {
     await mount();
     expect(byText("header button", LIBRARY_COPY.create).getAttribute("data-variant")).toBe("primary");
     click(byText("header button", LIBRARY_COPY.create));
@@ -314,8 +327,20 @@ describe("实例库：列表与页头", () => {
     if (tile === undefined) throw new Error("找不到新建卡");
     click(tile);
     expect(shell.createInstance).toEqual({ open: true, preset: null });
+  });
+
+  it("页头导入整合包直接选择本地文件，取消留在原页，选定后进入预览", async () => {
+    await mount();
+    act(() => nav.go({ page: "library" }));
+    const path = "D:/packs/test.zip";
+    vi.mocked(pickFile).mockResolvedValueOnce(null).mockResolvedValueOnce(path);
     click(byText("header button", LIBRARY_COPY.importModpack));
-    expect(nav.route).toEqual({ page: "discover", kind: "modpack" });
+    await flush();
+    expect(nav.route).toEqual({ page: "library" });
+    click(byText("header button", LIBRARY_COPY.importModpack));
+    await flush();
+    expect(pickFile).toHaveBeenCalledWith(expect.objectContaining({ filter: expect.objectContaining({ extensions: ["mrpack", "zip"] }) }));
+    expect(nav.route).toEqual({ page: "discover", kind: "modpack", importFile: path });
   });
 });
 
@@ -914,7 +939,7 @@ describe("实例库：游戏目录的数据格式不合", () => {
     expect(nav.route).toEqual({ page: "home" });
     const reads = callsOf(ipc, "list_instances").length;
     click(byText("button", LIBRARY_COPY.changeGameDir));
-    expect(nav.route).toEqual({ page: "settings", section: "game" });
+    expect(nav.route).toEqual({ page: "settings", section: "storage" });
     await flush();
     expect(callsOf(ipc, "list_instances")).toHaveLength(reads);
   });
@@ -1296,6 +1321,35 @@ describe("实例库：游戏目录", () => {
 });
 
 describe("实例库：动作", () => {
+  it("右键打开该卡片的菜单，复制实例使用所点的实例", async () => {
+    await mount();
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 80 });
+    act(() => {
+      byLabel(LIBRARY_COPY.openCard("原版")).dispatchEvent(event);
+    });
+    expect(event.defaultPrevented).toBe(true);
+    expect(document.querySelector('[role="menu"]')?.getAttribute("aria-label")).toBe(LIBRARY_COPY.moreLabel("原版"));
+    expect(menuItem(LIBRARY_COPY.menu.exportModpack).getAttribute("aria-disabled")).toBeNull();
+    click(menuItem(HERO_COPY.cloneInstance));
+    await flush();
+    expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe(CLONE_COPY.title);
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(CLONE_COPY.subtitle("原版"));
+  });
+
+  it("更多菜单中移动时禁止复制和导出，就绪实例能打开导出弹窗", async () => {
+    instances = instances.map((i) => i.id === "机械动力" ? { ...i, activity: "moving" } : i);
+    await mount();
+    click(byLabel(LIBRARY_COPY.moreLabel("机械动力")));
+    expect(menuItem(HERO_COPY.cloneInstance).getAttribute("aria-disabled")).toBe("true");
+    expect(menuItem(LIBRARY_COPY.menu.exportModpack).getAttribute("aria-disabled")).toBe("true");
+    keydown(document, "Escape");
+    await afterMotion();
+    click(byLabel(LIBRARY_COPY.moreLabel("樱花生存")));
+    click(menuItem(LIBRARY_COPY.menu.exportModpack));
+    await flush();
+    expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe(EXPORT_COPY.title);
+  });
+
   it("卡片菜单「移动到其他游戏目录…」：正在移动的实例与损坏的实例禁用并写原因；能移时打开移动弹窗，列出别的游戏目录", async () => {
     ipc.overrides.set("list_game_directories", (): GameDirectoryDto[] => [
       { name: "默认目录", path: "D:\\Games\\Launcher\\.minecraft", is_current: true, available: true, version_count: 4 },
@@ -2342,7 +2396,81 @@ describe("实例库：动作", () => {
   });
 });
 
+describe("实例库：其他启动器的版本设置", () => {
+  const gameDir = "D:/Games/.minecraft";
+  const changes = { java: null, jvm_args: null, resolution: null, fullscreen: null, isolation: null, description: null, ignored: [] };
+  const preview: RawLauncherSettingsPreview = {
+    game_dir: gameDir,
+    entries: [
+      { id: "原版", source: "pcl", changes: { ...changes, memory_mb: 4096 }, kept: [] },
+      { id: "机械动力", source: "hmcl", changes: { ...changes, memory_mb: null }, kept: ["memory_mb"] },
+    ],
+    broken: [],
+  };
+
+  it("只提示和提交确实有改动的实例，写入后提示消失", async () => {
+    let applied = false;
+    ipc.overrides.set("preview_launcher_settings", () => applied ? { game_dir: gameDir, entries: [], broken: [] } : preview);
+    ipc.overrides.set("apply_launcher_settings", () => {
+      applied = true;
+      return { applied: ["原版"] };
+    });
+    await mount();
+    expect(document.body.textContent).toContain(LIBRARY_COPY.settingsAvailable(1));
+    click(byText("button", LIBRARY_COPY.reviewSettings));
+    await flush();
+    expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe(LAUNCHER_SETTINGS_COPY.entry);
+    click(dialogButton(LAUNCHER_SETTINGS_COPY.submit));
+    await flush();
+    await afterMotion();
+    expect(callsOf(ipc, "apply_launcher_settings")).toEqual([{ gameDir, ids: ["原版"] }]);
+    expect(document.body.textContent).not.toContain(LIBRARY_COPY.reviewSettings);
+  });
+
+  it("忽略后本目录重新进入不再提示，也不影响其他目录", async () => {
+    const key = `petalfall:launcher-settings:${gameDirKey(gameDir)}`;
+    onTestFinished(() => sessionStorage.removeItem(key));
+    ipc.overrides.set("preview_launcher_settings", () => preview);
+    await mount();
+    click(byText("button", LIBRARY_COPY.dismissSettings));
+    await afterMotion();
+    expect(sessionStorage.getItem(key)).toBe("dismissed");
+    view?.unmount();
+    await mount();
+    expect(document.body.textContent).not.toContain(LIBRARY_COPY.reviewSettings);
+
+    view?.unmount();
+    const other = "D:/HMCL/.minecraft";
+    ipc.overrides.set("get_config", () => configDto({ game_dir: other }));
+    ipc.overrides.set("preview_launcher_settings", () => ({ ...preview, game_dir: other }));
+    await mount();
+    expect(document.body.textContent).toContain(LIBRARY_COPY.settingsAvailable(1));
+    expect(callsOf(ipc, "apply_launcher_settings")).toEqual([]);
+  });
+});
+
+describe("实例库：从其他启动器导入", () => {
+  it("在实例库内关闭新建向导时也能接手启动器导入请求", async () => {
+    await mount();
+    act(() => nav.go({ page: "library" }));
+    act(() => shell.openCreateInstance());
+    sessionStorage.setItem("petalfall:import-launcher", "open");
+    act(() => shell.closeCreateInstance());
+    await flush();
+    expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe(IMPORT_LAUNCHER_COPY.title);
+    expect(sessionStorage.getItem("petalfall:import-launcher")).toBeNull();
+  });
+});
+
 describe("实例库：订阅整合包入口", () => {
+  it("空串也打开订阅框，输入为空并清除一次性参数", async () => {
+    await mount();
+    act(() => nav.go({ page: "library", subscribe: "" }));
+    await flush();
+    expect(document.querySelector<HTMLInputElement>('[role="dialog"] input')?.value).toBe("");
+    expect(nav.route).toEqual({ page: "library" });
+  });
+
   it("页头「订阅整合包」按钮打开订阅弹窗", async () => {
     await mount();
     click(byText("header button", PACK_LINK_COPY.entryButton));

@@ -12,6 +12,7 @@ import type * as zh from "./logs-copy.zh-CN";
 
 export const LOGS_COPY = {
   consoleTitle: "啟動記錄檔",
+  exportHint: "匯出此實例的記錄檔、崩潰報告與模組清單，會隱藏敏感資訊，不受目前的篩選條件影響。分享前請檢查檔案內容。",
   live: (phase) => `即時 · ${phase}`,
   sessionEnded: "本次遊戲 · 已結束",
   lastLaunch: (relative) => `最近一次啟動 · ${relative}`,

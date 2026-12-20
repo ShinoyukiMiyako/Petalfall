@@ -11,6 +11,7 @@ const { prism, multimc, modrinth_app: modrinthApp, curseforge } = FOREIGN_LAUNCH
 export const IMPORT_LAUNCHER_COPY = {
   title: "从其他启动器导入",
 
+  readSettings: "读取当前目录的 PCL、HMCL 版本设置…",
   pickFolder: "选择文件夹…",
   /** 打开系统选择文件夹对话框失败时的通知标题。 */
   pickFailed: "无法打开文件夹选择",

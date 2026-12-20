@@ -17,6 +17,7 @@ import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav, useShell, type NavApi, type ShellApi } from "../../shell/shell";
 import { WindowPortProvider, browserWindowPort, type WindowDropEvent, type WindowPort } from "../../shell/window";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
+import { disposeCrashBisect } from "../../state/crash-bisect";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import { routeKey, type InstanceTab } from "../../state/route";
 import { fakeAnimate, render, stepFrames, stubMatchMedia, stubResizeObserver, stubSpanAnimations } from "../../test/dom";
@@ -26,7 +27,7 @@ import { modpackSyncStatusDto, modpackUpdateCheckDto } from "../../test/modpack-
 import type { ManagedModDto } from "../../state/queries/modpack";
 import { RemoteImageProvider, type RemoteImageResolver, type RemoteImageScope } from "../../ui/remote-image";
 import { ROW_HEIGHT } from "../../ui/Table";
-import { MODS_COPY, UPDATE_PREVIEW_COPY } from "./copy";
+import { BISECT_COPY, MODS_COPY, UPDATE_PREVIEW_COPY } from "./copy";
 import InstancePage from "./index";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -321,6 +322,7 @@ function checkResult(found: UpdateCandidate[]): ModUpdatesDto {
 }
 
 beforeEach(() => {
+  disposeCrashBisect();
   vi.useFakeTimers({ now: NOW });
   resetRecorder(ipc);
   stubMatchMedia(false);
@@ -374,6 +376,48 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+describe(MODS_COPY.bisect, () => {
+  it(MODS_COPY.vanillaTitle, async () => {
+    instances = [instanceDto(ID, { loaders: [], mod_count: 0 })];
+    await open();
+    expect(document.body.textContent).toContain(MODS_COPY.vanillaTitle);
+    expect(document.querySelector(`button[aria-label="${MODS_COPY.bisect}"]`)).toBeNull();
+  });
+
+  it(BISECT_COPY.start, async () => {
+    mods = mods.slice(0, 2);
+    await open();
+    click(button(MODS_COPY.bisect));
+    await flush();
+    expect(nav.route).toEqual({ page: "instance", id: ID, tab: "crash" });
+    expect(button(BISECT_COPY.start).getAttribute("aria-disabled")).not.toBe("true");
+  });
+
+  it(MODS_COPY.bisectRequiresMods, async () => {
+    mods = [mods[0], modDto("iris.jar.disabled", "Iris")];
+    await open();
+    const entry = button(MODS_COPY.bisect);
+    expect(entry.getAttribute("aria-disabled")).toBe("true");
+    expect(await hoverReason(entry)).toContain(MODS_COPY.bisectRequiresMods);
+    click(entry);
+    expect(nav.route).toEqual({ page: "instance", id: ID, tab: "mods" });
+  });
+
+  it(BISECT_COPY.stop, async () => {
+    mods = [];
+    ipc.overrides.set("crash_bisect_status", () => ({
+      task_id: "bisect-running", game_dir: configDto().game_dir, version_id: ID,
+      phase: "copying", copy: null, current: null, trials: [],
+    }));
+    await open();
+    click(button(MODS_COPY.bisect));
+    await flush();
+    expect(nav.route).toEqual({ page: "instance", id: ID, tab: "crash" });
+    expect(document.body.textContent).toContain(BISECT_COPY.copying);
+    expect([...document.querySelectorAll("button [data-current]")].map(textOf)).toContain(BISECT_COPY.stop);
+  });
 });
 
 describe("把 .jar 拖进 Mod 页", () => {
@@ -492,13 +536,16 @@ describe("把 .jar 拖进 Mod 页", () => {
     expect(toasts()).toEqual([["warning", DROP_COPY.modsLocked, "原版实例不加载 Mod"]]);
   });
 
-  it("实例的别的标签：不收 .jar，说明要到 Mod 页；切走之后 Mod 页也不再收", async () => {
+  it("实例的别的标签：拖入 .jar 转交外壳选实例（不直接写进当前实例）；切走之后 Mod 页也不再直接收", async () => {
     await open("overview");
     dragIn(JAR);
-    expect(shell.fileDropHint).toBeNull();
+    expect(shell.fileDropHint).toBe("mods");
     await dropFiles(JAR);
     expect(callsOf(ipc, "add_local_mods")).toEqual([]);
-    expect(toasts()).toEqual([["warning", DROP_COPY.jarElsewhere.title, DROP_COPY.jarElsewhere.body]]);
+    expect(nav.route.page).toBe("instance");
+    expect(dialog().textContent).toContain("添加 Mod");
+    click(button("取消", dialog()));
+    await flush();
 
     act(() => nav.go({ page: "instance", id: ID, tab: "mods" }));
     await flush();
@@ -507,13 +554,9 @@ describe("把 .jar 拖进 Mod 页", () => {
 
     act(() => nav.go({ page: "instance", id: ID, tab: "settings" }));
     await flush();
-    // 相同的通知会合并成一条，清掉才看得出这一次又提醒了
-    act(() => {
-      for (const toast of launcher.state.toasts) launcher.actions.dismissToast(toast.id);
-    });
     await dropFiles(JAR);
     expect(callsOf(ipc, "add_local_mods")).toHaveLength(1);
-    expect(toasts()).toEqual([["warning", DROP_COPY.jarElsewhere.title, DROP_COPY.jarElsewhere.body]]);
+    expect(dialog().textContent).toContain("添加 Mod");
   });
 
   it("Mod 页上拖整合包：照常去发现页导入，不被 Mod 页吃掉", async () => {

@@ -484,6 +484,11 @@ export interface Settings {
   watchDownloadsForCurseforgeFiles: boolean;
   /** "auto" 或 java 可执行文件绝对路径。 */
   defaultJava: string;
+  defaultResolution: { width: number; height: number } | null;
+  defaultFullscreen: boolean;
+  globalJvmArgs: string[];
+  globalEnvVars: { name: string; value: string }[];
+  sharedScreenshots: boolean;
   afterLaunch: AfterLaunch;
   checkUpdates: boolean;
   cacheDirectory: string | null;
@@ -536,6 +541,11 @@ export function settingsFromDto(dto: ConfigDto): Settings {
     downloadRestrictedCurseforgeFiles: dto.download_restricted_curseforge_files,
     watchDownloadsForCurseforgeFiles: dto.watch_downloads_for_curseforge_files,
     defaultJava: dto.default_java,
+    defaultResolution: dto.default_resolution === null ? null : { width: dto.default_resolution.width, height: dto.default_resolution.height },
+    defaultFullscreen: dto.default_fullscreen,
+    globalJvmArgs: [...dto.global_jvm_args],
+    globalEnvVars: dto.global_env_vars.map((item) => ({ name: item.name, value: item.value })),
+    sharedScreenshots: dto.shared_screenshots,
     afterLaunch: oneOf(dto.after_launch, AFTER_LAUNCH, "游戏启动后的窗口行为"),
     checkUpdates: dto.check_updates,
     cacheDirectory: dto.cache_directory,
@@ -574,6 +584,12 @@ export interface SettingsPatch {
   afterLaunch?: AfterLaunch;
   checkUpdates?: boolean;
   defaultJava?: string;
+  defaultResolution?: { width: number; height: number };
+  clearDefaultResolution?: true;
+  defaultFullscreen?: boolean;
+  globalJvmArgs?: string[];
+  globalEnvVars?: { name: string; value: string }[];
+  sharedScreenshots?: boolean;
   skippedUpdateVersion?: string;
   notifiedUpdateVersion?: string;
   language?: UiLanguage;

@@ -63,10 +63,10 @@ export const ACCOUNTS_COPY = {
   },
 } as const;
 
-/** 「更换皮肤」入口与弹窗。 */
+/** 「皮肤与披风」入口与弹窗。 */
 export const SKIN_COPY = {
-  entry: "更换皮肤",
-  title: "更换皮肤",
+  entry: "皮肤与披风",
+  title: "皮肤与披风",
   current: "当前皮肤",
   next: "新皮肤",
   pick: "选择图片",
@@ -112,7 +112,7 @@ export const SKIN_COPY = {
   },
 } as const;
 
-/** 「更换皮肤」弹窗里的披风区。 */
+/** 「皮肤与披风」弹窗里的披风区。 */
 export const CAPE_COPY = {
   title: "披风",
   hide: "不显示披风",

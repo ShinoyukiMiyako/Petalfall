@@ -1717,6 +1717,154 @@ async fn indexed(petalfall: &Petalfall, scope: &WorldScope, world: &str, at: &[u
     write_backup_index(&dir, &index).await.unwrap();
 }
 
+#[tokio::test]
+async fn global_backups_include_live_shared_and_deleted_sources() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pf = petalfall_at(tmp.path());
+    let empty = pf.list_all_world_backups().await.unwrap();
+    assert_eq!(empty.backups_dir, backups_root(&pf));
+    assert!(empty.worlds.is_empty());
+    assert!(!empty.backups_dir.exists());
+    assert_eq!(
+        pf.ensure_world_backups_dir().await.unwrap(),
+        empty.backups_dir
+    );
+    assert!(empty.backups_dir.is_dir());
+    let live = WorldScope::Instance("a".into());
+    let gone = WorldScope::Instance("b".into());
+    world(&isolated(&pf, "a"), "w", "w");
+    indexed(&pf, &live, "w", &[10, 40]).await;
+    indexed(&pf, &gone, "w", &[30]).await;
+    indexed(&pf, &WorldScope::Shared, "w", &[20]).await;
+    indexed(&pf, &gone, "empty", &[]).await;
+    let broken = pf.backup_layout().world_dir(&gone, "broken");
+    write(&broken.join(petalfall_instance::BACKUP_INDEX_FILE), b"{");
+    let all = pf.list_all_world_backups().await.unwrap();
+    assert_eq!(all.unreadable, vec![broken]);
+    assert_eq!(
+        all.worlds
+            .iter()
+            .map(|w| (&w.source, w.source_exists, w.total_bytes))
+            .collect::<Vec<_>>(),
+        vec![
+            (&live, true, 50),
+            (&gone, false, 30),
+            (&WorldScope::Shared, true, 20)
+        ]
+    );
+    assert_eq!(all.worlds[0].backups[0].created_at, 40);
+}
+
+#[tokio::test]
+async fn global_export_and_delete_use_only_the_indexed_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pf = petalfall_at(tmp.path());
+    let gone = WorldScope::Instance("gone".into());
+    let shared = WorldScope::Shared;
+    let file = "3-auto.zip";
+    let zip = pf.backup_layout().world_dir(&gone, "w").join(file);
+    let other = pf.backup_layout().world_dir(&shared, "w").join(file);
+    indexed(&pf, &gone, "w", &[2, 3]).await;
+    indexed(&pf, &shared, "w", &[3]).await;
+    write(&zip, b"abc");
+    write(&other, b"def");
+    let dest = tmp.path().join("out.zip");
+    write(&dest, b"old contents");
+    let done = pf
+        .export_world_backup_archive(&gone, "w", file, &dest)
+        .await
+        .unwrap();
+    assert_eq!(done.path, dest);
+    assert_eq!(done.size_bytes, 3);
+    assert_eq!(std::fs::read(&dest).unwrap(), b"abc");
+    assert_eq!(std::fs::read(&zip).unwrap(), b"abc");
+    let disposer = RecordingDisposer::new(tmp.path().join("trash"));
+    pf.delete_source_world_backup(&gone, "w", file, disposer.clone())
+        .await
+        .unwrap();
+    assert_eq!(disposer.seen(), vec![zip.clone()]);
+    assert!(!zip.exists());
+    assert_eq!(std::fs::read(&other).unwrap(), b"def");
+    let index = read_backup_index(zip.parent().unwrap()).await.unwrap();
+    assert_eq!(index.entries.len(), 1);
+    assert_eq!(index.entries[0].file, "2-auto.zip");
+    pf.export_world_backup_archive(&shared, "w", file, &dest)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap(), b"def");
+    pf.delete_source_world_backup(
+        &shared,
+        "w",
+        file,
+        RecordingDisposer::new(tmp.path().join("bin")),
+    )
+    .await
+    .unwrap();
+    assert!(
+        read_backup_index(other.parent().unwrap())
+            .await
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+    assert!(!other.exists());
+}
+
+#[tokio::test]
+async fn global_operations_reject_unsafe_and_unindexed_archives() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pf = petalfall_at(tmp.path());
+    let source = WorldScope::Shared;
+    indexed(&pf, &source, "w", &[1, 2]).await;
+    let dir = pf.backup_layout().world_dir(&source, "w");
+    let file = "1-auto.zip";
+    let dest = tmp.path().join("out.zip");
+    write(&dest, b"old");
+    write(&dir.join(file), b"one");
+    write(&dir.join("loose.zip"), b"unindexed");
+    let bin = RecordingDisposer::new(tmp.path().join("trash"));
+    for (scope, name, archive) in [
+        (WorldScope::Instance("..".into()), "w", file),
+        (source.clone(), "../w", file),
+        (source.clone(), "w", "../1-auto.zip"),
+        (source.clone(), "w", "index.json"),
+        (source.clone(), "w", "loose.zip"),
+    ] {
+        assert!(
+            pf.export_world_backup_archive(&scope, name, archive, &dest)
+                .await
+                .is_err()
+        );
+        assert!(
+            pf.delete_source_world_backup(&scope, name, archive, bin.clone())
+                .await
+                .is_err()
+        );
+    }
+    assert!(matches!(
+        pf.export_world_backup_archive(&source, "w", "2-auto.zip", &dest)
+            .await,
+        Err(CoreError::WorldBackupNotFound { .. })
+    ));
+    for bad in [
+        dir.join(file),
+        dir.join("loose.zip"),
+        tmp.path().join("out.txt"),
+    ] {
+        assert!(matches!(
+            pf.export_world_backup_archive(&source, "w", file, &bad)
+                .await,
+            Err(CoreError::Instance(
+                InstanceError::InvalidBackupArgument { .. }
+            ))
+        ));
+    }
+    assert!(bin.seen().is_empty());
+    assert_eq!(std::fs::read(dest).unwrap(), b"old");
+    assert_eq!(std::fs::read(dir.join("loose.zip")).unwrap(), b"unindexed");
+    assert_eq!(read_backup_index(&dir).await.unwrap().entries.len(), 2);
+}
+
 fn listed(found: &RecoverableWorlds) -> Vec<(&str, WorldScope, bool, bool, u64)> {
     found
         .worlds

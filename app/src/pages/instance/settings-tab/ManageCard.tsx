@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ACTION_ERROR, lockReason, MODPACK_REIMPORT_COPY, REINSTALL_LOADER_LABEL, TOAST_COPY } from "../../../copy/flows";
 import type { InstanceSummary } from "../../../domain/adapt";
 import { canReinstallLoader, needsReimport } from "../../../domain/rules";
-import { useLoadingGate } from "../../../lib/loading-gate";
+import { useLoadingGate, type LoadingView } from "../../../lib/loading-gate";
 import { cx } from "../../../lib/util";
 import { useNav, useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
@@ -22,12 +22,23 @@ import { Toggle } from "../../../ui/Toggle";
 import { NoteSlot } from "../../shared/NoteSlot";
 import { SETTINGS_COPY } from "../copy";
 import styles from "../instance.module.css";
+import { MANAGE_COPY } from "../manage-copy";
 import { deletableWorldCount, instanceFolderPath } from "../model";
 import type { InstanceOps } from "../ops";
+import { SMALL_CONTROL_HEIGHT, type SettingsEditor } from "./SettingsLayout";
+import { useManageActions } from "./useManageActions";
 
 // ---------------------------------------------------------------- 实例管理
 
-export function ManageCard({ inst, ops }: { inst: InstanceSummary; ops: InstanceOps }) {
+interface ManageCardProps {
+  inst: InstanceSummary;
+  ops: InstanceOps;
+  editor: SettingsEditor | null;
+  view: LoadingView;
+}
+
+export function ManageCard({ inst, ops, editor, view }: ManageCardProps) {
+  const { share, restore, upgrade, revert, dialogs } = useManageActions(inst, ops);
   const pinBlocked = useLauncherSelector((s) => !inst.pinned && !canPinMore(s));
   const gameDir = useLauncherSelector((s) => (s.settings === null ? null : s.settings.gameDir));
   const { tier } = useShell();
@@ -87,6 +98,7 @@ export function ManageCard({ inst, ops }: { inst: InstanceSummary; ops: Instance
             {SETTINGS_COPY.rename}
           </Button>
         </SettingRow>
+        <DescriptionRow key={inst.id} editor={editor} view={view} />
         <SettingRow title={SETTINGS_COPY.pinTitle} description={SETTINGS_COPY.pinNote}>
           <Toggle checked={inst.pinned} onChange={ops.togglePin} ariaLabel={SETTINGS_COPY.pinTitle} disabledReason={pinBlocked ? TOAST_COPY.pinLimit : undefined} />
         </SettingRow>
@@ -96,6 +108,18 @@ export function ManageCard({ inst, ops }: { inst: InstanceSummary; ops: Instance
           </Button>
         </SettingRow>
         <TemplateRow id={inst.id} locked={ops.settingsReason} />
+        <SettingRow title={MANAGE_COPY.shareTitle} stackOnCompact>
+          <HistoryButton action={restore} label={MANAGE_COPY.restore} />
+          <Button size="sm" disabledReason={share.disabledReason} onClick={share.onSelect}>
+            {MANAGE_COPY.share}
+          </Button>
+        </SettingRow>
+        <SettingRow title={MANAGE_COPY.upgradeTitle} stackOnCompact>
+          <HistoryButton action={revert} label={MANAGE_COPY.revert} />
+          <Button size="sm" icon="arrow-up" disabledReason={upgrade.disabledReason} onClick={upgrade.onSelect}>
+            {MANAGE_COPY.upgrade}
+          </Button>
+        </SettingRow>
         {needsReimport(inst) ? (
           <SettingRow title={MODPACK_REIMPORT_COPY.menuReimport} description={MODPACK_REIMPORT_COPY.note}>
             <Button size="sm" icon="modpack" onClick={() => go(reimportRoute(inst))}>
@@ -148,7 +172,59 @@ export function ManageCard({ inst, ops }: { inst: InstanceSummary; ops: Instance
           {SETTINGS_COPY.deleteTitle}
         </Button>
       </div>
+      {dialogs}
     </Card>
+  );
+}
+
+function DescriptionRow({ editor, view }: Pick<ManageCardProps, "editor" | "view">) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const current = editor === null || editor.value.description === null ? "" : editor.value.description;
+  const value = draft === null ? current : draft;
+  const trimmed = value.trim();
+  const changed = trimmed !== current.trim();
+  const save = () => {
+    if (editor === null || editor.locked !== undefined || !changed || saving) return;
+    setSaving(true);
+    // 清空介绍时后端只接受 null。失败时保留草稿，方便直接重试。
+    void editor.save({ description: trimmed === "" ? null : trimmed }).then((ok) => {
+      if (ok) setDraft(null);
+      setSaving(false);
+    });
+  };
+
+  return (
+    <SettingRow title={MANAGE_COPY.description}>
+      <Loadable view={view} className={styles.nameInput} skeleton={<Skeleton shape="block" width="100%" height={SMALL_CONTROL_HEIGHT} radius="sm" />}>
+        {() => (
+          <TextInput
+            size="sm"
+            aria-label={MANAGE_COPY.description}
+            placeholder={MANAGE_COPY.placeholder}
+            value={value}
+            onChange={setDraft}
+            onEnter={save}
+            disabled={editor?.locked !== undefined}
+            readOnly={saving}
+          />
+        )}
+      </Loadable>
+      <Button size="sm" disabled={editor?.locked === undefined && (!changed || view !== "content")} disabledReason={editor?.locked} loading={saving} onClick={save}>
+        {MANAGE_COPY.save}
+      </Button>
+    </SettingRow>
+  );
+}
+
+/** 与默认设置的清除按钮一样预留宽度，读到备份或升级记录时标题不会重新折行。 */
+function HistoryButton({ action, label }: { action: ReturnType<typeof useManageActions>["restore"]; label: string }) {
+  return (
+    <span className={styles.clearSlot} data-hidden={action === null || undefined} inert={action === null}>
+      <Button size="sm" variant="ghost" disabled={action === null} disabledReason={action?.disabledReason} onClick={action?.onSelect}>
+        {label}
+      </Button>
+    </span>
   );
 }
 

@@ -1,6 +1,6 @@
 // 崩溃诊断：顶部是这次崩溃的摘要（参与扫描的文件、这次启动时的提醒）；左列逐条线索（类别、解释、命中的日志行与前两行，
 // 只有退出码时改写退出码），右列是按线索推出的一键尝试与「日志指向」的 Mod。规则命中只是线索，文案一律写「日志指向」，不写「导致」；
-// 线索全部只来自退出码时摘要写「退出码指向」。手动触发的崩溃不是故障，只留摘要卡，不画线索和一键尝试。
+// 线索全部只来自退出码时摘要写「退出码指向」。手动触发的崩溃不画线索和一键尝试，独立的 Mod 排查仍可用。
 // 摘要卡与从没崩溃过的空状态都有「导出诊断包」：启动失败没留下崩溃报告时也要能导。
 // 本页不放第二个启动胶囊：重新启动用头图的胶囊。
 
@@ -12,19 +12,21 @@ import { useLauncherActions } from "../../state/launcher";
 import { useInstanceMods, type CrashReportDto } from "../../state/queries/instance";
 import type { ResourceResult } from "../../state/resource";
 import type { InstanceTab } from "../../state/route";
+import { Appear } from "../../ui/Appear";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
 import { EmptyState } from "../../ui/EmptyState";
 import { Loadable } from "../../ui/Loadable";
 import { Skeleton } from "../../ui/Skeleton";
 import { BisectCard } from "./BisectCard";
-import { CRASH_PAGE_COPY } from "./copy";
+import { CRASH_PAGE_COPY, MODS_COPY } from "./copy";
 import { useRequiredMajor } from "./hooks";
 import styles from "./instance.module.css";
 import type { InstanceOps } from "./ops";
 import { loadableView, ModuleError, SlowHint, useModuleView } from "./parts";
 import { isManualCrash, SummaryCard, ExportBundleButton, ClueCard } from "./crash-tab/ReportCards";
 import { FixesCard, SuspectsCard, useModSwitches } from "./crash-tab/ActionCards";
+import { useHasBisectRecord } from "./crash-tab/useHasBisectRecord";
 
 export interface CrashTabProps {
   inst: InstanceSummary;
@@ -68,26 +70,6 @@ export function CrashTab({ inst, queryId, ops, view, crash, crashActive, onTab, 
               </Card>
             );
           }
-          if (crash.data === null) {
-            return (
-              <Card padding="lg">
-                <EmptyState
-                  scene="charm"
-                  titleAs="h2"
-                  title={CRASH_PAGE_COPY.emptyTitle}
-                  body={CRASH_PAGE_COPY.emptyBody}
-                  action={
-                    <>
-                      <Button icon="terminal" onClick={() => onTab("logs")}>
-                        {CRASH_PAGE_COPY.viewLogs}
-                      </Button>
-                      <ExportBundleButton instanceId={inst.id} />
-                    </>
-                  }
-                />
-              </Card>
-            );
-          }
           return <ReportView inst={inst} queryId={queryId} ops={ops} view={view} report={crash.data} crashActive={crashActive} onTab={onTab} onRename={onRename} />;
         }}
       </Loadable>
@@ -105,14 +87,68 @@ function ReportView({
   crashActive,
   onTab,
   onRename,
-}: Omit<CrashTabProps, "crash"> & { report: CrashReportDto }) {
+}: Omit<CrashTabProps, "crash"> & { report: CrashReportDto | null }) {
   // 摘要卡顶部的提示条来去时，下面的线索与一键尝试整块滑过去
   const reflow = useReflow<HTMLDivElement>();
   return (
     <div ref={reflow} className={styles.stack}>
-      <SummaryCard inst={inst} ops={ops} view={view} report={report} crashActive={crashActive} onTab={onTab} onRename={onRename} />
-      {!isManualCrash(report) && <ReportDetails inst={inst} queryId={queryId} ops={ops} report={report} onTab={onTab} onRename={onRename} />}
+      {report === null ? (
+        <Card padding="lg">
+          <EmptyState
+            scene="charm"
+            titleAs="h2"
+            title={CRASH_PAGE_COPY.emptyTitle}
+            body={inst.loader === "vanilla" ? CRASH_PAGE_COPY.emptyBody : MODS_COPY.bisectWithoutReport}
+            action={
+              <>
+                <Button icon="terminal" onClick={() => onTab("logs")}>
+                  {CRASH_PAGE_COPY.viewLogs}
+                </Button>
+                <ExportBundleButton instanceId={inst.id} />
+              </>
+            }
+          />
+        </Card>
+      ) : (
+        <SummaryCard inst={inst} ops={ops} view={view} report={report} crashActive={crashActive} onTab={onTab} onRename={onRename} />
+      )}
+      {report === null || isManualCrash(report) ? (
+        <StandaloneBisect inst={inst} queryId={queryId} ops={ops} onTab={onTab} />
+      ) : (
+        <ReportDetails inst={inst} queryId={queryId} ops={ops} report={report} onTab={onTab} onRename={onRename} />
+      )}
     </div>
+  );
+}
+
+// 排查卡只用报告的时间判断是否提醒崩溃发生得较晚。无报告和手动触发都没有可供判断的故障会话。
+const NO_CRASH_SESSION: CrashReportDto = {
+  at: null,
+  session_started_at: null,
+  exit_code: null,
+  exit_code_note: null,
+  log_path: null,
+  diagnoses: [],
+  suspects: [],
+  java: null,
+  max_memory_mb: null,
+  warnings: [],
+  scanned_files: [],
+};
+
+function StandaloneBisect({ inst, queryId, ops, onTab }: Pick<CrashTabProps, "inst" | "queryId" | "ops" | "onTab">) {
+  const hasRecord = useHasBisectRecord(inst.id);
+  const visible = inst.loader !== "vanilla" || hasRecord;
+  const mods = useInstanceMods(visible ? queryId : null);
+  return (
+    <Appear>
+      {visible && mods.status === "error" && (
+        <Card key="mods-error" padding="lg">
+          <ModuleError title={CRASH_PAGE_COPY.modsError} error={mods.error} onRetry={mods.reload} />
+        </Card>
+      )}
+      {visible && <BisectCard key="bisect" inst={inst} ops={ops} report={NO_CRASH_SESSION} mods={mods} onTab={onTab} />}
+    </Appear>
   );
 }
 
@@ -150,7 +186,11 @@ function ReportDetails({ inst, queryId, ops, report, onTab, onRename }: Omit<Cra
           onRename={onRename}
         />
         {modded && <SuspectsCard ops={ops} report={report} mods={mods} switches={switches} />}
-        {modded && <BisectCard inst={inst} ops={ops} report={report} mods={mods} onTab={onTab} />}
+        {modded ? (
+          <BisectCard inst={inst} ops={ops} report={report} mods={mods} onTab={onTab} />
+        ) : (
+          <StandaloneBisect inst={inst} queryId={queryId} ops={ops} onTab={onTab} />
+        )}
       </div>
     </div>
   );

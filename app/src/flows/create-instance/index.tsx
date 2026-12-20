@@ -180,7 +180,7 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
   const willPin = useLauncherSelector(canPinMore);
   const actions = useLauncherActions();
   const { go } = useNav();
-  const { confirm } = useShell();
+  const { confirm, pickFile } = useShell();
   const run = useRunner();
   const now = useNow(60_000);
 
@@ -333,7 +333,7 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
     coverChanged: cover.block !== DEFAULT_COVER.block,
   });
 
-  const requestClose = async () => {
+  const requestClose = async (onAccepted?: () => void) => {
     if (creating) return;
     if (filled >= DISCARD_CONFIRM_THRESHOLD) {
       const d = CREATE_COPY.discard;
@@ -341,7 +341,21 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
       if (!ok) return;
     }
     onClose();
+    onAccepted?.();
   };
+
+  const importLocal = () =>
+    void run(async () => {
+      const path = await pickFile("modpack");
+      if (path !== null) await requestClose(() => go({ page: "discover", kind: "modpack", importFile: path }));
+    }, CREATE_COPY.pickFailed);
+
+  const importLauncher = () =>
+    void requestClose(() => {
+      // 向导也能从实例库本页打开，此时导航不会换页，交给实例库在向导关闭时接手。
+      sessionStorage.setItem("petalfall:import-launcher", "open");
+      go({ page: "library" });
+    });
 
   const create = async () => {
     if (!canCreate || version === null) throw new Error("新建实例的必填项还没齐，创建按钮不应可点");
@@ -389,7 +403,22 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
   const renderStep = () => {
     switch (step) {
       case "name":
-        return <NameStep name={name} error={nameError} onChange={setName} rejected={rejected} />;
+        return (
+          <>
+            <div className={styles.shortcuts}>
+              <Button size="sm" onClick={importLocal}>
+                {CREATE_COPY.importLocal}
+              </Button>
+              <Button size="sm" onClick={() => void requestClose(() => go({ page: "library", subscribe: "" }))}>
+                {CREATE_COPY.subscribe}
+              </Button>
+              <Button size="sm" onClick={importLauncher}>
+                {CREATE_COPY.importLauncher}
+              </Button>
+            </div>
+            <NameStep name={name} error={nameError} onChange={setName} rejected={rejected} />
+          </>
+        );
       case "version":
         return (
           <VersionStep

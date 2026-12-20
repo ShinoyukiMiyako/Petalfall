@@ -45,6 +45,45 @@ pub enum WorldSourceDto {
     Shared,
 }
 
+impl WorldSourceDto {
+    fn checked_scope(self) -> Result<WorldScope, CommandError> {
+        match self {
+            Self::Instance { id } => {
+                check_instance_id(&id)?;
+                Ok(WorldScope::Instance(id))
+            }
+            Self::Shared => Ok(WorldScope::Shared),
+        }
+    }
+}
+
+impl From<WorldScope> for WorldSourceDto {
+    fn from(scope: WorldScope) -> Self {
+        match scope {
+            WorldScope::Instance(id) => Self::Instance { id },
+            WorldScope::Shared => Self::Shared,
+        }
+    }
+}
+
+/// 全部来源的存档备份，按最近备份时间倒序。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AllWorldBackupsDto {
+    pub backups_dir: String,
+    pub worlds: Vec<SourceWorldBackupsDto>,
+    pub unreadable: Vec<String>,
+}
+
+/// 共用存档的来源始终存在，隔离存档以实例库当前能否发现为准。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SourceWorldBackupsDto {
+    pub world: String,
+    pub source: WorldSourceDto,
+    pub source_exists: bool,
+    pub backups: Vec<WorldBackupDto>,
+    pub total_bytes: u64,
+}
+
 /// 一个能从备份找回的存档。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RecoverableWorldDto {
@@ -122,10 +161,7 @@ pub(super) fn recoverable_worlds_dto(found: RecoverableWorlds) -> RecoverableWor
             .into_iter()
             .map(|world| RecoverableWorldDto {
                 world: world.world,
-                source: match world.source {
-                    WorldScope::Instance(id) => WorldSourceDto::Instance { id },
-                    WorldScope::Shared => WorldSourceDto::Shared,
-                },
+                source: world.source.into(),
                 missing: world.missing,
                 instance_deleted: world.instance_deleted,
                 backups: world.backups.into_iter().map(world_backup_dto).collect(),
@@ -578,6 +614,158 @@ pub(crate) async fn list_world_backups_with(
     Ok(world_backup_list_dto(list))
 }
 
+/// 当前游戏目录下的全部存档备份，不要求存在可用实例。
+#[tauri::command]
+pub async fn list_all_world_backups(
+    facade: State<'_, Facade>,
+) -> Result<AllWorldBackupsDto, CommandError> {
+    list_all_world_backups_with(&facade).await
+}
+
+async fn list_all_world_backups_with(facade: &Facade) -> Result<AllWorldBackupsDto, CommandError> {
+    let found = facade
+        .snapshot()
+        .await
+        .list_all_world_backups()
+        .await
+        .map_err(instance_error)?;
+    Ok(AllWorldBackupsDto {
+        backups_dir: found.backups_dir.display().to_string(),
+        worlds: found
+            .worlds
+            .into_iter()
+            .map(|w| SourceWorldBackupsDto {
+                world: w.world,
+                source: w.source.into(),
+                source_exists: w.source_exists,
+                backups: w.backups.into_iter().map(world_backup_dto).collect(),
+                total_bytes: w.total_bytes,
+            })
+            .collect(),
+        unreadable: found
+            .unreadable
+            .iter()
+            .map(|dir| dir.display().to_string())
+            .collect(),
+    })
+}
+
+/// 只打开当前游戏目录的备份根，不接受来自页面的路径。
+#[tauri::command]
+pub async fn open_world_backups_dir(
+    app: AppHandle,
+    facade: State<'_, Facade>,
+) -> Result<(), CommandError> {
+    let path = world_backups_dir_with(&facade).await?;
+    let text = path.to_str().ok_or_else(|| {
+        CommandError::new(code::OPEN_FAILED, "文件夹路径含无法表示的字符")
+            .with_detail(json!({ "path": path.display().to_string() }))
+    })?;
+    app.opener().open_path(text, None::<&str>).map_err(|err| {
+        tracing::warn!(path = text, error = %err, "打开存档备份文件夹失败");
+        CommandError::new(code::OPEN_FAILED, format!("打开文件夹失败：{err}"))
+            .with_detail(json!({ "path": text }))
+    })
+}
+
+async fn world_backups_dir_with(facade: &Facade) -> Result<PathBuf, CommandError> {
+    facade
+        .snapshot()
+        .await
+        .ensure_world_backups_dir()
+        .await
+        .map_err(instance_error)
+}
+
+/// 即使原实例已删除，也要挡住同名实例的改名与移动。共用备份由门面的存档锁串行处理。
+fn lock_backup_source(
+    petalfall: &Petalfall,
+    locks: &InstanceLocks,
+    source: WorldSourceDto,
+    world: &str,
+    file: &str,
+) -> Result<(WorldScope, Option<InstanceGuard>), CommandError> {
+    check_world(world)?;
+    check_backup_file(file)?;
+    let scope = source.checked_scope()?;
+    let guard = match &scope {
+        WorldScope::Instance(id) => Some(
+            locks
+                .in_dir(petalfall.game_dir())
+                .acquire(id, InstanceActivity::Modifying)?,
+        ),
+        WorldScope::Shared => None,
+    };
+    Ok((scope, guard))
+}
+
+/// 按原来源导出压缩包，无需读取当前存档。
+#[tauri::command]
+pub async fn export_world_backup_archive(
+    source: WorldSourceDto,
+    world: String,
+    file: String,
+    destination: String,
+    facade: State<'_, Facade>,
+    locks: State<'_, InstanceLocks>,
+    exports: State<'_, ExportedFiles>,
+) -> Result<ExportResultDto, CommandError> {
+    let done =
+        export_world_backup_archive_with(&facade, &locks, source, &world, &file, &destination)
+            .await?;
+    exports.record(Path::new(&done.path));
+    Ok(done)
+}
+
+async fn export_world_backup_archive_with(
+    facade: &Facade,
+    locks: &InstanceLocks,
+    source: WorldSourceDto,
+    world: &str,
+    file: &str,
+    destination: &str,
+) -> Result<ExportResultDto, CommandError> {
+    let dest = check_export_dest(destination)?;
+    let petalfall = facade.snapshot().await;
+    let (scope, _guard) = lock_backup_source(&petalfall, locks, source, world, file)?;
+    let result = petalfall
+        .export_world_backup_archive(&scope, world, file, &dest)
+        .await
+        .map_err(instance_error)?;
+    Ok(ExportResultDto {
+        path: result.path.display().to_string(),
+        size_bytes: result.size_bytes,
+    })
+}
+
+/// 按原来源把备份移至回收站，并从该来源的清单中删除。
+#[tauri::command]
+pub async fn delete_source_world_backup(
+    source: WorldSourceDto,
+    world: String,
+    file: String,
+    facade: State<'_, Facade>,
+    locks: State<'_, InstanceLocks>,
+) -> Result<(), CommandError> {
+    delete_source_world_backup_with(&facade, &locks, source, &world, &file, RecycleBin).await
+}
+
+async fn delete_source_world_backup_with(
+    facade: &Facade,
+    locks: &InstanceLocks,
+    source: WorldSourceDto,
+    world: &str,
+    file: &str,
+    disposer: impl Disposer + 'static,
+) -> Result<(), CommandError> {
+    let petalfall = facade.snapshot().await;
+    let (scope, _guard) = lock_backup_source(&petalfall, locks, source, world, file)?;
+    petalfall
+        .delete_source_world_backup(&scope, world, file, disposer)
+        .await
+        .map_err(instance_error)
+}
+
 /// 这个实例能从备份找回的存档：它自己的存档里文件夹已经不在的，加上别的实例（含已删除的）与共用存档留下的备份。
 /// 只读，不占实例。
 #[tauri::command]
@@ -694,13 +882,7 @@ pub(crate) async fn recover_world_with(
     check_instance_id(id)?;
     check_world(world)?;
     check_backup_file(file)?;
-    let source = match source {
-        WorldSourceDto::Instance { id } => {
-            check_instance_id(&id)?;
-            WorldScope::Instance(id)
-        }
-        WorldSourceDto::Shared => WorldScope::Shared,
-    };
+    let source = source.checked_scope()?;
     let (_guard, _task, petalfall) = begin_world_task(env, task_id, game_dir, id, true).await?;
     let _source_guard = match &source {
         WorldScope::Instance(other) if lock_key(other) != lock_key(id) => Some(
@@ -820,4 +1002,107 @@ pub(crate) async fn export_world_with(
         path: outcome.path.display().to_string(),
         size_bytes: outcome.size_bytes,
     })
+}
+
+#[cfg(test)]
+mod global_backup_tests {
+    use super::*;
+    use petalfall_core::PetalfallConfig;
+
+    struct TestBin(PathBuf);
+
+    impl Disposer for TestBin {
+        fn dispose(&self, path: &Path) -> Result<(), InstanceError> {
+            std::fs::rename(path, &self.0).map_err(|source| InstanceError::Io {
+                path: path.to_owned(),
+                source,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn global_commands_work_without_instances_and_respect_source_locks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let game = tmp.path().join(".minecraft");
+        let config = PetalfallConfig {
+            game_directory: Some(game.clone()),
+            ..PetalfallConfig::default()
+        };
+        let facade = Facade::new(
+            Petalfall::open(
+                config,
+                tmp.path().to_owned(),
+                tmp.path().join("config.json"),
+            )
+            .unwrap(),
+        );
+        let locks = InstanceLocks::default();
+        let root = game.join(".petalfall").join("backups");
+        let empty = list_all_world_backups_with(&facade).await.unwrap();
+        assert!(empty.worlds.is_empty());
+        assert_eq!(empty.backups_dir, root.display().to_string());
+        assert!(!root.exists());
+        assert_eq!(world_backups_dir_with(&facade).await.unwrap(), root);
+        assert!(root.is_dir());
+        let dir = root.join("instances").join("gone").join("w");
+        let file = "1-manual.zip";
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(file), b"archive").unwrap();
+        let index = json!({"version": 1, "entries": [{"file": file, "kind": "manual", "created_at": 1, "size_bytes": 7}]});
+        std::fs::write(dir.join("index.json"), index.to_string()).unwrap();
+        let found = list_all_world_backups_with(&facade).await.unwrap();
+        assert_eq!(found.worlds.len(), 1);
+        let source = found.worlds[0].source.clone();
+        assert_eq!(
+            serde_json::to_value(&source).unwrap(),
+            json!({"scope":"instance", "id":"gone"})
+        );
+        assert!(!found.worlds[0].source_exists);
+        assert_eq!(found.worlds[0].total_bytes, 7);
+        let dest = tmp.path().join("out.zip");
+        let dest = dest.to_str().unwrap();
+        let bin = tmp.path().join("recycled.zip");
+        let moving = locks
+            .in_dir(&game)
+            .acquire("gone", InstanceActivity::Moving)
+            .unwrap();
+        let err = delete_source_world_backup_with(
+            &facade,
+            &locks,
+            source.clone(),
+            "w",
+            file,
+            TestBin(bin.clone()),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, code::INSTANCE_BUSY);
+        let err =
+            export_world_backup_archive_with(&facade, &locks, source.clone(), "w", file, dest)
+                .await
+                .unwrap_err();
+        assert_eq!(err.code, code::INSTANCE_BUSY);
+        drop(moving);
+        let err =
+            export_world_backup_archive_with(&facade, &locks, source.clone(), "..", file, dest)
+                .await
+                .unwrap_err();
+        assert_eq!(err.code, code::INVALID_ARGUMENT);
+        let done =
+            export_world_backup_archive_with(&facade, &locks, source.clone(), "w", file, dest)
+                .await
+                .unwrap();
+        assert_eq!(done.size_bytes, 7);
+        assert_eq!(done.path, dest);
+        assert_eq!(std::fs::read(dest).unwrap(), b"archive");
+        delete_source_world_backup_with(&facade, &locks, source, "w", file, TestBin(bin.clone()))
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(bin).unwrap(), b"archive");
+        assert!(list_all_world_backups_with(&facade)
+            .await
+            .unwrap()
+            .worlds
+            .is_empty());
+    }
 }

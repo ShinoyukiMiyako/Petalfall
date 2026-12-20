@@ -109,6 +109,7 @@ pub mod plugin_revocation;
 pub mod plugins;
 pub mod reattach;
 pub mod redact;
+pub mod resource_hub;
 pub mod resources;
 pub mod revocation;
 pub mod screenshots;

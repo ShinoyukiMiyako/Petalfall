@@ -1,67 +1,46 @@
-// 游戏：全局内存（推荐值全部来自后端的内存建议）、版本隔离档位、新实例沿不沿用默认设置、游戏目录与其他文件夹、依赖版本、存档备份。
-
-import { AnimatePresence, motion, useIsPresent } from "framer-motion";
-import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
-import type { InstanceSummary, Settings, WorldBackup } from "../../../domain/adapt";
+import { AnimatePresence } from "framer-motion";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { InstanceSummary, Settings } from "../../../domain/adapt";
 import { formatMemory } from "../../../domain/format";
-import { COPY_FEEDBACK_MS } from "../../../domain/limits";
 import { memoryBasis } from "../../../domain/memory";
-import { samePath } from "../../../domain/paths";
-import { autoBackupOutcome } from "../../../domain/rules";
 import { useLoadingGate } from "../../../lib/loading-gate";
 import { useReflow } from "../../../lib/reflow";
-import { useInsertItem } from "../../../lib/useInsertItem";
-import { useMounted } from "../../../lib/useMounted";
 import { cx } from "../../../lib/util";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
-import { ACTION_ERROR, gameDirSwitchReason, GAME_DIR_SWITCH_COPY } from "../../../copy/flows";
+import { ACTION_ERROR } from "../../../copy/flows";
 import { MEMORY_BASIS_COPY } from "../../../copy/memory";
 import { errorText } from "../../../state/errors";
 import { useLauncherActions, useLauncherSelector, useNow } from "../../../state/launcher";
-import { useDiscoveredGameDirectories, useGameDirectories, useMemoryAdvice, type GameDirectoryDto } from "../../../state/queries/catalog";
+import { useMemoryAdvice } from "../../../state/queries/catalog";
+import { useGameSettingsBackup } from "../../../state/queries/game-settings";
+import { sharedWorkingDirGame } from "../../../state/selectors";
 import { useTemplateInfo } from "../../../state/queries/starter";
-import { invalidate } from "../../../state/resource";
-import { gameDirInUse } from "../../../state/selectors";
 import { Appear } from "../../../ui/Appear";
 import { Button } from "../../../ui/Button";
 import { Callout } from "../../../ui/Callout";
 import { Card } from "../../../ui/Card";
 import { CardHeader } from "../../../ui/CardHeader";
-import { IconButton } from "../../../ui/IconButton";
-import { CopyButton } from "../../../ui/KV";
 import { Loadable } from "../../../ui/Loadable";
 import { MemorySlider } from "../../../ui/MemorySlider";
 import { Select } from "../../../ui/Select";
 import { SettingRow } from "../../../ui/SettingRow";
 import { Skeleton } from "../../../ui/Skeleton";
-import { Tag } from "../../../ui/Tag";
+import { Textarea } from "../../../ui/Textarea";
+import { TextInput } from "../../../ui/TextInput";
 import { Toggle } from "../../../ui/Toggle";
 import { Tooltip } from "../../../ui/Tooltip";
-import { useSwitchDirectory } from "../../shared/useSwitchDirectory";
-import { useSettingsCommands } from "../commands";
-import {
-  AUTO_BACKUP_SKIPPED_NOTE,
-  GAME_DIR_COPY,
-  ISOLATION_COPY,
-  ISOLATION_OPTIONS,
-  isolationConfirmBody,
-  KEEP_PER_WORLD_OPTIONS,
-  LOAD_COPY,
-  MAX_TOTAL_GB_OPTIONS,
-  MEMORY_COPY,
-  NEW_INSTANCE_COPY,
-  RECOMMENDED_ISOLATION,
-  WORLD_BACKUP_COPY,
-} from "../copy";
-import { isolationLeavers, isolationMovers, overAvailable, sharedSavesPath, unrecorded } from "../game-model";
+import { parseDimension, RESOLUTION_PRESETS } from "../../instance/model";
+import { brokenBlockReason, useInstanceOps } from "../../instance/ops";
+import { RestoreSettingsDialog } from "../../instance/RestoreSettingsDialog";
+import { SHARE_SETTINGS_COPY } from "../../instance/share-settings-copy";
+import { ShareSettingsModal } from "../../instance/ShareSettingsModal";
+import { LAUNCH_DEFAULTS_COPY as c, saveFailed, ISOLATION_COPY, ISOLATION_OPTIONS, isolationConfirmBody, LOAD_COPY, MEMORY_COPY, NEW_INSTANCE_COPY, RECOMMENDED_ISOLATION } from "../copy";
+import { isolationLeavers, isolationMovers, overAvailable, sharedSavesPath } from "../game-model";
 import { InstanceStack } from "../InstanceStack";
-import { LauncherSettingsEntry } from "../LauncherSettingsModal";
 import { useLoadedSettings } from "../SettingsGate";
 import { useSettingWrite, type SettingWrite } from "../write";
 import s from "../settings.module.css";
-import { DiskUsageCard } from "./DiskUsage";
-import { HiddenVersionsCard } from "./HiddenVersions";
 
 type Isolation = Settings["isolationPolicy"];
 
@@ -435,243 +414,18 @@ function NewInstanceCard() {
             </Button>
           </div>
         </SettingRow>
+        <SettingRow stackOnCompact title={c.sync} description={c.syncDesc}>
+          {target === undefined
+            ? <Button size="sm" disabledReason={noInstanceReason}>{c.share}</Button>
+            : <SyncSettings key={target.id} inst={target} />}
+        </SettingRow>
       </div>
     </Card>
   );
-}
-
-// ---------------------------------------------------------------- 游戏目录
-
-interface DirItemProps {
-  /** popLayout 把退场的行抽出布局时要量这一层，由 AnimatePresence 递进来。 */
-  ref?: Ref<HTMLLIElement>;
-  /** 列表挂上之后才出现的行自己播入场；挂载时就在的跟着所在的块走。 */
-  own: boolean;
-  children: ReactNode;
-}
-
-function DirItem({ ref, own, children }: DirItemProps) {
-  const present = useIsPresent();
-  const item = useInsertItem();
-  // 退场中的行留在原处淡出，按钮已经点不到、聚焦不到
-  return (
-    <motion.li ref={ref} className={s.dirRow} inert={!present} initial={own ? item.initial : false} animate={item.animate} exit={item.exit}>
-      {children}
-    </motion.li>
-  );
-}
-
-/**
- * 目录列表：登记、移除一个目录后行在两个列表之间换位置。新来的行淡入落位，走掉的行原地淡出并立即让出位置，
- * 其余行滑过去。这里的行比通用列表行紧凑，所以不用 ListRow，进出场参数与它相同。
- */
-function DirList<T extends { path: string }>({ items, children }: { items: readonly T[]; children: (item: T) => ReactNode }) {
-  const reflow = useReflow<HTMLUListElement>();
-  // 不能用 AnimatePresence 的 initial={false} 关掉首屏入场：它会让行里之后才挂载的元素也跳过入场
-  const mounted = useMounted();
-  return (
-    <ul ref={reflow} className={s.dirList}>
-      <AnimatePresence mode="popLayout">
-        {items.map((item) => (
-          <DirItem key={item.path} own={mounted.current}>
-            {children(item)}
-          </DirItem>
-        ))}
-      </AnimatePresence>
-    </ul>
-  );
-}
-
-function OtherDirectoryRow({ dir, busy }: { dir: GameDirectoryDto; busy: boolean }) {
-  const run = useRunner();
-  const commands = useSettingsCommands();
-  const switchTo = useSwitchDirectory();
-  const remove = () =>
-    void run(async () => {
-      await commands.removeGameDirectory(dir.path);
-      invalidate("game-dirs");
-    }, GAME_DIR_COPY.removeFailed);
-  return (
-    <>
-      <span className={s.dirText}>
-        <span className={s.dirName}>
-          {dir.name}
-          {!dir.available && (
-            <Tooltip content={GAME_DIR_COPY.unavailableTip}>
-              <span className={s.tagHost} tabIndex={0}>
-                <Tag size="sm" tone="warn">
-                  {GAME_DIR_COPY.unavailable}
-                </Tag>
-              </span>
-            </Tooltip>
-          )}
-        </span>
-        <span className={s.dirPath}>{dir.path}</span>
-      </span>
-      <Button size="sm" variant="ghost" disabledReason={gameDirSwitchReason(busy, dir.available)} onClick={() => void switchTo(dir.path, dir.name)}>
-        {GAME_DIR_COPY.switch}
-      </Button>
-      <Button size="sm" variant="ghost" onClick={remove}>
-        {GAME_DIR_COPY.remove}
-      </Button>
-    </>
-  );
-}
-
-/**
- * 探测到、还没登记的文件夹。探测往往比已登记的目录晚回来，且多数机器上没有：不预留位置，
- * 结果到了整块淡入，下面的数据目录行与卡片滑下去。known 为 null 时已登记的目录还没读到，分不出哪些是新的，先不出。
- * 常驻挂载：块挂上时就有的结果跟着页面走，之后到的才播入场。
- */
-function DiscoveredBlock({ known, current }: { known: readonly GameDirectoryDto[] | null; current: string }) {
-  const discovered = useDiscoveredGameDirectories();
-  const run = useRunner();
-  const commands = useSettingsCommands();
-  const fresh = known !== null && discovered.status === "ready" ? unrecorded(discovered.data, known, current) : [];
-  return (
-    <Appear>
-      {known !== null && discovered.status === "error" && (
-        <Callout key="discover-error" tone="danger" announce fullText>
-          <span className={s.calloutTitle}>{GAME_DIR_COPY.discoverFailed}</span>
-          <span className={s.errorText}>{errorText(discovered.error)}</span>
-        </Callout>
-      )}
-      {fresh.length > 0 && (
-        <div key="discovered" className={s.discovered}>
-          <span className={s.subheading}>{GAME_DIR_COPY.discoveredTitle}</span>
-          <DirList items={fresh}>
-            {(d) => (
-              <>
-                <span className={s.dirText}>
-                  <span className={s.dirName}>{d.name}</span>
-                  <span className={s.dirPath}>{d.path}</span>
-                </span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() =>
-                    void run(async () => {
-                      await commands.addGameDirectory(d.name, d.path);
-                      invalidate("game-dirs");
-                    }, GAME_DIR_COPY.addFailed)
-                  }
-                >
-                  {GAME_DIR_COPY.add}
-                </Button>
-              </>
-            )}
-          </DirList>
-        </div>
-      )}
-    </Appear>
-  );
-}
-
-function GameDirectoryCard() {
-  const settings = useLoadedSettings();
-  const busy = useLauncherSelector(gameDirInUse);
-  const actions = useLauncherActions();
-  const run = useRunner();
-  const commands = useSettingsCommands();
-  const dirs = useGameDirectories();
-  const discovered = useDiscoveredGameDirectories();
-  const { copyText } = useShell();
-  const switchTo = useSwitchDirectory();
-
-  const change = () =>
-    void run(async () => {
-      const picked = await commands.pickDirectory(settings.gameDir);
-      if (picked === null || samePath(picked, settings.gameDir)) return;
-      await switchTo(picked);
-    }, GAME_DIR_COPY.pickFailed);
-
-  const others = dirs.status === "ready" ? dirs.data.filter((d) => !d.is_current && !samePath(d.path, settings.gameDir)) : [];
-  // 其他文件夹的个数由本机决定、多数为 0：不放推测高度的骨架（读完多半要塌掉），列表与探测结果各自到了再淡入，
-  // 子区与数据目录行经让位滑开。首次探测期间「重新探测」照样转圈，看得出还在找
-  const stack = useReflow<HTMLDivElement>();
-  const subsection = useReflow<HTMLDivElement>();
-
-  return (
-    <Card>
-      <CardHeader title={GAME_DIR_COPY.title} subtitle={GAME_DIR_COPY.subtitle} icon="folder" />
-      <div ref={stack} className={s.slideStack}>
-        <div className={s.pathRow}>
-          <span className={s.pathBox} title={settings.gameDir}>
-            {settings.gameDir}
-          </span>
-          <CopyButton text={settings.gameDir} label={GAME_DIR_COPY.copyPath} onCopy={copyText} feedbackMs={COPY_FEEDBACK_MS} />
-          <IconButton
-            icon="folder"
-            variant="secondary"
-            label={GAME_DIR_COPY.openFolder}
-            onClick={() => void run(() => actions.openFolder("game_dir"), ACTION_ERROR.openFolder)}
-          />
-          <Button icon="edit" disabledReason={busy ? GAME_DIR_SWITCH_COPY.busyReason : undefined} onClick={change}>
-            {GAME_DIR_COPY.change}
-          </Button>
-        </div>
-        <LauncherSettingsEntry />
-
-        <div ref={subsection} className={s.subsection}>
-          <div className={s.subsectionHead}>
-            <span className={s.subsectionText}>
-              <span className={s.subheading}>{GAME_DIR_COPY.othersTitle}</span>
-              <span className={s.mutedText}>{GAME_DIR_COPY.othersDesc}</span>
-            </span>
-            <Button size="sm" icon="refresh" loading={discovered.status === "loading" || discovered.refreshing} onClick={() => discovered.reload()}>
-              {GAME_DIR_COPY.rediscover}
-            </Button>
-          </div>
-          <Appear>
-            {dirs.status === "error" && (
-              <Callout
-                key="dirs-error"
-                tone="danger"
-                announce
-                action={
-                  <Button size="sm" variant="ghost" onClick={() => dirs.reload()}>
-                    {LOAD_COPY.retry}
-                  </Button>
-                }
-              >
-                <span className={s.calloutTitle}>{GAME_DIR_COPY.dirsFailed}</span>
-                <span className={s.errorText}>{errorText(dirs.error)}</span>
-              </Callout>
-            )}
-            {others.length > 0 && (
-              <DirList key="others" items={others}>
-                {(d) => <OtherDirectoryRow dir={d} busy={busy} />}
-              </DirList>
-            )}
-          </Appear>
-          <DiscoveredBlock known={dirs.status === "ready" ? dirs.data : null} current={settings.gameDir} />
-        </div>
-
-        <div className={s.dataDirRow}>
-          <span>{GAME_DIR_COPY.dataDir}</span>
-          <span className={s.dataDirPath}>{settings.dataDir}</span>
-          <IconButton
-            icon="folder"
-            size="sm"
-            label={GAME_DIR_COPY.openFolder}
-            onClick={() => void run(() => commands.openDataDirectory(), ACTION_ERROR.openFolder)}
-          />
-        </div>
-      </div>
-    </Card>
-  );
-}
-
-// ---------------------------------------------------------------- 存档备份
-
-/** 下拉的取值：常用几档，加上配置里不在其中的当前值，从小到大。 */
-function countOptions(presets: readonly number[], current: number, label: (n: number) => string): { value: string; label: string }[] {
-  const values = presets.includes(current) ? [...presets] : [...presets, current].sort((a, b) => a - b);
-  return values.map((n) => ({ value: String(n), label: label(n) }));
 }
 
 /** 禁用的下拉没有 disabledReason：外面包一层可聚焦的宿主，悬停与聚焦时说明原因。宿主常驻，开关切换时下拉不重挂。 */
-function ReasonHost({ reason, className, children }: { reason: string | undefined; className?: string; children: ReactNode }) {
+export function ReasonHost({ reason, className, children }: { reason: string | undefined; className?: string; children: ReactNode }) {
   return (
     <Tooltip content={reason} disabled={reason === undefined}>
       <span className={cx(s.tagHost, className)} tabIndex={reason === undefined ? undefined : 0}>
@@ -681,85 +435,210 @@ function ReasonHost({ reason, className, children }: { reason: string | undefine
   );
 }
 
-function WorldBackupCard() {
+function SyncSettings({ inst }: { inst: InstanceSummary }) {
+  const ops = useInstanceOps(inst);
+  const query = useGameSettingsBackup(inst.status === "broken" ? null : inst.id);
+  const backup = query.status === "ready" ? query.data : null;
+  const sharedGame = useLauncherSelector((st) => sharedWorkingDirGame(st, inst));
+  const shareReason = inst.status === "broken" ? brokenBlockReason(inst, SHARE_SETTINGS_COPY.broken) : ops.settingsReason;
+  const restoreReason = shareReason ?? (ops.busy ? SHARE_SETTINGS_COPY.restoreRunning : sharedGame !== null ? SHARE_SETTINGS_COPY.restoreSharedRunning(sharedGame) : undefined);
+  const [dialog, setDialog] = useState<"share" | "restore" | null>(null);
+  const close = () => setDialog(null);
+
+  return (
+    <div className={s.inlineActions}>
+      <Button size="sm" disabledReason={shareReason} onClick={() => setDialog("share")}>{c.share}</Button>
+      <Appear>
+        {(backup !== null || query.status === "error") && (
+          <Button key="restore" size="sm" disabledReason={query.status === "error" ? errorText(query.error) : restoreReason} onClick={() => setDialog("restore")}>
+            {c.restore}
+          </Button>
+        )}
+      </Appear>
+      <AnimatePresence>
+        {dialog === "share" && <ShareSettingsModal key="share" inst={inst} lockReason={shareReason} onClose={close} />}
+        {dialog === "restore" && backup !== null && (
+          <RestoreSettingsDialog key="restore" inst={inst} backup={backup} lockReason={restoreReason} onClose={close} />
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+const DIMENSION_LIMITS = { min: 1, max: 16384 };
+const presets = RESOLUTION_PRESETS.map(({ width, height }) => ({ value: `${width}x${height}`, label: `${width} × ${height}`, width, height }));
+
+function DefaultWindowCard() {
   const settings = useLoadedSettings();
   const actions = useLauncherActions();
-  const c = WORLD_BACKUP_COPY;
-  const committed = settings.worldBackup;
-  // 后端要求三项一起写：每次写入以三个控件此刻显示的值为底，连续改两项时后一次不会把前一次还没落盘的改动写回去
-  let shown: WorldBackup = committed;
-  const write = (patch: Partial<WorldBackup>) => actions.updateSettings({ worldBackup: { ...shown, ...patch } });
-  const auto = useSettingWrite(committed.auto, c.auto, (value: boolean) => write({ auto: value }));
-  const keep = useSettingWrite(committed.keepPerWorld, c.keep, (value: number) => write({ keepPerWorld: value }));
-  const total = useSettingWrite(committed.maxTotalGb, c.total, (value: number) => write({ maxTotalGb: value }));
-  shown = { auto: auto.value, keepPerWorld: keep.value, maxTotalGb: total.value };
-  const pruneReason = auto.value ? undefined : c.pruneOff;
-  // 「不会备份」那一行只在少数组合下出现，不预留：它淡入淡出，下面两行滑开
-  const rows = useReflow<HTMLDivElement>();
+  const fullscreen = useSettingWrite(settings.defaultFullscreen, c.fullscreen, (defaultFullscreen) => actions.updateSettings({ defaultFullscreen }));
+  const resolution = useSettingWrite(settings.defaultResolution, c.size, (defaultResolution) =>
+    actions.updateSettings(defaultResolution === null ? { clearDefaultResolution: true } : { defaultResolution }),
+  );
+  const current = resolution.value;
+  const preset = presets.find((p) => p.width === current?.width && p.height === current.height);
+  const [draft, setDraft] = useState<{ width: string; height: string } | null>(null);
+  const width = draft?.width ?? String(current?.width ?? 1280);
+  const height = draft?.height ?? String(current?.height ?? 720);
+  const w = parseDimension(width, DIMENSION_LIMITS);
+  const h = parseDimension(height, DIMENSION_LIMITS);
+  const save = () => {
+    if (w === null || h === null) return;
+    resolution.set({ width: w, height: h });
+    setDraft(null);
+  };
+  const change = (key: string) => {
+    if (key === "custom") {
+      setDraft({ width, height });
+      return;
+    }
+    setDraft(null);
+    if (key === "default") {
+      if (current !== null) resolution.set(null);
+      return;
+    }
+    const selected = presets.find((p) => p.value === key);
+    if (selected === undefined) throw new Error("未知的窗口尺寸");
+    resolution.set({ width: selected.width, height: selected.height });
+  };
+
   return (
     <Card>
-      <CardHeader title={c.title} subtitle={c.subtitle} icon="archive" />
-      <div ref={rows} className={s.slideStack}>
-        <SettingRow
-          title={c.auto}
-          description={
-            <>
-              {c.autoDesc}
-              <Appear>
-                {autoBackupOutcome(settings.afterLaunch, auto.value) === "skipped" && (
-                  <span key="skipped" className={s.descNote}>
-                    {AUTO_BACKUP_SKIPPED_NOTE}
-                  </span>
-                )}
-              </Appear>
-            </>
-          }
-        >
-          <Toggle checked={auto.value} onChange={auto.set} ariaLabel={c.auto} />
-        </SettingRow>
-        <SettingRow title={c.keep} description={c.keepDesc}>
-          <ReasonHost reason={pruneReason}>
-            <Select<string>
-              className={s.select}
-              size="sm"
-              ariaLabel={c.keep}
-              value={String(keep.value)}
-              disabled={!auto.value}
-              onChange={(value) => keep.set(Number(value))}
-              options={countOptions(KEEP_PER_WORLD_OPTIONS, keep.value, c.keepOption)}
-            />
-          </ReasonHost>
-        </SettingRow>
-        <SettingRow title={c.total} description={c.totalDesc}>
-          <ReasonHost reason={pruneReason}>
-            <Select<string>
-              className={s.select}
-              size="sm"
-              ariaLabel={c.total}
-              value={String(total.value)}
-              disabled={!auto.value}
-              onChange={(value) => total.set(Number(value))}
-              options={countOptions(MAX_TOTAL_GB_OPTIONS, total.value, c.totalOption)}
-            />
-          </ReasonHost>
-        </SettingRow>
+      <CardHeader title={c.window} subtitle={c.priority} icon="monitor" />
+      <SettingRow title={c.fullscreen}>
+        <Toggle ariaLabel={c.fullscreen} checked={fullscreen.value} onChange={fullscreen.set} />
+      </SettingRow>
+      <SettingRow stackOnCompact title={c.size}>
+        <div className={s.cardBody}>
+          <Select
+            ariaLabel={c.size}
+            size="sm"
+            value={draft !== null ? "custom" : current === null ? "default" : preset?.value ?? "custom"}
+            options={[{ value: "default", label: c.unspecified }, ...presets, { value: "custom", label: c.custom }]}
+            onChange={change}
+          />
+          <div className={s.inlineActions}>
+            <TextInput className={s.dimension} size="sm" inputMode="numeric" aria-label={c.width} value={width} invalid={w === null} onChange={(width) => setDraft({ width, height })} onEnter={save} />
+            <span aria-hidden>×</span>
+            <TextInput className={s.dimension} size="sm" inputMode="numeric" aria-label={c.height} value={height} invalid={h === null} onChange={(height) => setDraft({ width, height })} onEnter={save} />
+            <Button size="sm" disabledReason={w === null || h === null ? c.invalidSize : undefined} loading={resolution.pending} onClick={save}>
+              {c.saveSize}
+            </Button>
+          </div>
+        </div>
+      </SettingRow>
+    </Card>
+  );
+}
+
+// 用成对双引号表示参数里的字面引号，反斜杠原样保留，避免改写 Windows 路径。
+function argumentText(arg: string) {
+  return /[\s"]/.test(arg) ? `"${arg.replaceAll('"', '""')}"` : arg;
+}
+
+function parseArguments(text: string): string[] | null {
+  const args: string[] = [];
+  let quoted = false;
+  let arg = "";
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "\0" || (quoted && /[\r\n]/.test(ch))) return null;
+    if (ch === '"') {
+      if (quoted && text[i + 1] === '"') {
+        arg += '"';
+        i++;
+      } else quoted = !quoted;
+    } else if (!quoted && /\s/.test(ch)) {
+      if (arg.trim()) args.push(arg.trim());
+      arg = "";
+    } else arg += ch;
+  }
+  if (quoted) return null;
+  if (arg.trim()) args.push(arg.trim());
+  return args;
+}
+
+const RESERVED_ENV = new Set(["PATH", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS"]);
+
+function GlobalLaunchArgsCard() {
+  const { globalJvmArgs, globalEnvVars } = useLoadedSettings();
+  const actions = useLauncherActions();
+  const run = useRunner();
+  const stack = useReflow<HTMLDivElement>();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const text = draft ?? globalJvmArgs.map(argumentText).join("\n");
+  const parsed = parseArguments(text);
+  const save = async () => {
+    if (parsed === null) return;
+    setSaving(true);
+    const result = await run(() => actions.updateSettings({ globalJvmArgs: parsed }), saveFailed(c.jvm));
+    if (result.ok) setDraft(null);
+    setSaving(false);
+  };
+
+  const [name, setName] = useState("");
+  const [value, setValue] = useState("");
+  const [writing, setWriting] = useState(false);
+  const key = name.trim().toUpperCase();
+  const invalid = !key || /[=\0]/.test(key) ? c.invalidName
+    : RESERVED_ENV.has(key) ? c.reserved
+    : globalEnvVars.some((v) => v.name.toUpperCase() === key) ? c.duplicate
+    : undefined;
+  const writeEnv = async (next: Settings["globalEnvVars"], adding: boolean) => {
+    setWriting(true);
+    const result = await run(() => actions.updateSettings({ globalEnvVars: next }), saveFailed(c.env));
+    if (result.ok && adding) {
+      setName("");
+      setValue("");
+    }
+    setWriting(false);
+  };
+  const add = () => {
+    if (!writing && invalid === undefined) void writeEnv([...globalEnvVars, { name: name.trim(), value }], true);
+  };
+
+  return (
+    <Card>
+      <CardHeader title={c.launch} icon="terminal" />
+      <div className={s.cardBody}>
+        <span className={s.subheading}>{c.jvm}</span>
+        <span className={s.mutedText}>{c.argsDesc}</span>
+        <Textarea mono aria-label={c.jvm} value={text} invalid={parsed === null} disabled={saving} onChange={setDraft} />
+        <div className={s.inlineActions}>
+          <Button size="sm" loading={saving} disabledReason={parsed === null ? c.invalidArgs : undefined} onClick={() => void save()}>{c.saveArgs}</Button>
+          <Button size="sm" variant="ghost" disabled={saving || draft === null} onClick={() => setDraft(null)}>{c.reset}</Button>
+        </div>
+      </div>
+      <div ref={stack} className={s.subsection}>
+        <span className={s.subheading}>{c.env}</span>
+        <span className={s.mutedText}>{c.envDesc}</span>
+        {globalEnvVars.map((v) => (
+          <div className={s.backupLine} key={v.name}>
+            <code>{v.name}={v.value}</code>
+            <Button size="sm" variant="ghost" disabled={writing} onClick={() => void writeEnv(globalEnvVars.filter((item) => item.name !== v.name), false)}>
+              {c.remove}
+            </Button>
+          </div>
+        ))}
+        <div className={s.inlineActions}>
+          <TextInput className={s.envField} size="sm" aria-label={c.name} placeholder={c.name} value={name} disabled={writing} invalid={name !== "" && invalid !== undefined} onChange={setName} />
+          <TextInput className={s.envField} size="sm" aria-label={c.value} placeholder={c.value} value={value} disabled={writing} onChange={setValue} onEnter={add} />
+          <Button size="sm" disabled={writing} disabledReason={invalid} onClick={add}>{c.add}</Button>
+        </div>
       </div>
     </Card>
   );
 }
 
 export function GameSection() {
-  // 卡片直接排进载入门里会让位的分区卡片栈（SectionFlow）：内存估算、目录列表晚到或提示出没时卡片变高，
-  // 下面的卡片由它滑过去。这里不再包一层：包了以后外层只看得到一个子项，等于两层让位叠着、只有内层在干活
   return (
     <>
       <MemoryCard />
       <IsolationCard />
       <NewInstanceCard />
-      <GameDirectoryCard />
-      <HiddenVersionsCard />
-      <DiskUsageCard />
-      <WorldBackupCard />
+      <DefaultWindowCard />
+      <GlobalLaunchArgsCard />
     </>
   );
 }

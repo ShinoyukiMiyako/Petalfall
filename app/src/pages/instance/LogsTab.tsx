@@ -4,7 +4,7 @@
 import { motion } from "framer-motion";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../art/Icon";
-import { ACTION_ERROR, phaseLabel } from "../../copy/flows";
+import { ACTION_ERROR, DIAG_BUNDLE_COPY, phaseLabel } from "../../copy/flows";
 import { logLineFromDto, type InstanceSummary } from "../../domain/adapt";
 import { clock, formatDate, formatRelativeLabel } from "../../domain/format";
 import { COPY_FEEDBACK_MS } from "../../domain/limits";
@@ -34,6 +34,7 @@ import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
 import { CardHeader } from "../../ui/CardHeader";
 import { EmptyState } from "../../ui/EmptyState";
+import { IconButton } from "../../ui/IconButton";
 import { Loadable } from "../../ui/Loadable";
 import { countLogLevels, LOG_LEVEL_FILTER_LABEL, LOG_SOURCE_FILTER_LABEL, LogConsole, type LogLevelFilter, type LogSourceFilter } from "../../ui/LogConsole";
 import { SegmentedControl } from "../../ui/SegmentedControl";
@@ -41,6 +42,7 @@ import { Select, type SelectOption } from "../../ui/Select";
 import { Skeleton } from "../../ui/Skeleton";
 import { Tag } from "../../ui/Tag";
 import { Tooltip } from "../../ui/Tooltip";
+import { useExportDiagnosticBundle } from "../shared/useExportDiagnosticBundle";
 import { earlierLaunchLabel, HISTORY_KIND_LABEL, lastLaunchLabel, launchSessionHint, LOGS_COPY } from "./copy";
 import styles from "./instance.module.css";
 import { HISTORY_PAGE, historyItems, type HistoryItem } from "./model";
@@ -86,6 +88,7 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
   const now = useNow(30_000);
   const { copyText, registerFind } = useShell();
   const run = useRunner();
+  const bundle = useExportDiagnosticBundle();
   const [level, setLevel] = useState<LogLevelFilter>("all");
   const [source, setSource] = useState<LogSourceFilter>("all");
   const [query, setQuery] = useState("");
@@ -184,6 +187,17 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
         className={styles.sessionPicker}
       />
     );
+  const exportButton = (
+    <Tooltip content={DIAG_BUNDLE_COPY.action} sub={LOGS_COPY.exportHint} wrap>
+      <IconButton icon="archive" size="sm" label={DIAG_BUNDLE_COPY.action} tooltip={false} loading={bundle.busy} onClick={() => void bundle.start(inst.id)} />
+    </Tooltip>
+  );
+  const headerActions = (
+    <>
+      {picker}
+      {exportButton}
+    </>
+  );
   /** 在文件夹中定位正在画的这一份日志：startedAt 为 null 是最近一次启动的 latest.log。 */
   const revealLog = (startedAt: number | null) => (queryId === null ? undefined : () => void run(() => revealLaunchLog(queryId, startedAt), ACTION_ERROR.openFolder));
 
@@ -201,7 +215,7 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
       if (earlierShown.ended === null && earlierShown.lines.length === 0) {
         return (
           <div className={styles.consolePad}>
-            <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={earlierLaunchLabel(relative, false)} actions={picker} />
+            <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={earlierLaunchLabel(relative, false)} actions={headerActions} />
             <EmptyState compact scene="book-pen" title={LOGS_COPY.noOutputTitle} body={LOGS_COPY.noOutputBody} />
           </div>
         );
@@ -211,7 +225,7 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
     } else if (earlierError !== null) {
       return (
         <div className={styles.consolePad}>
-          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} actions={picker} />
+          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} actions={headerActions} />
           <ModuleError title={LOGS_COPY.earlierError} error={earlierError.error} onRetry={earlierError.reload} />
         </div>
       );
@@ -222,14 +236,14 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
     } else if (lastLog.status === "error") {
       return (
         <div className={styles.consolePad}>
-          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} actions={picker} />
+          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} actions={headerActions} />
           <ModuleError title={LOGS_COPY.error} error={lastLog.error} onRetry={lastLog.reload} />
         </div>
       );
     } else if (lastData !== null && lastData.ended === null && lastData.lines.length === 0) {
       return (
         <div className={styles.consolePad}>
-          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={lastLaunchLabel(formatRelativeLabel(lastData.started_at, now), false)} actions={picker} />
+          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={lastLaunchLabel(formatRelativeLabel(lastData.started_at, now), false)} actions={headerActions} />
           <EmptyState compact scene="book-pen" title={LOGS_COPY.noOutputTitle} body={LOGS_COPY.noOutputBody} />
         </div>
       );
@@ -242,7 +256,7 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
       const earlierOnly = picker !== undefined;
       return (
         <div className={styles.consolePad}>
-          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={earlierOnly ? LOGS_COPY.noLatestRecord : LOGS_COPY.noRecord} actions={picker} />
+          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={earlierOnly ? LOGS_COPY.noLatestRecord : LOGS_COPY.noRecord} actions={headerActions} />
           <EmptyState
             compact
             scene="book-pen"
@@ -300,6 +314,7 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
                 { value: "game", label: LOG_SOURCE_FILTER_LABEL.game },
               ]}
             />
+            {exportButton}
           </>
         }
       />
@@ -341,6 +356,7 @@ function ConsoleSkeleton() {
           <div className={styles.consoleSkeletonFilters}>
             <Skeleton shape="block" width={248} height={30} radius="sm" />
             <Skeleton shape="block" width={176} height={30} radius="sm" />
+            <Skeleton shape="square" size={30} />
           </div>
         </div>
       </div>

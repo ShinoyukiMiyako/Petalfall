@@ -17,6 +17,7 @@ import { AboutSection } from "./sections/About";
 import { AppearanceSection } from "./sections/Appearance";
 import { DownloadSection } from "./sections/Download";
 import { GameSection } from "./sections/Game";
+import { StorageSection } from "./sections/Storage";
 import { GeneralSection } from "./sections/General";
 import { JavaSection } from "./sections/Java";
 import { PluginsSection } from "./sections/Plugins";
@@ -28,6 +29,7 @@ const SECTION_BODY: Readonly<Record<SettingsSection, () => JSX.Element>> = {
   download: DownloadSection,
   java: JavaSection,
   game: GameSection,
+  storage: StorageSection,
   appearance: AppearanceSection,
   plugins: PluginsSection,
   about: AboutSection,

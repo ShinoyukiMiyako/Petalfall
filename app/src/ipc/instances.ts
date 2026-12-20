@@ -335,6 +335,23 @@ export interface RecoverableWorldsDto {
   unreadable: string[];
 }
 
+/** 当前游戏目录下某个来源的存档备份。 */
+export interface SourceWorldBackupsDto {
+  world: string;
+  source: WorldSourceDto;
+  /** 共用存档固定为 true；隔离实例的备份以该实例是否仍在当前游戏目录中为准。 */
+  source_exists: boolean;
+  backups: WorldBackupDto[];
+  total_bytes: number;
+}
+
+/** 当前游戏目录下的全部存档备份（含已删除实例留下的备份），不要求存在任何可用实例。 */
+export interface AllWorldBackupsDto {
+  backups_dir: string;
+  worlds: SourceWorldBackupsDto[];
+  unreadable: string[];
+}
+
 export interface BackupResultDto {
   backup: WorldBackupDto;
   /** 这次写完后按保留规则清掉的旧自动备份份数。 */
@@ -697,6 +714,27 @@ export const backupWorld = (taskId: string, gameDir: string, id: string, world: 
 /** 某个存档的全部备份，新的在前。只读，不占实例；存档文件夹已经不在时照常列出它留下的备份。 */
 export const listWorldBackups = (id: string, world: string): Promise<WorldBackupListDto> =>
   invoke<WorldBackupListDto>("list_world_backups", { id, world });
+
+/** 当前游戏目录下的全部存档备份（含已删除实例与共用存档），按最近备份时间从新到旧排列。 */
+export const listAllWorldBackups = (): Promise<AllWorldBackupsDto> =>
+  invoke<AllWorldBackupsDto>("list_all_world_backups");
+
+/** 在系统资源管理器中打开当前游戏目录的存档备份根目录（不存在时自动建立）。 */
+export const openWorldBackupsDir = (): Promise<void> =>
+  invoke<void>("open_world_backups_dir");
+
+/** 直接把某份存档备份压缩包原样导出到 destination（系统保存对话框选定的 .zip 路径），无需存在可用实例。 */
+export const exportWorldBackupArchive = (
+  source: WorldSourceDto,
+  world: string,
+  file: string,
+  destination: string,
+): Promise<ExportResultDto> =>
+  invoke<ExportResultDto>("export_world_backup_archive", { source, world, file, destination });
+
+/** 按来源把某份存档备份移至系统回收站并更新对应清单，无需原实例仍存在。 */
+export const deleteSourceWorldBackup = (source: WorldSourceDto, world: string, file: string): Promise<void> =>
+  invoke<void>("delete_source_world_backup", { source, world, file });
 
 /**
  * 实例 id 能从备份找回的存档：它自己的存档里文件夹已经不在的，加上别的实例（含已删除的）与共用存档留下的备份。

@@ -4,6 +4,8 @@ export const PLACE_COPY = {
   /** 实例下拉的标签。 */
   target: "添加到",
   /** 英文按文件数分单复数。 */
+  modsTitle: (_count: number) => "添加 Mod",
+  noModTargets: "暂无可添加 Mod 的实例。请先安装带有加载器的实例。",
   resourcePacksTitle: (_count: number) => "添加资源包",
   shadersTitle: (_count: number) => "添加光影",
   packsTitle: "添加资源包与光影",

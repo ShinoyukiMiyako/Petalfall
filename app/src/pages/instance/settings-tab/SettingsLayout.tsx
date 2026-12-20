@@ -154,7 +154,7 @@ function useSettingsGrid() {
 // 控件按真实控件的高占位。条数与折行由数据决定的地方取典型值，剩下的高度差由网格的让位接住。
 
 /** 小号控件（分段、按钮、输入框）的高。 */
-const SMALL_CONTROL_HEIGHT = 30;
+export const SMALL_CONTROL_HEIGHT = 30;
 /** 中号控件（撑满的分段、下拉）的高。 */
 const CONTROL_HEIGHT = 36;
 /** 开关的外框。 */

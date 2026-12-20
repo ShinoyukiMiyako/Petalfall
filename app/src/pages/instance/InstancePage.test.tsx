@@ -3956,21 +3956,21 @@ describe("实例详情：设置", () => {
     expect(area?.value).toBe("-XX:+UseZGC -XX:+ZGenerational");
   });
 
-  it("整页一个加载门：等待期七张卡照常画骨架占位、只是看不见；本机内存读得慢时 300 ms 后一起显出骨架，读到后一起换成内容", async () => {
+  it("整页一个加载门：等待期八块骨架照常占位、只是看不见；本机内存读得慢时 300 ms 后一起显出骨架，读到后一起换成内容", async () => {
     const advice = deferred<MemoryAdviceDto>();
     ipc.overrides.set("memory_advice", () => advice.promise);
     await open("settings");
     // 加载中的卡体：外层 aria-busy，骨架层是它的直接子项；等待期骨架层带 data-pending（占着尺寸、不可见）
     const layers = () => [...document.querySelectorAll<HTMLElement>('[aria-busy="true"] > [aria-hidden="true"]')];
     const hidden = () => layers().filter((layer) => layer.hasAttribute("data-pending")).length;
-    expect(layers()).toHaveLength(7);
-    expect(hidden()).toBe(7);
+    expect(layers()).toHaveLength(8);
+    expect(hidden()).toBe(8);
     expect(layers().every((layer) => layer.querySelector('[class*="_skeleton_"]') !== null)).toBe(true);
     expect(document.querySelector('textarea[aria-label="JVM 参数"]')).toBeNull();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(300);
     });
-    expect(layers()).toHaveLength(7);
+    expect(layers()).toHaveLength(8);
     expect(hidden()).toBe(0);
     await act(async () => {
       advice.resolve(memoryAdviceDto({ version_id: ID }));
@@ -5705,10 +5705,10 @@ describe("实例详情：存档备份", () => {
     bootOverrides(ipc, { instances, config: configDto({ memory: { max_mb: 4096, min_mb: null, auto: false }, world_backup: { auto: false, keep_per_world: 5, max_total_gb: 20 } }) });
     ipc.overrides.set("list_instances", () => instances);
     await openBackups();
-    expect(backupsDialog().textContent).toContain("自动备份已关闭，可在「设置 · 游戏」中开启。");
+    expect(backupsDialog().textContent).toContain("自动备份已关闭，可在「设置 · 存储与目录」中开启。");
     click(button("去设置", backupsDialog()));
     await flush();
-    expect(nav.route).toEqual({ page: "settings", section: "game" });
+    expect(nav.route).toEqual({ page: "settings", section: "storage" });
   });
 
   it("导出：弹系统保存对话框（默认文件名是存档文件夹名），选定后入队导出；取消对话框什么都不做", async () => {

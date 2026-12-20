@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { INSTANCE_AVATAR_SPECS } from "../art/iso/InstanceAvatarBase";
 import { SIDEBAR_PIN_LIMIT } from "../domain/limits";
 import { RING_OUTSET } from "../launch/InstanceAvatar";
+import { SHORTCUT_PAGES } from "./keys";
 import { PIN_STEP } from "./Sidebar";
 
 const strip = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -136,8 +137,8 @@ describe("胶囊与品牌行", () => {
     // 固定列表的行距是它自己的，不跟胶囊行距走
     const pinsContent = SIDEBAR_PIN_LIMIT * item + (SIDEBAR_PIN_LIMIT - 1) * spaceToken(declaration(pins, "gap")) + 2 * pinGutter;
     const chrome = 2 * spaceToken(declaration(capsule, "padding")) + 2;
-    // 胶囊的直接子项：四个主导航、分隔线、固定列表、新建、留白、设置；固定列表上下的余量由它的负外边距抵消
-    return chrome + 5 * item + separator + createHeight + 8 * gap + pinsContent - 2 * pinGutter;
+    // 胶囊的直接子项：五个主导航、分隔线、固定列表、新建、留白、设置；固定列表上下的余量由它的负外边距抵消
+    return chrome + (SHORTCUT_PAGES.length + 1) * item + separator + createHeight + (SHORTCUT_PAGES.length + 4) * gap + pinsContent - 2 * pinGutter;
   };
 
   it("最小窗口高度下，胶囊放得下固定满额的实例；再矮时列表能收缩滚动，不把设置挤出胶囊", () => {

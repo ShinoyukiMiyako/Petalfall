@@ -269,10 +269,11 @@ impl Petalfall {
         // -- 1 检查 Java
         reporter.stage(LaunchStage::CheckJava).await;
         let mut settings =
-            InstanceLaunchSettings::from_settings(self.version_settings(&version_id).await?);
-        let hooks = LaunchHooksStore::for_version_dir(&chain.target.dir)
+            effective_settings(self.version_settings(&version_id).await?, self.config());
+        let mut hooks = LaunchHooksStore::for_version_dir(&chain.target.dir)
             .load()
             .await?;
+        hooks.env = merged_env(&self.config().global_env_vars, hooks.env);
         if let Some(java) = java_override {
             settings.java = java;
         }
@@ -339,6 +340,15 @@ impl Petalfall {
                 path: working_dir.clone(),
                 source,
             })?;
+        #[cfg(windows)]
+        if matches!(placement, Placement::Instance) && working_dir != self.game_dir() {
+            screenshots::prepare(
+                self.game_dir(),
+                &working_dir,
+                self.config().shared_screenshots,
+            )
+            .await;
+        }
         // 排在扫描 Mod 之前：启动前命令常用来同步整合包，之后的依赖体检与自动内存要看到它写下的 Mod。崩溃排查的
         // 试跑不执行：它要复现的是玩家那一局的文件，同步一下就不是同一份了。
         let mut background_pre_launch = BackgroundPreLaunch(None);

@@ -21,6 +21,7 @@ import { heatLevel } from "../../ui/CalendarHeatmap";
 import { MENU_MAX_ACTIONS } from "../../ui/Menu";
 import { RemoteImageProvider } from "../../ui/remote-image";
 import { barValue } from "./activity";
+import { HOME_COPY } from "./copy";
 import s from "./home.module.css";
 import HomePage from "./index";
 import { world } from "./test-data";
@@ -945,6 +946,101 @@ describe("主页：资讯", () => {
 });
 
 describe("主页：固定的服务器", () => {
+  async function openEditor(name: string) {
+    await openMenu(buttonByLabel(HOME_COPY.serverMore(name)));
+    click(menuItem(HOME_COPY.editServer));
+    await flush();
+    const form = dialog();
+    if (form === null) throw new Error("编辑服务器的弹窗没有打开");
+    expect(form.textContent).toContain(HOME_COPY.editServerTitle);
+    const [nameInput, address] = form.querySelectorAll("input");
+    return { form, nameInput, address, save: buttonByText(HOME_COPY.saveServer, form) };
+  }
+
+  it("编辑预填名称与地址，保存一次保留顺序和实例，并刷新新地址的测速", async () => {
+    const other = { name: "Local", address: "localhost", instance: null };
+    pinned = [other, { name: "Play", address: "play.example", instance: "A" }];
+    await mount();
+    const { form, nameInput, address, save } = await openEditor("Play");
+    expect([nameInput.value, address.value]).toEqual(["Play", "play.example"]);
+    typeInto(nameInput, "  New  ");
+    typeInto(address, " new.example:25570 ");
+    const before = callsOf(ipc, "ping_servers").length;
+    click(save);
+    await flush();
+    expect(callsOf(ipc, "set_pinned_servers")).toEqual([{ servers: [other, { name: "New", address: "new.example:25570", instance: "A" }] }]);
+    expect(form.closest("[inert]")).not.toBeNull();
+    expect(callsOf(ipc, "ping_servers")).toHaveLength(before + 1);
+    expect(document.querySelector('[data-server-row="new.example:25570"]:not([inert])')?.textContent).toContain(HOME_COPY.unreachable);
+  });
+
+  it("编辑拒绝空地址和其他已固定的地址，允许原地址改名与名称留空", async () => {
+    const other = { name: "Other", address: "other.example", instance: "B" };
+    pinned = [{ name: "Play", address: "play.example", instance: null }, other];
+    await mount();
+    const { form, nameInput, address, save } = await openEditor("Play");
+    typeInto(address, " ");
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    expect(form.textContent).toContain(HOME_COPY.addressRequired);
+    for (const conflict of [" OTHER.example ", "other.example:25565"]) {
+      typeInto(address, conflict);
+      expect(address.getAttribute("aria-invalid")).toBe("true");
+      expect(form.textContent).toContain(HOME_COPY.addressDuplicate);
+      expect(save.getAttribute("aria-disabled")).toBe("true");
+      click(save);
+    }
+    expect(callsOf(ipc, "set_pinned_servers")).toHaveLength(0);
+    typeInto(address, "play.example");
+    typeInto(nameInput, "  ");
+    click(save);
+    await flush();
+    expect(callsOf(ipc, "set_pinned_servers")).toEqual([{ servers: [{ name: "", address: "play.example", instance: null }, other] }]);
+  });
+
+  it("地址被后端拒绝时保留输入，修正后可以重试", async () => {
+    pinned = [{ name: "Play", address: "play.example", instance: null }];
+    const write = ipc.overrides.get("set_pinned_servers");
+    if (write === undefined) throw new Error("未登记固定服务器的模拟写入");
+    ipc.overrides.set("set_pinned_servers", () => {
+      throw new IpcError("invalid_argument", "Invalid port");
+    });
+    await mount();
+    const { form, nameInput, address, save } = await openEditor("Play");
+    typeInto(nameInput, "New");
+    typeInto(address, "play.example:99999");
+    click(save);
+    await flush();
+    expect(form.closest("[inert]")).toBeNull();
+    expect([nameInput.value, address.value]).toEqual(["New", "play.example:99999"]);
+    expect(launcher.state.toasts.map((t) => [t.tone, t.body])).toEqual([["error", "Invalid port"]]);
+    ipc.overrides.set("set_pinned_servers", write);
+    typeInto(address, "play.example");
+    click(save);
+    await flush();
+    expect(pinned).toEqual([{ name: "New", address: "play.example", instance: null }]);
+    expect(form.closest("[inert]")).not.toBeNull();
+  });
+
+  it("上下移动只交换相邻两台，首项不能上移，末项不能下移", async () => {
+    const a = { name: "A", address: "a.example", instance: "one" };
+    const b = { name: "B", address: "b.example", instance: null };
+    const c = { name: "C", address: "c.example", instance: "three" };
+    pinned = [a, b, c];
+    await mount();
+    const order = () => [...document.querySelectorAll("[data-server-row]:not([inert])")].map((row) => row.getAttribute("data-server-row"));
+    await openMenu(buttonByLabel(HOME_COPY.serverMore("A")));
+    expect(menuItem(HOME_COPY.moveUp).getAttribute("aria-disabled")).toBe("true");
+    click(menuItem(HOME_COPY.moveDown));
+    await flush();
+    expect(order()).toEqual([b.address, a.address, c.address]);
+    await openMenu(buttonByLabel(HOME_COPY.serverMore("C")));
+    expect(menuItem(HOME_COPY.moveDown).getAttribute("aria-disabled")).toBe("true");
+    click(menuItem(HOME_COPY.moveUp));
+    await flush();
+    expect(order()).toEqual([b.address, c.address, a.address]);
+    expect(callsOf(ipc, "set_pinned_servers")).toEqual([{ servers: [b, a, c] }, { servers: [b, c, a] }]);
+  });
+
   it("行写在线人数与延迟；加号从多人列表里固定，更多菜单取消固定", async () => {
     await mount();
     expect(text()).toContain("1 个 · 在线人数与延迟");
@@ -1589,7 +1685,7 @@ describe("主页：固定服务器的「加入」", () => {
     expect(picker()).toBeNull();
 
     await openMenu(buttonByLabel("晨星 的更多操作"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "更换加入用的实例红石", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", HOME_COPY.editServer, "更换加入用的实例红石", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
   });
 
   it("不勾选「记住」：不保存，直接以选定的实例启动", async () => {
@@ -1637,7 +1733,7 @@ describe("主页：固定服务器的「加入」", () => {
     pinned = [{ name: "晨星", address: "play.example", instance: "已删除" }];
     await mount();
     await openMenu(buttonByLabel("晨星 的更多操作"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "重新选择实例原实例已不存在", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", HOME_COPY.editServer, "重新选择实例原实例已不存在", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
     click(menuItem("重新选择实例"));
     await flush();
     const panel = picker();
@@ -1649,7 +1745,7 @@ describe("主页：固定服务器的「加入」", () => {
     expect(callsOf(ipc, "launch_game").map((a) => [a.versionId, a.quickPlay])).toEqual([["生存", SERVER]]);
 
     await openMenu(buttonByLabel("晨星 的更多操作"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "更换加入用的实例生存", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", HOME_COPY.editServer, "更换加入用的实例生存", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
   });
 
   it("实例列表没读出来：手里的列表是空的，不能断定记住的实例不在了，菜单照旧写它的名字", async () => {
@@ -1659,14 +1755,14 @@ describe("主页：固定服务器的「加入」", () => {
     });
     await mount();
     await openMenu(buttonByLabel("晨星 的更多操作"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "更换加入用的实例生存", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", HOME_COPY.editServer, "更换加入用的实例生存", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
   });
 
   it("记住的实例损坏或版本不支持：它还在列表里，菜单照旧写它的名字，不说它不在了", async () => {
     pinned = [{ name: "晨星", address: "play.example", instance: "空岛" }];
     await mount();
     await openMenu(buttonByLabel("晨星 的更多操作"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "更换加入用的实例空岛", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", HOME_COPY.editServer, "更换加入用的实例空岛", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
   });
 
   it("记住的实例正在运行：「加入」aria-disabled 并写明原因，点了不启动；换成记住隔离的另一个实例时照常以它进服，两局并存", async () => {
@@ -1913,7 +2009,7 @@ describe("主页：固定服务器的「加入」", () => {
     await flush();
     expect(callsOf(ipc, "set_pinned_server_instance")).toEqual([{ address: "play.example", instance: null }]);
     await openMenu(buttonByLabel("晨星 的更多操作"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "创建桌面快捷方式", "取消固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", HOME_COPY.editServer, "创建桌面快捷方式", "取消固定"]);
   });
 
   it("只有一个能加入的实例：不给单选组，直接写明用它", async () => {

@@ -20,7 +20,8 @@ import { sessionById } from "../../state/selectors";
 import { useUpdater, type UpdaterApi } from "../../state/updater/useUpdater";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
-import { bootOverrides, callsOf, deferred, emit, instanceDto, resetRecorder, settle } from "../../test/launcher";
+import { bootOverrides, configDto, callsOf, deferred, emit, instanceDto, resetRecorder, settle } from "../../test/launcher";
+import { GAME_DIR_COPY, MEMORY_COPY } from "./copy";
 import SettingsPage from "./index";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -64,7 +65,10 @@ beforeEach(() => {
   vi.spyOn(console, "info").mockImplementation(() => undefined);
   commits = 0;
   // 两个实例要不同的 Java：「Java」分区的实例头像串与下载卡都有内容
-  bootOverrides(ipc, { instances: [instanceDto("生存", { java_major: 21, memory_mb: 6144 }), instanceDto("创造", { java_major: 17 })] });
+  bootOverrides(ipc, {
+    config: configDto({ default_resolution: null, default_fullscreen: false, global_jvm_args: [], global_env_vars: [], shared_screenshots: false }),
+    instances: [instanceDto("生存", { java_major: 21, memory_mb: 6144 }), instanceDto("创造", { java_major: 17 })],
+  });
   ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
   ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
   ipc.overrides.set("launch_game", () => ({ pid: 4242 }));
@@ -81,7 +85,8 @@ afterEach(() => {
 const SECTIONS: readonly { section: Exclude<SettingsSection, "general">; heading: string }[] = [
   { section: "download", heading: "下载源" },
   { section: "java", heading: "Java 运行时" },
-  { section: "game", heading: "游戏目录" },
+  { section: "game", heading: MEMORY_COPY.title },
+  { section: "storage", heading: GAME_DIR_COPY.title },
   { section: "appearance", heading: "明暗" },
   { section: "about", heading: `${APP_NAME}更新` },
 ];

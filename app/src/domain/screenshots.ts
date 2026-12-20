@@ -1,5 +1,6 @@
 // 实例截图的界面模型：后端列表换成带取图地址的形状，以及截图窗口按天分组。
 
+import type { GlobalScreenshotDto } from "../ipc/resource-hub";
 import type { ScreenshotDto } from "../ipc/screenshots";
 import { shotThumbUrl, shotUrl } from "../mc/art";
 
@@ -65,6 +66,50 @@ export function shotGridRows(days: readonly ShotDay[], columns: number): ShotGri
 /** 按本地日期分组，组与组内都保持列表原来的先后（新的在前）。 */
 export function groupShotsByDay(shots: readonly Screenshot[]): ShotDay[] {
   const days: ShotDay[] = [];
+  for (const shot of shots) {
+    const start = new Date(shot.takenAt);
+    start.setHours(0, 0, 0, 0);
+    const day = start.getTime();
+    const last = days.at(-1);
+    if (last !== undefined && last.day === day) last.shots.push(shot);
+    else days.push({ day, shots: [shot] });
+  }
+  return days;
+}
+
+export interface GlobalScreenshot {
+  key: string;
+  fileName: string;
+  instanceIds: string[];
+  shared: boolean;
+  sizeBytes: number;
+  takenAt: number;
+  size: { width: number; height: number } | null;
+  url: string;
+  thumbUrl: string;
+}
+
+export interface GlobalShotDay {
+  day: number;
+  shots: GlobalScreenshot[];
+}
+
+export function globalScreenshotFromDto(dto: GlobalScreenshotDto): GlobalScreenshot {
+  return {
+    key: dto.key,
+    fileName: dto.file_name,
+    instanceIds: [...dto.instance_ids],
+    shared: dto.shared,
+    sizeBytes: dto.size_bytes,
+    takenAt: dto.modified_ms,
+    size: dto.width === null || dto.height === null ? null : { width: dto.width, height: dto.height },
+    url: shotUrl(dto.key),
+    thumbUrl: shotThumbUrl(dto.key),
+  };
+}
+
+export function groupGlobalShotsByDay(shots: readonly GlobalScreenshot[]): GlobalShotDay[] {
+  const days: GlobalShotDay[] = [];
   for (const shot of shots) {
     const start = new Date(shot.takenAt);
     start.setHours(0, 0, 0, 0);

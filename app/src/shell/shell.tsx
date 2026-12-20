@@ -8,7 +8,7 @@
 import { useReducedMotionConfig } from "framer-motion";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ACTION_ERROR, TOAST_COPY } from "../copy/flows";
-import { planLocalFiles, type IdentifiedFile, type PlaceRequest } from "../domain/local-files";
+import { canPlaceMods, planLocalFiles, type IdentifiedFile, type PlaceRequest } from "../domain/local-files";
 import { lastSegment } from "../domain/paths";
 import { artBlocks, artStatus, onArtChanged } from "../ipc/art";
 import { endBreathWindow, startBreathWindow } from "../launch/breath";
@@ -726,24 +726,43 @@ function ShellCore({ children }: { children: ReactNode }) {
 
   // 放进哪个实例在松开那一刻定：只订阅能放的实例 id，实例的进度与别的状态变化不让外壳重渲染
   const placeTargets = useLauncherSelector(placeTargetIds, shallowArrayEqual);
+  const modPlaceTargets = useLauncherSelector((s) => s.instances.filter(canPlaceMods).map((i) => i.id), shallowArrayEqual);
   const placeTargetsRef = useRef(placeTargets);
+  const modPlaceTargetsRef = useRef(modPlaceTargets);
   useLayoutEffect(() => {
     placeTargetsRef.current = placeTargets;
+    modPlaceTargetsRef.current = modPlaceTargets;
   });
 
   const placeLocalFiles = useCallback(
     (place: PlaceRequest, into?: string) => {
       const now = currentEntry(historyRef.current).route;
       const targets = placeTargetsRef.current;
+      const modTargets = modPlaceTargetsRef.current;
       const routed = routeInstanceId(now);
-      const target = into !== undefined && targets.includes(into) ? into : routed !== null && targets.includes(routed) ? routed : targets.length > 0 ? targets[0] : null;
+      const preferred = place.kind === "mods" && modTargets.length > 0 ? modTargets : targets;
+      const target =
+        into !== undefined && preferred.includes(into)
+          ? into
+          : routed !== null && preferred.includes(routed)
+            ? routed
+            : preferred.length > 0
+              ? preferred[0]
+              : into !== undefined && targets.includes(into)
+                ? into
+                : routed !== null && targets.includes(routed)
+                  ? routed
+                  : targets.length > 0
+                    ? targets[0]
+                    : null;
       if (target === null) {
         actions.toast("warning", DROP_COPY.noInstance.title, DROP_COPY.noInstance.body);
         return;
       }
-      // 换到放完之后能看到结果的标签：资源包与光影在「资源」，存档与数据包在概览的存档卡。停在这个实例页时不压历史：
+      // 换到放完之后能看到结果的标签：资源包与光影在「资源」，Mod 在「Mod」，存档与数据包在概览的存档卡。停在这个实例页时不压历史：
       // 页面接手后会把 place 去掉，压着的话后退一下原地不动
-      const next: Route = { page: "instance", id: target, tab: place.kind === "packs" ? "resources" : "overview", place };
+      const tab = place.kind === "packs" ? "resources" : place.kind === "mods" ? "mods" : "overview";
+      const next: Route = { page: "instance", id: target, tab, place };
       if (now.page === "instance" && now.id === target) replace(next);
       else go(next);
     },
@@ -791,6 +810,8 @@ function ShellCore({ children }: { children: ReactNode }) {
     blocked: () => shortcutState.firstRun === true || overlay.isOpen() || shortcutState.paletteOpen,
     go,
     openFiles: openLocalFiles,
+    canPlaceJars: () => placeTargetsRef.current.length > 0,
+    placeJars: (paths) => placeLocalFiles({ kind: "mods", paths }),
     rejectUnsupported: () => void actions.toast("warning", DROP_COPY.notImportable.title, DROP_COPY.notImportable.body),
     rejectJars: () => void actions.toast("warning", DROP_COPY.jarElsewhere.title, DROP_COPY.jarElsewhere.body),
     rejectLockedJars: (reason) => void actions.toast("warning", DROP_COPY.modsLocked, reason),

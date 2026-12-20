@@ -14,6 +14,7 @@ import { fade, springAt } from "../../lib/motion";
 import type { JavaInstallationDto } from "../../ipc/java";
 import type { ManifestDto } from "../../state/queries/catalog";
 import { mockInvoke, resetMocks } from "../../ipc/mock";
+import { pickFile } from "../../shell/platform";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import type { CreateInstancePreset } from "../../state/flows";
@@ -79,6 +80,11 @@ vi.mock("../../ui/Cover", async (orig) => {
       return createElement(real.Cover, props);
     },
   };
+});
+
+vi.mock("../../shell/platform", async (orig) => {
+  const actual = await orig<typeof import("../../shell/platform")>();
+  return { ...actual, pickFile: vi.fn(actual.pickFile) };
 });
 
 let view: Rendered | undefined;
@@ -258,6 +264,42 @@ function stubButtonAnimations(): { el: Element; keyframes: Keyframe[] }[] {
   });
   return calls;
 }
+
+describe("新建实例：快捷入口", () => {
+  it("取消选文件保留草稿，选定后关闭向导并打开本地整合包预览", async () => {
+    await mount();
+    const path = "D:/packs/test.mrpack";
+    vi.mocked(pickFile).mockResolvedValueOnce(null).mockResolvedValueOnce(path);
+    setInput(nameInput(), "Adventure");
+    click(button(CREATE_COPY.importLocal));
+    await flush();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(nameInput().value).toBe("Adventure");
+    click(button(CREATE_COPY.importLocal));
+    await flush();
+    expect(pickFile).toHaveBeenCalledWith(expect.objectContaining({ filter: expect.objectContaining({ extensions: ["mrpack", "zip"] }) }));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(nav.route).toEqual({ page: "discover", kind: "modpack", importFile: path });
+  });
+
+  it("通过链接订阅时请求空白订阅框", async () => {
+    await mount();
+    click(button(CREATE_COPY.subscribe));
+    await flush();
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(nav.route).toEqual({ page: "library", subscribe: "" });
+  });
+
+  it("从其他启动器导入时关闭向导并通知实例库", async () => {
+    onTestFinished(() => sessionStorage.removeItem("petalfall:import-launcher"));
+    await mount();
+    click(button(CREATE_COPY.importLauncher));
+    await flush();
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(nav.route).toEqual({ page: "library" });
+    expect(sessionStorage.getItem("petalfall:import-launcher")).toBe("open");
+  });
+});
 
 describe("新建实例：名称", () => {
   it("为空时不提示错误、只禁用下一步；重名与非法字符给出规则表里的那一句", async () => {

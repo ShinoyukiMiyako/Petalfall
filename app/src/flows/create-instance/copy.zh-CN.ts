@@ -32,6 +32,10 @@ export const LOADER_DESCRIPTION: Readonly<Record<LoaderKind, string>> = {
 const listNames = (loaders: readonly LoaderKind[]) => loaders.map((k) => LOADER_NAME[k]).join("、");
 
 export const CREATE_COPY = {
+  importLocal: "导入本地整合包…",
+  subscribe: "通过链接订阅整合包…",
+  importLauncher: "从其他启动器导入…",
+  pickFailed: "无法打开文件选择对话框",
   title: "新建实例",
   subtitle: (index: number, total: number, step: StepId) => `第 ${index} 步，共 ${total} 步 · ${STEP_LABEL[step]}`,
   stepsLabel: "新建步骤",

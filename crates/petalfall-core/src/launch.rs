@@ -24,8 +24,8 @@ use petalfall_base::error_with_causes;
 use petalfall_download::{BatchReport, DownloadTask};
 use petalfall_install::{GameLayout, MissingAssets};
 use petalfall_instance::{
-    DiscoveredVersion, IsolationOverride, JavaSelection, LaunchHooksStore, ResolvedIsolation,
-    VERSIONS_DIR, VersionSettings,
+    DiscoveredVersion, EnvVar, IsolationOverride, JavaSelection, LaunchHooksStore, Resolution,
+    ResolvedIsolation, VERSIONS_DIR, VersionSettings,
 };
 use petalfall_java::{DetectSource, JavaInstallation, select_for_major};
 use petalfall_launch::logfile::{SessionOutcome, logs_dir};
@@ -63,6 +63,8 @@ mod account;
 mod files;
 mod orchestration;
 mod runtime;
+#[cfg(windows)]
+mod screenshots;
 
 #[allow(unused_imports)]
 use self::account::*;
@@ -601,6 +603,42 @@ impl InstanceLaunchSettings {
             fullscreen,
         }
     }
+}
+
+/// 旧版实例总会写入具体尺寸，没有单独的跟随标记。与导入设置一样，把默认窗口视为未自定义。
+fn effective_settings(
+    mut instance: VersionSettings,
+    config: &crate::PetalfallConfig,
+) -> InstanceLaunchSettings {
+    if !instance.fullscreen && instance.resolution == Resolution::default() {
+        instance.fullscreen = config.default_fullscreen;
+        if let Some(resolution) = config.default_resolution {
+            instance.resolution = resolution;
+        }
+    }
+    let mut settings = InstanceLaunchSettings::from_settings(instance);
+    // 在内存提醒与生成命令行之前合并，两处都按同一顺序处理重复的 -Xmx。
+    settings
+        .jvm_args
+        .splice(..0, config.global_jvm_args.iter().cloned());
+    settings
+}
+
+fn merged_env(global: &[EnvVar], instance: Vec<EnvVar>) -> Vec<EnvVar> {
+    if global.is_empty() {
+        return instance;
+    }
+    let mut env: Vec<_> = global
+        .iter()
+        .filter(|var| {
+            !instance
+                .iter()
+                .any(|other| other.name.eq_ignore_ascii_case(&var.name))
+        })
+        .cloned()
+        .collect();
+    env.extend(instance);
+    env
 }
 
 /// 解析实际使用的内存：实例单独设置了就用实例的；否则全局开着自动分配时用 `auto_mb`（此刻的推荐值），

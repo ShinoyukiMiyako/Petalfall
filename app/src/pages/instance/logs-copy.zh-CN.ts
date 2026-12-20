@@ -12,6 +12,7 @@ import { GPU_COPY } from "../settings/copy";
 
 export const LOGS_COPY = {
   consoleTitle: "启动日志",
+  exportHint: "导出此实例的脱敏日志、崩溃报告与 Mod 列表，不受当前筛选条件影响。分享前请检查文件内容。",
   live: (phase: string) => `实时 · ${phase}`,
   sessionEnded: "本次会话 · 已结束",
   lastLaunch: (relative: string) => `最近一次启动 · ${relative}`,

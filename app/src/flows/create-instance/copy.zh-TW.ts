@@ -33,6 +33,10 @@ export const LOADER_DESCRIPTION = {
 const listLoaders = (loaders: readonly LoaderKind[]) => loaders.map((k) => LOADER_NAME[k]).join("、");
 
 export const CREATE_COPY = {
+  importLocal: "匯入本機整合包…",
+  subscribe: "透過連結訂閱整合包…",
+  importLauncher: "從其他啟動器匯入…",
+  pickFailed: "無法開啟選擇檔案的對話方塊",
   title: "建立實例",
   subtitle: (index, total, step) => `第 ${index} 步，共 ${total} 步 · ${STEP_LABEL[step]}`,
   stepsLabel: "建立步驟",

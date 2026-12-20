@@ -26,13 +26,15 @@ import { REFLOW_PAUSED_ATTR, useReflow } from "../lib/reflow";
 import { playTween } from "../lib/slide";
 import { isImeComposing } from "../lib/util";
 import { isCancelled, isIpcError } from "../ipc/errors";
+import { canChangeSkin, requestOpenSkinDialog } from "../state/account-intent";
 import { useAppearance } from "../state/appearance";
 import { describeError } from "../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../state/launcher";
+import { useOnline } from "../state/online";
 import { openUrl, runCommand, type PluginCommandDto, type PluginSummaryDto } from "../state/plugins";
 import { usePluginOverview } from "../state/queries/plugins";
 import type { LauncherState } from "../state/store";
-import { SETTINGS_SECTIONS, sameRoute, type PageId, type Route } from "../state/route";
+import { RESOURCE_HUB_TABS, SETTINGS_SECTIONS, sameRoute, type PageId, type Route } from "../state/route";
 import { activeAccount, findInstance, focusSession, microsoftLoginUnavailable } from "../state/selectors";
 import { FocusReturnPoint, type FocusReturnHandle } from "../ui/focus-return";
 import { KeyHint } from "../ui/KeyHint";
@@ -40,7 +42,7 @@ import { useOpenGeneration } from "../ui/Popover";
 import { useSwitchAccount } from "./AccountCapsule";
 import { useChrome } from "./chrome";
 import styles from "./CommandPalette.module.css";
-import { PALETTE_COPY, SHELL_ACTION_ERROR } from "../copy/shell";
+import { PALETTE_COPY, SHELL_ACTION_ERROR, paletteKeywords } from "../copy/shell";
 import { useEscapeLayer, useFocusTrap, useOverlayRoot } from "./overlay";
 import { moveHighlight, normalizeQuery, rankPalette, type PaletteCandidate, type PaletteGroup } from "./palette";
 import { useNav, useShell } from "./shell";
@@ -56,27 +58,40 @@ export interface PaletteEntry extends PaletteCandidate {
   run(): void;
 }
 
+const TAB_KEYWORDS = {
+  screenshots: [...paletteKeywords("screenshots"), "jietu", "jt"],
+  resourcepacks: [...paletteKeywords("resourcepacks"), "ziyuanbao", "zyb", "caizhibao"],
+  shaders: [...paletteKeywords("shaders"), "guangying", "gy"],
+};
+const ACTION_KEYWORDS = {
+  importModpack: [...paletteKeywords("importModpack"), "daoru", "drzhb"],
+  subscribeModpack: [...paletteKeywords("subscribeModpack"), "dingyue", "dyzhb"],
+  changeSkin: [...paletteKeywords("changeSkin"), "pifu", "pifeng", "huanfu"],
+};
+
 /** 页面的英文名、拼音与拼音首字母：输入法没切过来时也能搜到。 */
 const PAGE_KEYWORDS: Readonly<Record<Exclude<PageId, "instance">, readonly string[]>> = {
   home: ["home", "zhuye", "zy"],
   library: ["library", "instances", "shiliku", "slk"],
   discover: ["discover", "browse", "faxian", "fx"],
+  resources: ["resources", "ziyuanku", "zyk", ...RESOURCE_HUB_TABS.flatMap((tab) => TAB_KEYWORDS[tab])],
   tasks: ["tasks", "downloads", "xiazairenwu", "xzrw"],
   accounts: ["accounts", "zhanghu", "zh"],
   settings: ["settings", "preferences", "shezhi", "sz"],
 };
 
 const SECTION_KEYWORDS: Readonly<Record<(typeof SETTINGS_SECTIONS)[number], readonly string[]>> = {
-  general: ["general", "changgui", "cg"],
-  download: ["download", "xiazai", "xz"],
-  java: ["java", "jdk", "runtime"],
-  game: ["game", "youxi", "yx"],
-  appearance: ["appearance", "theme", "waiguan", "wg"],
-  plugins: ["plugins", "extensions", "chajian", "cj"],
-  about: ["about", "version", "update", "guanyu", "gy"],
+  general: [...paletteKeywords("general"), "changgui", "cg", "qidonghou", "yuyan", "wuzhangai"],
+  download: [...paletteKeywords("download"), "xiazai", "xz", "daili", "jingxiang", "xiansu", "bingfa"],
+  java: [...paletteKeywords("java"), "yunxingshi", "xianka", "duxian"],
+  game: [...paletteKeywords("game"), "youxi", "yx", "neicun", "banbengeli", "jvmcanshu", "huanjingbianliang", "fenbianlv", "quanping"],
+  storage: [...paletteKeywords("storage"), "cunchu", "ccyml", "youximulu", "cundangbeifen", "cipanzhanyong", "qinglihuancun", "yilaibanben"],
+  appearance: [...paletteKeywords("appearance"), "waiguan", "wg", "zhuti", "qiangdiaose", "jiemiansuofang", "donghua", "huaban"],
+  plugins: [...paletteKeywords("plugins"), "chajian", "cj", "kuozhan", "kaifazhe", "quanxian"],
+  about: [...paletteKeywords("about"), "guanyu", "gy", "zhenduanbao", "gengxintongdao", "xukezheng", "yinsi"],
 };
 
-const JUMP_PAGES: readonly Exclude<PageId, "instance">[] = ["home", "library", "discover", "tasks", "accounts", "settings"];
+const JUMP_PAGES: readonly Exclude<PageId, "instance">[] = ["home", "library", "discover", "resources", "tasks", "accounts", "settings"];
 
 /**
  * 面板的进出：从上方 8px、略小处落下淡入，退场原地略缩淡出。减少动画时换成 insertItemFade：根部 MotionConfig
@@ -278,7 +293,8 @@ function usePaletteEntries(query: string, current: LaunchEntry | null): PaletteE
   const actions = useLauncherActions();
   const { go, route: here } = useNav();
   const chrome = useChrome();
-  const { openCreateInstance, confirm } = useShell();
+  const { openCreateInstance, pickFile, confirm } = useShell();
+  const online = useOnline();
   const { resolvedMode, setAppearance } = useAppearance();
   const run = useRunner();
   const switchAccount = useSwitchAccount();
@@ -326,6 +342,23 @@ function usePaletteEntries(query: string, current: LaunchEntry | null): PaletteE
   }
 
   for (const page of JUMP_PAGES) {
+    // 关键词匹配同分时按构造顺序排列，让具体页签排在资源库总入口前面。
+    if (page === "resources") {
+      for (const tab of RESOURCE_HUB_TABS) {
+        entries.push({
+          id: `jump:resources:${tab}`,
+          group: "jump",
+          label: PALETTE_COPY.resourceTabs[tab],
+          keywords: TAB_KEYWORDS[tab],
+          lastPlayedAt: null,
+          icon: "image",
+          instance: null,
+          hint: PAGE_LABEL.resources,
+          navigates: true,
+          run: goTo({ page, tab }),
+        });
+      }
+    }
     entries.push({ id: `jump:${page}`, group: "jump", label: PAGE_LABEL[page], keywords: PAGE_KEYWORDS[page], lastPlayedAt: null, icon: "arrow-right", instance: null, hint: null, navigates: true, run: goTo({ page }) });
   }
   for (const section of SETTINGS_SECTIONS) {
@@ -357,6 +390,52 @@ function usePaletteEntries(query: string, current: LaunchEntry | null): PaletteE
     navigates: false,
     run: () => openCreateInstance(),
   });
+  entries.push({
+    id: "action:import-modpack",
+    group: "action",
+    label: PALETTE_COPY.importModpack,
+    keywords: ACTION_KEYWORDS.importModpack,
+    lastPlayedAt: null,
+    icon: "folder-open",
+    instance: null,
+    hint: null,
+    navigates: false,
+    run: () => void run(async () => {
+      const path = await pickFile("modpack");
+      if (path === null) return;
+      go({ page: "discover", kind: "modpack", importFile: path });
+      chrome.focusContent();
+    }, PALETTE_COPY.pickModpackFailed),
+  });
+  entries.push({
+    id: "action:subscribe-modpack",
+    group: "action",
+    label: PALETTE_COPY.subscribeModpack,
+    keywords: ACTION_KEYWORDS.subscribeModpack,
+    lastPlayedAt: null,
+    icon: "link",
+    instance: null,
+    hint: null,
+    navigates: true,
+    run: goTo({ page: "library", subscribe: "" }),
+  });
+  if (online && me !== null && canChangeSkin(me)) {
+    entries.push({
+      id: "action:change-skin",
+      group: "action",
+      label: PALETTE_COPY.changeSkin,
+      keywords: ACTION_KEYWORDS.changeSkin,
+      lastPlayedAt: null,
+      icon: "image",
+      instance: null,
+      hint: me.name,
+      navigates: true,
+      run: () => {
+        requestOpenSkinDialog(me.uuid);
+        if (here.page !== "accounts") go({ page: "accounts" });
+      },
+    });
+  }
   // 按画出来的明暗换到另一档：跟随系统时也是换成与眼前相反的那一档，此后不再跟随系统
   const night = resolvedMode === "night";
   entries.push({

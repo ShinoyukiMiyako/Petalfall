@@ -56,7 +56,7 @@ async function mountGame() {
     </AppearanceProvider>,
   );
   await flush();
-  act(() => nav.go({ page: "settings", section: "game" }));
+  act(() => nav.go({ page: "settings", section: "storage" }));
   await flush();
 }
 

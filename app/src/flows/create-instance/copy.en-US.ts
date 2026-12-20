@@ -38,6 +38,10 @@ const listNames = (names: readonly string[]) => LIST.format(names);
 const listLoaders = (loaders: readonly LoaderKind[]) => listNames(loaders.map((k) => LOADER_NAME[k]));
 
 export const CREATE_COPY = {
+  importLocal: "Import local modpack…",
+  subscribe: "Subscribe via link…",
+  importLauncher: "Import from launcher…",
+  pickFailed: "Couldn't open the file picker",
   title: "New instance",
   subtitle: (index, total, step) => `Step ${index} of ${total} · ${STEP_LABEL[step]}`,
   stepsLabel: "New instance steps",

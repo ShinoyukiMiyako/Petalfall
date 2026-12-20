@@ -425,6 +425,11 @@ export const IMPORT_COPY = {
 } satisfies Copy<typeof zh.IMPORT_COPY>;
 
 export const BLOCKED_COPY = {
+  enableRetry: "啟用自動下載並重試",
+  autoEnabled: "已啟用自動下載",
+  retryHint: "再次點選「安裝」或「匯入」時，將自動嘗試下載受限檔案。",
+  enableWatch: "自動偵測下載資料夾中的檔案",
+  openDownloads: "開啟系統下載資料夾",
   title: "需要手動下載的檔案",
   intro: (n) => `這 ${n} 個檔案的作者不允許啟動器直接下載。請從 CurseForge 網頁下載後，返回此處重新檢查。`,
   introWatching: (n) => `這 ${n} 個檔案的作者不允許啟動器直接下載。請從 CurseForge 網頁下載。檔案儲存到系統的下載資料夾後將自動辨識。`,

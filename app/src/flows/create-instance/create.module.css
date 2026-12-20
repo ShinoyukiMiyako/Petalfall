@@ -443,6 +443,15 @@
 
 /* ---------------------------------------------------------------- 名称 */
 
+.shortcuts {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: var(--sk-space-8);
+  padding-bottom: var(--sk-space-16);
+  border-bottom: 1px solid var(--sk-line);
+}
+
 .ideas {
   display: flex;
   flex: none;

@@ -77,6 +77,37 @@ pub(crate) async fn disk_usage_with(facade: &Facade) -> Result<DiskUsageDto, Com
     Ok(disk_usage_dto(usage))
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CleanCacheResultDto {
+    pub files: u64,
+    pub bytes: u64,
+}
+
+/// 清理后重选材质源，避免继续引用已经移除的下载材质。
+#[tauri::command]
+pub async fn clean_launcher_cache(
+    app: tauri::AppHandle,
+    facade: State<'_, Facade>,
+    locks: State<'_, InstanceLocks>,
+) -> Result<CleanCacheResultDto, CommandError> {
+    let outcome = clean_launcher_cache_with(&facade, &locks).await;
+    crate::textures::refresh_on_success(&app, &outcome).await;
+    outcome
+}
+
+async fn clean_launcher_cache_with(
+    facade: &Facade,
+    locks: &InstanceLocks,
+) -> Result<CleanCacheResultDto, CommandError> {
+    let snapshot = facade.snapshot().await;
+    let _sweep = locks.in_dir(snapshot.game_dir()).sweep()?;
+    let result = snapshot.clean_launcher_cache().await?;
+    Ok(CleanCacheResultDto {
+        files: result.files,
+        bytes: result.bytes,
+    })
+}
+
 /// 删除当前游戏目录里没有任何版本在用的库文件与资源文件。
 #[tauri::command]
 pub async fn clean_unused_files(
@@ -219,6 +250,36 @@ mod tests {
 
     fn exists(path: &Path) -> bool {
         path.try_exists().unwrap()
+    }
+
+    #[tokio::test]
+    async fn cache_cleanup_waits_for_games_installs_and_moves() {
+        let env = Env::new();
+        let locks = InstanceLocks::default();
+        let retry = env.put(".petalfall/modpacks/retry/file", b"zip");
+        for activity in [
+            InstanceActivity::Running,
+            InstanceActivity::Installing,
+            InstanceActivity::Moving,
+        ] {
+            let _busy = locks
+                .in_dir(&env.game_dir())
+                .acquire("生存", activity)
+                .unwrap();
+            let err = clean_launcher_cache_with(&env.facade, &locks)
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, code::INSTANCE_BUSY);
+            assert!(exists(&retry));
+        }
+        let done = clean_launcher_cache_with(&env.facade, &locks)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(done).unwrap(),
+            json!({"files": 1, "bytes": 3})
+        );
+        assert!(!exists(&retry));
     }
 
     /// 界面拿到的形状：实例、各项字节数与可清理的文件；有版本推不出用到的文件时可清理为 null、列出这些版本。

@@ -24,7 +24,8 @@ export const SECTION_HINT: Readonly<Record<Exclude<SettingsSection, "about">, st
   general: "启动后行为、语言",
   download: "下载源、速度与代理",
   java: "运行时与自动选择",
-  game: "内存、隔离与目录",
+  game: "内存、隔离与启动",
+  storage: "目录、备份与空间",
   appearance: "明暗、强调色、动画",
   plugins: "插件与开发者模式",
 };
@@ -219,7 +220,10 @@ export const ABOUT_COPY = {
   docs: "使用文档",
   docsDesc: `${APP_NAME}官网上的使用说明，将使用系统浏览器打开`,
   docsFailed: "无法打开使用文档",
-  /** 「导出诊断包」一行的按钮字；行标题与说明在 DIAG_BUNDLE_COPY，与崩溃诊断页共用。 */
+  diagnosticsHint: "反馈游戏故障时，请选择对应实例，附带游戏日志、崩溃报告与 Mod 列表。分享前请检查文件内容",
+  diagnosticsScope: "诊断包内容",
+  launcherOnly: `仅${APP_NAME}自身日志`,
+  includeInstance: (name: string) => `附带实例：${name}`,
   exportDiagnostics: "导出",
   openLogs: "打开日志目录",
   openLogsDesc: "原始日志文件，含玩家名与本机路径。反馈问题时请附上诊断包",

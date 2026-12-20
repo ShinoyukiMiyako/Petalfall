@@ -39,6 +39,8 @@ import { NAV_ANCHOR_ATTR } from "../../ui/Page";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { callsOf, deferred, instanceDto, resetRecorder, settle } from "../../test/launcher";
 import { SettingsCommandsProvider, type SettingsCommands } from "./commands";
+import { LAUNCH_DEFAULTS_COPY as launchCopy, GLOBAL_BACKUPS_COPY as backups, SECTION_META, GAME_DIR_COPY } from "./copy";
+import { SETTINGS_SECTION_LABEL } from "../../copy/common";
 import SettingsPage from "./index";
 import settingsStyles from "./settings.module.css";
 
@@ -116,7 +118,7 @@ const flush = () =>
     await settle(20);
   });
 
-async function mount(section?: "general" | "download" | "java" | "game" | "appearance" | "about") {
+async function mount(section?: "general" | "download" | "java" | "game" | "storage" | "appearance" | "about") {
   view = render(
     <AppearanceProvider initial={DEFAULT_APPEARANCE}>
       <LauncherProvider>
@@ -252,21 +254,21 @@ describe("设置页：骨架与分区导航", () => {
 
   it("分区导航每项写名称与一行说明，「常规」的说明涵盖启动后行为与语言", async () => {
     await mount();
-    const items = all<HTMLButtonElement>('nav[aria-label="设置分区"] button').slice(0, 5);
-    expect(items.map((b) => b.textContent)).toEqual(["常规启动后行为、语言", "下载下载源、速度与代理", "Java运行时与自动选择", "游戏内存、隔离与目录", "外观明暗、强调色、动画"]);
+    const items = all<HTMLButtonElement>('nav[aria-label="设置分区"] button').slice(0, 6);
+    expect(items.map((b) => b.textContent)).toEqual(["常规启动后行为、语言", "下载下载源、速度与代理", "Java运行时与自动选择", SETTINGS_SECTION_LABEL.game + SECTION_META.game.hint, SETTINGS_SECTION_LABEL.storage + SECTION_META.storage.hint, "外观明暗、强调色、动画"]);
   });
 
   it("卡头下挂着让位列、行会变高变矮的卡片，外框下沿跟着让位走：常规「启动」、外观「背景与动效」、关于「更新」；别的卡片不开", async () => {
     vi.stubGlobal("__PETALFALL_BUILD__", BUILD);
     onTestFinished(() => void vi.unstubAllGlobals());
     const edged: Record<string, (string | null | undefined)[]> = {};
-    for (const section of ["general", "download", "java", "game", "appearance", "about"] as const) {
+    for (const section of ["general", "download", "java", "game", "storage", "appearance", "about"] as const) {
       await mount(section);
       edged[section] = live("[data-edge]").map((card) => card.querySelector("h3")?.textContent);
       view?.unmount();
       view = undefined;
     }
-    expect(edged).toEqual({ general: ["启动"], download: [], java: [], game: [], appearance: ["背景与动效"], about: [`${APP_NAME}更新`] });
+    expect(edged).toEqual({ general: ["启动"], download: [], java: [], game: [], storage: [], appearance: ["背景与动效"], about: [`${APP_NAME}更新`] });
   });
 
   it("分区布局标为导航锚点：导航与分区面板都在这一行里，一页只有这一个", async () => {
@@ -1770,6 +1772,150 @@ describe("设置页：Java · 显卡", () => {
   });
 });
 
+describe("设置页：全局启动参数与备份", () => {
+  function typeField(label: string, value: string) {
+    const input = all<HTMLInputElement | HTMLTextAreaElement>("input, textarea").find((el) => el.getAttribute("aria-label") === label);
+    if (!input) throw new Error("未找到输入框");
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")?.set;
+    if (!setter) throw new Error("输入框没有赋值方法");
+    act(() => {
+      setter.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  it("窗口尺寸校验上下界，清除后保留全屏开关", async () => {
+    await mount("game");
+    await click(button(launchCopy.fullscreen));
+    typeField(launchCopy.width, "16385");
+    typeField(launchCopy.height, "0");
+    expect(button(launchCopy.saveSize).getAttribute("aria-disabled")).toBe("true");
+    typeField(launchCopy.width, "16384");
+    typeField(launchCopy.height, "1");
+    await click(button(launchCopy.saveSize));
+    expect(launcher.state.settings?.defaultResolution).toEqual({ width: 16384, height: 1 });
+    await click(button(launchCopy.size));
+    const option = all('[role="option"]').find((el) => el.textContent?.includes(launchCopy.unspecified));
+    if (!option) throw new Error("未找到默认窗口选项");
+    await click(option);
+    expect(callsOf(ipc, "update_config")).toEqual([{ defaultFullscreen: true }, { defaultResolution: { width: 16384, height: 1 } }, { clearDefaultResolution: true }]);
+    expect(launcher.state.settings).toMatchObject({ defaultFullscreen: true, defaultResolution: null });
+  });
+
+  it("JVM 参数按空格和换行拆分，引号保留路径空格，重置还原草稿，清空保存写入空数组", async () => {
+    await mount("game");
+    typeField(launchCopy.jvm, '-Da=one -Db="C:\\My Files"\n-Xms1G');
+    await click(button(launchCopy.saveArgs));
+    expect(launcher.state.settings?.globalJvmArgs).toEqual(["-Da=one", "-Db=C:\\My Files", "-Xms1G"]);
+    typeField(launchCopy.jvm, '"broken');
+    expect(button(launchCopy.saveArgs).getAttribute("aria-disabled")).toBe("true");
+    await click(button(launchCopy.reset));
+    expect(all<HTMLTextAreaElement>("textarea")[0].value).toContain('"-Db=C:\\My Files"');
+    typeField(launchCopy.jvm, "");
+    await click(button(launchCopy.saveArgs));
+    expect(launcher.state.settings?.globalJvmArgs).toEqual([]);
+  });
+
+  it("环境变量阻止保留名、空名、等号与大小写重名，增删整组写入", async () => {
+    await mount("game");
+    for (const name of ["  ", "a=b", "Path", "java_tool_options", "_java_options", "JDK_JAVA_OPTIONS"]) {
+      typeField(launchCopy.name, name);
+      expect(button(launchCopy.add).getAttribute("aria-disabled")).toBe("true");
+    }
+    typeField(launchCopy.name, "  TEST_KEY ");
+    typeField(launchCopy.value, "one=two");
+    await click(button(launchCopy.add));
+    expect(launcher.state.settings?.globalEnvVars).toEqual([{ name: "TEST_KEY", value: "one=two" }]);
+    typeField(launchCopy.name, "test_key");
+    expect(button(launchCopy.add).getAttribute("aria-disabled")).toBe("true");
+    await click(button(launchCopy.remove));
+    expect(launcher.state.settings?.globalEnvVars).toEqual([]);
+  });
+
+  it("从选择的实例打开应用设置弹窗", async () => {
+    ipc.overrides.set("list_instances", () => [instanceDto("A")]);
+    ipc.overrides.set("game_settings_backup", () => null);
+    ipc.overrides.set("game_settings_plan", () => ({ parts: [], targets: [], servers_unreadable: false }));
+    await mount("game");
+    expect(section(launchCopy.window).textContent).toContain(launchCopy.fullscreen);
+    await click(button(launchCopy.share));
+    expect(callsOf(ipc, "game_settings_plan")).toEqual([{ id: "A" }]);
+    expect(openDialogs()).toHaveLength(1);
+  });
+
+  it("有备份时可恢复所选实例上次覆盖前的设置", async () => {
+    ipc.overrides.set("list_instances", () => [instanceDto("A")]);
+    ipc.overrides.set("game_settings_backup", () => ({ source: "B", applied_at: 1700000000000 }));
+    await mount("game");
+    await click(button(launchCopy.restore));
+    expect(openDialogs()[0].textContent).toContain("B");
+  });
+
+  const source = { scope: "instance", id: "Old" };
+  const archive = { file: "backup.zip", kind: "manual", created_at: 1700000000000, size_bytes: 512, level_name: "Level" };
+  const world = { source, world: "world", source_exists: false, backups: [archive], total_bytes: 512 };
+
+  it("没有实例仍可打开目录和导出已删除实例的备份，恢复按钮禁用", async () => {
+    ipc.overrides.set("list_instances", () => []);
+    ipc.overrides.set("list_all_world_backups", () => ({ worlds: [world], unreadable: [], backups_dir: "D:\\Backups" }));
+    ipc.overrides.set("open_world_backups_dir", () => null);
+    const destination = "D:\\Backup.zip";
+    ipc.overrides.set("export_world_backup_archive", () => ({ path: destination, size_bytes: 512 }));
+    onTestFinished(() => void vi.mocked(pickSaveFile).mockClear());
+    vi.mocked(pickSaveFile).mockResolvedValueOnce(destination);
+    await mount("storage");
+    expect(callsOf(ipc, "list_all_world_backups")).toEqual([]);
+    await click(button(backups.openFolder));
+    expect(callsOf(ipc, "open_world_backups_dir")).toHaveLength(1);
+    await click(button(backups.manage));
+    expect(openDialogs()[0].textContent).toContain(backups.noTarget);
+    expect(openDialogs()[0].textContent).toContain("Old");
+    expect(openDialogs()[0].querySelector('[data-tone="warn"]')?.textContent).toBe(backups.deleted);
+    expect(button(backups.restore).getAttribute("aria-disabled")).toBe("true");
+    await click(button(backups.export));
+    expect(callsOf(ipc, "export_world_backup_archive")).toEqual([{ source, world: "world", file: archive.file, destination }]);
+    expect(toasts()).toContainEqual({ tone: "success", title: backups.exported, body: destination });
+  });
+
+  it("确认恢复到现存实例时保留共用存档的来源与文件名", async () => {
+    const shared = { scope: "shared" };
+    ipc.overrides.set("list_instances", () => [instanceDto("Other"), instanceDto("Target")]);
+    ipc.overrides.set("list_all_world_backups", () => ({ worlds: [{ ...world, source: shared, source_exists: true }], unreadable: [], backups_dir: "D:\\Backups" }));
+    ipc.overrides.set("restore_world_backup", () => ({ world: "world", previous_in_recycle_bin: false }));
+    await mount("storage");
+    await click(button(backups.manage));
+    await click(button(backups.target));
+    const target = all('[role="option"]').find((el) => el.textContent === "Target");
+    if (!target) throw new Error("没有目标实例");
+    await click(target);
+    await click(button(backups.restore));
+    const box = openDialogs().at(-1);
+    expect(box?.textContent).toContain("Target");
+    const confirm = box?.querySelectorAll("button");
+    if (!confirm) throw new Error("没有恢复确认框");
+    await click(confirm[confirm.length - 1]);
+    expect(callsOf(ipc, "restore_world_backup")).toMatchObject([{ id: "Target", source: shared, world: "world", file: archive.file }]);
+  });
+
+  it("移至回收站须确认，删除后刷新清单", async () => {
+    let deleted = false;
+    ipc.overrides.set("list_all_world_backups", () => ({ worlds: deleted ? [] : [world], unreadable: [], backups_dir: "D:\\Backups" }));
+    ipc.overrides.set("delete_source_world_backup", () => {
+      deleted = true;
+      return null;
+    });
+    await mount("storage");
+    await click(button(backups.manage));
+    await click(button(backups.remove));
+    expect(deleted).toBe(false);
+    const confirm = all<HTMLButtonElement>(OPEN_DIALOG + " button").reverse().find((b) => shownText(b) === backups.remove);
+    if (!confirm) throw new Error("没有移至回收站确认框");
+    await click(confirm);
+    expect(callsOf(ipc, "delete_source_world_backup")).toEqual([{ source, world: "world", file: archive.file }]);
+    expect(openDialogs()[0].textContent).toContain(backups.empty);
+  });
+});
+
 describe("设置页：游戏", () => {
   it("内存：数据来自内存建议；关掉自动分配写入整组内存设置", async () => {
     await mount("game");
@@ -1972,14 +2118,15 @@ describe("设置页：游戏", () => {
     const stored = async () => (await mockInvoke<{ new_instance_template: boolean }>("get_config")).new_instance_template;
     const enabledInTemplateInfo = async () => (await mockInvoke<{ enabled: boolean }>("template_info")).enabled;
 
-    it("在「新实例」卡里，卡排在版本隔离之后、游戏目录之前；默认开，说明写清补什么、关掉后怎样", async () => {
+    it("在「新实例」卡里，卡排在版本隔离之后、默认窗口之前；默认开，说明写清补什么、关掉后怎样", async () => {
       await mount("game");
       const toggle = button(TEMPLATE);
       expect(section("新实例").contains(toggle)).toBe(true);
       expect(toggle.getAttribute("role")).toBe("switch");
       expect(toggle.getAttribute("aria-checked")).toBe("true");
       const titles = all('[role="region"] h3').map((h) => h.textContent);
-      expect(titles.slice(titles.indexOf("版本隔离"), titles.indexOf("游戏目录") + 1)).toEqual(["版本隔离", "新实例", "游戏目录"]);
+      expect(titles.slice(titles.indexOf("版本隔离"), titles.indexOf(launchCopy.window) + 1)).toEqual(["版本隔离", "新实例", launchCopy.window]);
+      expect(titles).not.toContain(GAME_DIR_COPY.title);
       expect(section("新实例").textContent).toContain(
         "新建实例与导入整合包时，自动补充已保存的默认设置（options.txt 键位与视距、servers.dat 服务器列表，以及 OptiFine 设置文件），实例中已有的文件保持不变。关闭后一律不沿用，已保存的默认设置仍保留。",
       );
@@ -2028,7 +2175,7 @@ describe("设置页：游戏", () => {
       { name: "移动硬盘", path: "F:\\.minecraft", is_current: false, available: false },
     ];
     ipc.overrides.set("list_game_directories", () => dirs);
-    await mount("game");
+    await mount("storage");
     const listCalls = callsOf(ipc, "list_game_directories").length;
     const switches = all<HTMLButtonElement>("button").filter((b) => b.textContent === "切换");
     expect(switches).toHaveLength(2);
@@ -2068,7 +2215,7 @@ describe("设置页：游戏", () => {
 
   it("打开文件夹：游戏目录走 open_folder 的 game_dir，数据目录走注入的宿主实现", async () => {
     ipc.overrides.set("open_folder", () => null);
-    await mount("game");
+    await mount("storage");
     const opens = all<HTMLButtonElement>('button[aria-label="打开文件夹"]');
     expect(opens).toHaveLength(2);
     await click(opens[0]);
@@ -2079,7 +2226,7 @@ describe("设置页：游戏", () => {
   });
 
   it("探测到、还没登记的文件夹可以添加", async () => {
-    await mount("game");
+    await mount("storage");
     expect(text()).toContain("发现未记录的文件夹");
     const add = all<HTMLButtonElement>("button").filter((b) => b.textContent === "添加");
     expect(add).toHaveLength(2);
@@ -2092,7 +2239,7 @@ describe("设置页：游戏", () => {
     ipc.overrides.set("discover_game_directories", () => {
       throw new IpcError("io", reason);
     });
-    await mount("game");
+    await mount("storage");
     const callouts = [...section("游戏目录").querySelectorAll<HTMLElement>('[data-tone="danger"]')];
     expect(callouts).toHaveLength(1);
     // jsdom 不排版，截不截成两行只能看文字容器上的 data-full
@@ -2103,7 +2250,7 @@ describe("设置页：游戏", () => {
 
   it("更改目录：选到带「!」的路径直接拒绝，不切换", async () => {
     commands.pickDirectory = async () => "D:\\Hi!\\.minecraft";
-    await mount("game");
+    await mount("storage");
     await click(button("更改"));
     expect(toasts()).toContainEqual({ tone: "error", title: "无法切换游戏目录", body: "路径中不能包含「!」，否则 Java 无法读取该位置的游戏文件" });
     expect(callsOf(ipc, "set_game_directory")).toEqual([]);
@@ -2112,7 +2259,7 @@ describe("设置页：游戏", () => {
   it("复制路径：写进剪贴板后按钮原位换成「已复制」；写入失败只报一次，按钮保持原样", async () => {
     const writeText = vi.fn(async (_text: string) => undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-    await mount("game");
+    await mount("storage");
     await click(button("复制路径"));
     expect(writeText).toHaveBeenCalledWith("D:\\Games\\Launcher\\.minecraft");
     expect(button("已复制")).toBeDefined();
@@ -2132,7 +2279,7 @@ describe("设置页：游戏", () => {
     ]);
     ipc.overrides.set("install_java", () => new Promise(() => undefined));
     ipc.overrides.set("backup_world", () => new Promise(() => undefined));
-    await mount("game");
+    await mount("storage");
     await act(async () => {
       await launcher.actions.installJava(17);
     });
@@ -3016,7 +3163,9 @@ describe("设置页：关于与启动器更新", () => {
 
   it("支持卡依次列出使用文档、诊断包、日志目录、使用须知、隐私说明、协议全文、附加条款、素材许可、第三方许可与问题反馈", async () => {
     await mount("about");
-    const titles = [...section("支持").querySelectorAll("button")].map((b) => b.closest('[class*="row"]')?.firstElementChild?.firstElementChild?.textContent);
+    const titles = [...section("支持").querySelectorAll('button:not([role="combobox"])')].map(
+      (b) => b.closest('[class*="row"]')?.firstElementChild?.firstElementChild?.textContent,
+    );
     expect(titles).toEqual(["使用文档", "导出诊断包", "打开日志目录", "使用须知", "隐私说明", "协议全文", "附加条款", "素材许可", "第三方许可", "问题反馈"]);
   });
 

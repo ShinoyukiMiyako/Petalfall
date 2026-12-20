@@ -21,13 +21,10 @@ import { LaunchCapsule } from "../../launch/LaunchCapsule";
 import type { LaunchView } from "../../launch/launchView";
 import { useMounted } from "../../lib/useMounted";
 import { useNav, useShell } from "../../shell/shell";
-import { errorText } from "../../state/errors";
 import { useLauncherSelector } from "../../state/launcher";
-import { useUpgradeRecord } from "../../state/queries/clone-upgrade";
-import { useGameSettingsBackup } from "../../state/queries/game-settings";
 import { useModpackUpdate } from "../../state/queries/modpack-follow";
 import { reimportRoute } from "../../state/route";
-import { canPinMore, installTask, sharedWorkingDirGame } from "../../state/selectors";
+import { canPinMore, installTask } from "../../state/selectors";
 import { addsLoaderTask } from "../../state/store";
 import { isStartedTask, MODPACK_SYNC_COMMANDS, modpackTaskOp, UPGRADE_TASK_COMMAND } from "../../state/tasks";
 import { Card } from "../../ui/Card";
@@ -47,14 +44,11 @@ import styles from "./instance.module.css";
 import { CREATE_COMMANDS } from "./model";
 import { MODPACK_CARD_COPY } from "./modpack/copy";
 import { MoveInstanceModal } from "./MoveInstanceModal";
-import { brokenBlockReason, upgradeEntryReason, type InstanceOps } from "./ops";
+import type { InstanceOps } from "./ops";
 import { PUBLISH_MENU_COPY } from "./publish-copy";
 import { PublishPackModal } from "./PublishPackModal";
-import { RestoreSettingsDialog } from "./RestoreSettingsDialog";
-import { RevertUpgradeDialog } from "./RevertUpgradeDialog";
+import { useManageActions } from "./settings-tab/useManageActions";
 import { SHARE_SETTINGS_COPY } from "./share-settings-copy";
-import { ShareSettingsModal } from "./ShareSettingsModal";
-import { UpgradeInstanceModal } from "./UpgradeInstanceModal";
 
 /** 头图高度：wide 档多给 20，方块 compact 档缩到 64。 */
 const HERO_HEIGHT = { compact: 164, regular: 164, wide: 184 } as const;
@@ -85,38 +79,12 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
   const publishReason = ops.publishReason;
   const moveReason = ops.moveReason;
   const cloneReason = ops.cloneReason;
-  const upgradeReason = ops.upgradeReason;
-  const upgradeEntry = upgradeEntryReason(inst, upgradeReason);
+  const { share, restore, upgrade, revert, dialogs } = useManageActions(inst, ops);
   const compact = tier === "compact";
   const [exporting, setExporting] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [moving, setMoving] = useState(false);
   const [cloning, setCloning] = useState(false);
-  const [upgrading, setUpgrading] = useState(false);
-  const [reverting, setReverting] = useState(false);
-  const [sharing, setSharing] = useState(false);
-  const [restoringSettings, setRestoringSettings] = useState(false);
-  // 有升级记录才给「回滚升级」；占位项的目录还没落盘，不问。记录读不出来时菜单项照样在、禁用并说明原因
-  const upgradeRecord = useUpgradeRecord(inst.placeholder ? null : inst.id);
-  const record = upgradeRecord.status === "ready" ? upgradeRecord.data : null;
-  // 应用游戏设置留下了备份才给「恢复应用前的游戏设置」；占位项与损坏的实例定不下工作目录，不问。读不出来时同样禁用并说明原因
-  const settingsBackup = useGameSettingsBackup(inst.placeholder || inst.status === "broken" ? null : inst.id);
-  const backup = settingsBackup.status === "ready" ? settingsBackup.data : null;
-  const sharedGame = useLauncherSelector((s) => sharedWorkingDirGame(s, inst));
-  const shareReason = inst.placeholder
-    ? SHARE_SETTINGS_COPY.placeholder
-    : inst.status === "broken"
-      ? brokenBlockReason(inst, SHARE_SETTINGS_COPY.broken)
-      : ops.settingsReason;
-  // 恢复要写回设置文件：开着的游戏（或共用这份设置的不隔离实例开着的游戏）退出时会按内存里的状态重写，写回的留不住
-  const restoreReason =
-    ops.settingsReason !== undefined
-      ? ops.settingsReason
-      : ops.busy
-        ? SHARE_SETTINGS_COPY.restoreRunning
-        : sharedGame !== null
-          ? SHARE_SETTINGS_COPY.restoreSharedRunning(sharedGame)
-          : undefined;
   // 方块、文字列、图钉、更多钮与启动胶囊同在一行，整行挂让位，走胶囊同一条 morph 弹簧：胶囊换面变宽变窄（自己按布局动画形变）时，
   // 图钉与更多钮跟着它的左缘滑过去，不再一帧瞬移、也不被还没缩回的胶囊盖住；文字列变高变矮时滑到新的居中位置。
   // 行本身是定宽的：只挂在动作那一小段上不行，那一段随胶囊变宽，让位会把它当成容器尺寸变化而不动。
@@ -149,22 +117,16 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
       ? [{ label: inst.pinned ? HERO_COPY.unpin : HERO_COPY.pin, icon: inst.pinned ? ("pin-off" as const) : ("pin" as const), disabled: pinReason !== undefined, disabledReason: pinReason, onSelect: ops.togglePin }]
       : []),
     { label: HERO_COPY.openFolder, icon: "folder", disabled: folderReason !== undefined, disabledReason: folderReason, onSelect: () => ops.openFolder("instance") },
+    { kind: "separator" },
     { label: HERO_COPY.exportModpack, icon: "modpack", disabled: exportReason !== undefined, disabledReason: exportReason, onSelect: () => setExporting(true) },
     { label: HERO_COPY.moveInstance, icon: "folder-open", disabled: moveReason !== undefined, disabledReason: moveReason, onSelect: () => setMoving(true) },
     { label: HERO_COPY.cloneInstance, icon: "copy", disabled: cloneReason !== undefined, disabledReason: cloneReason, onSelect: () => setCloning(true) },
-    { label: SHARE_SETTINGS_COPY.menu, icon: "sliders", disabled: shareReason !== undefined, disabledReason: shareReason, onSelect: () => setSharing(true) },
-    ...(settingsBackup.status === "error"
-      ? [{ label: SHARE_SETTINGS_COPY.restoreMenu, icon: "history" as const, disabled: true, disabledReason: errorText(settingsBackup.error), onSelect: () => setRestoringSettings(true) }]
-      : backup !== null
-        ? [{ label: SHARE_SETTINGS_COPY.restoreMenu, icon: "history" as const, disabled: restoreReason !== undefined, disabledReason: restoreReason, onSelect: () => setRestoringSettings(true) }]
-        : []),
-    { label: HERO_COPY.upgradeInstance, icon: "arrow-up", disabled: upgradeEntry !== undefined, disabledReason: upgradeEntry, onSelect: () => setUpgrading(true) },
-    ...(upgradeRecord.status === "error"
-      ? [{ label: HERO_COPY.revertUpgrade, icon: "rollback" as const, disabled: true, disabledReason: errorText(upgradeRecord.error), onSelect: () => setReverting(true) }]
-      : record !== null
-        ? [{ label: HERO_COPY.revertUpgrade, icon: "rollback" as const, disabled: upgradeReason !== undefined, disabledReason: upgradeReason, onSelect: () => setReverting(true) }]
-        : []),
+    { label: SHARE_SETTINGS_COPY.menu, icon: "sliders", ...share },
+    ...(restore === null ? [] : [{ label: SHARE_SETTINGS_COPY.restoreMenu, icon: "history" as const, ...restore }]),
+    { label: HERO_COPY.upgradeInstance, icon: "arrow-up", ...upgrade },
+    ...(revert === null ? [] : [{ label: HERO_COPY.revertUpgrade, icon: "rollback" as const, ...revert }]),
     { label: PUBLISH_MENU_COPY.menuLabel, icon: "upload", disabled: publishReason !== undefined, disabledReason: publishReason, onSelect: () => setPublishing(true) },
+    { kind: "separator" },
     { label: SHORTCUT_COPY.create, icon: "monitor", disabled: ops.shortcutReason !== undefined, disabledReason: ops.shortcutReason, onSelect: ops.createShortcut },
     { kind: "separator" },
     needsReimport(inst)
@@ -309,13 +271,8 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
           />
         )}
         {cloning && <CloneInstanceModal key="clone" inst={inst} lockReason={cloneReason} onClose={() => setCloning(false)} />}
-        {sharing && <ShareSettingsModal key="share-settings" inst={inst} lockReason={shareReason} onClose={() => setSharing(false)} />}
-        {restoringSettings && backup !== null && (
-          <RestoreSettingsDialog key="restore-settings" inst={inst} backup={backup} lockReason={restoreReason} onClose={() => setRestoringSettings(false)} />
-        )}
-        {upgrading && <UpgradeInstanceModal key="upgrade" inst={inst} lockReason={upgradeReason} onClose={() => setUpgrading(false)} />}
-        {reverting && record !== null && <RevertUpgradeDialog key="revert" inst={inst} record={record} lockReason={upgradeReason} onClose={() => setReverting(false)} />}
       </AnimatePresence>
+      {dialogs}
     </Card>
   );
 }

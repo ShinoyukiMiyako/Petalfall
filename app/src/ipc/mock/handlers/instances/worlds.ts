@@ -1,5 +1,6 @@
 import { IpcError } from "../../../errors";
 import type {
+  AllWorldBackupsDto,
   BackupResultDto,
   ExportResultDto,
   FolderTarget,
@@ -8,6 +9,7 @@ import type {
   RecoverableWorldDto,
   RecoverableWorldsDto,
   RestoreResultDto,
+  SourceWorldBackupsDto,
   WorldBackupDto,
   WorldBackupListDto,
   WorldDto,
@@ -634,6 +636,87 @@ export const backupHandlers = {
   },
 
   list_recoverable_worlds: (args) => recoverableWorlds(str(args, "id")),
+
+  list_all_world_backups: (): AllWorldBackupsDto => {
+    const worlds: SourceWorldBackupsDto[] = [];
+    for (const [scope, book] of Object.entries(backups)) {
+      for (const [world, list] of Object.entries(book)) {
+        if (backupIndexUnreadable(scope, world) || list.length === 0) continue;
+        const sorted = [...list].sort((a, b) => b.created_at - a.created_at);
+        const shared = scope === SHARED_BACKUPS;
+        worlds.push({
+          world,
+          source: shared ? { scope: "shared" } : { scope: "instance", id: scope },
+          source_exists: shared || instances.some((i) => i.dto.id.toLowerCase() === scope.toLowerCase()),
+          backups: sorted,
+          total_bytes: sorted.reduce((sum, b) => sum + b.size_bytes, 0),
+        });
+      }
+    }
+    worlds.sort((a, b) => b.backups[0].created_at - a.backups[0].created_at);
+    return {
+      backups_dir: mockBackupsRoot(),
+      worlds,
+      unreadable: unreadableIndexes.map((u) => scopeDir(u.scope, u.world)),
+    };
+  },
+
+  open_world_backups_dir: (): void => undefined,
+
+  export_world_backup_archive: (args): ExportResultDto => {
+    const source = sourceArg(args);
+    if (source === null) throw invalid("source", "missing", "缺少存档来源");
+    const world = worldArg(args);
+    const file = str(args, "file");
+    const dest = str(args, "destination");
+    if (!/^([A-Za-z]:[\\/]|\\\\)/.test(dest)) throw invalid("dest", "not_absolute", `导出位置须是绝对路径：${dest}`);
+    if (!dest.toLowerCase().endsWith(".zip")) throw invalid("dest", "not_zip", `导出文件须是 .zip：${dest}`);
+    const scope = source.scope === "shared" ? SHARED_BACKUPS : source.id;
+    const runExport = () => {
+      ensureBackupIndexReadable(scope, world);
+      const found = scopedBackups(scope, world).find((b) => b.file === file);
+      if (found === undefined) throw backupNotFound(scope, world, file);
+      recordMockExport(dest);
+      return { path: dest, size_bytes: found.size_bytes };
+    };
+    if (source.scope === "instance") {
+      const guard = acquire(source.id, "modifying");
+      try {
+        return runExport();
+      } finally {
+        guard();
+      }
+    }
+    return runExport();
+  },
+
+  delete_source_world_backup: (args): void => {
+    const source = sourceArg(args);
+    if (source === null) throw invalid("source", "missing", "缺少存档来源");
+    const world = worldArg(args);
+    const file = str(args, "file");
+    const scope = source.scope === "shared" ? SHARED_BACKUPS : source.id;
+    const runDelete = () => {
+      ensureBackupIndexReadable(scope, world);
+      const list = scopedBackups(scope, world);
+      if (!list.some((b) => b.file === file)) throw backupNotFound(scope, world, file);
+      setScopedBackups(
+        scope,
+        world,
+        list.filter((b) => b.file !== file),
+      );
+    };
+    if (source.scope === "instance") {
+      const guard = acquire(source.id, "modifying");
+      try {
+        runDelete();
+      } finally {
+        guard();
+      }
+      return;
+    }
+    runDelete();
+  },
 
   restore_world_backup: restoreWorldBackup,
 

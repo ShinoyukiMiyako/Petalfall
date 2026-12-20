@@ -40,6 +40,7 @@ export const SECTION_META: Readonly<Record<SettingsSection, { icon: IconName; hi
   download: { icon: "download", hint: copy.SECTION_HINT.download },
   java: { icon: "java", hint: copy.SECTION_HINT.java },
   game: { icon: "cpu", hint: copy.SECTION_HINT.game },
+  storage: { icon: "drive", hint: copy.SECTION_HINT.storage },
   appearance: { icon: "palette", hint: copy.SECTION_HINT.appearance },
   plugins: { icon: "box", hint: copy.SECTION_HINT.plugins },
   about: { icon: "info", hint: "" },

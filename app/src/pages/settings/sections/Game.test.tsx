@@ -56,7 +56,7 @@ const wait = (ms: number) =>
   });
 
 /** reduced 为真时按外观里打开了「减少动画」渲染（外观层据此设根部的 MotionConfig）。 */
-async function mountGame(reduced = false) {
+async function mountGame(reduced = false, section: "game" | "storage" = "game") {
   render(
     <AppearanceProvider initial={{ ...DEFAULT_APPEARANCE, reduceMotion: reduced }}>
       <LauncherProvider>
@@ -70,7 +70,7 @@ async function mountGame(reduced = false) {
     </AppearanceProvider>,
   );
   await flush();
-  act(() => nav.go({ page: "settings", section: "game" }));
+  act(() => nav.go({ page: "settings", section }));
   await flush();
 }
 
@@ -117,13 +117,21 @@ beforeEach(() => {
 });
 
 describe("游戏 · 卡片之间的让位", () => {
-  it("七张卡片直接排在载入门的分区卡片栈里：一张变高时由那一层的让位把下面的卡片滑过去，分区不再自己包一层", async () => {
-    await mountGame();
-    const cards = ["内存", "版本隔离", "新实例", "游戏目录", "依赖版本", "磁盘占用", "存档备份"].map(card);
-    const stack = cards[0].parentElement;
-    if (stack === null) throw new Error("内存卡片没有父元素");
-    expect(stack.classList.contains(s.sectionFlow)).toBe(true);
-    expect([...stack.children]).toEqual(cards);
+  it("游戏与存储与目录分区的卡片都直接排在载入门的分区卡片栈里：一张变高时由那一层的让位把下面的卡片滑过去，分区不再自己包一层", async () => {
+    await mountGame(false, "game");
+    const gameCards = ["内存", "版本隔离", "新实例", "默认窗口与全屏", "全局默认启动参数"].map(card);
+    const gameStack = gameCards[0].parentElement;
+    if (gameStack === null) throw new Error("内存卡片没有父元素");
+    expect(gameStack.classList.contains(s.sectionFlow)).toBe(true);
+    expect([...gameStack.children]).toEqual(gameCards);
+
+    act(() => nav.go({ page: "settings", section: "storage" }));
+    await flush();
+    const storageCards = ["游戏目录", "依赖版本", "磁盘占用", "存档备份"].map(card);
+    const storageStack = storageCards[0].parentElement;
+    if (storageStack === null) throw new Error("游戏目录卡片没有父元素");
+    expect(storageStack.classList.contains(s.sectionFlow)).toBe(true);
+    expect([...storageStack.children]).toEqual(storageCards);
   });
 });
 
@@ -261,7 +269,7 @@ describe("游戏 · 其他文件夹", () => {
     const found = deferred<{ name: string; path: string }[]>();
     ipc.overrides.set("list_game_directories", () => dirs.promise);
     ipc.overrides.set("discover_game_directories", () => found.promise);
-    await mountGame();
+    await mountGame(false, "storage");
     const games = card("游戏目录");
     await wait(LOADING_DELAY_MS * 2);
     expect(games.querySelector('[class*="skeleton"]')).toBeNull();
@@ -285,7 +293,7 @@ describe("游戏 · 其他文件夹", () => {
       throw new Error("拒绝访问 game_dirs.json");
     });
     ipc.overrides.set("discover_game_directories", () => []);
-    await mountGame();
+    await mountGame(false, "storage");
     const games = card("游戏目录");
     const alert = live<HTMLElement>(games, '[data-tone="danger"]');
     expect(alert.map((el) => el.textContent)).toEqual(["无法读取游戏目录列表拒绝访问 game_dirs.json重试"]);
@@ -304,7 +312,7 @@ describe("游戏 · 其他文件夹", () => {
     const found = deferred<{ name: string; path: string }[]>();
     ipc.overrides.set("list_game_directories", () => [dir("默认目录", CURRENT, true), dir("HMCL", "D:\\HMCL\\.minecraft")]);
     ipc.overrides.set("discover_game_directories", () => found.promise);
-    await mountGame();
+    await mountGame(false, "storage");
     const games = card("游戏目录");
     expect(games.textContent).not.toContain("发现未记录的文件夹");
     await act(async () => {
@@ -325,7 +333,7 @@ describe("游戏 · 其他文件夹", () => {
     let dirs = [dir("默认目录", CURRENT, true), dir("HMCL", "D:\\HMCL\\.minecraft"), dir("PCL", "D:\\PCL\\.minecraft")];
     ipc.overrides.set("list_game_directories", () => dirs);
     ipc.overrides.set("discover_game_directories", () => []);
-    await mountGame();
+    await mountGame(false, "storage");
     const games = card("游戏目录");
     const rows = () => live<HTMLLIElement>(games, "li").map((li) => li.querySelector(`.${s.dirName}`)?.textContent);
     expect(rows()).toEqual(["HMCL", "PCL"]);
@@ -346,7 +354,7 @@ describe("游戏 · 其他文件夹", () => {
       let dirs = [dir("默认目录", CURRENT, true), dir("HMCL", "D:\\HMCL\\.minecraft")];
       ipc.overrides.set("list_game_directories", () => dirs);
       ipc.overrides.set("discover_game_directories", () => []);
-      await mountGame(reduced);
+      await mountGame(reduced, "storage");
       const games = card("游戏目录");
       const row = (name: string) => {
         const found = live<HTMLLIElement>(games, "li").find((li) => li.querySelector(`.${s.dirName}`)?.textContent === name);

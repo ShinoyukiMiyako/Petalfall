@@ -16,7 +16,13 @@ import { useRunner } from "../useRunner";
 import type { ItemBaseProps, SidebarKey } from "./PinActions";
 import type { PinHandle } from "./PinnedItems";
 
-export const NAV_ICON: Readonly<Record<ShortcutPage, IconName>> = { home: "home", library: "library", discover: "compass", tasks: "download" };
+export const NAV_ICON: Readonly<Record<ShortcutPage, IconName>> = {
+  home: "home",
+  library: "library",
+  discover: "compass",
+  resources: "image",
+  tasks: "download",
+};
 
 /** 条目的键是不是固定实例。 */
 const isPinKey = (key: SidebarKey): key is `pin:${string}` => key.startsWith("pin:");

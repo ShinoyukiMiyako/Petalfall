@@ -43,8 +43,8 @@ const SECTION_SKELETON: Readonly<Record<GatedSection, readonly SkeletonShape[]>>
   download: [card(true, 1, 90), card(false, 3), card(false, 2), card(true, 1)],
   // 运行时（自动下载与运行时列表）、下载运行时（一行下拉）、显卡（开关与说明）
   java: [card(true, 1, 158), card(false, 0, 30), card(true, 1, 30)],
-  // 内存（自动分配与滑杆）、版本隔离、新实例（一行开关）、游戏目录（路径、其他文件夹、数据目录）、存档备份（三行）
-  game: [card(true, 1, 76), card(true, 1), card(false, 1), card(true, 0, 200), card(true, 3)],
+  game: [card(true, 1, 76), card(true, 1), card(false, 3), card(true, 2), card(false, 0, 250)],
+  storage: [card(true, 0, 200), card(true, 0, 60), card(true, 0, 360), card(true, 4)],
   // 品牌卡、启动器更新（状态行与自动检查）、版本信息（六行键值）、支持（十行）、页尾声明
   about: [{ kind: "plain", height: 126, radius: "lg" }, card(false, 1, 46), card(false, 0, 160), card(false, 10), { kind: "plain", height: 220, radius: "md" }],
 };

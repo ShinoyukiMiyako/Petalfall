@@ -1,4 +1,4 @@
-// 实例详情页「资源」标签（资源包与光影）的文案：按界面语言选表。
+// 实例详情页「资源」标签（资源包、光影与存档数据包）的文案：按界面语言选表。
 
 import { selectCopy } from "../../lib/i18n";
 import * as enUS from "./resources-copy.en-US";

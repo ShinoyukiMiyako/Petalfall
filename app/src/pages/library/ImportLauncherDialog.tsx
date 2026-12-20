@@ -200,9 +200,10 @@ interface ProfilePicks {
 export interface ImportLauncherDialogProps {
   open: boolean;
   onClose: () => void;
+  onReadSettings: () => void;
 }
 
-export function ImportLauncherDialog({ open, onClose }: ImportLauncherDialogProps) {
+export function ImportLauncherDialog({ open, onClose, onReadSettings }: ImportLauncherDialogProps) {
   const actions = useLauncherActions();
   const run = useRunner();
   const online = useOnline();
@@ -297,7 +298,7 @@ export function ImportLauncherDialog({ open, onClose }: ImportLauncherDialogProp
   // 选的是其他启动器的游戏目录：关掉弹窗，到设置页的游戏目录里切换到或添加它
   const toGameDir = () => {
     close();
-    go({ page: "settings", section: "game" });
+    go({ page: "settings", section: "storage" });
   };
 
   const pick = () =>
@@ -432,6 +433,16 @@ export function ImportLauncherDialog({ open, onClose }: ImportLauncherDialogProp
       </div>
     ) : confirmed === null || cover === null ? (
       <div key="choose" className={styles.footer}>
+        <Button
+          variant="ghost"
+          icon="sliders"
+          onClick={() => {
+            close();
+            onReadSettings();
+          }}
+        >
+          {COPY.readSettings}
+        </Button>
         <Button icon="folder-open" onClick={pick}>
           {COPY.pickFolder}
         </Button>

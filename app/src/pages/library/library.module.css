@@ -111,6 +111,12 @@
   min-width: 0;
 }
 
+.cardHost {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
 .card {
   flex: 1;
   min-width: 0;

@@ -526,7 +526,7 @@ describe("改名迁移启动会话", () => {
     await store.actions.launch("生存");
     const session = sessionIdOf("生存");
     expect(store.actions.failureFix(session, "rename_instance")).toEqual({ to: { page: "instance", id: "生存", tab: "overview", open: "rename" } });
-    expect(store.actions.failureFix(session, "change_game_dir")).toEqual({ to: { page: "settings", section: "game" } });
+    expect(store.actions.failureFix(session, "change_game_dir")).toEqual({ to: { page: "settings", section: "storage" } });
 
     renameOnDisk("生存", "生存二");
     await store.actions.renameInstance("生存", "生存二");

@@ -1,4 +1,4 @@
-import type { CleanupOutcomeDto, DiskUsageDto, UnresolvedVersionDto } from "../../disk-usage";
+import type { CleanCacheResultDto, CleanupOutcomeDto, DiskUsageDto, UnresolvedVersionDto } from "../../disk-usage";
 import type { MockHandlers } from "../types";
 import { assertMockSweepAllowed, mockInstanceSizes } from "./instances";
 
@@ -8,6 +8,8 @@ const MB = 1_048_576;
 interface MockShared {
   libraries: number;
   assets: number;
+  cacheBytes: number;
+  cacheFiles: number;
   unusedLibraries: { files: number; bytes: number };
   unusedAssets: { files: number; bytes: number };
 }
@@ -16,6 +18,8 @@ function seedShared(): MockShared {
   return {
     libraries: 1_460 * MB,
     assets: 2_210 * MB,
+    cacheBytes: 96 * MB,
+    cacheFiles: 42,
     unusedLibraries: { files: 214, bytes: 318 * MB },
     unusedAssets: { files: 3_967, bytes: 541 * MB },
   };
@@ -39,7 +43,7 @@ export const handlers: MockHandlers = {
     other_bytes: 386 * MB,
     java_bytes: 512 * MB,
     world_backups_bytes: 1_230 * MB,
-    cache_bytes: 96 * MB,
+    cache_bytes: shared.cacheBytes,
     unused:
       unresolved.length > 0
         ? null
@@ -53,6 +57,7 @@ export const handlers: MockHandlers = {
     if (unresolved.length > 0) return { deleted_files: 0, deleted_bytes: 0, failed_files: 0, unresolved: unresolved.map((version) => ({ ...version })) };
     const { unusedLibraries, unusedAssets } = shared;
     shared = {
+      ...shared,
       libraries: shared.libraries - unusedLibraries.bytes,
       assets: shared.assets - unusedAssets.bytes,
       unusedLibraries: { files: 0, bytes: 0 },
@@ -64,6 +69,13 @@ export const handlers: MockHandlers = {
       failed_files: 0,
       unresolved: [],
     };
+  },
+
+  clean_launcher_cache: (): CleanCacheResultDto => {
+    assertMockSweepAllowed();
+    const { cacheFiles, cacheBytes } = shared;
+    shared = { ...shared, cacheFiles: 0, cacheBytes: 0 };
+    return { files: cacheFiles, bytes: cacheBytes };
   },
 };
 

@@ -34,17 +34,19 @@ import { Card, type ResponsiveValue } from "../../ui/Card";
 import { CardHeader } from "../../ui/CardHeader";
 import { Checkbox } from "../../ui/Checkbox";
 import { EmptyState } from "../../ui/EmptyState";
+import { Field } from "../../ui/Field";
 import { IconButton } from "../../ui/IconButton";
 import { List, ListRow } from "../../ui/ListRow";
 import { Loadable } from "../../ui/Loadable";
 import type { MenuEntry } from "../../ui/Menu";
 import { MenuButton } from "../../ui/MenuButton";
-import { Modal } from "../../ui/Modal";
+import { AUTOFOCUS_ATTR, Modal } from "../../ui/Modal";
 import { MoreMenu } from "../../ui/MoreMenu";
 import { Popover } from "../../ui/Popover";
 import { RADIO_MAX_OPTIONS, RADIO_MIN_OPTIONS, RadioGroup } from "../../ui/RadioGroup";
 import { Select } from "../../ui/Select";
 import { Skeleton } from "../../ui/Skeleton";
+import { TextInput } from "../../ui/TextInput";
 import { Thumb } from "../../ui/Thumb";
 import { HOME_COPY } from "./copy";
 import { SKELETON_SIZE } from "./layout";
@@ -120,6 +122,17 @@ export function ServersCard({ span }: { span: ResponsiveValue }) {
   const [manual, setManual] = useState<{ session: number; open: boolean } | null>(null);
   const openManual = () => setManual((m) => ({ session: m === null ? 1 : m.session + 1, open: true }));
   const closeManual = () => setManual((m) => (m === null ? m : { ...m, open: false }));
+  // 地址也是行的 key，编辑弹窗挂在卡片上，换地址时才能独立播完退场。
+  const [edit, setEdit] = useState<{ session: number; open: boolean; server: PinnedServerDto } | null>(null);
+  const openEdit = (server: PinnedServerDto) => setEdit((e) => ({ session: e === null ? 1 : e.session + 1, open: true, server }));
+  const closeEdit = () => setEdit((e) => (e === null || e.session !== edit?.session ? e : { ...e, open: false }));
+  const [saving, setSaving] = useState(false);
+  const save = async (next: PinnedServerDto[]) => {
+    setSaving(true);
+    const result = await run(() => actions.setPinnedServers(next), ACTION_ERROR.servers);
+    setSaving(false);
+    return result.ok;
+  };
   useReportOnce(known.status === "error" ? known.error : null, HOME_COPY.knownError);
 
   const reloadStatus = status.reload;
@@ -223,6 +236,13 @@ export function ServersCard({ span }: { span: ResponsiveValue }) {
       );
     }
     const rows = serverRows(pinned.data, status.data, probe, probing);
+    const movingBlocked = saving || pinned.refreshing;
+    const move = (index: number, offset: -1 | 1) => {
+      const next = [...pinned.data];
+      const target = index + offset;
+      [next[index], next[target]] = [next[target], next[index]];
+      void save(next);
+    };
     const candidates = joinCandidates(instances);
     // 固定第一台、取消最后一台时空状态与列表在同一处交叉淡入淡出，最后一行随列表一起淡出；
     // 行数变化时下面的测速失败提示滑到新位置
@@ -233,7 +253,7 @@ export function ServersCard({ span }: { span: ResponsiveValue }) {
             <EmptyState key="empty" scene="compass" compact title={HOME_COPY.serversEmptyTitle} body={HOME_COPY.serversEmptyBody} />
           ) : (
             <ServerList key="list" rows={rows}>
-              {(row) => (
+              {(row, index) => (
                 <ServerRowView
                   row={row}
                   join={joinPlan(row.instance, instances, busy, savesBusy, admissions)}
@@ -243,7 +263,12 @@ export function ServersCard({ span }: { span: ResponsiveValue }) {
                   busy={busy}
                   savesBusy={savesBusy}
                   admissions={admissions}
-                  onUnpin={() => unpin({ name: row.name, address: row.address, instance: row.instance })}
+                  onEdit={() => openEdit(pinned.data[index])}
+                  orderItems={rows.length < 2 ? [] : [
+                    { label: HOME_COPY.moveUp, icon: "arrow-up", disabled: index === 0 || movingBlocked, onSelect: () => move(index, -1) },
+                    { label: HOME_COPY.moveDown, icon: "arrow-down", disabled: index === rows.length - 1 || movingBlocked, onSelect: () => move(index, 1) },
+                  ]}
+                  onUnpin={() => unpin(pinned.data[index])}
                 />
               )}
             </ServerList>
@@ -306,6 +331,17 @@ export function ServersCard({ span }: { span: ResponsiveValue }) {
       </Appear>
       {picker !== null && <ServerPicker key={picker.session} open={picker.open} known={known} onPin={pin} onClose={closePicker} />}
       {manual !== null && <PinAddressDialog key={manual.session} open={manual.open} onClose={closeManual} />}
+      {edit !== null && pinned.status === "ready" && (
+        <EditServerDialog
+          key={edit.session}
+          open={edit.open}
+          server={edit.server}
+          servers={pinned.data}
+          saving={saving || pinned.refreshing}
+          onSave={save}
+          onClose={closeEdit}
+        />
+      )}
     </Card>
   );
 }
@@ -315,15 +351,15 @@ export function ServersCard({ span }: { span: ResponsiveValue }) {
  * 挂载时就在的行不播入场，跟着卡片出现。不能用 AnimatePresence 的 initial={false} 来做：它会让行里之后才挂载的
  * 元素（测速结果到达时的淡入）也永远跳过入场。
  */
-function ServerList({ rows, children }: { rows: readonly ServerRow[]; children: (row: ServerRow) => ReactNode }) {
+function ServerList({ rows, children }: { rows: readonly ServerRow[]; children: (row: ServerRow, index: number) => ReactNode }) {
   const mounted = useMounted();
-  const order = rows.map((r) => r.address).join("|");
+  const reflow = useReflow<HTMLUListElement>();
   return (
-    <ul className={s.serverList}>
+    <ul ref={reflow} className={s.serverList}>
       <AnimatePresence mode="popLayout">
-        {rows.map((row) => (
-          <ServerItem key={row.address} address={row.address} order={order} entering={mounted.current}>
-            {children(row)}
+        {rows.map((row, index) => (
+          <ServerItem key={row.address} address={row.address} entering={mounted.current}>
+            {children(row, index)}
           </ServerItem>
         ))}
       </AnimatePresence>
@@ -335,14 +371,12 @@ interface ServerItemProps {
   /** popLayout 把退场的行抽出布局时要量这个 li，由 AnimatePresence 递进来。 */
   ref?: Ref<HTMLLIElement>;
   address: string;
-  /** 行的顺序签名：只有它变了才量布局，行内的数据更新不牵动布局动画。 */
-  order: string;
   entering: boolean;
   children: ReactNode;
 }
 
 /** 一行。退场中的那一行带 inert：它叠在滑上来的下一行上淡出，已经不是列表的一行，点不到也聚焦不到。 */
-function ServerItem({ ref, address, order, entering, children }: ServerItemProps) {
+function ServerItem({ ref, address, entering, children }: ServerItemProps) {
   const present = useIsPresent();
   // li 外面不能再包 Appear 的那层 div：增删参数按减少动画的生效值取，减少动画时只留透明度
   const item = useInsertItem();
@@ -350,8 +384,6 @@ function ServerItem({ ref, address, order, entering, children }: ServerItemProps
     <motion.li
       ref={ref}
       {...{ [SERVER_ROW_ATTR]: address }}
-      layout
-      layoutDependency={order}
       className={s.serverRow}
       inert={!present}
       initial={entering ? item.initial : false}
@@ -361,6 +393,71 @@ function ServerItem({ ref, address, order, entering, children }: ServerItemProps
     >
       {children}
     </motion.li>
+  );
+}
+
+// 后端按主机和数值端口去重，只保留第一条。编辑时要在写入前拦住冲突，避免挤掉另一台及其记住的实例。
+// 裸 IPv6 不拆端口，地址是否合法仍交给与手动固定相同的后端校验。
+function addressKey(raw: string): string {
+  const address = raw.trim().toLowerCase();
+  const parts = /^\[([^\]]+)\](?::(\+?\d+))?$/.exec(address) ?? /^([^:]+):(\+?\d+)$/.exec(address);
+  const host = parts === null ? address : parts[1];
+  const port = parts?.[2] === undefined ? 25565 : Number(parts[2]);
+  return `${host}:${port}`;
+}
+
+interface EditServerDialogProps {
+  open: boolean;
+  server: PinnedServerDto;
+  servers: readonly PinnedServerDto[];
+  saving: boolean;
+  onSave: (next: PinnedServerDto[]) => Promise<boolean>;
+  onClose: () => void;
+}
+
+function EditServerDialog({ open, server, servers, saving, onSave, onClose }: EditServerDialogProps) {
+  const [name, setName] = useState(server.name);
+  const [address, setAddress] = useState(server.address);
+  const index = servers.findIndex((s) => s.address === server.address);
+  const key = addressKey(address);
+  const duplicate = servers.some((s, i) => i !== index && addressKey(s.address) === key);
+  const blocked = address.trim() === "" ? HOME_COPY.addressRequired : duplicate ? HOME_COPY.addressDuplicate : undefined;
+
+  const submit = async () => {
+    if (saving || blocked !== undefined || index < 0) return;
+    const next = [...servers];
+    next[index] = { ...servers[index], name: name.trim(), address: address.trim() };
+    if (await onSave(next)) onClose();
+  };
+
+  return (
+    <Modal
+      open={open && index >= 0}
+      onClose={onClose}
+      closeOnScrim={false}
+      size="sm"
+      icon="server"
+      title={HOME_COPY.editServerTitle}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            {HOME_COPY.cancel}
+          </Button>
+          <Button variant="primary" icon="check" loading={saving} disabledReason={blocked} onClick={() => void submit()}>
+            {HOME_COPY.saveServer}
+          </Button>
+        </>
+      }
+    >
+      <div className={s.addressForm}>
+        <Field label={HOME_COPY.addressNameLabel} optional hint={HOME_COPY.addressNameHint}>
+          <TextInput value={name} onChange={setName} spellCheck={false} autoComplete="off" onEnter={() => void submit()} {...{ [AUTOFOCUS_ATTR]: "" }} />
+        </Field>
+        <Field label={HOME_COPY.addressLabel} error={blocked} reserve>
+          <TextInput value={address} onChange={setAddress} placeholder={HOME_COPY.addressPlaceholder} spellCheck={false} autoComplete="off" onEnter={() => void submit()} />
+        </Field>
+      </div>
+    </Modal>
   );
 }
 
@@ -466,6 +563,8 @@ interface ServerRowViewProps {
   savesBusy: readonly string[];
   /** 被准入规则挡住的实例；实例选择里选中它时同样带原因禁用。 */
   admissions: readonly AdmissionBlock[];
+  onEdit: () => void;
+  orderItems: MenuEntry[];
   onUnpin: () => void;
 }
 
@@ -493,7 +592,7 @@ function blockReason(instanceId: string, block: JoinBlock): string {
   }
 }
 
-function ServerRowView({ row, join, instanceGone, candidates, selectedInstanceId, busy, savesBusy, admissions, onUnpin }: ServerRowViewProps) {
+function ServerRowView({ row, join, instanceGone, candidates, selectedInstanceId, busy, savesBusy, admissions, onEdit, orderItems, onUnpin }: ServerRowViewProps) {
   const { copyText } = useShell();
   const actions = useLauncherActions();
   const run = useRunner();
@@ -561,7 +660,10 @@ function ServerRowView({ row, join, instanceGone, candidates, selectedInstanceId
       if (written) setCopied(true);
     });
 
-  const menu: MenuEntry[] = [{ label: copied ? HOME_COPY.copied : HOME_COPY.copyAddress, icon: copied ? "check" : "copy", hint: row.address, onSelect: copy }];
+  const menu: MenuEntry[] = [
+    { label: copied ? HOME_COPY.copied : HOME_COPY.copyAddress, icon: copied ? "check" : "copy", hint: row.address, onSelect: copy },
+    { label: HOME_COPY.editServer, icon: "edit", onSelect: onEdit },
+  ];
   if (row.instance !== null) {
     menu.push(
       {
@@ -575,6 +677,7 @@ function ServerRowView({ row, join, instanceGone, candidates, selectedInstanceId
   }
   // 快捷方式用「加入」会用的那个实例；还没选或记住的已不能用时先选实例
   menu.push({ label: SHORTCUT_COPY.create, icon: "monitor", onSelect: () => (join.kind === "pick" ? openPicker(false, "shortcut") : createShortcut(join.instanceId)) });
+  if (orderItems.length > 0) menu.push({ kind: "separator" }, ...orderItems);
   menu.push({ kind: "separator" }, { label: HOME_COPY.unpin, icon: "pin-off", onSelect: onUnpin });
 
   const signal = row.signal;

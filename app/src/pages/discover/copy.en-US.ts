@@ -445,6 +445,11 @@ export const IMPORT_COPY = {
 } satisfies Copy<typeof zh.IMPORT_COPY>;
 
 export const BLOCKED_COPY = {
+  enableRetry: "Turn on automatic downloads and retry",
+  autoEnabled: "Automatic downloads are on",
+  retryHint: "Choose Install or Import again to try downloading restricted files automatically.",
+  enableWatch: "Detect files in Downloads automatically",
+  openDownloads: "Open Downloads folder",
   title: "Files to download manually",
   intro: (n) =>
     n === 1

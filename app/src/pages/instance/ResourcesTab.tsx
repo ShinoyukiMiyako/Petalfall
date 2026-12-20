@@ -1,4 +1,4 @@
-// 实例的「资源」标签：资源包与光影两张卡，列出工作目录里的包，可启用、停用、调整资源包顺序、切换光影、移至回收站，
+// 实例的「资源」标签：资源包、光影与存档数据包，列出工作目录里的包，可启用、停用、调整资源包顺序、切换光影、移至回收站，
 // 段头可打开文件夹、去发现页、从本地添加（.zip 或文件夹）。停在这一页时拖进窗口的文件由外壳按内容分流，认出的资源包与光影
 // 直接添加到这个实例，存档、数据包与整合包和别的页面一样处理。
 //
@@ -31,7 +31,7 @@ import { useNav, useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import { errorRecord } from "../../state/errors";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector } from "../../state/launcher";
-import { useInstancePacks, type InstancePacksDto, type ListedResourcePackDto, type ListedShaderPackDto, type PackKindDto, type PackOriginDto, type PackUpdatesDto } from "../../state/queries/instance";
+import { useInstanceContent, useInstancePacks, type InstancePacksDto, type ListedResourcePackDto, type ListedShaderPackDto, type PackKindDto, type PackOriginDto, type PackUpdatesDto } from "../../state/queries/instance";
 import type { ResourceResult } from "../../state/resource";
 import { sharedWorkingDirGame } from "../../state/selectors";
 import { packProjectKey, packProjectsBeingInstalled } from "../../state/tasks";
@@ -53,11 +53,13 @@ import { Tag } from "../../ui/Tag";
 import { Thumb } from "../../ui/Thumb";
 import { Toggle } from "../../ui/Toggle";
 import { Tooltip } from "../../ui/Tooltip";
-import { RESOURCES_COPY, RESOURCES_LOCK_REASON } from "./copy";
+import { OVERVIEW_COPY, RESOURCES_COPY, RESOURCES_LOCK_REASON } from "./copy";
+import { DataPacksModal } from "./DataPacksModal";
 import styles from "./instance.module.css";
 import type { InstanceOps } from "./ops";
-import { updatablePacks } from "./model";
+import { sortWorlds, updatablePacks, worldsPlaceholder, WORLDS_PREVIEW } from "./model";
 import { FolderButton, loadableView, ModuleError, SlowHint, useModuleView } from "./parts";
+import { useWorldOps, worldRef, type WorldRef } from "./WorldBackupsModal";
 
 export interface ResourcesTabProps {
   inst: InstanceSummary;
@@ -337,7 +339,95 @@ export function ResourcesTab({ inst, queryId, ops, updates }: ResourcesTabProps)
           />
         </>
       )}
+      <DataPacksCard inst={inst} queryId={queryId} ops={ops} />
     </div>
+  );
+}
+
+function DataPacksCard({ inst, queryId, ops }: Pick<ResourcesTabProps, "inst" | "queryId" | "ops">) {
+  const { go } = useNav();
+  const content = useInstanceContent(queryId);
+  const load = useModuleView(content);
+  const worldOps = useWorldOps(inst, ops);
+  const [expanded, setExpanded] = useState(false);
+  // 关闭时保留存档，退场期间弹窗仍显示原来的标题与数据包。
+  const [selected, setSelected] = useState<WorldRef | null>(null);
+  const [open, setOpen] = useState(false);
+  const placeholder = worldsPlaceholder(inst.worldCount);
+  const skeleton = placeholder.kind === "empty" ? (
+    <div className={styles.emptySkeleton}>
+      <Skeleton shape="square" size={64} />
+      <span className={styles.emptySkeletonTitle}><Skeleton shape="text" width={96} /></span>
+      <span className={styles.emptySkeletonBody}><Skeleton shape="text" width={220} /></span>
+    </div>
+  ) : (
+    <>
+      <RowSkeletons rows={placeholder.rows} />
+      {placeholder.foot && <div className={styles.cardFoot}><Skeleton shape="block" width={112} height={30} radius="sm" /></div>}
+    </>
+  );
+
+  return (
+    <Card>
+      <CardHeader
+        icon="datapack"
+        title={RESOURCES_COPY.dataPackTitle}
+        subtitle={RESOURCES_COPY.dataPackSubtitle}
+        level={2}
+        actions={
+          <Button size="sm" icon="compass" onClick={() => go({ page: "discover", kind: "datapack", forInstance: inst.id })}>
+            {RESOURCES_COPY.findDataPacks}
+          </Button>
+        }
+      />
+      <Loadable view={loadableView(load.view)} skeleton={skeleton}>
+        {() => {
+          if (content.status === "loading") throw new Error("加载门已放行，存档查询却还在加载");
+          if (content.status === "error") return <ModuleError title={OVERVIEW_COPY.worldsError} error={content.error} onRetry={content.reload} />;
+          const worlds = sortWorlds(content.data.worlds);
+          if (worlds.length === 0) return <EmptyState compact scene="map" title={OVERVIEW_COPY.worldsEmptyTitle} body={RESOURCES_COPY.noWorldsBody} />;
+          const shown = expanded ? worlds : worlds.slice(0, WORLDS_PREVIEW);
+          return (
+            <>
+              <List aria-label={RESOURCES_COPY.dataPackTitle}>
+                {shown.map((world) => {
+                  const ref = worldRef(world);
+                  return (
+                    <ListRow
+                      key={ref.dir}
+                      title={ref.name}
+                      meta={ref.name === ref.dir ? undefined : ref.dir}
+                      leading={<Thumb url={null} kind="datapack" hue={hueOf(ref.dir)} size={40} />}
+                      trailing={
+                        <Button
+                          size="sm"
+                          aria-label={RESOURCES_COPY.manageDataPacksLabel(ref.dir)}
+                          onClick={() => {
+                            setSelected(ref);
+                            setOpen(true);
+                          }}
+                        >
+                          {RESOURCES_COPY.manageDataPacks}
+                        </Button>
+                      }
+                    />
+                  );
+                })}
+              </List>
+              {worlds.length > WORLDS_PREVIEW && (
+                <div className={styles.cardFoot}>
+                  <Button variant="ghost" size="sm" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
+                    {expanded ? OVERVIEW_COPY.collapse : OVERVIEW_COPY.expandWorlds(worlds.length - WORLDS_PREVIEW)}
+                  </Button>
+                </div>
+              )}
+            </>
+          );
+        }}
+      </Loadable>
+      <SlowHint slow={load.slow} />
+      {selected !== null && <DataPacksModal key={selected.dir} inst={inst} world={selected} open={open} onClose={() => setOpen(false)} ops={ops} worldOps={worldOps} />}
+    </Card>
   );
 }
 

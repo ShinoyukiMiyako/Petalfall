@@ -11,6 +11,8 @@ export const ACCOUNT_KIND_COPY = {
   authlib: (server: string) => `authlib-injector · ${server}`,
 } satisfies Copy<typeof zh.ACCOUNT_KIND_COPY>;
 
+export const SKIN_DIALOG_SHORTCUT = "Skin & Cape…";
+
 // ---------------------------------------------------------------- 登录
 
 export const MICROSOFT_LOGIN_COPY = {

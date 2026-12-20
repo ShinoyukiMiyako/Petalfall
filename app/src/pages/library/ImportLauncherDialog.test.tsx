@@ -21,6 +21,7 @@ import { MODAL_CLOSE_LABEL } from "../../ui/Modal";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, deferred, instanceDto, resetRecorder, settle } from "../../test/launcher";
+import { LAUNCHER_SETTINGS_COPY } from "../settings/launcher-settings-copy";
 import { LIBRARY_COPY } from "./copy";
 import { IMPORT_LAUNCHER_COPY } from "./import-launcher-copy";
 import LibraryPage from "./index";
@@ -176,6 +177,18 @@ afterEach(() => {
 });
 
 describe("从其他启动器导入：选实例", () => {
+  it("可直接读取当前目录的版本设置，查看预览时不会写入", async () => {
+    ipc.overrides.set("preview_launcher_settings", () => ({ game_dir: "D:/Games/.minecraft", entries: [], broken: [] }));
+    await mount();
+    await openDialog();
+    click(button(IMPORT_LAUNCHER_COPY.readSettings));
+    await flush();
+    await afterMotion();
+    expect(dialog().querySelector("h2")?.textContent).toBe(LAUNCHER_SETTINGS_COPY.entry);
+    expect(text()).toContain(LAUNCHER_SETTINGS_COPY.emptyTitle);
+    expect(callsOf(ipc, "apply_launcher_settings")).toEqual([]);
+  });
+
   it("按来源分组列出默认位置的实例：版本与加载器、部分组件不导入的标签，读不出的单列原因", async () => {
     await mount();
     await openDialog();
@@ -261,7 +274,7 @@ describe("从其他启动器导入：选实例", () => {
     await flush();
     await afterMotion();
     expect(document.querySelector('[role="dialog"]:not([inert])')).toBeNull();
-    expect(nav.route).toEqual({ page: "settings", section: "game" });
+    expect(nav.route).toEqual({ page: "settings", section: "storage" });
   });
 
   it("选择的文件夹已是当前或已添加的游戏目录：当前的只说明版本已在实例库中、没有按钮；已添加的提示切换过去，按钮同样去游戏目录", async () => {
@@ -297,7 +310,7 @@ describe("从其他启动器导入：选实例", () => {
     await flush();
     await afterMotion();
     expect(document.querySelector('[role="dialog"]:not([inert])')).toBeNull();
-    expect(nav.route).toEqual({ page: "settings", section: "game" });
+    expect(nav.route).toEqual({ page: "settings", section: "storage" });
   });
 
   it("关闭弹窗重开后再次选择同一个文件夹会重新扫描，不复用上次的就绪缓存", async () => {
