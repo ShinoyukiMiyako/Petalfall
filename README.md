@@ -7,7 +7,7 @@
 <p align="center">面向中文玩家的开源 Minecraft: Java 版启动器，照顾国内网络下的下载体验。</p>
 
 <p align="center">
-  <a href="https://github.com/ShinoyukiMiyako/Petalfall/releases"><img alt="测试版的最新版本号" src="https://img.shields.io/github/v/release/ShinoyukiMiyako/Petalfall?include_prereleases&amp;filter=v*-beta*&amp;label=%E6%B5%8B%E8%AF%95%E7%89%88&amp;color=CF3080&amp;style=flat-square"></a>
+  <a href="https://github.com/ShinoyukiMiyako/Petalfall/releases"><img alt="正式版的最新版本号" src="https://img.shields.io/github/v/release/ShinoyukiMiyako/Petalfall?label=%E6%AD%A3%E5%BC%8F%E7%89%88&amp;color=CF3080&amp;style=flat-square"></a>
   <a href="https://github.com/ShinoyukiMiyako/Petalfall/actions/workflows/dev-build.yml"><img alt="dev 分支的构建状态" src="https://img.shields.io/github/actions/workflow/status/ShinoyukiMiyako/Petalfall/dev-build.yml?branch=dev&amp;label=%E6%9E%84%E5%BB%BA&amp;style=flat-square"></a>
   <a href="#下载与更新通道"><img alt="平台：Windows 10 / 11 x64" src="https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%2010%20%7C%2011%20x64-CF3080?style=flat-square"></a>
   <a href="#许可"><img alt="许可：AGPL-3.0 与素材独立许可" src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-AGPL--3.0%20%2B%20%E7%B4%A0%E6%9D%90%E7%8B%AC%E7%AB%8B%E8%AE%B8%E5%8F%AF-CF3080?style=flat-square"></a>
@@ -144,11 +144,8 @@
 
 ## 下载与更新通道
 
-> [!NOTE]
-> 正式版尚未发布，新玩家请安装测试版。测试版由已经作为预览版发布并验证过的提交晋级而来，发布得比预览版少；预览版的改动最先到，也最可能有问题。
-
-- **下载测试版**：打开 [GitHub Releases](https://github.com/ShinoyukiMiyako/Petalfall/releases)，选择标题为「测试版 <版本>」的最新一版，下载并运行 `Petalfall-Installer-<版本>-x64.exe`。它被安全软件拦下时，改用同一个 Release 里的 NSIS 安装包 `Petalfall_<版本>_x64-setup.exe`。
-- **官网**：<https://petalfall.org>，首页的下载按钮给出当前建议安装的版本。
+- **官网**：<https://petalfall.org>，首页的下载按钮直接提供最新的正式版安装程序。
+- **GitHub Releases**：打开 [GitHub Releases](https://github.com/ShinoyukiMiyako/Petalfall/releases)，选择标有 `Latest`（标题为「正式版 <版本>」）的最新正式版，下载并运行 `Petalfall-Installer-<版本>-x64.exe`。它被安全软件拦下时，改用同一个 Release 里的 NSIS 安装包 `Petalfall_<版本>_x64-setup.exe`。
 
 > [!IMPORTANT]
 > 安装包没有代码签名，Windows 可能提示「Windows 已保护你的电脑」：确认文件来自官网或本仓库的 Releases 页后，点「更多信息」，再点「仍要运行」。核对 SHA-256 的步骤见 [SECURITY.md](SECURITY.md)。
@@ -158,7 +155,7 @@
 <details>
 <summary><b>三个通道的区别、更新通道与换通道</b></summary>
 
-落樱分通道发布，「设置 · 关于」里的标签写着装的是哪个通道。正式版还没有发布。
+落樱分通道发布，「设置 · 关于」里的标签写着装的是哪个通道。日常使用建议安装正式版。
 
 **预览版**
 
@@ -174,7 +171,7 @@
 - 自更新：默认按测试版检查更新，可在「设置 · 关于」里改
 - 安装包：官网 <https://petalfall.org>，或 [GitHub Releases](https://github.com/ShinoyukiMiyako/Petalfall/releases) 上每版一个预发布 `v<版本>`（标题为「测试版 <版本>」），永久保留，附有 `SHA256SUMS`
 
-**正式版（尚未发布）**
+**正式版**
 
 - 出自：main 分支，同一基础号的最后一个测试版从 beta 晋级而来，源码与它相同
 - 版本号：`X.Y.Z`，从 `1.0.0` 开始；补丁版本只发正式版
@@ -332,6 +329,6 @@ Rust 侧各 crate 自带单元测试，涉及网络的流程用 wiremock 在本�
 - **附加条款**：依 AGPL 第 7 条，代码另附三项条款：保留版权与署名声明；向他人提供修改版的构建产物时，须改用不会与「落樱」「Petalfall」混淆的名称与图标，并写明它不出自原作者；不授予名称与徽记的商标权。全文见 [LICENSE-ADDITIONAL-TERMS.md](LICENSE-ADDITIONAL-TERMS.md)。
 - **素材**：应用图标、像素花瓣徽记等列在 [LICENSE-ASSETS.md](LICENSE-ASSETS.md) 里的原创美术与品牌素材不按 AGPL 授权，另以 [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/deed.zh-hans) 授权：可以非商业地原样转发并署名，不得商用，不得分享改作后的版本（例外：[LICENSE-ASSETS.md](LICENSE-ASSETS.md) 第 10 节第二段所列的机械改动可以非商业地原样分享；只为向本仓库提出贡献，可以在 GitHub 上本仓库的 fork、分支与 PR 中公开其他修改，徽记母版与应用图标除外，期限与其他限制见该节）；安装包里的素材同样如此。适用的文件与署名方式见 [LICENSE-ASSETS.md](LICENSE-ASSETS.md)，协议法律文本见 [LICENSES/CC-BY-NC-ND-4.0.txt](LICENSES/CC-BY-NC-ND-4.0.txt)。
 - **适用时间**：附加条款与素材许可按出处判断：从 https://github.com/ShinoyukiMiyako/Petalfall 加入这两个文件的那次提交及以它为祖先的提交取得的代码与素材，以及用它们构建的程序，都适用，复制进别的仓库、改写历史或删掉这两个文件也一样。从那次提交之前已经存在的提交或 dev.18 及之前的发行版取得的内容，仍按当时随附的许可，不受影响。
-- **第三方**：依赖与字体按各自的许可，清单由 `app/scripts/third-party-licenses.mjs` 在构建时从依赖树生成，可以在应用的「设置 · 关于 · 第三方许可」里查看。官方发行版在构建时注入并内嵌的模组中文名对照表整理自 MC 百科（`mcmod.cn`），按 [CC BY-NC-SA 3.0 CN](https://creativecommons.org/licenses/by-nc-sa/3.0/cn/) 署名并共享（公开仓库仅保留摘要文件 `crates/petalfall-modplatform/data/mcmod-names.sha256`，自行克隆构建默认以空表编译；商用构建不得注入该表）。
+- **第三方**：依赖与字体按各自的许可，清单由 `app/scripts/third-party-licenses.mjs` 在构建时从依赖树生成，可以在应用的「设置 · 关于 · 第三方许可」里查看。官方发行版在构建时注入并内嵌的模组与整合包中文名对照表整理自 MC 百科（`mcmod.cn`），按 [CC BY-NC-SA 3.0 CN](https://creativecommons.org/licenses/by-nc-sa/3.0/cn/) 署名并共享（公开仓库仅保留摘要文件 `crates/petalfall-modplatform/data/mcmod-names.sha256`，自行克隆构建默认以空表编译；商用构建不得注入该表）。
 - **贡献**：向本项目提交贡献前要先签署[贡献者许可协议（CLA）](CLA.md)，流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。素材文件的贡献只经 CLA 授权维护者，被维护者合并进本仓库（定义见 LICENSE-ASSETS.md 第 2.1 节）后由维护者按 CC BY-NC-ND 4.0 发布，见 CONTRIBUTING.md 的「素材」一节。
 - **Minecraft**：Minecraft 是 Mojang Studios 的商标。本项目与 Mojang、Microsoft 无关，也未获得它们的认可。
