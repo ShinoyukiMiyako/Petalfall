@@ -9,11 +9,6 @@
   padding: var(--sk-space-48) var(--sk-space-24);
 }
 
-.actions {
-  display: flex;
-  gap: var(--sk-space-8);
-}
-
 .detail {
   box-sizing: border-box;
   width: 100%;
@@ -25,8 +20,8 @@
   border-radius: var(--sk-r-sm);
   background: var(--sk-bg-2);
   font-family: var(--sk-mono);
-  font-size: var(--sk-fs-mono-sm);
-  line-height: var(--sk-lh-mono-sm);
+  font-size: var(--sk-fs-mono);
+  line-height: var(--sk-lh-mono);
   color: var(--sk-text-2);
   white-space: pre-wrap;
   word-break: break-word;

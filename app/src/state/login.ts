@@ -52,3 +52,14 @@ export function deviceCodeRemaining(device: Extract<DeviceLogin, { status: "wait
 export function deviceCodeExpired(device: DeviceLogin, now: number): boolean {
   return device.status === "waiting" && now >= device.expiresAt;
 }
+
+/** 微软设备码登录的验证页。只有它认 otc 参数，别的地址带上了也不知道会怎样。 */
+const MICROSOFT_LINK_PAGE = "https://www.microsoft.com/link";
+
+/**
+ * 「复制并打开网页」打开的网址：验证页正好是 www.microsoft.com/link 时带上 otc 参数，网页打开时代码已经填好；
+ * 其余地址原样打开。代码失效时带参数的网址直接是错误页、没有输入框，所以界面另留打开原网址的入口。
+ */
+export function prefilledVerificationUri(verificationUri: string, userCode: string): string {
+  return verificationUri === MICROSOFT_LINK_PAGE ? `${verificationUri}?otc=${encodeURIComponent(userCode)}` : verificationUri;
+}

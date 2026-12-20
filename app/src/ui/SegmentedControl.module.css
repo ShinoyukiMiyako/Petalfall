@@ -73,13 +73,28 @@
   cursor: not-allowed;
 }
 
+/* 按下立即回应：未选项铺一层按压底（选中块滑来时盖住它） */
+.item:active:not(:disabled, [aria-checked="true"]) {
+  background: var(--sk-fill-press);
+}
+
+/* 圆角由组件经 style 传入：布局动画只校正 style 里的圆角 */
 .thumb {
   position: absolute;
   inset: 0;
   z-index: 0;
-  border-radius: var(--sk-r-xs);
   background: var(--sk-surface);
   box-shadow: var(--sk-shadow-sm), 0 0 0 1px var(--sk-line);
+  transition: scale var(--sk-spring-tap-dur) var(--sk-spring-tap);
+}
+
+/* 按住已选项时选中块轻缩：用独立的 scale 属性，不碰布局动画写在 transform 上的投影 */
+.item:active:not(:disabled) .thumb {
+  scale: 0.96;
+}
+
+:global([data-sk-reduced]) .item:active .thumb {
+  scale: none;
 }
 
 /* 夜樱的 surface 与凹槽 bg-2 几乎同色，选中块改用更亮一级的底与更明显的外环 */
@@ -97,16 +112,25 @@
   min-width: 0;
 }
 
+/* 裁切框取小字行高：沿用选项的单倍行高时，英文 g、p、y 的降部会被切掉 */
 .label {
   min-width: 0;
   overflow: hidden;
+  line-height: var(--sk-lh-small);
   text-overflow: ellipsis;
 }
 
+/*
+ * 计数槽按位数定宽、右对齐，位数在定宽以内变化时项不变宽，后面的项与相邻控件不被推开。
+ * 1ch 取的是字体里比例数字 0 的宽，不是一位等宽数字：界面字体的 0 比等宽数字宽约一成，按位数乘 1ch 的槽放下这么多位还略有余
+ */
 .count {
+  min-width: calc(var(--segment-count-digits) * 1ch);
   color: var(--sk-text-2);
   font-size: var(--sk-fs-micro);
   font-variant-numeric: tabular-nums;
+  text-align: end;
+  transition: color var(--sk-dur-hover) var(--sk-ease);
 }
 
 .item[aria-checked="true"] .count {

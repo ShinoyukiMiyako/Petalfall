@@ -1,0 +1,13 @@
+/* 内联的宽高就是 bloomSize 的盒子，居中用的内边距算在盒子里面 */
+.stage {
+  display: block;
+  flex: none;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+/* 弹窗入场的缩放动画期间位图会被临时再缩放，保持最近邻，不让像素画发糊 */
+.art {
+  display: block;
+  image-rendering: pixelated;
+}

@@ -3,7 +3,7 @@ import { CRASH_CATEGORIES, type CrashCategoryName } from "../../copy/flows";
 import { bestLocalRuntime, runtimeComplete } from "../../domain/rules";
 import type { Task } from "../../domain/types";
 import type { LaunchView } from "../../launch/launchView";
-import type { JavaInstallationDto } from "../../state/queries/catalog";
+import type { GpuAdapterDto, GpuAdaptersDto, JavaInstallationDto } from "../../state/queries/catalog";
 import type { CrashClueDto, CrashReportDto, HistoryEvent, InstalledMod, UpdateCandidate, UpdateHold, WorldDto } from "../../state/queries/instance";
 import { applyPhase, sessionLaunched, startSession } from "../../state/session";
 import { newTask } from "../../state/tasks";
@@ -12,9 +12,13 @@ import {
   adjustModSort,
   autoJavaPick,
   batchAvailability,
+  batchLockAvailability,
   batchRemovalRelations,
   crashFixes,
+  crashFixRowEstimate,
+  crashRanAfter,
   crashFixKey,
+  creationFinished,
   creationRef,
   creationRefEqual,
   deletableWorldCount,
@@ -25,40 +29,53 @@ import {
   enabledFileName,
   filterMods,
   hasFlags,
+  hasGraphicsClue,
+  heldInstallStage,
   historyItems,
   installStage,
   instanceFolderPath,
+  isolationSwitchStep,
   isNewMod,
   isCrashActive,
   isPendingModUpdate,
   javaChoice,
   javaFit,
+  lockableRows,
+  lockedRows,
+  markPackRows,
   matchSuspect,
   modCounts,
+  modpackSyncHolds,
   modRows,
   modTotals,
+  offersUpdateAfter,
   overridesHeap,
   overviewBanner,
+  packModCount,
+  packsPlaceholderRows,
   pageViewEqual,
   parseDimension,
   peekLayout,
   peekPerRow,
+  peekPlaceholder,
   presetFlags,
   RESOLUTION_LIMITS,
   removalRelations,
   sortRows,
   sortWorlds,
   playtimeNote,
+  tabStep,
   toggleFlags,
   weeklyHours,
   workLock,
+  worldsPlaceholder,
   type CrashFix,
   type CrashFixContext,
 } from "./model";
 import { isolationByPolicy } from "../../domain/rules";
 
 function java(path: string, major: number, minor: number, is64 = true, vendor = "Microsoft"): JavaInstallationDto {
-  return { path, version: { major, minor, security: 0, build: 0, raw: `${major}.${minor}` }, is_64bit: is64, vendor, source: "registry", missing_files: [] };
+  return { path, version: { major, minor, security: 0, patch: 0, build: 0, raw: `${major}.${minor}` }, is_64bit: is64, vendor, source: "registry", missing_files: [] };
 }
 
 function mod(fileName: string, over: Partial<InstalledMod> = {}, meta: Partial<NonNullable<InstalledMod["metadata"]>> | null = {}): InstalledMod {
@@ -136,6 +153,21 @@ function report(diagnoses: CrashClueDto[], over: Partial<CrashReportDto> = {}): 
   };
 }
 
+function gpuAdapter(name: string, over: Partial<GpuAdapterDto> = {}): GpuAdapterDto {
+  return { name, vendor_id: 0x10de, dedicated_video_memory_mb: 8188, high_performance: false, power_saving: false, ...over };
+}
+
+/** 台式机只接一块独显：两种偏好挑的是同一块，开不开独显偏好都不换显卡。 */
+const SINGLE_GPU: GpuAdaptersDto = { adapters: [gpuAdapter("AMD Radeon RX 7800 XT", { vendor_id: 0x1002, high_performance: true, power_saving: true })], switchable: false };
+/** 笔记本的核显加独显：省电偏好挑核显，高性能偏好挑独显。 */
+const HYBRID_GPU: GpuAdaptersDto = {
+  adapters: [
+    gpuAdapter("NVIDIA GeForce RTX 4060 Laptop GPU", { high_performance: true }),
+    gpuAdapter("Intel(R) UHD Graphics", { vendor_id: 0x8086, dedicated_video_memory_mb: 128, power_saving: true }),
+  ],
+  switchable: true,
+};
+
 const ctx = (over: Partial<CrashFixContext> = {}): CrashFixContext => ({
   memoryMb: 4096,
   followsGlobal: true,
@@ -144,6 +176,8 @@ const ctx = (over: Partial<CrashFixContext> = {}): CrashFixContext => ({
   jvmArgs: "",
   runtimes: [],
   requiredJava: 21,
+  gpu: SINGLE_GPU,
+  preferDedicatedGpu: false,
   ...over,
 });
 
@@ -155,10 +189,30 @@ describe("上次崩溃判定", () => {
     expect(isCrashActive(null, null, "ready")).toBe(false);
   });
 
-  it("启动中与运行中一律不提示", () => {
+  it("启动中与运行中一律不提示；启动前检查不清除崩溃提示", () => {
     expect(isCrashActive(5000, 4000, "loading")).toBe(false);
     expect(isCrashActive(5000, 4000, "running")).toBe(false);
+    expect(isCrashActive(5000, 4000, "checking")).toBe(true);
     expect(isCrashActive(5000, 4000, "crashed")).toBe(true);
+  });
+
+  it("这份崩溃之后又跑起来过：上次游玩还是旧值也不再提示；换了一份崩溃照常提示", () => {
+    expect(isCrashActive(5000, 4000, "stopped", 5000)).toBe(false);
+    expect(isCrashActive(5000, 4000, "ready", 5000)).toBe(false);
+    expect(isCrashActive(5000, 4000, "stopped", 3000)).toBe(true);
+    expect(isCrashActive(5000, 4000, "stopped", null)).toBe(true);
+  });
+
+  it("运行中记下此刻的崩溃时刻，又崩了一次清掉，其余时候保持", () => {
+    expect(crashRanAfter(null, 5000, "running")).toBe(5000);
+    expect(crashRanAfter(3000, 5000, "running")).toBe(5000);
+    expect(crashRanAfter(null, null, "running")).toBeNull();
+    expect(crashRanAfter(5000, 5000, "stopped")).toBe(5000);
+    expect(crashRanAfter(5000, 5000, "ready")).toBe(5000);
+    expect(crashRanAfter(5000, 5000, "checking")).toBe(5000);
+    expect(crashRanAfter(5000, 5000, "loading")).toBe(5000);
+    expect(crashRanAfter(5000, 5000, "crashed")).toBeNull();
+    expect(crashRanAfter(null, 5000, "ready")).toBeNull();
   });
 });
 
@@ -172,20 +226,24 @@ describe("工作目录与实例设置的锁", () => {
   it("与启动、运行和改动中兼容：这些活动下照常可用", () => {
     for (const activity of [null, "launching", "running", "modifying"] as const) expect(workLock(false, activity)).toBeNull();
   });
+  it("正在复制（含排着的复制任务）锁住；升级中由安装中报出", () => {
+    expect(workLock(false, "cloning")).toBe("cloning");
+    expect(workLock(true, "upgrading")).toBe("installing");
+  });
 });
 
 describe("整页订阅的启动视图", () => {
   const T0 = 1_700_000_000_000;
   const account = { uuid: "u", name: "Steve", kind: "microsoft" as const };
   const repair = (status: Task["status"], progress: number, speedBps: number, id = "repair-1"): Task => ({
-    ...newTask({ id, kind: "game", title: "补全 生存", detail: "", instanceId: "生存", spec: { command: "repair", args: { versionId: "生存" } } }, T0),
+    ...newTask({ gameDir: "D:/Games/.minecraft", id, kind: "game", title: "补全 生存", detail: "", instanceId: "生存", spec: { command: "repair", args: { versionId: "生存" } } }, T0),
     status,
     progress,
     speedBps,
   });
   const installing = (task: Task | null, queuePosition: number | null): LaunchView => ({ kind: "installing", task, queuePosition });
   const downloading = (done: number) => {
-    const session = applyPhase(startSession("生存", "launch-1", account, T0, null), { taskId: "launch-1", phase: "downloading", stageIndex: 3, download: { done, total: 100, bytes: 0, totalBytes: null, speedBps: 2048 } }, T0 + done);
+    const session = applyPhase(startSession("生存", "launch-1", account, T0, null), { taskId: "launch-1", phase: "downloading", stageIndex: 4, download: { done, total: 100, bytes: 0, totalBytes: null, speedBps: 2048 } }, T0 + done);
     if (session.phase !== "downloading") throw new Error("应在下载阶段");
     return { kind: "loading", session, phase: session.phase } as const satisfies LaunchView;
   };
@@ -209,12 +267,17 @@ describe("整页订阅的启动视图", () => {
   it("种类、加载阶段、结束原因与损坏原因变了算不同", () => {
     const preparing = { ...downloading(0), phase: "preparing" } as const;
     expect(pageViewEqual(preparing, downloading(0))).toBe(false);
-    expect(pageViewEqual(downloading(0), { kind: "ready", busyElsewhere: false })).toBe(false);
-    expect(pageViewEqual({ kind: "ready", busyElsewhere: false }, { kind: "ready", busyElsewhere: true })).toBe(false);
+    expect(pageViewEqual(downloading(0), { kind: "ready", admission: null })).toBe(false);
+    expect(pageViewEqual({ kind: "ready", admission: null }, { kind: "ready", admission: { kind: "loading", by: "B" } })).toBe(false);
+    expect(pageViewEqual({ kind: "ready", admission: { kind: "loading", by: "B" } }, { kind: "ready", admission: { kind: "working_dir", by: "B" } })).toBe(false);
+    expect(pageViewEqual({ kind: "ready", admission: { kind: "loading", by: "B" } }, { kind: "ready", admission: { kind: "loading", by: "B" } })).toBe(true);
     const ended = downloading(0).session;
     expect(pageViewEqual({ kind: "stopped", session: ended, reason: "exited" }, { kind: "stopped", session: ended, reason: "cancelled" })).toBe(false);
     expect(pageViewEqual({ kind: "broken", reason: "缺少版本文件", reimport: false }, { kind: "broken", reason: "缺少库文件", reimport: false })).toBe(false);
     expect(pageViewEqual({ kind: "broken", reason: "缺少版本文件", reimport: false }, { kind: "broken", reason: "缺少版本文件", reimport: true })).toBe(false);
+    expect(pageViewEqual({ kind: "checking", since: T0 }, { kind: "checking", since: T0 })).toBe(true);
+    expect(pageViewEqual({ kind: "checking", since: T0 }, { kind: "checking", since: T0 + 1 })).toBe(false);
+    expect(pageViewEqual({ kind: "checking", since: T0 }, { kind: "ready", admission: null })).toBe(false);
   });
 });
 
@@ -222,33 +285,53 @@ describe("存档行「进入」的禁用原因", () => {
   const both = { singleplayer: true, multiplayer: true };
   const legacy = { singleplayer: false, multiplayer: true };
 
-  it("可用：就绪、版本支持、这一局没在跑；别的实例占着游戏进程不算", () => {
-    expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: null, usedBy: null }, "ready", false)).toBeNull();
+  const free = { status: "ready", quickPlay: both, activity: null, usedBy: null, baseBusy: null } as const;
+  const baseRunning = { id: "1.21.1", activity: "running" } as const;
+  const loadingElsewhere = { kind: "loading", by: "创造" } as const;
+  const sharedDir = { kind: "working_dir", by: "创造" } as const;
+
+  it("可用：就绪、版本支持、这一局没在跑，准入也不挡", () => {
+    expect(enterWorldBlock(free, "ready", false, null)).toBeNull();
     // 已结束、失败、崩溃的会话不挡再次进入
-    for (const view of ["stopped", "failed", "crashed"] as const) expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: null, usedBy: null }, view, false)).toBeNull();
+    for (const view of ["stopped", "failed", "crashed"] as const) expect(enterWorldBlock(free, view, false, null)).toBeNull();
   });
 
-  it("自上而下取第一条：安装中 > 损坏 > 版本信息不完整 > 版本不支持 > 备份中 > 被当作基底 > 正在启动 > 正在运行", () => {
-    expect(enterWorldBlock({ status: "installing", quickPlay: null, activity: null, usedBy: null }, "loading", false)).toBe("installing");
-    expect(enterWorldBlock({ status: "broken", quickPlay: null, activity: null, usedBy: null }, "running", false)).toBe("broken");
-    expect(enterWorldBlock({ status: "ready", quickPlay: null, activity: null, usedBy: null }, "running", false)).toBe("unknownVersion");
-    expect(enterWorldBlock({ status: "ready", quickPlay: legacy, activity: "backing_up", usedBy: null }, "ready", true)).toBe("legacy");
-    expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: "backing_up", usedBy: "FAB" }, "running", false)).toBe("backingUp");
-    expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: null, usedBy: null }, "loading", true)).toBe("backingUp");
-    expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: "inherited", usedBy: "FAB" }, "ready", false)).toEqual({ kind: "inherited", usedBy: "FAB" });
-    expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: null, usedBy: null }, "loading", false)).toBe("launching");
-    expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: null, usedBy: null }, "running", false)).toBe("running");
+  it("自上而下取第一条：安装中 > 损坏 > 版本信息不完整 > 版本不支持 > 备份中 > 被当作基底 > 依赖的实例正忙 > 正在启动 > 正在运行 > 准入", () => {
+    expect(enterWorldBlock({ ...free, status: "installing", quickPlay: null }, "loading", false, sharedDir)).toBe("installing");
+    expect(enterWorldBlock({ ...free, status: "broken", quickPlay: null }, "running", false, sharedDir)).toBe("broken");
+    expect(enterWorldBlock({ ...free, quickPlay: null }, "running", false, sharedDir)).toBe("unknownVersion");
+    expect(enterWorldBlock({ ...free, quickPlay: legacy, activity: "backing_up" }, "ready", true, sharedDir)).toBe("legacy");
+    expect(enterWorldBlock({ ...free, activity: "backing_up", usedBy: "FAB", baseBusy: baseRunning }, "running", false, sharedDir)).toBe("backingUp");
+    expect(enterWorldBlock(free, "loading", true, sharedDir)).toBe("backingUp");
+    expect(enterWorldBlock({ ...free, activity: "inherited", usedBy: "FAB", baseBusy: baseRunning }, "ready", false, sharedDir)).toEqual({ kind: "inherited", usedBy: "FAB" });
+    expect(enterWorldBlock({ ...free, baseBusy: baseRunning }, "ready", false, sharedDir)).toEqual({ kind: "base_busy", base: "1.21.1", activity: "running" });
+    expect(enterWorldBlock(free, "checking", false, sharedDir)).toBe("checking");
+    expect(enterWorldBlock({ ...free, baseBusy: baseRunning }, "checking", false, null)).toEqual({ kind: "base_busy", base: "1.21.1", activity: "running" });
+    expect(enterWorldBlock(free, "loading", false, null)).toBe("launching");
+    expect(enterWorldBlock(free, "running", false, null)).toBe("running");
+    expect(enterWorldBlock(free, "ready", false, sharedDir)).toEqual(sharedDir);
+  });
+
+  it("准入：另一局正在加载、另一局占着同一个工作目录都挡，失败、已结束的会话视图下同样挡", () => {
+    expect(enterWorldBlock(free, "ready", false, loadingElsewhere)).toEqual(loadingElsewhere);
+    for (const view of ["stopped", "failed", "crashed"] as const) expect(enterWorldBlock(free, view, false, sharedDir)).toEqual(sharedDir);
+  });
+
+  it("正在复制：排在移动之后、备份之前", () => {
+    expect(enterWorldBlock({ ...free, activity: "cloning" }, "ready", false, null)).toBe("cloning");
+    expect(enterWorldBlock({ ...free, activity: "cloning", usedBy: "FAB" }, "ready", true, null)).toBe("cloning");
+    expect(enterWorldBlock({ ...free, activity: "moving" }, "ready", false, null)).toBe("moving");
   });
 
   it("只看单人位：能加入服务器、不能进存档的版本照样禁用", () => {
-    expect(enterWorldBlock({ status: "ready", quickPlay: { singleplayer: false, multiplayer: false }, activity: null, usedBy: null }, "ready", false)).toBe("legacy");
-    expect(enterWorldBlock({ status: "ready", quickPlay: { singleplayer: true, multiplayer: false }, activity: null, usedBy: null }, "ready", false)).toBeNull();
+    expect(enterWorldBlock({ ...free, quickPlay: { singleplayer: false, multiplayer: false } }, "ready", false, null)).toBe("legacy");
+    expect(enterWorldBlock({ ...free, quickPlay: { singleplayer: true, multiplayer: false } }, "ready", false, null)).toBeNull();
   });
 
   it("备份中：后端报 backing_up，或前端已有排着、进行中的存档任务；改 Mod 不挡", () => {
-    expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: "backing_up", usedBy: null }, "ready", false)).toBe("backingUp");
-    expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: null, usedBy: null }, "ready", true)).toBe("backingUp");
-    expect(enterWorldBlock({ status: "ready", quickPlay: both, activity: "modifying", usedBy: null }, "ready", false)).toBeNull();
+    expect(enterWorldBlock({ ...free, activity: "backing_up" }, "ready", false, null)).toBe("backingUp");
+    expect(enterWorldBlock(free, "ready", true, null)).toBe("backingUp");
+    expect(enterWorldBlock({ ...free, activity: "modifying" }, "ready", false, null)).toBeNull();
   });
 });
 
@@ -259,6 +342,35 @@ describe("删除时一起走的存档", () => {
     expect(deletableWorldCount({ isolated: false, worldCount: 7 })).toBe(0);
     expect(deletableWorldCount({ isolated: null, worldCount: 7 })).toBeNull();
     expect(deletableWorldCount({ isolated: true, worldCount: null })).toBeNull();
+  });
+});
+
+describe("切换隔离前要不要先说明存档去向", () => {
+  const vanilla = { isolated: false, worldCount: 2, loader: "vanilla" as const, extraLoaders: [], releaseType: "release" as const };
+  const fabric = { ...vanilla, loader: "fabric" as const };
+
+  it("共用 .minecraft、那里有存档、改完要隔离时才弹", () => {
+    expect(isolationSwitchStep(vanilla, "mod_loaders_and_non_release", "enabled")).toBe("dialog");
+    expect(isolationSwitchStep(vanilla, "all", "follow_global")).toBe("dialog");
+    expect(isolationSwitchStep(fabric, "disabled", "follow_global")).toBe("save");
+    expect(isolationSwitchStep(vanilla, "mod_loaders_and_non_release", "follow_global")).toBe("save");
+    expect(isolationSwitchStep(vanilla, "all", "disabled")).toBe("save");
+  });
+
+  it("共用处没有存档、改完要隔离时先读预览：那里可能只有键位与服务器列表；不换位置时照常直接保存", () => {
+    const empty = { ...vanilla, worldCount: 0 };
+    expect(isolationSwitchStep(empty, "all", "enabled")).toBe("probe");
+    expect(isolationSwitchStep(empty, "all", "follow_global")).toBe("probe");
+    expect(isolationSwitchStep(empty, null, "follow_global")).toBe("probe");
+    expect(isolationSwitchStep(empty, "all", "disabled")).toBe("save");
+    expect(isolationSwitchStep({ ...empty, loader: "fabric" }, "disabled", "follow_global")).toBe("save");
+  });
+
+  it("已隔离、读不出时都不弹；全局档位还没读到时交给弹窗里的预览", () => {
+    expect(isolationSwitchStep({ ...vanilla, isolated: true }, "all", "enabled")).toBe("save");
+    expect(isolationSwitchStep({ ...vanilla, isolated: null }, "all", "enabled")).toBe("save");
+    expect(isolationSwitchStep({ ...vanilla, worldCount: null }, "all", "enabled")).toBe("save");
+    expect(isolationSwitchStep(vanilla, null, "follow_global")).toBe("dialog");
   });
 });
 
@@ -279,12 +391,28 @@ describe("Mod 总数", () => {
 
 
 describe("概览横幅取最高严重度", () => {
-  it("失败与崩溃（danger）压过损坏（warn）压过安装中（info）", () => {
+  it("失败与崩溃（danger）压过损坏（warn）压过安装中与检查更新（info）", () => {
     expect(overviewBanner("failed", true)).toBe("failed");
     expect(overviewBanner("broken", true)).toBe("crashed");
+    expect(overviewBanner("checking", true)).toBe("crashed");
     expect(overviewBanner("broken", false)).toBe("broken");
     expect(overviewBanner("installing", false)).toBe("installing");
+    expect(overviewBanner("checking", false)).toBe("checking");
     expect(overviewBanner("ready", false)).toBeNull();
+  });
+});
+
+describe("换标签时面板的来向", () => {
+  const ORDER = ["overview", "mods", "settings", "logs", "crash"] as const;
+  it("新标签在旧标签右边从右侧进来，左边从左侧进来，隔几个都一样", () => {
+    expect(tabStep(ORDER, "overview", "mods")).toBe(1);
+    expect(tabStep(ORDER, "mods", "crash")).toBe(1);
+    expect(tabStep(ORDER, "logs", "settings")).toBe(-1);
+    expect(tabStep(ORDER, "crash", "overview")).toBe(-1);
+  });
+
+  it("不在顺序里的标签直接报错，不猜一个方向", () => {
+    expect(() => tabStep<string>(ORDER, "overview", "history")).toThrow("不在标签顺序里");
   });
 });
 
@@ -292,7 +420,7 @@ describe("新建与导入还没装好", () => {
   const T0 = 1_700_000_000_000;
   const NAME = "周末生存";
   const task = (id: string, command: string, status: Task["status"], over: Partial<Task> = {}): Task => ({
-    ...newTask({ id, kind: "game", title: `任务 ${id}`, detail: "", instanceId: NAME, spec: { command, args: {} } }, T0),
+    ...newTask({ gameDir: "D:/Games/.minecraft", id, kind: "game", title: `任务 ${id}`, detail: "", instanceId: NAME, spec: { command, args: {} } }, T0),
     status,
     ...over,
   });
@@ -309,7 +437,24 @@ describe("新建与导入还没装好", () => {
       task("java", "install_java", "running", { instanceId: null }),
     ];
     expect(creationRef(others, NAME)).toBeNull();
-    expect(creationRef([...others, task("pack", "install_modpack", "queued")], NAME)).toEqual({ id: "pack", status: "queued", title: "任务 pack", modpack: true, error: null });
+    expect(creationRef([...others, task("pack", "install_modpack", "queued")], NAME)).toEqual({
+      id: "pack",
+      status: "queued",
+      title: "任务 pack",
+      modpack: true,
+      error: null,
+      finishedAt: null,
+    });
+  });
+
+  it("从其他启动器导入同样挂在还没装好的实例名下；它不是整合包，失败说明不按整合包的口径", () => {
+    expect(creationRef([task("foreign", "import_foreign_instance", "running")], NAME)).toMatchObject({ id: "foreign", status: "running", modpack: false });
+    expect(installStage(placeholder, creationRef([task("t", "import_foreign_instance", "failed", { error: failure })], NAME), false)).toEqual({
+      kind: "failed",
+      taskId: "t",
+      modpack: false,
+      error: failure,
+    });
   });
 
   it("进行中的优先于更晚建的已结束任务；都结束时取最近建的，建的时刻相同取排在后面的", () => {
@@ -331,20 +476,43 @@ describe("新建与导入还没装好", () => {
     expect(creationRefEqual(failedA, failedB)).toBe(false);
     expect(creationRefEqual(null, null)).toBe(true);
     expect(creationRefEqual(before, null)).toBe(false);
+    const doneA = creationRef([task("t", "install_version", "done", { finishedAt: T0 + 10 })], NAME);
+    const doneB = creationRef([task("t", "install_version", "done", { finishedAt: T0 + 20 })], NAME);
+    expect(creationRefEqual(doneA, doneB)).toBe(false);
+  });
+
+  it("刚完成的新建交给收尾：只有已完成的才算，带完成时刻；完成了却没有时刻是状态层的约定坏了", () => {
+    expect(creationFinished(null)).toEqual([]);
+    expect(creationFinished(creationRef([task("t", "install_version", "running")], NAME))).toEqual([]);
+    expect(creationFinished(creationRef([task("t", "install_version", "failed", { error: failure, finishedAt: T0 + 5 })], NAME))).toEqual([]);
+    expect(creationFinished(creationRef([task("t", "install_version", "done", { finishedAt: T0 + 5 })], NAME))).toEqual([{ id: "t", finishedAt: T0 + 5 }]);
+    expect(() => creationFinished(creationRef([task("t", "install_version", "done", { finishedAt: null })], NAME))).toThrow("已完成的任务 t 没有完成时刻");
+  });
+
+  it("刚完成、还在收尾时照旧按在跑画，标题沿用任务的；收尾过了、或不是完成（失败、取消）都按实际阶段", () => {
+    const done = creationRef([task("t", "install_version", "done", { finishedAt: T0 + 5 })], NAME);
+    const landing = installStage(placeholder, done, false);
+    expect(heldInstallStage(landing, done, new Set(["t"]))).toEqual({ kind: "running", title: "任务 t" });
+    expect(heldInstallStage({ kind: "none" }, done, new Set(["t"]))).toEqual({ kind: "running", title: "任务 t" });
+    expect(heldInstallStage(landing, done, new Set())).toEqual({ kind: "landing" });
+    expect(heldInstallStage(landing, done, new Set(["别的任务"]))).toEqual({ kind: "landing" });
+    const cancelled = creationRef([task("t", "install_version", "cancelled", { finishedAt: T0 + 5 })], NAME);
+    expect(heldInstallStage(installStage(placeholder, cancelled, false), cancelled, new Set(["t"]))).toEqual({ kind: "landing" });
+    expect(heldInstallStage({ kind: "none" }, null, new Set(["t"]))).toEqual({ kind: "none" });
   });
 
   it("任务在排队或在跑：占位项与扫到了半成品目录的实例一样只给说明", () => {
     const queued = creationRef([task("q", "install_version", "queued")], NAME);
     const running = creationRef([task("r", "install_modpack", "running")], NAME);
-    expect(installStage(placeholder, queued)).toEqual({ kind: "queued", title: "任务 q" });
-    expect(installStage(placeholder, running)).toEqual({ kind: "running", title: "任务 r" });
-    expect(installStage(scanned("installing"), running)).toEqual({ kind: "running", title: "任务 r" });
+    expect(installStage(placeholder, queued, false)).toEqual({ kind: "queued", title: "任务 q" });
+    expect(installStage(placeholder, running, false)).toEqual({ kind: "running", title: "任务 r" });
+    expect(installStage(scanned("installing"), running, false)).toEqual({ kind: "running", title: "任务 r" });
   });
 
   it("占位项的任务结束、重扫还没回来：完成与取消都等扫描结果；失败给原因与要重试的任务", () => {
-    expect(installStage(placeholder, creationRef([task("t", "install_version", "done")], NAME))).toEqual({ kind: "landing" });
-    expect(installStage(placeholder, creationRef([task("t", "install_version", "cancelled")], NAME))).toEqual({ kind: "landing" });
-    expect(installStage(placeholder, creationRef([task("t", "install_modpack", "failed", { error: failure })], NAME))).toEqual({
+    expect(installStage(placeholder, creationRef([task("t", "install_version", "done")], NAME), false)).toEqual({ kind: "landing" });
+    expect(installStage(placeholder, creationRef([task("t", "install_version", "cancelled")], NAME), false)).toEqual({ kind: "landing" });
+    expect(installStage(placeholder, creationRef([task("t", "install_modpack", "failed", { error: failure })], NAME), false)).toEqual({
       kind: "failed",
       taskId: "t",
       modpack: true,
@@ -353,20 +521,43 @@ describe("新建与导入还没装好", () => {
   });
 
   it("扫描里还记着后端在新建、导入，前端任务已经结束：这份扫描是旧的，等重扫", () => {
-    expect(installStage(scanned("installing"), creationRef([task("t", "install_version", "done")], NAME))).toEqual({ kind: "landing" });
-    expect(installStage(scanned("installing"), null)).toEqual({ kind: "landing" });
+    expect(installStage(scanned("installing"), creationRef([task("t", "install_version", "done")], NAME), false)).toEqual({ kind: "landing" });
+    expect(installStage(scanned("installing"), null, false)).toEqual({ kind: "landing" });
+  });
+
+  it.each([
+    ["更新", "update_modpack", "running"],
+    ["回滚", "rollback_modpack", "running"],
+    ["中断后的收尾", "finish_modpack_update", "queued"],
+    ["更新做完、落地重扫还没回来", "update_modpack", "done"],
+  ] as const)("整合包的%s占着实例：扫描里的 installing 是它的，标签照常画，导入过的实例也一样", (_name, command, status) => {
+    const sync = task("sync", command, status, { createdAt: T0 + 10 });
+    expect(modpackSyncHolds([sync], NAME)).toBe(true);
+    expect(installStage(scanned("installing"), null, modpackSyncHolds([sync], NAME))).toEqual({ kind: "none" });
+    // 这次运行里导入的实例接着更新：导入任务已完成、还在任务表里
+    const imported = [task("import", "install_modpack", "done", { createdAt: T0 }), sync];
+    expect(modpackSyncHolds(imported, NAME)).toBe(true);
+    expect(installStage(scanned("installing"), creationRef(imported, NAME), modpackSyncHolds(imported, NAME))).toEqual({ kind: "none" });
+  });
+
+  it("排在最后的是新建或导入时，扫描里的 installing 照旧算它的；别的实例上的整合包任务不算", () => {
+    const recreated = [task("sync", "update_modpack", "failed", { createdAt: T0, error: failure }), task("again", "install_modpack", "done", { createdAt: T0 + 10 })];
+    expect(modpackSyncHolds(recreated, NAME)).toBe(false);
+    expect(installStage(scanned("installing"), creationRef(recreated, NAME), modpackSyncHolds(recreated, NAME))).toEqual({ kind: "landing" });
+    expect(modpackSyncHolds([task("other", "update_modpack", "running", { instanceId: "创造" })], NAME)).toBe(false);
+    expect(modpackSyncHolds([task("fix", "repair_instance", "running")], NAME)).toBe(false);
   });
 
   it("扫到的实例没有进行中的新建：装好的、失败留下的目录、正在补全的都画正常内容", () => {
     const failed = creationRef([task("t", "install_version", "failed", { error: failure })], NAME);
-    expect(installStage(scanned(null), failed)).toEqual({ kind: "none" });
-    expect(installStage(scanned(null), null)).toEqual({ kind: "none" });
-    expect(installStage(scanned("repairing"), creationRef([task("t", "install_version", "done"), task("fix", "repair_instance", "running")], NAME))).toEqual({ kind: "none" });
+    expect(installStage(scanned(null), failed, false)).toEqual({ kind: "none" });
+    expect(installStage(scanned(null), null, false)).toEqual({ kind: "none" });
+    expect(installStage(scanned("repairing"), creationRef([task("t", "install_version", "done"), task("fix", "repair_instance", "running")], NAME), false)).toEqual({ kind: "none" });
   });
 
   it("占位项找不到它的任务、失败的任务没记原因：状态层的约定坏了，直接抛错", () => {
-    expect(() => installStage(placeholder, null)).toThrow("占位实例「周末生存」没有对应的新建或导入任务");
-    expect(() => installStage(placeholder, creationRef([task("t", "install_version", "failed")], NAME))).toThrow("失败的任务 t 没有记下失败原因");
+    expect(() => installStage(placeholder, null, false)).toThrow("占位实例「周末生存」没有对应的新建或导入任务");
+    expect(() => installStage(placeholder, creationRef([task("t", "install_version", "failed")], NAME), false)).toThrow("失败的任务 t 没有记下失败原因");
   });
 });
 
@@ -499,7 +690,7 @@ describe("路径", () => {
 describe("更新任务换掉的 Mod", () => {
   it("挡住「全部更新」的只有本实例排队或进行中的更新任务", () => {
     const task = (command: string, instanceId: string, status: Task["status"]): Task => ({
-      ...newTask({ id: `${command}-${status}`, kind: "mod", title: "", detail: "", instanceId, spec: { command, args: {} } }, 0),
+      ...newTask({ gameDir: "D:/Games/.minecraft", id: `${command}-${status}`, kind: "mod", title: "", detail: "", instanceId, spec: { command, args: {} } }, 0),
       status,
     });
     expect(isPendingModUpdate(task("update_mod", "生存", "queued"), "生存")).toBe(true);
@@ -528,7 +719,7 @@ describe("Mod 列表", () => {
     const apiRow = rows.find((r) => r.fileName === api.file_name);
     expect(apiRow?.dependencyOf).toBe("Sodium");
     expect(apiRow?.update?.latest.version_number).toBe("0.2");
-    expect(modCounts(rows)).toEqual({ all: 2, enabled: 1, disabled: 1, outdated: 1, ignored: 0 });
+    expect(modCounts(rows)).toEqual({ all: 2, enabled: 1, disabled: 1, outdated: 1, silenced: 0 });
   });
 
   it("搜索不分大小写，匹配作者与文件名，并叠加状态筛选", () => {
@@ -553,6 +744,56 @@ describe("Mod 列表", () => {
     expect(enabledFileName("a.jar.disabled")).toBe("a.jar");
     expect(disabledFileName("a.jar")).toBe("a.jar.disabled");
     expect(disabledFileName("a.jar.disabled")).toBe("a.jar.disabled");
+  });
+});
+
+describe("Mod 页的整合包标记", () => {
+  const managed = (fileName: string, modified = false, disabled = false) => ({ path: `mods/${fileName}`, file_name: fileName, disabled, modified, project_id: null });
+  const rows = () =>
+    modRows(
+      [
+        mod("fo-mod-001.jar", {}, { name: "Sodium" }),
+        mod("FO-Mod-002.JAR", {}, { name: "Lithium" }),
+        mod("fo-mod-003.jar.disabled", {}, { name: "Iris" }),
+        mod("handmade.jar", {}, { name: "Handmade" }),
+      ],
+      null,
+    );
+  const marks = (list: readonly { name: string; pack: unknown }[]) => list.map((r) => [r.name, r.pack]);
+
+  it("列表行一律不带标记，要经记录标上", () => {
+    expect(rows().map((r) => r.pack)).toEqual([null, null, null, null]);
+  });
+
+  it("按启用态文件名不分大小写对上：改过大小写的、停用的都认得出；单独改过的标 modified；记录里没有的不标", () => {
+    const marked = markPackRows(rows(), [managed("fo-mod-001.jar"), managed("fo-mod-002.jar", true), managed("fo-mod-003.jar", false, true), managed("fo-mod-404.jar")]);
+    expect(marks(marked)).toEqual([
+      ["Handmade", null],
+      ["Iris", "managed"],
+      ["Lithium", "modified"],
+      ["Sodium", "managed"],
+    ]);
+    expect(packModCount(marked)).toBe(3);
+    expect(packModCount(rows())).toBe(0);
+  });
+
+  it("标记没变的行沿用原对象：不在记录里的、再标一遍结果相同的都不换；标记变了的才换新对象", () => {
+    const base = rows();
+    const first = markPackRows(base, [managed("fo-mod-001.jar")]);
+    const handmade = base.findIndex((r) => r.name === "Handmade");
+    const sodium = base.findIndex((r) => r.name === "Sodium");
+    expect(first[handmade]).toBe(base[handmade]);
+    expect(first[sodium]).not.toBe(base[sodium]);
+
+    const again = markPackRows(first, [managed("fo-mod-001.jar")]);
+    expect(again.every((r, i) => r === first[i])).toBe(true);
+
+    // 在 Mod 页单独改过之后重读记录：只有这一行换新对象，记录里删掉的回到不标
+    const edited = markPackRows(first, [managed("fo-mod-001.jar", true)]);
+    expect(edited[sodium]).not.toBe(first[sodium]);
+    expect(edited[sodium].pack).toBe("modified");
+    expect(edited.filter((r, i) => r !== first[i])).toHaveLength(1);
+    expect(markPackRows(first, [])[sodium].pack).toBeNull();
   });
 });
 
@@ -613,25 +854,60 @@ describe("Mod 安装时间、新增标注与更新检查设置", () => {
     expect(isNewMod({ addedAt: NOW + DAY }, NOW)).toBe(true);
   });
 
-  it("忽略更新：筛选与计数只算 ignored，锁定的不算；被忽略的行即使还拿着旧的可更新项也不给更新", () => {
+  it("不提示更新：筛选与计数算忽略的与锁在当前版本上的，锁在别的版本上的仍可更新、不算；这两种行即使还拿着旧的可更新项也不给更新", () => {
     const rows = modRows(
       [
         named("a.jar", "Alpha", { source: source("pa", 1, { kind: "ignored" }) }),
-        named("b.jar", "Bravo", { source: source("pb", 1, { kind: "pinned", version_id: "pb-v1" }) }),
+        named("b.jar", "Bravo", { source: source("pb", 1, { kind: "pinned", version_id: "pb-v2" }) }),
         named("c.jar.disabled", "Charlie", { source: source("pc", 1, { kind: "ignored" }) }),
         named("d.jar", "Delta"),
+        named("e.jar", "Echo", { source: source("pe", 1, { kind: "pinned", version_id: "pe-v1" }) }),
       ],
-      [candidate("a.jar", "2.0"), candidate("b.jar", "1.1")],
+      [candidate("a.jar", "2.0"), candidate("b.jar", "1.1"), candidate("e.jar", "1.1")],
     );
-    expect(modCounts(rows)).toEqual({ all: 4, enabled: 3, disabled: 1, outdated: 1, ignored: 2 });
-    expect(filterMods(rows, "", "ignored").map((r) => r.name)).toEqual(["Alpha", "Charlie"]);
-    expect(filterMods(rows, "char", "ignored").map((r) => r.name)).toEqual(["Charlie"]);
-    expect(rows.map((r) => [r.name, r.hold === null ? null : r.hold.kind, r.update === null ? null : r.update.latest.version_number])).toEqual([
-      ["Alpha", "ignored", null],
-      ["Bravo", "pinned", "1.1"],
-      ["Charlie", "ignored", null],
-      ["Delta", null, null],
+    expect(modCounts(rows)).toEqual({ all: 5, enabled: 4, disabled: 1, outdated: 1, silenced: 3 });
+    expect(filterMods(rows, "", "silenced").map((r) => r.name)).toEqual(["Alpha", "Charlie", "Echo"]);
+    expect(filterMods(rows, "char", "silenced").map((r) => r.name)).toEqual(["Charlie"]);
+    expect(rows.map((r) => [r.name, r.hold === null ? null : r.hold.kind, r.versionId, r.update === null ? null : r.update.latest.version_number])).toEqual([
+      ["Alpha", "ignored", "pa-v1", null],
+      ["Bravo", "pinned", "pb-v1", "1.1"],
+      ["Charlie", "ignored", "pc-v1", null],
+      ["Delta", null, null, null],
+      ["Echo", "pinned", "pe-v1", null],
     ]);
+  });
+
+  it("批量锁定与取消锁定：只对能做的做，都做不了时带原因禁用，更新检查设置上锁时两项都沿用锁的原因", () => {
+    const rows = modRows(
+      [
+        named("a.jar", "Alpha", { source: source("pa", 1) }),
+        named("b.jar", "Bravo", { source: source("pb", 1, { kind: "pinned", version_id: "pb-v1" }) }),
+        named("c.jar", "Charlie", { source: source("pc", 1, { kind: "ignored" }) }),
+        named("d.jar", "Delta"),
+      ],
+      null,
+    );
+    const pick = (...names: string[]) => rows.filter((r) => names.includes(r.name));
+    expect(lockableRows(pick("Alpha", "Bravo", "Charlie", "Delta")).map((r) => r.name)).toEqual(["Alpha"]);
+    expect(lockedRows(pick("Alpha", "Bravo", "Charlie", "Delta")).map((r) => r.name)).toEqual(["Bravo"]);
+    expect(batchLockAvailability(pick("Alpha", "Bravo"), undefined)).toEqual({ lock: undefined, unlock: undefined });
+    expect(batchLockAvailability(pick("Bravo", "Charlie"), undefined)).toEqual({ lock: MODS_COPY.batchNoneLockable, unlock: undefined });
+    expect(batchLockAvailability(pick("Alpha", "Delta"), undefined)).toEqual({ lock: undefined, unlock: MODS_COPY.batchNoneLocked });
+    expect(batchLockAvailability(pick("Delta"), undefined)).toEqual({ lock: MODS_COPY.localNoUpdates, unlock: MODS_COPY.batchNoneLocked });
+    const lock = "正在删除此实例";
+    expect(batchLockAvailability(pick("Alpha", "Bravo"), lock)).toEqual({ lock, unlock: lock });
+  });
+
+  it("换上某个版本后检查更新会不会再报：只看比它新、通道不比它不稳定的版本", () => {
+    const version = (id: string, date: string, channel: "release" | "beta" | "alpha") => ({ ...candidate("x.jar", id).latest, version_id: id, date_published: date, release_channel: channel });
+    const listed = [version("v4", "2026-04-01", "alpha"), version("v3", "2026-03-01", "beta"), version("v2", "2026-02-01", "release"), version("v1", "2026-01-01", "release")];
+    expect(offersUpdateAfter(listed[0], listed)).toBe(false);
+    // 正式版只认正式版：v3、v4 都不稳定，v2 是正式版
+    expect(offersUpdateAfter(listed[3], listed)).toBe(true);
+    expect(offersUpdateAfter(listed[2], listed)).toBe(false);
+    // 测试版认正式版与测试版：比它新的只有预览版
+    expect(offersUpdateAfter(listed[1], listed)).toBe(false);
+    expect(() => offersUpdateAfter(version("v9", "2026-05-01", "release"), listed)).toThrow("不在列出的版本里");
   });
 
   it("批量操作条的禁用原因：全启用、全停用、都没有更新、上锁", () => {
@@ -699,6 +975,45 @@ describe("Mod 速览", () => {
     expect(peekLayout(24, 168, 7)).toEqual({ shown: 13, more: 155 });
     expect(peekLayout(5, 168, 7)).toEqual({ shown: 5, more: 163 });
   });
+
+  it("读到列表之前的占位格数按实例列表里的 Mod 数，至多两行；没有 Mod 占一格，读不出占一整行", () => {
+    expect(peekPlaceholder(3, 7)).toBe(3);
+    expect(peekPlaceholder(14, 7)).toBe(14);
+    expect(peekPlaceholder(168, 7)).toBe(14);
+    expect(peekPlaceholder(168, 4)).toBe(8);
+    expect(peekPlaceholder(0, 7)).toBe(1);
+    expect(peekPlaceholder(null, 7)).toBe(7);
+  });
+});
+
+describe("存档卡加载期的占位", () => {
+  it("按实例列表里的存档数画行，至多 5 行，超出时加展开钮那一栏", () => {
+    expect(worldsPlaceholder(2)).toEqual({ kind: "rows", rows: 2, foot: false });
+    expect(worldsPlaceholder(5)).toEqual({ kind: "rows", rows: 5, foot: false });
+    expect(worldsPlaceholder(6)).toEqual({ kind: "rows", rows: 5, foot: true });
+    expect(worldsPlaceholder(40)).toEqual({ kind: "rows", rows: 5, foot: true });
+  });
+
+  it("没有存档画空状态的轮廓；存档数读不出时按 3 行", () => {
+    expect(worldsPlaceholder(0)).toEqual({ kind: "empty" });
+    expect(worldsPlaceholder(null)).toEqual({ kind: "rows", rows: 3, foot: false });
+  });
+});
+
+describe("资源包与光影卡加载期的占位", () => {
+  it("光影一行加上资源包的行数，与读到之后画的行一样多：没有资源包时也有一行「未添加资源包」", () => {
+    expect(packsPlaceholderRows(0)).toBe(2);
+    expect(packsPlaceholderRows(1)).toBe(2);
+    expect(packsPlaceholderRows(2)).toBe(3);
+    expect(packsPlaceholderRows(7)).toBe(8);
+    // 列表不分页、不设上限，占位也不设
+    const n = 2 + Math.floor(Math.random() * 300);
+    expect(packsPlaceholderRows(n), `资源包 ${n} 个`).toBe(n + 1);
+  });
+
+  it("资源包数读不出时按光影一行加资源包一行", () => {
+    expect(packsPlaceholderRows(null)).toBe(2);
+  });
 });
 
 describe("存档排序", () => {
@@ -709,6 +1024,7 @@ describe("存档排序", () => {
     name: dir,
     mode: "survival",
     last_played: lastPlayed,
+    game_version: null,
     size_bytes: 0,
     modified_at: null,
   });
@@ -737,7 +1053,7 @@ describe("变更历史", () => {
   ];
   const checks = [
     { event_id: "100-000", can_rollback: false, reason: "安装事件不支持回滚" },
-    { event_id: "200-000", can_rollback: false, reason: "该更新已经回滚过" },
+    { event_id: "200-000", can_rollback: false, reason: "该更新已回滚" },
     { event_id: "300-000", can_rollback: false, reason: "回滚事件本身不可再回滚" },
   ];
 
@@ -746,7 +1062,7 @@ describe("变更历史", () => {
     expect(items.map((i) => i.title)).toEqual(["移除 lithium", "回滚 Sodium", "更新 Sodium", "安装 sodium-0.5 等 2 个文件"]);
     expect(items[0].atMs).toBe(400_000);
     const update = items[2];
-    expect(update).toMatchObject({ reverted: true, from: "0.5.0", to: "v06", canRollback: false, blockedReason: "该更新已经回滚过", files: ["sodium-0.6.jar"] });
+    expect(update).toMatchObject({ reverted: true, from: "0.5.0", to: "v06", canRollback: false, blockedReason: "该更新已回滚", files: ["sodium-0.6.jar"] });
   });
 
   it("对不上检查结果的事件按不可回滚、没有原因处理", () => {
@@ -765,21 +1081,29 @@ describe("日志指向的 Mod", () => {
 });
 
 describe("一键尝试", () => {
-  it("内存不足：在当前值上加 2 GB 取整，封顶物理内存一半；末尾固定对照日志", () => {
+  it("内存不足：在当前值上加 2 GB 取整，封顶物理内存总量向下取整到 512 MB；末尾固定对照日志", () => {
     expect(crashFixes(report([clue("out_of_memory")]), ctx({ memoryMb: 4096 }))).toEqual([
       { kind: "raise_memory", currentMb: 4096, targetMb: 6144, followsGlobal: true },
       { kind: "compare_log" },
     ]);
-    expect(crashFixes(report([clue("out_of_memory")]), ctx({ memoryMb: 15000, physicalMb: 32768 }))[0]).toEqual({
+    expect(crashFixes(report([clue("out_of_memory")]), ctx({ memoryMb: 8192, physicalMb: 16384 }))[0]).toEqual({
+      kind: "raise_memory",
+      currentMb: 8192,
+      targetMb: 10240,
+      followsGlobal: true,
+    });
+    // 加 2 GB 取整是 17 GB，封在 16000 MB 向下取整到 512 MB 的 15.5 GB
+    expect(crashFixes(report([clue("out_of_memory")]), ctx({ memoryMb: 15000, physicalMb: 16000 }))[0]).toEqual({
       kind: "raise_memory",
       currentMb: 15000,
-      targetMb: 16384,
+      targetMb: 15872,
       followsGlobal: true,
     });
   });
 
   it("已到上限时不给调整按钮", () => {
-    expect(crashFixes(report([clue("out_of_memory")]), ctx({ memoryMb: 8192, physicalMb: 16384 }))[0]).toEqual({ kind: "memory_at_cap", totalMb: 16384 });
+    expect(crashFixes(report([clue("out_of_memory")]), ctx({ memoryMb: 16384, physicalMb: 16384 }))[0]).toEqual({ kind: "memory_at_cap", totalMb: 16384 });
+    expect(crashFixes(report([clue("out_of_memory")]), ctx({ memoryMb: 15872, physicalMb: 16000 }))[0]).toEqual({ kind: "memory_at_cap", totalMb: 16000 });
   });
 
   it("堆分配失败：32 位 Java 改用 64 位，64 位则调低（不低于 2 GB）", () => {
@@ -796,7 +1120,7 @@ describe("一键尝试", () => {
     expect(crashFixes(report([clue("java_version_mismatch")]), ctx({ requiredJava: 17 }))[0]).toEqual({ kind: "download_java", major: 17 });
   });
 
-  it("缺少前置：停用着的启用它，没装的去搜索，没有 detail 去发现页", () => {
+  it("缺少前置：停用着的启用它，没装的与日志没点名的都走补装", () => {
     const mods = [mod("cloth-config-1.jar.disabled")];
     expect(crashFixes(report([clue("missing_dependency", { detail: "cloth" })]), ctx({ mods }))[0]).toEqual({
       kind: "enable_mod",
@@ -804,11 +1128,10 @@ describe("一键尝试", () => {
       name: "cloth-config-1",
     });
     expect(crashFixes(report([clue("missing_dependency", { detail: "architectury" })]), ctx({ mods }))[0]).toEqual({
-      kind: "search_dependency",
-      category: "missing_dependency",
+      kind: "install_dependency",
       detail: "architectury",
     });
-    expect(crashFixes(report([clue("missing_dependency")]), ctx())[0]).toEqual({ kind: "find_dependency" });
+    expect(crashFixes(report([clue("missing_dependency")]), ctx())[0]).toEqual({ kind: "install_dependency", detail: null });
   });
 
   it("Mixin 注入失败：恰好对上一个已启用的 Mod 才给停用按钮", () => {
@@ -850,7 +1173,7 @@ describe("一键尝试", () => {
       changeGameDir: true,
       renameInstance: true,
     });
-    expect(crashFixes(report([clue("graphics_driver")]), ctx())[0]).toEqual({ kind: "driver_steps", category: "graphics_driver", javaPath: "C:/jdk/bin/java.exe" });
+    expect(crashFixes(report([clue("graphics_driver")]), ctx())[0]).toEqual({ kind: "driver_steps", category: "graphics_driver", javaPath: "C:/jdk/bin/java.exe", gpu: null });
     const mods = [mod("badmod-1.jar")];
     expect(crashFixes(report([clue("corrupted_jar", { matched: "zip END header not found D:\\mc\\mods\\badmod-1.jar" })]), ctx({ mods }))[0]).toEqual({
       kind: "disable_mod",
@@ -875,13 +1198,14 @@ describe("一键尝试", () => {
 describe("一键尝试：每个诊断类别都有落点", () => {
   // CRASH_CATEGORIES 在 crash-sync.test.ts 里与后端枚举对齐，所以后端新增类别时这张表编译不过或遍历挂掉，不会等到玩家的崩溃页才炸
   const BARE_CLUE_FIXES: Readonly<Record<CrashCategoryName, readonly CrashFix["kind"][]>> = {
+    manual_debug_crash: ["compare_log"],
     java_version_mismatch: ["download_java", "compare_log"],
     out_of_memory: ["raise_memory", "compare_log"],
     jvm_args_invalid: ["jvm_args", "compare_log"],
     missing_language_provider: ["compare_log"],
     game_version_mismatch: ["find_mod_version", "compare_log"],
     dependency_version_mismatch: ["find_mod_version", "compare_log"],
-    missing_dependency: ["find_dependency", "compare_log"],
+    missing_dependency: ["install_dependency", "compare_log"],
     optifine_incompatible: ["compare_log"],
     mixin_failure: ["compare_log"],
     duplicate_mod: ["compare_log"],
@@ -917,12 +1241,34 @@ describe("一键尝试：每个诊断类别都有落点", () => {
   });
 });
 
+describe("一键尝试的骨架行数", () => {
+  it.each(CRASH_CATEGORIES)("%s 单独出现时：不比推出来的行少，不出行的类别只留对照完整日志", (category) => {
+    const one = report([clue(category)]);
+    const fixes = crashFixes(one, ctx()).length;
+    expect(crashFixRowEstimate(one)).toBeGreaterThanOrEqual(fixes);
+    expect(crashFixRowEstimate(one)).toBe(category === "manual_debug_crash" || category === "loopback_unavailable" ? 1 : 2);
+  });
+
+  it("同一类别只算一行，显卡驱动、Intel 显卡驱动与本地崩溃共用一行，末尾恒有对照完整日志", () => {
+    expect(crashFixRowEstimate(report([]))).toBe(1);
+    expect(crashFixRowEstimate(report([clue("out_of_memory"), clue("out_of_memory")]))).toBe(2);
+    expect(crashFixRowEstimate(report([clue("graphics_driver"), clue("intel_graphics_driver"), clue("native_crash")]))).toBe(2);
+    expect(crashFixRowEstimate(report([clue("out_of_memory"), clue("manual_debug_crash"), clue("native_crash"), clue("mixin_failure")]))).toBe(4);
+    expect(crashFixRowEstimate(report(CRASH_CATEGORIES.map((c) => clue(c))))).toBe(CRASH_CATEGORIES.length - 2 - 2 + 1);
+  });
+
+  it("不认识的类别抛错，不按出行或不出行猜", () => {
+    const stray = "cosmic_ray" as unknown as CrashClueDto["category"];
+    expect(() => crashFixRowEstimate(report([clue(stray)]))).toThrow("未知的崩溃诊断类别：cosmic_ray");
+  });
+});
+
 describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () => {
   const only = (fixes: ReturnType<typeof crashFixes>) => fixes.filter((f) => f.kind !== "compare_log");
 
   it("缺少语言支持：第三方语言支持去搜索；Forge 自带的 javafml / lowcodefml 与没有 detail 时不出按钮", () => {
     expect(crashFixes(report([clue("missing_language_provider", { detail: "kotlinforforge" })]), ctx())).toEqual([
-      { kind: "search_dependency", category: "missing_language_provider", detail: "kotlinforforge" },
+      { kind: "search_provider", detail: "kotlinforforge" },
       { kind: "compare_log" },
     ]);
     expect(crashFixes(report([clue("missing_language_provider", { detail: "javafml" })]), ctx())).toEqual([{ kind: "compare_log" }]);
@@ -930,12 +1276,15 @@ describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () =
     expect(crashFixes(report([clue("missing_language_provider")]), ctx())).toEqual([{ kind: "compare_log" }]);
   });
 
-  it("缺少语言支持与缺少前置指向同一个 Mod 时只留一条搜索，键不重复", () => {
+  it("缺少语言支持与缺少前置指向同一个 Mod：搜索与补装各出一行，补装算得出它时不必去搜", () => {
     const fixes = crashFixes(
       report([clue("missing_language_provider", { detail: "kotlinforforge" }), clue("missing_dependency", { detail: "KotlinForForge" })]),
       ctx(),
     );
-    expect(fixes).toEqual([{ kind: "search_dependency", category: "missing_language_provider", detail: "kotlinforforge" }, { kind: "compare_log" }]);
+    expect(only(fixes)).toEqual([
+      { kind: "search_provider", detail: "kotlinforforge" },
+      { kind: "install_dependency", detail: "KotlinForForge" },
+    ]);
   });
 
   it("版本不符：detail 恰好对上一个已启用的 Mod 给停用按钮", () => {
@@ -944,6 +1293,16 @@ describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () =
       { kind: "disable_mod", category: "game_version_mismatch", fileName: "sodium-0.5.3.jar", name: "Sodium" },
       { kind: "compare_log" },
     ]);
+  });
+
+  it("版本不符、要求的是加载器版本：只给更新加载器，不让人去停用或更新提出要求的 Mod", () => {
+    const sodium = mod("sodium-0.5.3.jar", {}, { name: "Sodium" });
+    const api = mod("fabric-api-0.92.2.jar", {}, { mod_id: "fabric-api", name: "Fabric API" });
+    const requested = (id: string) =>
+      clue("game_version_mismatch", { detail: id, matched: `- Mod 'X' (${id}) 1.0 requires version 0.15.0 or later of 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.14.21!` });
+    for (const id of ["sodium", "fabric-api", "not-installed"]) {
+      expect(only(crashFixes(report([requested(id)]), ctx({ mods: [sodium, api] }))), id).toEqual([{ kind: "update_loader" }]);
+    }
   });
 
   it("版本不符：对不上、只对上停用着的、对上多个时改去发现页按 detail 查找；没有 detail 时不带关键词", () => {
@@ -960,7 +1319,7 @@ describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () =
     expect(only(crashFixes(report([clue("game_version_mismatch")]), ctx({ mods: [mod("sodium-1.jar")] })))).toEqual([{ kind: "find_mod_version", category, detail: null }]);
   });
 
-  describe("前置版本不对", () => {
+  describe("前置版本不匹配", () => {
     const api = mod("fabric-api-0.83.0.jar", {}, { mod_id: "fabric-api", name: "Fabric API" });
 
     it("前置装着：带去 Mod 页，不给停用", () => {
@@ -993,6 +1352,19 @@ describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () =
       const rei = mod("rei-12.jar", {}, { depends: ["fabricloader", "Cloth-Config"] });
       expect(only(crashFixes(report([clue("game_version_mismatch", { detail: "cloth-config" })]), ctx({ mods: [cloth, rei] })))).toEqual([
         { kind: "view_mod", category: "game_version_mismatch", ...viewCloth },
+      ]);
+    });
+
+    it("有已启用的 Mod 只以它为语言加载器、依赖声明里没有它：同样改成查看 Mod", () => {
+      const kff = mod("kotlinforforge-4.11.0-all.jar", {}, { mod_id: "kotlinforforge", name: "Kotlin For Forge", language_loader: "kotlinforforge" });
+      const ipn = mod("ipn-1.10.jar", {}, { mod_id: "inventoryprofilesnext", depends: ["forge", "minecraft"], language_loader: "KotlinForForge" });
+      const view = { fileName: "kotlinforforge-4.11.0-all.jar", name: "Kotlin For Forge" };
+      expect(only(crashFixes(report([clue("game_version_mismatch", { detail: "kotlinforforge" })]), ctx({ mods: [kff, ipn] })))).toEqual([
+        { kind: "view_mod", category: "game_version_mismatch", ...view },
+      ]);
+      // 自己的描述文件也写着这个语言加载器，不算有人靠它。
+      expect(only(crashFixes(report([clue("game_version_mismatch", { detail: "kotlinforforge" })]), ctx({ mods: [kff] })))).toEqual([
+        { kind: "disable_mod", category: "game_version_mismatch", ...view },
       ]);
     });
 
@@ -1098,14 +1470,15 @@ describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () =
       kind: "driver_steps",
       category: "intel_graphics_driver",
       javaPath: "C:/jdk/bin/java.exe",
+      gpu: null,
     });
     const nativeClue = clue("native_crash", { detail: "0xC0000005", matched: "", line: 0, source: "exit_code" });
-    expect(crashFixes(report([nativeClue], { java: null }), ctx())).toEqual([{ kind: "driver_steps", category: "native_crash", javaPath: null }, { kind: "compare_log" }]);
+    expect(crashFixes(report([nativeClue], { java: null }), ctx())).toEqual([{ kind: "driver_steps", category: "native_crash", javaPath: null, gpu: null }, { kind: "compare_log" }]);
   });
 
   it("显卡、Intel 显卡与本地崩溃同在一份报告里只出一条处理办法，取第一条出现的类别", () => {
     const fixes = crashFixes(report([clue("intel_graphics_driver"), clue("graphics_driver"), clue("native_crash", { source: "exit_code" })]), ctx());
-    expect(fixes).toEqual([{ kind: "driver_steps", category: "intel_graphics_driver", javaPath: "C:/jdk/bin/java.exe" }, { kind: "compare_log" }]);
+    expect(fixes).toEqual([{ kind: "driver_steps", category: "intel_graphics_driver", javaPath: "C:/jdk/bin/java.exe", gpu: null }, { kind: "compare_log" }]);
     const reversed = crashFixes(report([clue("graphics_driver"), clue("intel_graphics_driver")]), ctx());
     expect(reversed.map((f) => (f.kind === "driver_steps" ? f.category : f.kind))).toEqual(["graphics_driver", "compare_log"]);
   });
@@ -1135,9 +1508,9 @@ describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () =
     expect(keys).toEqual([
       "download_java:21",
       "raise_memory",
-      "search_dependency:kotlinforforge",
+      "search_provider:kotlinforforge",
       "disable_mod:sodium-1.jar",
-      "search_dependency:architectury",
+      "install_dependency",
       "disable_mod:OptiFine_HD_U_I6.jar",
       "keep_latest",
       "repair:native_library_missing",
@@ -1145,5 +1518,72 @@ describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () =
       "disable_mod:badmod-1.jar",
       "compare_log",
     ]);
+  });
+});
+
+describe("一键尝试：改用独立显卡", () => {
+  const HYBRID_OFFER = { javaPath: "C:/jdk/bin/java.exe", highPerformance: "NVIDIA GeForce RTX 4060 Laptop GPU", powerSaving: "Intel(R) UHD Graphics" };
+  const gpuOf = (fixes: CrashFix[]) => {
+    const steps = fixes.find((f) => f.kind === "driver_steps");
+    if (steps === undefined || steps.kind !== "driver_steps") throw new Error("应有处理办法这一行");
+    return steps.gpu;
+  };
+
+  it.each(["graphics_driver", "intel_graphics_driver"] as const)("%s：双显卡、独显偏好没开、报告记着 java，主按钮写这个 java 并报出两块显卡", (category) => {
+    const fixes = crashFixes(report([clue(category)]), ctx({ gpu: HYBRID_GPU }));
+    expect(fixes).toEqual([{ kind: "driver_steps", category, javaPath: "C:/jdk/bin/java.exe", gpu: HYBRID_OFFER }, { kind: "compare_log" }]);
+    expect(crashFixKey(fixes[0])).toBe("driver_steps");
+  });
+
+  it("显卡名字按偏好标志取，与列表顺序无关", () => {
+    const shuffled: GpuAdaptersDto = { adapters: [...HYBRID_GPU.adapters].reverse(), switchable: true };
+    expect(gpuOf(crashFixes(report([clue("graphics_driver")]), ctx({ gpu: shuffled })))).toEqual(HYBRID_OFFER);
+  });
+
+  it("用的是报告里那一次崩溃的 java，不是本机别的 Java", () => {
+    const javaPath = "D:/games/runtime/java-runtime-delta/bin/javaw.exe";
+    const fixes = crashFixes(report([clue("intel_graphics_driver")], { java: { major: 21, path: javaPath, is_64bit: true } }), ctx({ gpu: HYBRID_GPU, runtimes: [java("C:/jdk/bin/java.exe", 21, 5)] }));
+    expect(gpuOf(fixes)).toEqual({ ...HYBRID_OFFER, javaPath });
+  });
+
+  it("换不了显卡时不出按钮，处理办法照旧", () => {
+    const twoButSame: GpuAdaptersDto = {
+      adapters: [gpuAdapter("NVIDIA GeForce RTX 3070", { high_performance: true, power_saving: true }), gpuAdapter("Intel(R) UHD Graphics 770", { vendor_id: 0x8086 })],
+      switchable: false,
+    };
+    const cases: [string, CrashReportDto, CrashFixContext][] = [
+      ["只有一块显卡", report([clue("graphics_driver")]), ctx({ gpu: SINGLE_GPU })],
+      ["两块但两种偏好挑同一块", report([clue("graphics_driver")]), ctx({ gpu: twoButSame })],
+      ["一块显卡都没找到", report([clue("graphics_driver")]), ctx({ gpu: { adapters: [], switchable: false } })],
+      ["独显偏好已开", report([clue("intel_graphics_driver")]), ctx({ gpu: HYBRID_GPU, preferDedicatedGpu: true })],
+      ["报告里没记 java", report([clue("intel_graphics_driver")], { java: null }), ctx({ gpu: HYBRID_GPU })],
+    ];
+    for (const [name, r, c] of cases) {
+      expect(gpuOf(crashFixes(r, c)), name).toBeNull();
+    }
+  });
+
+  it("本地崩溃不是显卡诊断：双显卡也不出按钮，也不要显卡信息", () => {
+    const nativeClue = clue("native_crash", { detail: "0xC0000005", matched: "", line: 0, source: "exit_code" });
+    expect(gpuOf(crashFixes(report([nativeClue]), ctx({ gpu: HYBRID_GPU })))).toBeNull();
+    expect(gpuOf(crashFixes(report([nativeClue]), ctx({ gpu: null })))).toBeNull();
+    expect(hasGraphicsClue(report([nativeClue]))).toBe(false);
+  });
+
+  it("同一份报告里显卡线索排在别的线索后面也照样出按钮", () => {
+    const fixes = crashFixes(report([clue("out_of_memory"), clue("intel_graphics_driver"), clue("graphics_driver")]), ctx({ gpu: HYBRID_GPU }));
+    expect(fixes.map((f) => f.kind)).toEqual(["raise_memory", "driver_steps", "compare_log"]);
+    expect(gpuOf(fixes)).toEqual(HYBRID_OFFER);
+  });
+
+  it("有显卡线索却没读显卡信息是调用方的缺陷，直接报错", () => {
+    expect(() => crashFixes(report([clue("graphics_driver")]), ctx({ gpu: null }))).toThrow("必须先读到本机显卡");
+  });
+
+  it("只有显卡与 Intel 显卡线索才要读显卡信息", () => {
+    expect(hasGraphicsClue(report([clue("graphics_driver")]))).toBe(true);
+    expect(hasGraphicsClue(report([clue("out_of_memory"), clue("intel_graphics_driver")]))).toBe(true);
+    expect(hasGraphicsClue(report([clue("out_of_memory"), clue("corrupted_jar")]))).toBe(false);
+    expect(hasGraphicsClue(report([]))).toBe(false);
   });
 });

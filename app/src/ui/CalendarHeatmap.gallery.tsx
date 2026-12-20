@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { formatPlaytime } from "../domain/format";
 import type { GalleryEntry } from "../dev/gallery-types";
+import { useAppearance } from "../state/appearance";
 import { addMonths, CalendarHeatmap } from "./CalendarHeatmap";
 import { Card } from "./Card";
 import { CardHeader } from "./CardHeader";
@@ -21,6 +22,7 @@ function Demo() {
   const [month, setMonth] = useState(MAX_MONTH);
   const [selected, setSelected] = useState<string | null>(TODAY);
   const minutes = selected === null ? undefined : MINUTES.get(selected);
+  const { resolvedMode } = useAppearance();
   return (
     <span style={{ width: 520 }}>
       <Card>
@@ -36,7 +38,7 @@ function Demo() {
           }
         />
         <div style={{ display: "flex", gap: 16, alignItems: "flex-start" }}>
-          <CalendarHeatmap month={month} minutes={MINUTES} today={TODAY} selected={selected} onSelect={setSelected} onMonthChange={setMonth} minMonth={MIN_MONTH} maxMonth={MAX_MONTH} />
+          <CalendarHeatmap month={month} minutes={MINUTES} today={TODAY} selected={selected} onSelect={setSelected} onMonthChange={setMonth} minMonth={MIN_MONTH} maxMonth={MAX_MONTH} mode={resolvedMode} />
           <Inset>
             <div>{selected === null ? "未选择" : selected}</div>
             <div>{minutes === undefined ? "无记录" : minutes === 0 ? "这天没有游玩" : formatPlaytime(minutes)}</div>

@@ -1,16 +1,17 @@
-// 主页上与实例挑选有关的纯函数：「继续游玩」指向谁、大卡上挂哪几枚信息标签、「最近游玩」列哪几个、「换一个」菜单列哪几项。
+// 主页上与实例挑选、滚轮切卡有关的纯函数：「继续游玩」大卡的实例序列、信息标签、存档挑选与滚轮手势步进。
 
 import type { InstanceSummary } from "../../domain/adapt";
 import type { WorldDto } from "../../state/queries/instance";
-import type { TierName } from "../../ui/Card";
-
-/** 最近游玩按档位列的张数。 */
-export const RECENT_COUNT: Readonly<Record<TierName, number>> = { compact: 4, regular: 5, wide: 6 };
-/** 「换一个」菜单最多列几个实例（之后是「全部实例」）。 */
-export const SWITCH_MENU_LIMIT = 8;
 
 /** 一个条目上最多几枚标签，与 Tag 组件约定的上限一致：再多就挤成一团，哪一枚都读不清。 */
 export const HERO_TAG_LIMIT = 3;
+
+/** 触控板或高分滚轮累计满多少像素跨过一张实例卡。 */
+export const WHEEL_STEP_PX = 56;
+/** 单次像素滚轮步进不低于此值时视为离散滚轮的一格刻度，当场切一张。 */
+export const WHEEL_NOTCH_PX = 80;
+/** 两次滚轮事件间隔超过此时长（毫秒）时清零触控板余量，不让上一次滑动的尾数带进下一次。 */
+export const WHEEL_IDLE_MS = 160;
 
 export type HeroTag =
   | { kind: "version"; mcVersion: string }
@@ -38,6 +39,20 @@ export function recencyOf(inst: InstanceSummary): number | null {
   return inst.createdAt;
 }
 
+/**
+ * 算上本次运行里刚发起的启动时刻（游戏还在跑、尚未退出落盘进 lastPlayedAt 时）：
+ * 有启动或游玩时刻的取两者较晚的一个，都没有的退回创建时刻。有实际启动/游玩记录的实例永远排在从未启动过的新建实例前面。
+ */
+export function launchRecencyOf(inst: InstanceSummary, sessionStarts?: ReadonlyMap<string, number>): { launched: boolean; at: number | null } {
+  const sessionAt = sessionStarts?.get(inst.id) ?? null;
+  const playedAt = inst.lastPlayedAt;
+  if (sessionAt !== null || playedAt !== null) {
+    const at = sessionAt === null ? playedAt : playedAt === null ? sessionAt : Math.max(sessionAt, playedAt);
+    return { launched: true, at };
+  }
+  return { launched: false, at: inst.createdAt };
+}
+
 function byRecencyDesc(a: InstanceSummary, b: InstanceSummary): number {
   const ra = recencyOf(a);
   const rb = recencyOf(b);
@@ -53,44 +68,69 @@ export function sortByRecency(instances: readonly InstanceSummary[]): InstanceSu
 }
 
 /**
- * 「继续游玩」大卡指向的实例：配置里的当前实例；没有设过（或设过的已被删除）时取最近玩过或最新建的一个，
- * 新建的第一个实例在安装期间也就显示在这里。一个实例都没有时为 null。
+ * 「继续游玩」大卡的滚轮序列：按最晚启动优先（已启动过的按最后启动/游玩时刻倒序，从未启动过的按创建时间倒序兜底）。
+ * 第一项固定是最晚启动的那个实例（一个都没启动过时是最新创建的实例）。
  */
-export function continueTarget(instances: readonly InstanceSummary[], selectedId: string | null): InstanceSummary | null {
-  if (selectedId !== null) {
-    const selected = instances.find((i) => i.id === selectedId);
-    if (selected !== undefined) return selected;
+export function heroDeckInstances(instances: readonly InstanceSummary[], sessionStarts?: ReadonlyMap<string, number>): InstanceSummary[] {
+  return [...instances].sort((a, b) => {
+    const ra = launchRecencyOf(a, sessionStarts);
+    const rb = launchRecencyOf(b, sessionStarts);
+    if (ra.launched !== rb.launched) return ra.launched ? -1 : 1;
+    if (ra.at === null && rb.at === null) return 0;
+    if (ra.at === null) return 1;
+    if (rb.at === null) return -1;
+    return rb.at - ra.at;
+  });
+}
+
+/** 「继续游玩」大卡默认指向的实例：固定取最晚启动的实例；一个实例都没有时为 null。 */
+export function continueTarget(instances: readonly InstanceSummary[], sessionStarts?: ReadonlyMap<string, number>): InstanceSummary | null {
+  const deck = heroDeckInstances(instances, sessionStarts);
+  return deck.length === 0 ? null : deck[0];
+}
+
+/** 在长度为 total 的循环序列里从 index 走 step 步后的下标。 */
+export function wrapDeckIndex(index: number, step: number, total: number): number {
+  if (total <= 0) return 0;
+  return (((index + step) % total) + total) % total;
+}
+
+export interface WheelAccumulator {
+  carry: number;
+  lastAt: number;
+}
+
+export function createWheelAccumulator(): WheelAccumulator {
+  return { carry: 0, lastAt: -Infinity };
+}
+
+/**
+ * 把一次 wheel 事件折算成大卡切换步进（1 为下一张、-1 为上一张、0 为还在攒触控板位移）。
+ * - 离散鼠标滚轮（按行/按页模式，或像素模式下单次步幅达到 WHEEL_NOTCH_PX）：每一格刻度立即切一张，连续快速拨动不吞格；
+ * - 触控板连续滑动：累加像素位移到 WHEEL_STEP_PX 切一张并清零余量，反向拨动或停顿超过 WHEEL_IDLE_MS 时立即重置余量。
+ */
+export function wheelStep(
+  event: { deltaX: number; deltaY: number; deltaMode: number },
+  state: WheelAccumulator,
+  now: number,
+): -1 | 0 | 1 {
+  const raw = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+  if (raw === 0) return 0;
+  if (now - state.lastAt > WHEEL_IDLE_MS || (state.carry !== 0 && Math.sign(raw) !== Math.sign(state.carry))) {
+    state.carry = 0;
   }
-  const sorted = sortByRecency(instances);
-  return sorted.length === 0 ? null : sorted[0];
-}
-
-/** 最近游玩：排除大卡上的实例与从没玩过的，按上次游玩倒序取前 count 个。 */
-export function recentInstances(instances: readonly InstanceSummary[], currentId: string | null, count: number): InstanceSummary[] {
-  return instances
-    .filter((i): i is InstanceSummary & { lastPlayedAt: number } => i.id !== currentId && i.lastPlayedAt !== null)
-    .sort((a, b) => b.lastPlayedAt - a.lastPlayedAt)
-    .slice(0, count);
-}
-
-export interface SwitchOption {
-  id: string;
-  name: string;
-  current: boolean;
-  /** 菜单右侧提示：当前项写「当前」，其余写游戏版本；版本识别不出时没有提示。 */
-  mcVersion: string | null;
-}
-
-/** 「换一个」菜单的实例项：按新近度倒序最多 8 个；当前实例总在其中（排不进前 8 时替换掉最后一个）。 */
-export function switchOptions(instances: readonly InstanceSummary[], currentId: string): SwitchOption[] {
-  const sorted = sortByRecency(instances);
-  let picked = sorted.slice(0, SWITCH_MENU_LIMIT);
-  if (!picked.some((i) => i.id === currentId)) {
-    const current = sorted.find((i) => i.id === currentId);
-    if (current === undefined) throw new Error(`当前实例 ${currentId} 不在实例列表里`);
-    picked = [...picked.slice(0, SWITCH_MENU_LIMIT - 1), current];
+  state.lastAt = now;
+  const dir: -1 | 1 = raw > 0 ? 1 : -1;
+  if (event.deltaMode !== 0 || Math.abs(raw) >= WHEEL_NOTCH_PX) {
+    state.carry = 0;
+    return dir;
   }
-  return picked.map((i) => ({ id: i.id, name: i.name, current: i.id === currentId, mcVersion: i.mcVersion }));
+  state.carry += raw;
+  if (Math.abs(state.carry) >= WHEEL_STEP_PX) {
+    state.carry = 0;
+    return dir;
+  }
+  return 0;
 }
 
 /**

@@ -11,7 +11,10 @@ import { resetMocks } from "../ipc/mock";
 import { CORE_EVENT } from "../ipc/tasks";
 import { OverlayRoot } from "../shell/overlay";
 import { ShellProvider } from "../shell/shell";
+import { AppearanceProvider, DEFAULT_APPEARANCE } from "../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
+import { sessionOf } from "../state/selectors";
+import { DEFAULT_UI_SHAPE, UiShapeProvider } from "../state/ui-shape";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../test/dom";
 import type { IpcArgs, IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, configDto, emit, instanceDto, resetRecorder, settle } from "../test/launcher";
@@ -33,9 +36,7 @@ const renders = vi.hoisted(() => ({
   InstanceCard: 0,
   GreetingCard: 0,
   ContinueCard: 0,
-  RecentStrip: 0,
   CalendarCard: 0,
-  InsightsCard: 0,
   NewsCard: 0,
   ServersCard: 0,
 }));
@@ -83,16 +84,6 @@ vi.mock("./home/ContinueCard", async (orig) => {
     },
   };
 });
-vi.mock("./home/RecentStrip", async (orig) => {
-  const mod = await orig<typeof import("./home/RecentStrip")>();
-  return {
-    ...mod,
-    RecentStrip: (props: Parameters<typeof mod.RecentStrip>[0]) => {
-      renders.RecentStrip += 1;
-      return mod.RecentStrip(props);
-    },
-  };
-});
 vi.mock("./home/PlayCards", async (orig) => {
   const mod = await orig<typeof import("./home/PlayCards")>();
   return {
@@ -100,10 +91,6 @@ vi.mock("./home/PlayCards", async (orig) => {
     CalendarCard: (props: Parameters<typeof mod.CalendarCard>[0]) => {
       renders.CalendarCard += 1;
       return mod.CalendarCard(props);
-    },
-    InsightsCard: (props: Parameters<typeof mod.InsightsCard>[0]) => {
-      renders.InsightsCard += 1;
-      return mod.InsightsCard(props);
     },
   };
 });
@@ -147,21 +134,25 @@ const flush = () =>
 
 async function mount(page: ReactNode) {
   view = render(
-    <LauncherProvider>
-      <ShellProvider>
-        <RemoteImageProvider resolve={async (url) => url}>
-          <PickFolderProvider value={async () => null}>
-            <Probe />
-            <div style={{ overflowY: "auto" }}>
-              <Profiler id="page" onRender={() => void (commits += 1)}>
-                {page}
-              </Profiler>
-            </div>
-          </PickFolderProvider>
-        </RemoteImageProvider>
-        <OverlayRoot />
-      </ShellProvider>
-    </LauncherProvider>,
+    <AppearanceProvider initial={DEFAULT_APPEARANCE}>
+      <UiShapeProvider initial={DEFAULT_UI_SHAPE}>
+        <LauncherProvider>
+          <ShellProvider>
+            <RemoteImageProvider resolve={async (url) => url}>
+              <PickFolderProvider value={async () => null}>
+                <Probe />
+                <div style={{ overflowY: "auto" }}>
+                  <Profiler id="page" onRender={() => void (commits += 1)}>
+                    {page}
+                  </Profiler>
+                </div>
+              </PickFolderProvider>
+            </RemoteImageProvider>
+            <OverlayRoot />
+          </ShellProvider>
+        </LauncherProvider>
+      </UiShapeProvider>
+    </AppearanceProvider>,
   );
   await flush();
 }
@@ -175,7 +166,7 @@ async function busy() {
   });
   const [task] = launcher.state.tasks;
   expect(task.status).toBe("running");
-  expect(launcher.state.session).toMatchObject({ instanceId: "创造", phase: "running" });
+  expect(launcher.state.sessions).toEqual([expect.objectContaining({ instanceId: "创造", phase: "running" })]);
   return task;
 }
 
@@ -190,10 +181,12 @@ function downloads(taskId: string) {
   }
 }
 
+/** 推给 busy() 起的那一局（表里只有它一条）。 */
 function logs() {
+  const [{ taskId: sessionId }] = launcher.state.sessions;
   for (let i = 1; i <= 20; i++) {
     act(() => {
-      emit(GAME_LOG_EVENT, { version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
+      emit(GAME_LOG_EVENT, { session_id: sessionId, version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
     });
   }
 }
@@ -235,6 +228,7 @@ beforeEach(() => {
   ipc.overrides.set("list_known_servers", () => []);
   ipc.overrides.set("ping_servers", () => []);
   ipc.overrides.set("list_instance_content", () => ({ resource_packs: [], shader_packs: [], worlds: [] }));
+  ipc.overrides.set("list_screenshots", () => []);
 });
 
 afterEach(() => {
@@ -264,7 +258,7 @@ describe("发现页", () => {
     downloads(task.id);
     expect(launcher.state.tasks[0].bytes).toBe(20_000);
     logs();
-    expect(launcher.state.session?.logs).toHaveLength(20);
+    expect(sessionOf(launcher.state, "创造")?.logs).toHaveLength(20);
     expect(commits).toBe(0);
     expect(renders.ResultCard).toBe(cards);
   });
@@ -299,6 +293,7 @@ describe("发现页", () => {
       latest_version: v,
       dependencies: [],
       distribution_allowed: true,
+      zh_name: null,
     }));
     ipc.overrides.set("list_mod_versions", () => ({ versions: [v], truncated: false }));
     ipc.overrides.set("match_instances", () => [match("生存", { best_version: v }), match("创造", { best_version: v }), match("空岛", { best_version: v }), match("红石", { best_version: v })]);
@@ -314,7 +309,7 @@ describe("发现页", () => {
     commits = 0;
     downloads(task.id);
     logs();
-    expect(launcher.state.session?.logs).toHaveLength(20);
+    expect(sessionOf(launcher.state, "创造")?.logs).toHaveLength(20);
     expect(commits).toBe(0);
   });
 
@@ -349,7 +344,7 @@ describe("发现页", () => {
     downloads(task.id);
     expect(launcher.state.tasks[0].bytes).toBe(20_000);
     logs();
-    expect(launcher.state.session?.logs).toHaveLength(20);
+    expect(sessionOf(launcher.state, "创造")?.logs).toHaveLength(20);
     expect(commits).toBe(0);
   });
 
@@ -382,7 +377,7 @@ describe("主页", () => {
     commits = 0;
     const before = { ...renders };
     logs();
-    expect(launcher.state.session?.logs).toHaveLength(20);
+    expect(sessionOf(launcher.state, "创造")?.logs).toHaveLength(20);
     expect(commits).toBe(0);
     expect(renders).toEqual(before);
   });
@@ -408,7 +403,7 @@ describe("实例库", () => {
     downloads(task.id);
     commits = 0;
     logs();
-    expect(launcher.state.session?.logs).toHaveLength(20);
+    expect(sessionOf(launcher.state, "创造")?.logs).toHaveLength(20);
     expect(commits).toBe(0);
     expect(renders.InstanceCard).toBe(cards);
   });

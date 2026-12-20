@@ -5,11 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccountDto } from "../ipc/accounts";
 import { IpcError } from "../ipc/errors";
 import type { InstanceDto } from "../ipc/instances";
-import { GAME_EXIT_EVENT, type GameExitEvent, type QuickPlayArg } from "../ipc/launch";
+import type { QuickPlayArg } from "../ipc/launch";
 import type { PinnedServerDto } from "../ipc/system";
 import type { IpcRecorder } from "../test/fake-bridge";
-import { accountDto, bootOverrides, callsOf, deferred, emit, instanceDto, resetRecorder, settle, startedStore } from "../test/launcher";
+import { accountDto, bootOverrides, callsOf, deferred, instanceDto, resetRecorder, settle, startedStore } from "../test/launcher";
 import { resources } from "./resource";
+import { activeSessions } from "./selectors";
 import type { LauncherStore } from "./store";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -35,7 +36,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(1_720_000_000_000);
   resetRecorder(ipc);
-  instances = [instanceDto("生存"), instanceDto("创造"), instanceDto("坏了", { status: "broken", broken_reason: "缺少版本 JSON", quick_play: null })];
+  instances = [instanceDto("生存"), instanceDto("创造"), instanceDto("坏了", { status: "broken", broken_reason: { kind: "missing_json" }, quick_play: null })];
   accounts = [accountDto()];
   store = null;
 });
@@ -49,13 +50,14 @@ describe("直达走与启动相同的拦截链", () => {
     const s = await boot();
     ipc.overrides.set("launch_game", () => ({ pid: 1 }));
     await s.actions.quickPlay("生存", WORLD);
+    const [session] = s.getState().sessions;
     expect(callsOf(ipc, "launch_game")).toEqual([
-      { taskId: s.getState().session?.taskId, versionId: "生存", accountUuid: "00000000-0000-0000-0000-00000000a001", offlineFallback: false, offlineName: null, quickPlay: WORLD },
+      { taskId: session.taskId, versionId: "生存", accountUuid: "00000000-0000-0000-0000-00000000a001", offlineFallback: false, skipPreLaunch: false, offlineName: null, quickPlay: WORLD },
     ]);
-    expect(s.getState().session).toMatchObject({ instanceId: "生存", phase: "running", quickPlay: WORLD });
+    expect(s.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "running", quickPlay: WORLD }]);
   });
 
-  it("同一实例已在启动：再点直达不重复启动，也不弹替换确认", async () => {
+  it("同一实例已在启动：再点直达不重复启动，也不弹确认", async () => {
     const s = await boot();
     const launched = deferred<{ pid: number }>();
     ipc.overrides.set("launch_game", () => launched.promise);
@@ -88,38 +90,191 @@ describe("直达走与启动相同的拦截链", () => {
     await settle();
     expect(s.getState().login).toBeNull();
     expect(callsOf(ipc, "launch_game")).toEqual([expect.objectContaining({ versionId: "生存", accountUuid: "off-1", quickPlay: SERVER })]);
-    expect(s.getState().session).toMatchObject({ instanceId: "生存", quickPlay: SERVER, accountName: "Alex" });
+    expect(s.getState().sessions).toMatchObject([{ instanceId: "生存", quickPlay: SERVER, accountName: "Alex" }]);
   });
 
-  it("别的实例在运行：弹替换确认，确认后先结束它再以同一个 quickPlay 启动；取消则什么都不启动", async () => {
+  it("别的实例在跑、用着同一账户：同号确认带着这次的 quickPlay；取消什么都不启动，确认后以同一个 quickPlay 再开一局", async () => {
+    accounts = [accountDto({ account_type: "microsoft" })];
+    instances = instances.map((i) => ({ ...i, isolated: true }));
     const s = await boot();
     ipc.overrides.set("launch_game", () => ({ pid: 1 }));
-    // 结束游戏以退出事件为准：后端结束进程后推送 killed 退出
-    ipc.overrides.set("stop_game", () => {
-      queueMicrotask(() => emit(GAME_EXIT_EVENT, { version_id: "创造", exit_code: 0, crashed: false, killed: true, duration_ms: 1000 } satisfies GameExitEvent));
-      return null;
-    });
     await s.actions.launch("创造");
+    const [other] = s.getState().sessions;
     await s.actions.quickPlay("生存", WORLD);
-    expect(s.getState().launchPrompt).toEqual({ instanceId: "生存", occupantId: "创造", occupantPhase: "running", quickPlay: WORLD });
+    expect(s.getState().launchPrompt).toEqual({ instanceId: "生存", sharedWith: "创造", accountName: "Steve", quickPlay: WORLD , skipPreLaunch: false });
 
     await s.actions.resolveLaunchPrompt(false);
     expect(callsOf(ipc, "launch_game")).toHaveLength(1);
+    expect(s.getState().sessions).toEqual([other]);
 
     await s.actions.quickPlay("生存", WORLD);
     await s.actions.resolveLaunchPrompt(true);
     await settle();
-    expect(callsOf(ipc, "stop_game")).toHaveLength(1);
+    expect(callsOf(ipc, "stop_game")).toEqual([]);
     expect(callsOf(ipc, "launch_game").map((a) => [a.versionId, a.quickPlay])).toEqual([
       ["创造", null],
       ["生存", WORLD],
     ]);
-    expect(s.getState().session).toMatchObject({ instanceId: "生存", quickPlay: WORLD });
+    expect(s.getState().sessions).toMatchObject([
+      { instanceId: "创造", phase: "running" },
+      { instanceId: "生存", phase: "running", quickPlay: WORLD },
+    ]);
   });
 
-  it("损坏的实例不提供直达：抛错，不启动也不排补全；普通启动照旧转成修复并启动", async () => {
+  describe("别的实例在运行时点失败通知上的重试", () => {
+    const unrepairable = instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null });
+    const repairable = instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" } });
+
+    /** 「生存」以 first 启动失败，留下带重试的通知；接着「创造」开起来在运行。返回那条通知上的重试。 */
+    async function staleRetry(s: LauncherStore, first: QuickPlayArg | null) {
+      ipc.overrides.set("launch_game", (args) => {
+        if (args.versionId === "生存") throw new IpcError("files_offline", "还缺文件", { count: 3 });
+        return { pid: 1 };
+      });
+      await (first === null ? s.actions.launch("生存") : s.actions.quickPlay("生存", first));
+      const retry = s.getState().toasts.find((t) => t.tone === "error")?.action;
+      if (retry === undefined || !("run" in retry)) throw new Error("启动失败的通知应带重试");
+      expect(retry.errorTitle).toBe("「生存」启动失败");
+      await s.actions.launch("创造");
+      // 「生存」的失败卡不被「创造」这一局顶掉
+      expect(s.getState().sessions).toMatchObject([
+        { instanceId: "生存", phase: "failed" },
+        { instanceId: "创造", phase: "running" },
+      ]);
+      return retry;
+    }
+
+    it.each<[string, QuickPlayArg | null, (s: LauncherStore) => Promise<void>, string]>([
+      [
+        "实例已重扫成无法通过补全修复：报出后端给的原因原文",
+        null,
+        async (s) => {
+          instances = instances.map((i) => (i.id === "生存" ? unrepairable : i));
+          await s.actions.refreshInstances();
+        },
+        "缺少版本 JSON，且未记录原先安装的内容",
+      ],
+      [
+        "实例正在补全：报实例还在安装",
+        null,
+        async (s) => {
+          // 补全一直不返回：实例停在安装中
+          ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+          await s.actions.repairInstance("生存");
+        },
+        "实例仍在安装",
+      ],
+      [
+        "直达失败、实例已重扫成修得好的损坏：报先修复",
+        WORLD,
+        async (s) => {
+          instances = instances.map((i) => (i.id === "生存" ? repairable : i));
+          await s.actions.refreshInstances();
+        },
+        "实例需要先修复",
+      ],
+    ])("%s；不弹确认，也不结束正在跑的那一局", async (_name, first, change, reason) => {
+      const s = await boot();
+      const retry = await staleRetry(s, first);
+      await change(s);
+      await settle();
+      const repairsBefore = callsOf(ipc, "repair_instance").length;
+
+      await expect(Promise.resolve().then(() => retry.run())).rejects.toMatchObject({ message: reason });
+      await settle();
+      expect(s.getState().launchPrompt).toBeNull();
+      expect(callsOf(ipc, "stop_game")).toEqual([]);
+      expect(activeSessions(s.getState())).toMatchObject([{ instanceId: "创造", phase: "running" }]);
+      expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["生存", "创造"]);
+      expect(callsOf(ipc, "repair_instance")).toHaveLength(repairsBefore);
+    });
+
+    it("实例已重扫成修得好的损坏、普通启动的重试，此实例隔离：直接转成修复并启动，不结束正在跑的那一局", async () => {
+      const s = await boot();
+      const retry = await staleRetry(s, null);
+      instances = instances.map((i) => (i.id === "生存" ? { ...repairable, isolated: true } : i));
+      await s.actions.refreshInstances();
+      await settle();
+      ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+
+      await retry.run();
+      await settle();
+      expect(s.getState().launchPrompt).toBeNull();
+      expect(callsOf(ipc, "stop_game")).toEqual([]);
+      expect(s.getState().tasks.filter((t) => t.spec.command === "repair_instance").map((t) => t.instanceId)).toEqual(["生存"]);
+      expect(callsOf(ipc, "repair_instance").map((a) => a.id)).toEqual(["生存"]);
+      expect(activeSessions(s.getState())).toMatchObject([{ instanceId: "创造", phase: "running" }]);
+      // 补全还没完成，接着的启动还没开始
+      expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["生存", "创造"]);
+    });
+
+    it("实例已重扫成修得好的损坏、普通启动的重试，与在跑的那一局共用游戏目录：报出出路，不排补全", async () => {
+      const s = await boot();
+      const retry = await staleRetry(s, null);
+      instances = instances.map((i) => (i.id === "生存" ? repairable : i));
+      await s.actions.refreshInstances();
+      await settle();
+
+      await expect(Promise.resolve().then(() => retry.run())).rejects.toMatchObject({ message: "「创造」正在运行，与此实例共用游戏目录。请为其中一个实例开启隔离后再同时运行" });
+      await settle();
+      expect(s.getState().tasks).toEqual([]);
+      expect(callsOf(ipc, "repair_instance")).toEqual([]);
+      expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["生存", "创造"]);
+    });
+
+    it.each<[string, QuickPlayArg | null, (s: LauncherStore) => Promise<void>, string]>([
+      [
+        "实例被重扫成补全修不好",
+        null,
+        async (s) => {
+          instances = instances.map((i) => (i.id === "生存" ? unrepairable : i));
+          await s.actions.refreshInstances();
+        },
+        "缺少版本 JSON，且未记录原先安装的内容",
+      ],
+      [
+        "实例开始补全",
+        null,
+        async (s) => {
+          ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+          await s.actions.repairInstance("生存");
+        },
+        "实例仍在安装",
+      ],
+      [
+        "带着直达、实例被重扫成修得好的损坏",
+        WORLD,
+        async (s) => {
+          instances = instances.map((i) => (i.id === "生存" ? repairable : i));
+          await s.actions.refreshInstances();
+        },
+        "实例需要先修复",
+      ],
+    ])("同号确认框开着的工夫%s：点确认报出原因，不启动也不排补全", async (_name, quickPlay, change, reason) => {
+      accounts = [accountDto({ account_type: "microsoft" })];
+      instances = instances.map((i) => ({ ...i, isolated: true }));
+      const s = await boot();
+      ipc.overrides.set("launch_game", () => ({ pid: 1 }));
+      await s.actions.launch("创造");
+      const [other] = s.getState().sessions;
+      await (quickPlay === null ? s.actions.launch("生存") : s.actions.quickPlay("生存", quickPlay));
+      expect(s.getState().launchPrompt).toEqual({ instanceId: "生存", sharedWith: "创造", accountName: "Steve", quickPlay , skipPreLaunch: false });
+      await change(s);
+      await settle();
+      const repairsBefore = callsOf(ipc, "repair_instance").length;
+
+      await expect(s.actions.resolveLaunchPrompt(true)).rejects.toMatchObject({ message: reason });
+      await settle();
+      expect(s.getState().launchPrompt).toBeNull();
+      expect(activeSessions(s.getState())).toMatchObject([{ taskId: other.taskId, instanceId: "创造", phase: "running" }]);
+      expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["创造"]);
+      expect(callsOf(ipc, "repair_instance")).toHaveLength(repairsBefore);
+    });
+  });
+
+  it("损坏的实例不提供直达：报给玩家先修复，不启动也不排补全；普通启动照旧转成修复并启动", async () => {
     const s = await boot();
-    await expect(s.actions.quickPlay("坏了", SERVER)).rejects.toThrow("「坏了」需要先修复，入口不应提供直达");
+    await expect(s.actions.quickPlay("坏了", SERVER)).rejects.toMatchObject({ message: "实例需要先修复" });
     expect(callsOf(ipc, "launch_game")).toEqual([]);
     expect(s.getState().tasks).toEqual([]);
     ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
@@ -127,10 +282,70 @@ describe("直达走与启动相同的拦截链", () => {
     expect(s.getState().tasks.map((t) => t.spec.command)).toEqual(["repair_instance"]);
   });
 
-  it("安装中的实例：直达与启动一样抛错", async () => {
+  it("直达失败后点重试、实例已重扫成修得好的损坏：按启动失败的标题报先修复，不启动也不排补全", async () => {
+    const s = await boot();
+    ipc.overrides.set("launch_game", () => {
+      throw new IpcError("files_offline", "还缺文件", { count: 3 });
+    });
+    await s.actions.quickPlay("生存", WORLD);
+    const [failed] = s.getState().sessions;
+    expect(failed).toMatchObject({ instanceId: "生存", phase: "failed", quickPlay: WORLD });
+    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" } }) : i));
+    await s.actions.refreshInstances();
+    await settle();
+    const toast = s.getState().toasts.find((t) => t.tone === "error");
+    if (toast === undefined || toast.action === undefined) throw new Error("直达失败的通知应带重试");
+    for (const retry of [s.actions.failureFix(failed.taskId, "retry"), toast.action]) {
+      if (!("run" in retry)) throw new Error("重试应是命令类修复动作");
+      expect(retry.errorTitle).toBe("「生存」启动失败");
+      await expect(Promise.resolve().then(() => retry.run())).rejects.toMatchObject({ message: "实例需要先修复" });
+    }
+    await settle();
+    expect(callsOf(ipc, "launch_game")).toHaveLength(1);
+    expect(callsOf(ipc, "repair_instance")).toEqual([]);
+    expect(s.getState().tasks).toEqual([]);
+  });
+
+  it.each<[string, Partial<InstanceDto>, string]>([
+    [
+      "后端说无法通过补全修复：报出后端给的原因原文",
+      { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null, quick_play: null },
+      "缺少版本 JSON，且未记录原先安装的内容",
+    ],
+    [
+      "整合包没导入完：报出重新导入那一句",
+      { incomplete: { kind: "modpack", outcome: "pending", started_at: 1_719_999_000_000, spec: null, error: null } },
+      "整合包导入未完成，补全无法补回缺失的 Mod 与配置。请删除此实例后重新导入。",
+    ],
+    [
+      "整合包没导入完、版本 JSON 也不可用，后端报了它那句原因：照样报重新导入那一句",
+      {
+        status: "broken",
+        broken_reason: { kind: "missing_json" },
+        unrepairable: { kind: "modpack" },
+        incomplete: { kind: "modpack", outcome: "pending", started_at: 1_719_999_000_000, spec: null, error: null },
+        mc_version: null,
+        quick_play: null,
+      },
+      "整合包导入未完成，补全无法补回缺失的 Mod 与配置。请删除此实例后重新导入。",
+    ],
+  ])("补全修不好的损坏实例（%s）：普通启动不转成修复并启动，直达也不说先修复，不排补全也不启动", async (_name, over, reason) => {
+    instances = [instanceDto("旧档", over)];
+    const s = await boot();
+    await expect(s.actions.launch("旧档")).rejects.toMatchObject({ message: reason });
+    // 直达的重试也会走到这里：同样报原因，不是给开发者看的「入口不应提供直达」
+    await expect(s.actions.quickPlay("旧档", WORLD)).rejects.toMatchObject({ message: reason });
+    await settle();
+    expect(s.getState().tasks).toEqual([]);
+    expect(callsOf(ipc, "repair_instance")).toEqual([]);
+    expect(callsOf(ipc, "launch_game")).toEqual([]);
+  });
+
+  it("安装中的实例：直达与启动一样报实例还在安装，不是给开发者看的话", async () => {
     instances = [instanceDto("生存", { activity: "installing" })];
     const s = await boot();
-    await expect(s.actions.quickPlay("生存", WORLD)).rejects.toThrow("「生存」还在安装，入口不应提供启动");
+    await expect(s.actions.quickPlay("生存", WORLD)).rejects.toMatchObject({ message: "实例仍在安装" });
+    await expect(s.actions.launch("生存")).rejects.toMatchObject({ message: "实例仍在安装" });
     expect(callsOf(ipc, "launch_game")).toEqual([]);
   });
 
@@ -138,13 +353,13 @@ describe("直达走与启动相同的拦截链", () => {
     const s = await boot();
     for (const error of [
       new IpcError("quick_play_unsupported", "版本 生存 不支持直接进入存档（1.20 之前的版本没有 Quick Play）", { version_id: "生存", mode: "singleplayer" }),
-      new IpcError("world_not_found", "实例 生存 里没有存档 New World", { version_id: "生存", world: "New World" }),
+      new IpcError("world_not_found", "未找到实例 生存 中的存档 New World", { version_id: "生存", world: "New World" }),
     ]) {
       ipc.overrides.set("launch_game", () => {
         throw error;
       });
       await expect(s.actions.quickPlay("生存", WORLD)).rejects.toMatchObject({ code: error.code, message: error.message });
-      expect(s.getState().session).toBeNull();
+      expect(s.getState().sessions).toEqual([]);
     }
     expect(s.getState().toasts.filter((t) => t.tone === "error")).toEqual([]);
   });
@@ -164,7 +379,7 @@ describe("直达走与启动相同的拦截链", () => {
     expect(fetched).toEqual([]);
 
     ipc.overrides.set("launch_game", () => {
-      throw new IpcError("world_not_found", "实例 生存 里没有存档 New World", { version_id: "生存", world: "New World" });
+      throw new IpcError("world_not_found", "未找到实例 生存 中的存档 New World", { version_id: "生存", world: "New World" });
     });
     await expect(s.actions.quickPlay("生存", WORLD)).rejects.toMatchObject({ code: "world_not_found" });
     await settle();
@@ -178,8 +393,9 @@ describe("直达走与启动相同的拦截链", () => {
       throw new IpcError("version_broken", "找不到启动入口");
     });
     await s.actions.quickPlay("生存", SERVER);
-    expect(s.getState().session).toMatchObject({ phase: "failed", quickPlay: SERVER });
-    const retry = s.actions.failureFix("retry");
+    const [failed] = s.getState().sessions;
+    expect(failed).toMatchObject({ phase: "failed", quickPlay: SERVER });
+    const retry = s.actions.failureFix(failed.taskId, "retry");
     if (!("run" in retry)) throw new Error("重试应是命令类修复动作");
     ipc.overrides.set("launch_game", () => ({ pid: 2 }));
     await retry.run();
@@ -195,8 +411,9 @@ describe("直达走与启动相同的拦截链", () => {
       throw new IpcError("account_relogin", "Yuki 的登录已失效", { account: "Yuki" });
     });
     await s.actions.quickPlay("生存", SERVER);
-    expect(s.getState().session).toMatchObject({ phase: "failed", quickPlay: SERVER, failure: { code: "account_relogin" } });
-    const relogin = s.actions.failureFix("relogin");
+    const [failed] = s.getState().sessions;
+    expect(failed).toMatchObject({ phase: "failed", quickPlay: SERVER, failure: { code: "account_relogin" } });
+    const relogin = s.actions.failureFix(failed.taskId, "relogin");
     if (!("run" in relogin)) throw new Error("重新登录应是命令类修复动作");
     await relogin.run();
     expect(s.getState().login).toMatchObject({ kind: "authlib", intent: { kind: "launch", instanceId: "生存", quickPlay: SERVER } });
@@ -204,15 +421,16 @@ describe("直达走与启动相同的拦截链", () => {
 
   it("指定的 Java 不在了「改为自动选择」：改完设置立即重新启动，带着同一个 quickPlay", async () => {
     const s = await boot();
-    const settings = { description: null, cover: null, isolation: "follow_global", memory_mb: null, java: "C:/jdk/bin/java.exe", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
+    const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "C:/jdk/bin/java.exe", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
     ipc.overrides.set("get_instance_settings", () => settings);
     ipc.overrides.set("set_instance_settings", (args) => args.settings);
     ipc.overrides.set("launch_game", () => {
       throw new IpcError("java_pinned_missing", "指定的 Java 不存在", { path: "C:/jdk/bin/java.exe", pinned_by: "instance" });
     });
     await s.actions.quickPlay("生存", WORLD);
-    expect(s.getState().session).toMatchObject({ phase: "failed", quickPlay: WORLD, failure: { code: "java_pinned_missing" } });
-    const auto = s.actions.failureFix("auto_java");
+    const [failed] = s.getState().sessions;
+    expect(failed).toMatchObject({ phase: "failed", quickPlay: WORLD, failure: { code: "java_pinned_missing" } });
+    const auto = s.actions.failureFix(failed.taskId, "auto_java");
     if (!("run" in auto)) throw new Error("改为自动选择应是命令类修复动作");
     ipc.overrides.set("launch_game", () => ({ pid: 2 }));
     await auto.run();
@@ -236,7 +454,8 @@ describe("全局默认 Java 的修复动作", () => {
       });
     });
     await launcher.actions.quickPlay("生存", WORLD);
-    const fix = launcher.actions.failureFix("auto_default_java");
+    const [failed] = launcher.getState().sessions;
+    const fix = launcher.actions.failureFix(failed.taskId, "auto_default_java");
     if (!("run" in fix)) throw new Error("改回自动选择应是命令类修复动作");
     await fix.run();
     expect(callsOf(ipc, "update_config").filter((a) => "defaultJava" in a)).toEqual([{ defaultJava: "auto" }]);
@@ -293,7 +512,7 @@ describe("固定服务器记住的实例", () => {
     });
     ipc.overrides.set("set_pinned_server_instance", () => {
       order.push("set_pinned_server_instance");
-      throw new IpcError("server_not_pinned", "服务器「new.example」没有固定", { address: "new.example" });
+      throw new IpcError("server_not_pinned", "服务器「new.example」未固定", { address: "new.example" });
     });
     const toggle = s.actions.togglePinServer({ name: "新", address: "new.example", instance: "生存" });
     const remember = s.actions.setPinnedServerInstance("new.example", "生存");

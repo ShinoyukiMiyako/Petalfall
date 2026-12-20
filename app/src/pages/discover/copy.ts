@@ -1,366 +1,88 @@
-// 发现页、资源详情、安装面板与整合包导入的文案。插值一律经 domain/format 格式化，页面组件只引用这里。
+// 发现页、资源详情、安装面板与整合包导入的文案：按界面语言选表；按类型挑句子的逻辑只写这一份，页面组件只引用这里。
 
-import { joinMixed } from "../../copy/flows";
-import { formatBytes, formatCount } from "../../domain/format";
-import { PLATFORM_TIMEOUT_MS } from "../../domain/limits";
+import { unsupportedComponentText } from "../../copy/backend-reasons";
+import { RELEASE_CHANNEL_LABEL, SETTINGS_SECTION_LABEL } from "../../copy/common";
 import type { Platform } from "../../domain/types";
+import { selectCopy } from "../../lib/i18n";
+import type { LeftOutDto } from "../../state/queries/discover";
 import type { DiscoverKind } from "../../state/route";
-import type { SortField } from "../../state/queries/discover";
+import { DOWNLOAD_COPY } from "../settings/general-copy";
+import * as enUS from "./copy.en-US";
+import * as zhCN from "./copy.zh-CN";
+import * as zhTW from "./copy.zh-TW";
+import type { CurseForgeSkip } from "./model";
 
+const TEXT = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
+
+export const { KIND_LABEL, KIND_TAB_LABEL, CATEGORY_NAME, CATEGORY_GROUP_LABEL, SORT_LABEL, CARD_COPY, ZH_COPY, MODPACK_COPY, IMPORT_COPY } = TEXT;
+
+export type CategoryKey = keyof typeof CATEGORY_NAME;
+export type CategoryGroupId = keyof typeof CATEGORY_GROUP_LABEL;
+
+/** 整合包里不导入的一项的写法；组件与对组件的自定义修改沿用从其他启动器导入的写法。 */
+export function leftOutText(item: LeftOutDto): string {
+  switch (item.kind) {
+    case "component":
+    case "customized":
+      return unsupportedComponentText(item);
+    default:
+      return IMPORT_COPY.leftOut[item.kind];
+  }
+}
+
+/** 平台是专名，各语言同一种写法。 */
 export const PLATFORM_LABEL: Readonly<Record<Platform, string>> = {
   modrinth: "Modrinth",
   curseforge: "CurseForge",
 };
 
-export const KIND_LABEL: Readonly<Record<DiscoverKind, string>> = {
-  all: "全部",
-  mod: "Mod",
-  modpack: "整合包",
-  resourcepack: "资源包",
-  shader: "光影",
-  datapack: "数据包",
-};
-
-/**
- * 分类的中文名，热门分类与资源详情的标签行共用。键是 Modrinth /v2/tag/category 里 Mod、整合包、资源包、光影的全集
- * （数据包沿用 Mod 的分类）；服务器目录的分类不收，发现页搜不到那类工程。
- */
-export const CATEGORY_NAME = {
-  "8x-": "8x 及以下",
-  "16x": "16x",
-  "32x": "32x",
-  "48x": "48x",
-  "64x": "64x",
-  "128x": "128x",
-  "256x": "256x",
-  "512x+": "512x 及以上",
-  adventure: "冒险",
-  atmosphere: "大气",
-  audio: "音效",
-  blocks: "方块",
-  bloom: "泛光",
-  cartoon: "卡通",
-  challenging: "高难度",
-  "colored-lighting": "彩色光照",
-  combat: "战斗",
-  "core-shaders": "核心光影",
-  cursed: "猎奇",
-  decoration: "装饰",
-  economy: "经济",
-  entities: "实体",
-  environment: "环境",
-  equipment: "装备",
-  fantasy: "幻想",
-  foliage: "植被",
-  fonts: "字体",
-  food: "食物",
-  "game-mechanics": "游戏机制",
-  gui: "界面",
-  high: "高负载",
-  items: "物品",
-  "kitchen-sink": "大杂烩",
-  library: "前置",
-  lightweight: "轻量",
-  locale: "语言",
-  low: "低负载",
-  magic: "魔法",
-  management: "管理",
-  medium: "中负载",
-  minigame: "小游戏",
-  mobs: "生物",
-  modded: "适配 Mod",
-  models: "模型",
-  multiplayer: "多人",
-  optimization: "优化",
-  "path-tracing": "路径追踪",
-  pbr: "PBR 材质",
-  potato: "低配友好",
-  quests: "任务",
-  realistic: "写实",
-  reflections: "反射",
-  screenshot: "截图向",
-  "semi-realistic": "半写实",
-  shadows: "阴影",
-  simplistic: "简约",
-  social: "社交",
-  storage: "存储",
-  technology: "科技",
-  themed: "主题",
-  transportation: "运输",
-  tweaks: "微调",
-  utility: "实用",
-  "vanilla-like": "原版风",
-  worldgen: "世界生成",
+export const SEARCH_COPY = {
+  ...TEXT.SEARCH_COPY,
+  emptyWithQuery: (query: string, kind: DiscoverKind) => TEXT.EMPTY_WITH_QUERY[kind](query),
+  emptyNoQuery: (kind: DiscoverKind) => TEXT.EMPTY_NO_QUERY[kind],
 } as const;
 
-export type CategoryKey = keyof typeof CATEGORY_NAME;
-
-/** 空状态标题里的类型名：「全部」读作「资源」。 */
-export function kindNoun(kind: DiscoverKind): string {
-  return kind === "all" ? "资源" : KIND_LABEL[kind];
+/** 说明行里 CurseForge 没有参与的那一段：Modrinth 照常参与时写明结果只来自它，它也没参与时只写原因。 */
+export function curseForgeSkipText(skip: CurseForgeSkip): string {
+  if (skip.reason === "category_unmapped") return skip.modrinthOnly ? SEARCH_COPY.onlyModrinthUnmapped(skip.names) : SEARCH_COPY.curseForgeUnmapped(skip.names);
+  return skip.modrinthOnly ? SEARCH_COPY.onlyModrinthKeyMissing : SEARCH_COPY.curseForgeKeyMissing;
 }
 
-export const SORT_LABEL: Readonly<Record<SortField, string>> = {
-  relevance: "相关度",
-  downloads: "下载量",
-  follows: "关注数",
-  newest: "最新发布",
-  updated: "最近更新",
-};
-
-export const SEARCH_COPY = {
-  eyebrow: "Modrinth · CurseForge",
-  importButton: "导入整合包文件",
-  heroTitle: "找下一件让世界更好玩的东西",
-  placeholder: "搜索 Mod、整合包、资源包、光影…",
-  label: "搜索资源",
-  hotCategories: "热门分类",
-  kindTabs: "资源类型",
-  fitLabel: "适配实例",
-  fitAny: "适配：不限",
-  fitOption: (name: string) => `适配：${name}`,
-  filter: "筛选",
-  filterWithCount: (n: number) => `筛选，${n} 个条件生效`,
-  filterPanel: "筛选条件",
-  sortLabel: "排序",
-  platformRow: "平台",
-  platformAll: "全部",
-  gameVersionRow: "游戏版本",
-  gameVersionAny: "不限",
-  showSnapshots: "显示快照",
-  loaderRow: "加载器",
-  loaderAny: "不限",
-  reset: "重置",
-  resultCount: (total: number) => `约 ${formatCount(total)} 个结果`,
-  searching: "搜索中…",
-  clearFilters: "清除筛选",
-  onlyModrinthUnmapped: "仅 Modrinth（这个分类在 CurseForge 没有对应）",
-  onlyModrinthKeyMissing: "仅 Modrinth（没有配置 CurseForge 密钥）",
-  end: "已经到底了",
-  tooMany: "结果太多，换个更具体的关键词试试",
-  nextFailed: "下一页没加载出来",
-  retry: "重试",
-  emptyWithQuery: (query: string, kind: DiscoverKind) => joinMixed(`没有找到与「${query}」相关的`, kindNoun(kind)),
-  emptyNoQuery: (kind: DiscoverKind) => joinMixed("没有符合条件的", kindNoun(kind)),
-  emptyBody: "换个关键词，或者清除筛选再看看。",
-  partialFailed: (failed: Platform, other: Platform) => `${PLATFORM_LABEL[failed]} 暂时没有响应，下面只有 ${PLATFORM_LABEL[other]} 的结果。`,
-  allFailed: "暂时连不上资源平台",
-  timeout: "请求超时",
-  timeoutBody: `资源平台 ${PLATFORM_TIMEOUT_MS / 1000} 秒内没有回应。`,
-  offlineBanner: "没有网络连接",
-  offlineBannerBody: "搜索和安装需要联网，恢复后会自动刷新。",
-  offlineEmpty: "连不上网络",
-  offlineEmptyBody: "联网后才能搜索资源。",
-  offlineInstall: "没有网络连接",
-  offlineInstallBody: "恢复联网后再安装",
-} as const;
-
-export const CARD_COPY = {
-  open: (title: string) => `${title}，查看详情`,
-  authorUnknown: "作者未知",
-  byline: (author: string, relative: string | null) => (relative === null ? author : `${author} · ${relative}更新`),
-  installed: (n: number) => `已装入 ${n} 个实例`,
-  fromPack: (n: number) => `已有 ${n} 个实例来自它`,
-  loaders: (n: number) => `支持 ${n} 种加载器`,
-  downloads: (n: number) => `下载 ${formatCount(n)}`,
-  follows: (n: number) => `关注 ${formatCount(n)}`,
-} as const;
-
 export const DETAIL_COPY = {
-  close: "关闭",
-  back: (name: string) => `返回 ${name}`,
-  loadFailed: "资源详情没加载出来",
-  by: (author: string | null, summary: string) => `by ${author === null ? CARD_COPY.authorUnknown : author} · ${summary}`,
-  statDownloads: "下载量",
-  statFollows: "关注",
-  statLatest: "最新版本",
-  statUpdated: "更新于",
-  statFileSize: "文件大小",
-  statPackSize: "整合包大小",
-  notProvided: "平台未提供",
-  noVersion: "没有可用版本",
-  tabsLabel: "资源详情",
-  tabIntro: "介绍",
-  tabVersions: "版本",
-  source: "来源",
-  noBody: "作者没有写介绍。",
-  loadersTitle: "支持的加载器",
-  gameVersionsTitle: "支持的游戏版本 · 绿色是你已有实例的版本",
-  moreVersions: (n: number) => `等 ${n} 个版本`,
-  depsTitle: "必需前置 · 安装时自动带上，已装的会跳过",
-  depMeta: (author: string | null, latest: string | null) =>
-    [author === null ? CARD_COPY.authorUnknown : author, latest === null ? DETAIL_COPY.noVersion : latest].join(" · "),
-  depOpen: (title: string) => `查看前置 ${title}`,
-  onlyFits: "只看能装进我的实例的版本",
-  beta: "测试版",
-  alpha: "预览版",
-  loadMore: "加载更多",
-  versionsEmptyFit: "没有能装进你的实例的版本",
-  versionsEmpty: "这个资源还没有发布版本",
-  versionsFailed: "版本列表没加载出来",
-  versionsLabel: "全部版本",
-  // 只有 CurseForge 会截断；平台没写明文件列表的排序，不能说成「最近的」
-  versionsTruncated: "CurseForge 上的文件太多，这里只列出了其中一部分，没找到的版本请到 CurseForge 网页查看",
-  manyGameVersions: (head: string, n: number) => `${head} 等 ${n} 个`,
-  externalPage: "在网页上打开",
+  ...TEXT.DETAIL_COPY,
+  // Mod 版本的不稳定通道沿用启动器自己发布通道的叫法，与实例页的 MOD_CHANNEL_LABEL 同源
+  beta: RELEASE_CHANNEL_LABEL.beta,
+  alpha: RELEASE_CHANNEL_LABEL.preview,
 } as const;
 
 export const INSTALL_COPY = {
-  panelLabel: "安装目标",
-  title: "安装到",
-  installable: (n: number) => `${n} 个实例可装 · 可多选`,
-  noneInstallable: "没有可装的实例",
-  noInstances: "还没有实例，新建一个再来安装。",
-  createInstance: "新建实例",
-  versionLabel: "版本",
-  versionAuto: "自动（每个实例取最合适的版本）",
-  filterInstances: "筛选实例",
-  targetsLabel: "选择目标实例",
-  noMatchedTargets: "没有名称匹配的实例",
-  verdict: {
-    compatible: "兼容",
-    updatable: "可更新",
-    maybe: "可能可行",
-    installed: "已安装",
-    unavailable: "不可用",
-    incompatible: "不兼容",
-  },
-  updateReason: (from: string, to: string) => `已装 ${from}，将换成 ${to}`,
-  installedInWorld: (world: string) => `已装在存档「${world}」`,
-  instanceInstalling: "实例正在安装",
-  instanceBroken: "实例已损坏，先修复",
-  judging: "正在判断能否安装…",
-  readingWorlds: "正在读取存档…",
-  worldsFailed: (message: string) => `存档读不出来：${message}`,
-  noWorlds: "还没有存档，先进游戏建一个世界",
-  shaderNeedsLoader: "需要先装 Iris 或 OptiFine 才能加载光影",
-  worldSelect: "装进存档",
-  matchesFailed: "没能判断能装进哪些实例",
-  irisFailed: "没查到 Iris 能装进哪些实例",
-  previewTitle: "会一起安装",
-  previewGroup: (name: string) => `「${name}」`,
-  requiredBy: (name: string) => `${name} 的前置`,
-  satisfied: "已满足，跳过",
-  satisfiedDelisted: "已安装，平台上已找不到这个版本",
-  planLoading: "正在计算要一起安装的文件…",
-  planFailed: "没能算出要一起安装的文件",
-  skipped: "前置说明：",
-  maybeWarn: (name: string, reason: string) => `「${name}」只是可能可行：${reason}`,
-  withIris: "一并安装 Iris Shaders",
-  irisName: "Iris Shaders",
-  footNone: "勾选右侧的实例后安装",
-  footSelected: (instances: number, files: number, bytes: number | null) =>
-    bytes === null ? `已选 ${instances} 个实例 · 共 ${files} 个文件待下载` : `已选 ${instances} 个实例 · 共 ${files} 个文件待下载 · 约 ${formatBytes(bytes)}`,
-  footCounting: (instances: number) => `已选 ${instances} 个实例 · 正在计算要下载的文件…`,
-  cancel: "取消",
-  update: "更新",
-  install: "安装",
-  installMany: (n: number) => `安装到 ${n} 个实例`,
-  blocked: "作者不允许在启动器里下载这个资源，只能去 CurseForge 网页下载。",
-  openWeb: "打开网页",
+  ...TEXT.INSTALL_COPY,
+  blockedAutoTry: TEXT.INSTALL_COPY.blockedAutoTry(DOWNLOAD_COPY.restricted),
 } as const;
 
-export const MODPACK_COPY = {
-  panelLabel: "安装为新实例",
-  title: "安装为新实例",
-  createdTitle: "新实例",
-  hint: "整合包总是单独建一个实例",
-  name: "名称",
-  version: "版本",
-  versionHint: (mcVersion: string | null) => (mcVersion === null ? "没有标注游戏版本" : `游戏版本 ${mcVersion}`),
-  changeCover: "换封面",
-  coverPanel: "换封面",
-  coverOption: (name: string) => `封面：${name}`,
-  modCount: (n: number) => `${n} 个 Mod`,
-  download: (bytes: number) => `下载约 ${formatBytes(bytes)}`,
-  remoteFiles: (n: number) => `${n} 个文件需要下载`,
-  summaryLoading: "正在读取整合包清单…",
-  summaryFailed: "整合包清单没能提前读出来，Mod 数和下载大小要到导入时才知道",
-  packBlocked: "作者不允许启动器直接下载这个整合包。开始安装后会列出要到 CurseForge 网页手动下载的文件。",
-  packBlockedListed: "作者不允许启动器直接下载这个整合包，需要到 CurseForge 网页手动下载。",
-  duplicate: (n: number, first: string) => `你已经有 ${n} 个来自这个整合包的实例（「${first}」），再装一次会得到一个独立的新实例。`,
-  overrides: (n: number, bytes: number) => `包内自带 ${n} 个文件 · ${formatBytes(bytes)}`,
-  memory: "内存跟随全局设置",
-  memoryAuto: "内存跟随全局设置，会按大型整合包档位给足",
-  pin: (next: number, limit: number) => `装好后固定在侧栏（${next}/${limit}）`,
-  pinFull: (limit: number) => `侧栏固定位已满（${limit}/${limit}），这个实例不会自动固定`,
-  noGameVersion: "这个版本没有标注游戏版本，没法建实例",
-  versionsFailed: "整合包的版本列表没加载出来，只能装最新版本",
-  queued: "排队中，前面的任务完成后开始",
-  downloading: (pct: string) => `正在下载 · ${pct}`,
-  background: "已出现在侧栏与实例库里，关掉这个窗口不影响下载。",
-  ready: (name: string) => `「${name}」已就绪，可以直接开玩。`,
-  cancelled: "安装已取消，未完成的实例已撤掉。可以重新安装。",
-  failed: (reason: string) => `没装成：${reason}`,
-  footNote: (mcVersion: string | null, loader: string, modCount: number | null) =>
-    [mcVersion, loader, modCount === null ? null : `${modCount} 个 Mod`].filter((part): part is string => part !== null).join(" · "),
-  cancel: "取消",
-  close: "关闭",
-  viewInstance: "查看实例",
-  reinstall: "重新安装",
-  retry: "重试",
-  install: "安装为新实例",
-  viewBlocked: "查看这些文件",
-} as const;
+/** 现有实例都装不了时的提醒：选定了版本只说这一个版本；有实例能经 Connector 安装、复选框尚未勾上时写明还有这条路。 */
+export function noneSuitsText(versionPinned: boolean, bridgeable: boolean): string {
+  if (bridgeable) return versionPinned ? INSTALL_COPY.noneSuitsVersionBridgeable : INSTALL_COPY.noneSuitsBridgeable;
+  return versionPinned ? INSTALL_COPY.noneSuitsVersion : INSTALL_COPY.noneSuits;
+}
 
-export const IMPORT_COPY = {
-  title: "导入整合包文件",
-  dropTitle: "把整合包文件拖到这里",
-  dropHint: "支持 Modrinth 的 .mrpack 与 CurseForge 导出的 .zip",
-  pick: "选择文件",
-  /** 打开系统选择文件对话框失败时的通知标题。 */
-  pickFailed: "没能打开文件选择",
-  /** 路径输入框上方的说明：拖放与对话框之外，也可以直接粘贴完整路径。 */
-  pathCaption: "或者填入文件的完整路径",
-  pathLabel: "整合包文件的完整路径",
-  pathPlaceholder: "例如 D:\\Downloads\\pack.mrpack",
-  read: "读取",
-  reading: (file: string) => `正在读取 ${file}…`,
-  versionReadonly: (version: string | null) => (version === null ? "整合包没有写版本号" : `版本 ${version}`),
-  /** 任务详情里的版本位：清单没写版本号时。 */
-  unversioned: "未写版本号",
-  changeFile: "换一个文件",
-  submit: "导入为新实例",
-  started: (name: string) => `已开始导入「${name}」`,
-  startedBody: "进度见下载任务",
-  errorExtension: "只认 .mrpack 和 CurseForge 导出的 .zip",
-  errorManifestMissing: "这个压缩包里没有 modrinth.index.json 或 manifest.json，不像是整合包",
-  errorManifestInvalid: (message: string) => `整合包清单读不出来：${message}`,
-  errorCorrupt: "文件不完整或已损坏，重新下载一份再试",
-  errorNetwork: "CurseForge 整合包要联网向平台查文件信息，联网后再读一次",
-  errorCompression: (entry: string) => `这个整合包用了不支持的压缩方式（${entry}），用整合包作者发布的原始文件再试`,
-  modsTitle: (n: number) => `包内 Mod · ${n}`,
-  modsLabel: "包内 Mod",
-  extrasTitle: "其他可选文件",
-  tagBundled: "包内自带",
-  tagBlocked: "需手动下载",
-  tagFound: "已找到",
-  tagOptional: "可选",
-  optionalLabel: (file: string) => `装上 ${file}`,
-  blockedNotice: (n: number) => `有 ${n} 个文件需要到 CurseForge 网页手动下载，下载好之前不能导入。`,
-  viewBlocked: "查看这些文件",
-  submitBlocked: (n: number) => `还有 ${n} 个文件需要手动下载`,
-  rereading: (file: string) => `正在重新读取 ${file}…`,
-} as const;
+/** 整合包安装取消后的说明：开始下载过的才有已下载的文件留着，排队时就取消的不提。 */
+export function modpackCancelledText(started: boolean): string {
+  return started ? MODPACK_COPY.cancelled : MODPACK_COPY.cancelledQueued;
+}
 
+const { off, offSave, on } = TEXT.BLOCKED_COPY.restrictedSetting;
+
+/** 说到设置项的几句，设置项与分区的名字取自设置页，两处改名时一起变。 */
 export const BLOCKED_COPY = {
-  title: "需要手动下载的文件",
-  intro: (n: number) => `这 ${n} 个文件的作者不允许启动器直接下载。到 CurseForge 网页下载后，回到这里重新检查。`,
-  destination: (dir: string) => `装到 ${dir}/`,
-  found: "已找到",
-  missing: "还没找到",
-  openWeb: "打开网页",
-  openWebLabel: (file: string) => `打开网页：${file}`,
-  footNote: "下载好后选文件所在的文件夹",
-  close: "关闭",
-  check: "我已下载，重新检查",
-  checking: "正在检查…",
-  partial: (found: number, missing: number) => `找到 ${found} 个，还差 ${missing} 个。文件要和网页上的完全一致，改过名也能认出来。`,
-  allFound: (n: number) => `${n} 个文件都已找到。`,
-  continueImport: "继续导入",
-  reinstall: "重新安装",
-  pickTitle: "选择下载好的文件所在的文件夹",
-  /** 打开网页、取下载文件夹、选文件夹失败时的通知标题。 */
-  openFailed: "没能打开网页",
-  checkFailed: "没能检查下载好的文件",
+  ...TEXT.BLOCKED_COPY,
+  restrictedSetting: {
+    off: off(SETTINGS_SECTION_LABEL.download, DOWNLOAD_COPY.restricted),
+    offSave: offSave(SETTINGS_SECTION_LABEL.download, DOWNLOAD_COPY.restricted),
+    on: {
+      failed: on.failed(DOWNLOAD_COPY.restricted),
+      save_failed: on.save_failed(DOWNLOAD_COPY.restricted),
+      import: on.import(DOWNLOAD_COPY.restricted),
+    },
+  },
 } as const;

@@ -1,0 +1,125 @@
+[
+  {
+    "version": 1,
+    "started_at": 1767225600000,
+    "from": {
+      "mc_version": "1.20.1",
+      "loader": "fabric",
+      "loader_version": "0.16.9",
+      "use_template": true
+    },
+    "to": {
+      "mc_version": "1.21.1",
+      "loader": "neoforge",
+      "loader_version": "21.1.77",
+      "use_template": true
+    },
+    "stage": "installing",
+    "history_mark": 12,
+    "events": [
+      "1767229200-001",
+      "1767229200-002"
+    ],
+    "migrated": [
+      "sodium-fabric-0.6.0.jar"
+    ],
+    "disabled": [
+      "iris-1.7.0.jar.disabled"
+    ],
+    "snapshot": [
+      "client_jar",
+      "install_record"
+    ],
+    "absent": [
+      "version_json"
+    ],
+    "world_backups": [
+      {
+        "world": "樱花生存",
+        "file": "1767225000000-manual.zip"
+      }
+    ]
+  },
+  {
+    "version": 1,
+    "started_at": 1767225600000,
+    "from": {
+      "mc_version": "1.20.1",
+      "loader": "fabric",
+      "loader_version": "0.16.9",
+      "use_template": true
+    },
+    "to": {
+      "mc_version": "1.21.1",
+      "loader": "neoforge",
+      "loader_version": "21.1.77",
+      "use_template": true
+    },
+    "stage": "migrating",
+    "history_mark": 12,
+    "events": [
+      "1767229200-001",
+      "1767229200-002"
+    ],
+    "migrated": [
+      "sodium-fabric-0.6.0.jar"
+    ],
+    "disabled": [
+      "iris-1.7.0.jar.disabled"
+    ],
+    "snapshot": [
+      "version_json",
+      "install_record"
+    ],
+    "absent": [
+      "client_jar"
+    ],
+    "world_backups": [
+      {
+        "world": "樱花生存",
+        "file": "1767225000000-manual.zip"
+      }
+    ]
+  },
+  {
+    "version": 1,
+    "started_at": 1767225600000,
+    "from": {
+      "mc_version": "1.20.1",
+      "loader": "fabric",
+      "loader_version": "0.16.9",
+      "use_template": true
+    },
+    "to": {
+      "mc_version": "1.21.1",
+      "loader": "neoforge",
+      "loader_version": "21.1.77",
+      "use_template": true
+    },
+    "stage": "done",
+    "history_mark": 12,
+    "events": [
+      "1767229200-001",
+      "1767229200-002"
+    ],
+    "migrated": [
+      "sodium-fabric-0.6.0.jar"
+    ],
+    "disabled": [
+      "iris-1.7.0.jar.disabled"
+    ],
+    "snapshot": [
+      "version_json",
+      "client_jar"
+    ],
+    "absent": [
+      "install_record"
+    ],
+    "world_backups": [
+      {
+        "world": "樱花生存",
+        "file": "1767225000000-manual.zip"
+      }
+    ]
+  }
+]

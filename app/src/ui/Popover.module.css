@@ -22,10 +22,76 @@
   outline: none;
 }
 
+/*
+ * 打开时焦点默认落在面板上：键盘打开要看得出焦点在哪，画标准焦点环，大阴影留着。
+ * 鼠标点开时触发器本身不匹配 :focus-visible，随后程序聚焦到面板也不匹配，不出环
+ */
+.panel:focus-visible {
+  box-shadow: var(--sk-focus), var(--sk-shadow-lg);
+}
+
+/*
+ * 带形变或头尾的面板：外框只裁切不滚动，纵向排开头部、主体、底部。形变是 transform 缩放，滚动容器缩放途中
+ * 反向缩放的内容比它的布局框大，会撑出滚动条，所以外框用 clip：不是滚动容器，聚焦或滚入视野也不会把它卷动。
+ */
+.panel[data-structured] {
+  display: flex;
+  flex-direction: column;
+  overflow: clip;
+}
+
+/*
+ * 头部、底部与主体里的内容层都是定位祖先。形变途中 framer 给这几层写反向缩放的 transform，带 transform 的元素
+ * 会成为绝对定位后代的包含块；popLayout 在退场前按 offsetParent 量位置，再把退场项改成绝对定位。这几层平时不定位的话，
+ * 量的是相对面板的位置，形变一开始包含块却换成了这一层，退场项被推到裁切区外，本该原地淡出却一下子没了。
+ * 自己就是定位祖先时，量与摆都按这一层，形变前后是同一个基准
+ */
+.header,
+.footer {
+  position: relative;
+  flex: none;
+}
+
+/*
+ * 主体是唯一的滚动区。常驻滚动条槽位：内容在超出与不超出可视高度之间来回时不横移。
+ * 最大高度由调用方经 --popover-body-max-height 给，不给则只受外框（窗口内容区）的高度限制
+ */
+.body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: var(--popover-body-max-height, none);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+/* 形变途中不滚动：反向缩放的内容比主体的布局框大，自动滚动会冒出一下滚动条。hidden 保留滚动位置与槽位，宽度不变 */
+.body[data-morphing] {
+  overflow-y: hidden;
+}
+
+/*
+ * 主体里随形变移动的那一层：自成格式化上下文，子项的外边距留在它里面，量到的框就是内容的框。
+ * 定位的理由同头尾；它还在滚动区里面，退场项按它摆才跟着内容一起滚、被主体裁切，而不是按面板摆、浮在滚动区外
+ */
+.content {
+  position: relative;
+  display: flow-root;
+}
+
 /* 下拉选择：宽度至少与触发器一致；触发器比默认最大宽还宽时以触发器为准 */
 .panel[data-match-width] {
   min-width: max(var(--popover-min-width), var(--popover-anchor-width));
   max-width: max(var(--popover-max-width), var(--popover-anchor-width));
+}
+
+/*
+ * 不设固定上限，只夹在窗口内：改的是上限变量，上面两条按它算的最大宽一起生效。
+ * 百分比对着浮层根（窗口内容区）算，两侧边距与定位时夹在窗口内的 8 一致
+ */
+.panel[data-max-width="window"] {
+  --popover-max-width: calc(100% - var(--sk-space-8) * 2);
 }
 
 /* 退场中的面板不再接收指针：重新打开时新面板已在它之上挂载 */

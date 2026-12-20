@@ -1,11 +1,11 @@
 /*
  * 胶囊相对外壳的侧栏槽位定位；nav 本身不定位、不占面积，槽位的空白仍是窗口拖动区。
- * 胶囊内的每一行都铺满胶囊内宽：条目居中，指示条贴在行的左缘（即胶囊内缘），
- * 固定实例的滚动容器也就不会把指示条裁掉。
+ * 顶端让出 56px 的品牌行，再落一个页面顶内边距：胶囊上沿与内容区首行平齐，差这几像素看着像没对上。
+ * 胶囊内的每一行都铺满胶囊内宽，条目居中。
  */
 .capsule {
   position: absolute;
-  top: var(--sk-space-10);
+  top: calc(56px + var(--sk-page-pad-top));
   bottom: var(--sk-space-10);
   left: var(--sk-space-10);
   z-index: var(--sk-z-sidebar);
@@ -33,7 +33,64 @@
   width: 100%;
 }
 
-.indicator {
+/*
+ * ---- 选中滑块 ----
+ * 整根胶囊只有一块，叠在各行之下：强调浅底衬在选中条目的图标后面，指示条贴胶囊内缘。
+ * 纵向位置由组件写在 translate 上（沿弹簧滑动），这里只管外形与显隐。放在胶囊这一层而不是行里：
+ * 固定实例在滚动容器里，滑块若挂在行里，从主导航滑过来的大半程会被容器裁掉。
+ */
+.selection {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 44px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--sk-dur-hover) var(--sk-ease);
+}
+
+.selection[data-on] {
+  opacity: 1;
+}
+
+/*
+ * 显出之前的那一次样式计算不起过渡：收起时换种类，浅底直接是新样子；侧栏挂上那一刻的显出也直接到位
+ * （冷启动侧栏不做入场）。属性只在那一刻挂着，组件读完布局就摘掉。
+ */
+.selection[data-instant],
+.selection[data-instant] .selBlock {
+  transition: none;
+}
+
+.selBlock {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--sk-r);
+  background: var(--sk-accent-soft);
+  transition:
+    opacity var(--sk-dur-hover) var(--sk-ease),
+    scale var(--sk-spring-tap-dur) var(--sk-spring-tap);
+}
+
+/* 落在固定实例上：头像自己有选中环，浅底让开，只留指示条 */
+.selection[data-kind="pin"] .selBlock {
+  opacity: 0;
+}
+
+/* 按住选中的条目：浅底跟着条目一起缩 */
+.capsule:has(.item[data-selected]:active) .selBlock {
+  scale: 0.94;
+}
+
+/* 减少动画：条目按下改为变淡、不缩，浅底也不跟着缩 */
+:global([data-sk-reduced]) .capsule:has(.item[data-selected]:active) .selBlock {
+  scale: none;
+}
+
+.selBar {
   position: absolute;
   top: 50%;
   left: 0;
@@ -42,7 +99,18 @@
   margin-top: -10px;
   border-radius: 0 var(--sk-r-pill) var(--sk-r-pill) 0;
   background: var(--sk-accent);
-  pointer-events: none;
+}
+
+/* 数据晚于首帧才到的那几行（固定区、新建）：出现时淡入一次 */
+.row[data-late],
+.pinScroll[data-late] {
+  animation: late-in var(--sk-dur-in) var(--sk-ease-out) backwards;
+}
+
+@keyframes late-in {
+  from {
+    opacity: 0;
+  }
 }
 
 .item,
@@ -63,6 +131,7 @@
   outline: none;
   transition:
     background-color var(--sk-dur-hover) var(--sk-ease),
+    border-color var(--sk-dur-hover) var(--sk-ease),
     color var(--sk-dur-hover) var(--sk-ease),
     transform var(--sk-spring-tap-dur) var(--sk-spring-tap);
 }
@@ -74,11 +143,14 @@
 
 .item:active {
   background: var(--sk-fill-press);
-  transform: scale(0.96);
+  transform: scale(0.94);
 }
 
-.item[data-selected] {
-  background: var(--sk-accent-soft);
+/* 选中条目的浅底由滑块提供，条目自己不铺底：悬停、按下也不盖住它 */
+.item[data-selected],
+.item[data-selected]:hover,
+.item[data-selected]:active {
+  background: transparent;
   color: var(--sk-accent-strong);
 }
 
@@ -147,21 +219,72 @@
   touch-action: none;
 }
 
+/* 名称提示第二行的计时与百分比逐秒在变：等宽数字让气泡只在位数变了时才变宽，不随每一秒抖动 */
+.pinLine {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 没溢出时不裁切：取消固定的那一项退场时已经脱离布局，列表先一步变矮，裁切会把它拦腰截断 */
+.pinScroll:not([data-overflow]) {
+  overflow: visible;
+}
+
+/*
+ * 行与按钮之间还隔着名称提示的包裹层：display: contents 只去掉它的盒子，选择器仍按 DOM 树匹配，
+ * 所以从行找按钮一律用后代选择器，写成子选择器就永远匹配不上。
+ * 刚放下的行也不缩：拖动途中按 Esc 放弃时指针多半还按着，这里命中的话按钮会从 1.04 缩到 0.94、停成按下的样子，
+ * 而这次松手不会触发点击。放下的记号要等缩回播完、指针也松开才摘（见组件），新的按下会先把它清掉。
+ */
+.row:not([data-dragging]):not([data-landing]) .pin:active {
+  transform: scale(0.94);
+}
+
 .row[data-dragging] {
   z-index: 1;
 }
 
+/* 拿起来：比原位略大 */
 .row[data-dragging] .pin {
   cursor: grabbing;
+  transform: scale(1.04);
 }
 
-/* ---- 新建实例 ---- */
+/* 放下：从 1.04 缩回走 pop，与位置飞回原位或空位同一条弹簧；平常按下松开仍走 tap */
+.row[data-landing] .pin {
+  transition:
+    background-color var(--sk-dur-hover) var(--sk-ease),
+    border-color var(--sk-dur-hover) var(--sk-ease),
+    color var(--sk-dur-hover) var(--sk-ease),
+    transform var(--sk-spring-pop-dur) var(--sk-spring-pop);
+}
+
+/*
+ * 抬起阴影：叠层与头像同大同圆角（头像 40 居中在 44 的按钮里），只对透明度做过渡，不动 box-shadow 本身。
+ * 用 ::before：在按钮里排在头像之前，和头像根、状态环一样是 z-index auto 的定位元素，按树序画在它们底下，
+ * 不压暗画在头像外 4px 的选中环与进度环。拿起时淡入，放下按退场时长淡出。
+ */
+.pin::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: 12px;
+  box-shadow: var(--sk-shadow);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--sk-dur-out) var(--sk-ease-in);
+}
+
+.row[data-dragging] .pin::before {
+  opacity: 1;
+  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
+}
+
+/* ---- 新建实例：加号是按钮唯一的内容，颜色沿用条目共用的 text-2，不另降一档（非文字至少 3:1） ---- */
 .create {
   width: 40px;
   height: 40px;
   margin: var(--sk-space-2) 0;
   border: 1.5px dashed var(--sk-line-2);
-  color: var(--sk-text-3);
 }
 
 .create:hover {
@@ -171,10 +294,42 @@
 }
 
 .create:active {
-  transform: scale(0.96);
+  transform: scale(0.94);
+}
+
+/*
+ * 减少动画：按下不缩、拿起不放大，改为瞬时变淡。上面「没拿起、没在放下时按下缩小」带两个 :not()，
+ * 固定项按下这里并上同样带两个 :not() 的一条，特异性比它高一级，并且排在它后面；不带 :not() 的那条
+ * 接住拿起中、放下中的按下（只变淡）。比拿起、放下两条都高一级。顺序与特异性由 sidebar-layout 测试钉住。
+ */
+:global([data-sk-reduced]) .item:active,
+:global([data-sk-reduced]) .create:active,
+:global([data-sk-reduced]) .row .pin:active,
+:global([data-sk-reduced]) .row:not([data-dragging]):not([data-landing]) .pin:active,
+:global([data-sk-reduced]) .row[data-dragging] .pin {
+  transform: none;
+  opacity: 0.85;
+  transition: none;
 }
 
 .spacer {
   flex: 1 1 0;
   min-height: 0;
+}
+
+/*
+ * ---- 矮窗口 ----
+ * 常规间距下固定满额时胶囊内容高 587px，窗口矮于 659px 就放不下，第 5 个只露半截、要在列表里滚一下。
+ * 这时胶囊行距与分隔线上下外边距各收一档（合计省 20px），最小窗口 640 高也放得下；659 及以上沿用常规间距。
+ * 固定列表自己的行距不收：拖动排序的步长 PIN_STEP 按它算。
+ * 容器查询的条件里不能用自定义属性，阈值只能写字面值，它与常规间距的关系由 sidebar-layout 测试钉住。
+ */
+@container sk-sidebar (height < 659px) {
+  .capsule {
+    gap: var(--sk-space-4);
+  }
+
+  .separator {
+    margin: var(--sk-space-2) 0;
+  }
 }

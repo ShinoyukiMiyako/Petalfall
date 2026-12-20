@@ -1,78 +1,74 @@
-// 实例库页面自己的文案。跨页面共用的（加载器名、启动入口、删除确认、通知目录）从 copy/flows 引用，这里不重复。
+// 实例库页面自己的文案：按界面语言选表，修复横幅正文怎么分组、怎么排只写这一份。
+// 跨页面共用的（加载器名、启动入口、删除确认、通知目录）从 copy/ 引用，这里不重复。
 
-import { joinMixed, LOADER_NAME, PAGE_LABEL } from "../../copy/flows";
-import { formatPlaytime } from "../../domain/format";
-import type { LoaderKind } from "../../domain/types";
-import type { SortKey } from "./model";
+import { PAGE_LABEL } from "../../copy/common";
+import { unreadableHint } from "../../copy/instance-state";
+import { selectCopy } from "../../lib/i18n";
+import * as enUS from "./copy.en-US";
+import * as zhCN from "./copy.zh-CN";
+import * as zhTW from "./copy.zh-TW";
+import type { UnrepairableExit } from "./model";
 
-export const LIBRARY_COPY = {
-  title: PAGE_LABEL.library,
-  subtitle: (count: number, pinned: number, minutes: number | null) =>
-    `共 ${count} 个实例 · ${pinned} 个固定在侧栏 · ${minutes === null ? "累计时长读不到" : `累计 ${formatPlaytime(minutes)}`}`,
-  subtitleEmpty: "还没有实例",
-  importModpack: "导入整合包",
-  create: "新建实例",
+const { LIBRARY_COPY: TEXT, REPAIR_BODY_COPY } = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
 
-  filterLabel: "按加载器筛选",
-  filterAll: "全部",
-  searchPlaceholder: "搜索实例或整合包",
-  sortLabel: "排序方式",
-  sort: { recent: "最近游玩", name: "名称", playtime: "游玩时长" } satisfies Readonly<Record<SortKey, string>>,
+/**
+ * 横幅正文里一个补全修不好的实例：名字、后端给的原因原文与它剩下的出路。读不出来的另带 pending（还带着未完成标记）：
+ * 扫描之后还要再修复一次，接在原因后面的提示据此换一句。
+ */
+export type UnrepairableLine =
+  | { name: string; reason: string; exit: Exclude<UnrepairableExit["kind"], "rescan"> }
+  | { name: string; reason: string; exit: "rescan"; pending: boolean };
 
-  repairTitle: (count: number) => `${count} 个实例需要修复`,
-  repairBody: (names: readonly string[]) => `${names.map((n) => `「${n}」`).join("")}缺少游戏文件，补全后就能启动。`,
-  repairOne: "立即修复",
-  repairAll: "全部修复",
+/**
+ * 正文里修不好的一段：只能删除或改名的一句；或者几个读不出来、提示相同的实例，各自一句原因，末尾共用一句怎么恢复。
+ * 读不出来的文件可能完好，说暂时无法启动，不说补全修不好。
+ */
+type BodyPart = { kind: "unrepairable"; names: string[]; reason: string } | { kind: "unreadable"; hint: string; lines: { name: string; reason: string }[] };
 
-  current: "当前",
-  openCard: (name: string) => `打开「${name}」`,
-  moreLabel: (name: string) => `「${name}」的更多操作`,
-  noDescription: "自建实例，还没写介绍",
-  statsLabel: "游玩概况",
-  lastPlayed: "上次游玩",
-  playtime: "累计时长",
-  playUnknown: "读不到",
-  modCount: "Mod 数",
-  worldCount: "存档数",
+function partSentences(part: BodyPart): string[] {
+  if (part.kind === "unrepairable") return [REPAIR_BODY_COPY.unrepairable(part.names, part.reason)];
+  return [...part.lines.map(({ name, reason }) => REPAIR_BODY_COPY.unreadable(name, reason)), part.hint];
+}
 
-  pin: (name: string) => `把「${name}」固定到侧栏`,
-  unpin: (name: string) => `从侧栏取消固定「${name}」`,
-  pinned: (name: string) => `已把「${name}」固定到侧栏`,
-  unpinned: (name: string) => `已从侧栏取消固定「${name}」`,
+/**
+ * 横幅正文：补全修得好的合成一句；修不好的另起，写明后端给的原因，不承诺补全后就能启动。只能删除的实例原因相同时并成一句
+ * （从旧电脑拷来的一批实例往往是同一个原因）。带改名目标的不并：原因里那句改名提示只核对过这一个实例改不改得成，
+ * 实例名不分大小写唯一，几个实例最多一个能照做。读不出来的各自带着自己的路径，各自成句，但排在一起、怎么恢复只在末尾说一次：
+ * 同一句提示跟在每个实例后面重复，读着像复读。还带着未完成标记的扫描之后还要再修复一次，提示换成那一句，与不带标记的各成一段。
+ * 按各段第一次出现的先后排，只有一拨时只出那一拨。
+ */
+function repairBody(repairable: readonly string[], unrepairable: readonly UnrepairableLine[]): string {
+  if (repairable.length === 0 && unrepairable.length === 0) throw new Error("修复横幅没有要列的实例");
+  const parts: BodyPart[] = [];
+  const mergeable = new Map<string, string[]>();
+  // 读不出来的按接在后面的那句提示归拢：同一句提示只说一次，带着未完成标记的与不带的各说各的
+  const unreadable = new Map<string, { name: string; reason: string }[]>();
+  for (const line of unrepairable) {
+    const { name, reason, exit } = line;
+    if (line.exit === "rescan") {
+      const hint = unreadableHint(line.pending);
+      const lines = unreadable.get(hint);
+      if (lines !== undefined) {
+        lines.push({ name, reason });
+        continue;
+      }
+      const part = { kind: "unreadable" as const, hint, lines: [{ name, reason }] };
+      parts.push(part);
+      unreadable.set(hint, part.lines);
+      continue;
+    }
+    const names = exit === "delete" ? mergeable.get(reason) : undefined;
+    if (names !== undefined) {
+      names.push(name);
+      continue;
+    }
+    const part = { kind: "unrepairable" as const, names: [name], reason };
+    parts.push(part);
+    if (exit === "delete") mergeable.set(reason, part.names);
+  }
+  const fixable = repairable.length === 0 ? [] : [REPAIR_BODY_COPY.repairable(repairable)];
+  return REPAIR_BODY_COPY.paragraph([...fixable, ...parts.flatMap(partSentences)]);
+}
 
-  menu: {
-    open: "打开详情",
-    select: "设为当前实例",
-    selected: "已是当前实例",
-    pin: "固定到侧栏",
-    unpin: "从侧栏取消固定",
-    pinFull: "侧栏最多固定 5 个实例",
-    openFolder: "打开实例文件夹",
-    mods: "Mod 管理",
-    settings: "实例设置",
-    logs: "日志与历史",
-    crash: "崩溃诊断",
-    crashActive: "上次崩溃",
-    remove: "删除实例",
-  },
-
-  createTileTitle: "新建实例",
-  createTileBody: "选版本、加载器和封面，装好后自动固定到侧栏",
-
-  emptyTitle: "实例库还是空的",
-  emptyBody: "新建一个实例，选好版本、加载器和封面；或者去发现页把整合包导入成实例。",
-  emptyAction: "去发现导入整合包",
-
-  noMatchTitle: "没有符合条件的实例",
-  noMatchQuery: (query: string, loader: LoaderKind | null) =>
-    loader === null ? `没有名字里带「${query}」的实例。` : `没有名字里带「${query}」${joinMixed("的", LOADER_NAME[loader], "实例。")}`,
-  noMatchLoader: (loader: LoaderKind) => joinMixed("还没有", LOADER_NAME[loader], "实例。"),
-  clearFilter: "清除筛选",
-
-  loadErrorTitle: "读不到实例列表",
-  retry: "重试",
-  openGameDir: "打开游戏目录",
-
-  gridLabel: "实例",
-  loadingLabel: "正在读取实例列表",
-} as const;
+/** 页名与侧栏导航同一个，取公共文案表按语言选好的那一份。 */
+export const LIBRARY_COPY = { ...TEXT, title: PAGE_LABEL.library, repairBody };

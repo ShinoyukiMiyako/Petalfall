@@ -4,11 +4,13 @@
 
 /* ---------------------------------------------------------------- 骨架：导航 + 内容列 */
 
+/* 导航锚点：换分区时外壳把它滚回视口顶上这么远处，正好是 .navCard 吸顶的 top，滚回时导航卡停在原处不动 */
 .layout {
   display: grid;
   grid-template-columns: 196px minmax(0, 1fr);
   gap: var(--sk-space-18);
   align-items: start;
+  scroll-margin-top: 4px;
 }
 
 :global(:root[data-sk-tier="wide"]) .layout {
@@ -23,6 +25,14 @@
   min-width: 0;
 }
 
+/* 分区里的卡片栈（载入门里的一层，会让位）与载入时的骨架卡栈：卡间距与内容列相同 */
+.sectionFlow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-gap);
+  min-width: 0;
+}
+
 /* ---------------------------------------------------------------- 分区导航 */
 
 .navCard {
@@ -31,6 +41,7 @@
 }
 
 .nav {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-2);
@@ -63,11 +74,28 @@
   box-shadow: var(--sk-focus);
 }
 
+/*
+ * 选中胶囊：全导航只有一块，排在各项之前、画在它们底下；位置由 lib/slide 写在 translate 上，高度在摆放时按选中项取。
+ * 胶囊底与悬停叠层都是中性色、深浅相近，只有胶囊带一圈 1px 描边，选中态因此比悬停态更明确。
+ * 描边色与分段控件选中块的相同；画在胶囊内侧（border-box）：高度按选中项的 offsetHeight 写入，描边不让胶囊比项高，
+ * 也不伸进项与项之间 2px 的间距
+ */
 .navPill {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: var(--sk-space-8);
+  left: var(--sk-space-8);
+  box-sizing: border-box;
+  border: 1px solid var(--sk-line);
   border-radius: var(--sk-r);
-  background: var(--sk-accent-soft);
+  background: var(--sk-bg-2);
+  pointer-events: none;
+}
+
+/* 夜樱的 bg-2 与卡面几乎同色，选中胶囊改用更亮一级的 bg-3，描边也提到 line-2 */
+:global([data-sk-mode="night"]) .navPill {
+  border-color: var(--sk-line-2);
+  background: var(--sk-bg-3);
 }
 
 .navIcon {
@@ -81,14 +109,44 @@
   background: var(--sk-bg-2);
   color: var(--sk-text-2);
   transition:
-    background-color var(--sk-dur-hover) var(--sk-ease),
+    color var(--sk-dur-hover) var(--sk-ease),
     translate var(--sk-spring-settle-dur) var(--sk-spring-settle);
 }
 
-.navItem[data-on] .navIcon {
+/*
+ * 选中底是渐变，渐变图层之间没法补间：换底会先瞬切、回程再从透明补到底色，中间空一下。
+ * 改成底色常驻、渐变叠在上面一层，只淡入淡出这一层；图标排在叠层之上。
+ */
+.navIcon::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
   background: var(--sk-accent-grad);
+  opacity: 0;
+  transition: opacity var(--sk-dur-hover) var(--sk-ease);
+}
+
+.navIcon > * {
+  position: relative;
+}
+
+.navItem[data-on] .navIcon {
   color: var(--sk-accent-ink);
   translate: 0 -1px;
+}
+
+.navItem[data-on] .navIcon::before {
+  opacity: 1;
+}
+
+/* 减少动画：选中时不上浮，底与图标色照常淡入 */
+:global([data-sk-reduced]) .navIcon {
+  transition: color var(--sk-dur-hover) var(--sk-ease);
+}
+
+:global([data-sk-reduced]) .navItem[data-on] .navIcon {
+  translate: none;
 }
 
 .navText {
@@ -107,16 +165,23 @@
 
 .navHint {
   overflow: hidden;
-  font-size: var(--sk-fs-micro);
-  line-height: var(--sk-lh-micro);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
   color: var(--sk-text-2);
   text-overflow: ellipsis;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+  /* 悬停时提到 text，与导航项的底色同一段过渡 */
+  transition: color var(--sk-dur-hover) var(--sk-ease);
 }
 
 .navHint[data-tone="accent"] {
   color: var(--sk-accent-strong);
+}
+
+/* 未选项悬停铺的叠层上 text-2 不到 4.5:1（夜樱 4.32），说明跟着提到 text；强调色的说明在叠层上仍有 5.1:1 以上，不提 */
+.navItem:hover:not([data-on]) .navHint:not([data-tone]) {
+  color: var(--sk-text);
 }
 
 .navDot {
@@ -125,25 +190,6 @@
 }
 
 /* ---------------------------------------------------------------- 载入与错误 */
-
-.skeletonCard {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sk-space-16);
-}
-
-.skeletonRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sk-space-18);
-}
-
-.listSkeleton {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sk-space-10);
-}
 
 .calloutTitle {
   display: block;
@@ -154,8 +200,8 @@
   display: block;
   color: var(--sk-text-2);
   font-family: var(--sk-mono);
-  font-size: var(--sk-fs-mono-sm);
-  line-height: var(--sk-lh-mono-sm);
+  font-size: var(--sk-fs-mono);
+  line-height: var(--sk-lh-mono);
   overflow-wrap: anywhere;
   user-select: text;
 }
@@ -166,6 +212,13 @@
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-12);
+  min-width: 0;
+}
+
+/* 卡头下面会让位的一列设置行：与卡片自己一样纵向排、不加间距，相邻设置行之间的分隔线照常 */
+.flow {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
 }
 
@@ -236,8 +289,56 @@
   min-width: 0;
 }
 
+.idTag {
+  display: inline-flex;
+}
+
+/* client_id 行尾的「清除」「修改」：编辑时淡出并不可交互，但留着位置 */
+.idActions {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
+}
+
+.idActions[data-hidden] {
+  opacity: 0;
+  transition: opacity var(--sk-dur-out) var(--sk-ease-in);
+}
+
 .monoInput input {
   font-family: var(--sk-mono);
+}
+
+/*
+ * 代理服务器一行的主机、端口与「应用」：包成一组，compact 档折到说明下方时整组撑满、多出的宽度给主机格，
+ * 不让设置行把三样各拉成一样宽
+ */
+.proxyServer {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+.proxyHost {
+  flex: 1 1 180px;
+}
+
+/* 放得下五位数 */
+.proxyPort {
+  flex: none;
+  width: 84px;
+}
+
+/* 放得下「1000」或「0.25」再加单位 */
+.speedLimitInput {
+  width: 128px;
+}
+
+/* 上限一行包在入场层里，跟在后面的「下载任务」不再与设置行相邻，分隔线在这里补上 */
+.speedLimitItem + .tasksRow {
+  border-top: 1px solid var(--sk-line);
 }
 
 .avatarStack {
@@ -261,10 +362,56 @@
   color: var(--sk-text-2);
 }
 
+/* ---------------------------------------------------------------- 游戏与 Java：让位的栈 */
+
+/* 卡片里挂让位的一层：只把会被挤开的几块收进同一个容器，不改它们原有的间距（外边距、行间分隔线照旧） */
+.slideStack {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/*
+ * 内存滑杆的占位：命中区一行 22（轨道之后是 64 宽的读数列）、刻度行 16、占用说明上距 8 加一行，
+ * 与没有警示条的内存滑杆等高
+ */
+.memorySkeleton {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.memorySkeletonTrack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px;
+  align-items: center;
+  justify-items: end;
+  gap: var(--sk-space-12);
+  height: 22px;
+  margin-bottom: var(--sk-space-16);
+}
+
+.memorySkeletonUsage {
+  display: block;
+  margin-top: var(--sk-space-8);
+  line-height: var(--sk-lh-caption);
+}
+
 /* ---------------------------------------------------------------- Java */
 
 /* 「自动选择」在两列时也独占一整行 */
 .javaList > :first-child {
+  grid-column: 1 / -1;
+}
+
+/* 运行时列表的占位：与单选块网格同列数、同间距，「自动选择」同样独占一行 */
+.javaSkeleton {
+  display: grid;
+  grid-template-columns: repeat(var(--java-skeleton-columns), minmax(0, 1fr));
+  gap: var(--sk-space-10);
+}
+
+.javaSkeleton > :first-child {
   grid-column: 1 / -1;
 }
 
@@ -278,8 +425,8 @@
 .monoLine {
   overflow: hidden;
   font-family: var(--sk-mono);
-  font-size: var(--sk-fs-mono-sm);
-  line-height: var(--sk-lh-mono-sm);
+  font-size: var(--sk-fs-mono);
+  line-height: var(--sk-lh-mono);
   color: var(--sk-text-2);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -291,16 +438,11 @@
   display: block;
   overflow: hidden;
   font-family: var(--sk-mono);
-  font-size: var(--sk-fs-mono-sm);
-  line-height: var(--sk-lh-mono-sm);
+  font-size: var(--sk-fs-mono);
+  line-height: var(--sk-lh-mono);
   text-overflow: ellipsis;
   white-space: nowrap;
   user-select: text;
-}
-
-.calloutActions {
-  display: flex;
-  gap: var(--sk-space-4);
 }
 
 /* 说明块之外的提醒：文字与说明块的文字对齐，换行不限行数 */
@@ -410,7 +552,9 @@
   color: var(--sk-text);
 }
 
+/* 退场的行脱离布局后以列表为定位基准，留在原处淡出 */
 .dirList {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-2);
@@ -427,7 +571,8 @@
   padding: var(--sk-space-8) 0;
 }
 
-.dirRow + .dirRow {
+/* 行间分隔线只画在在场的行之间：退场中的行（inert）一开始淡出，分隔线就交给下一行，不等它从文档里拿掉 */
+.dirRow:not([inert]) ~ .dirRow:not([inert]) {
   border-top: 1px solid var(--sk-line);
 }
 
@@ -460,8 +605,8 @@
 .dirPath {
   overflow: hidden;
   font-family: var(--sk-mono);
-  font-size: var(--sk-fs-mono-sm);
-  line-height: var(--sk-lh-mono-sm);
+  font-size: var(--sk-fs-mono);
+  line-height: var(--sk-lh-mono);
   color: var(--sk-text-2);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -495,7 +640,7 @@
   min-width: 0;
   overflow: hidden;
   font-family: var(--sk-mono);
-  font-size: var(--sk-fs-mono-sm);
+  font-size: var(--sk-fs-mono);
   text-overflow: ellipsis;
   white-space: nowrap;
   user-select: text;
@@ -567,11 +712,37 @@
   font-variant-numeric: tabular-nums;
 }
 
+.notices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-6);
+}
+
 .disclaimer {
   margin: 0;
   font-size: var(--sk-fs-caption);
   line-height: 1.65;
   color: var(--sk-text-2);
+}
+
+/*
+ * 协议全文、附加条款、素材许可与第三方许可的弹窗：内容一定比窗口长，打开就取满高（窗口内容区减四周留白），
+ * 读取中与读到后是同一个框，读到时不从转圈的高度一下撑开。
+ */
+.licenseDialog {
+  height: 100%;
+}
+
+/* 协议原文靠换行与缩进分段，要原样保留；弹窗窄于原文行宽时在行内折行，不出横向滚动条 */
+.licenseText {
+  margin: 0;
+  font-family: var(--sk-mono);
+  font-size: var(--sk-fs-mono);
+  line-height: var(--sk-lh-mono);
+  color: var(--sk-text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .licenses {
@@ -659,16 +830,6 @@
   overflow-wrap: anywhere;
 }
 
-.licensesLoading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--sk-space-10);
-  padding: var(--sk-space-32) 0;
-  font-size: var(--sk-fs-small);
-  color: var(--sk-text-2);
-}
-
 /* ---------------------------------------------------------------- 启动器更新 */
 
 .updateRow {
@@ -679,12 +840,14 @@
   padding-bottom: var(--sk-space-4);
 }
 
+/* 至少留主句加一行次句：检查中没有次句，状态行也不变矮；次句本来就只有一行，预留不占多余的地方 */
 .updateText {
   display: flex;
   flex: 1;
   flex-direction: column;
   gap: var(--sk-space-2);
   min-width: 0;
+  min-height: calc(var(--sk-lh-body) + var(--sk-space-2) + var(--sk-lh-caption));
 }
 
 .updateTitle {
@@ -697,4 +860,64 @@
 
 .updateTitle[data-tone="accent"] {
   color: var(--sk-accent-strong);
+}
+
+/* 试过多个下载源都失败时，后端原文逐行一个源，换行要保留 */
+.updateText .errorText {
+  white-space: pre-line;
+}
+
+/*
+ * 更新通道：状态行与「自动检查更新」之间的一块。选项块放不进设置行六成宽的控件区，所以单独成块，
+ * 上下各一条与设置行之间同样的分隔线；上沿与状态行文字的距离补到与设置行的上下留白一样。
+ */
+.channelBlock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-10);
+  min-width: 0;
+  margin-top: var(--sk-space-10);
+  padding: var(--sk-space-14) 0;
+  border-top: 1px solid var(--sk-line);
+  border-bottom: 1px solid var(--sk-line);
+}
+
+/* 小标题与说明照设置行的文字列写 */
+.channelText {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+  min-width: 0;
+}
+
+.channelTitle {
+  font-size: var(--sk-fs-body);
+  line-height: var(--sk-lh-body);
+  font-weight: var(--sk-w-medium);
+  color: var(--sk-text);
+}
+
+.channelDesc {
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text-2);
+}
+
+/* 选项块的占位：与选项块网格同列数、同间距，compact 档同样两列 */
+.channelSkeleton {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sk-space-10);
+}
+
+:global([data-sk-tier="compact"]) .channelSkeleton {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/*
+ * 「立即切换到…」一行：上沿紧挨选项块的下边线，自己补一条下边线与「自动检查更新」隔开。它包在条件出现的那层里，
+ * 与下面的设置行不是相邻兄弟，设置行之间的分隔线规则够不到它。
+ */
+.switchRow {
+  border-bottom: 1px solid var(--sk-line);
 }

@@ -1,0 +1,18 @@
+{
+  "type": "column",
+  "children": [
+    {
+      "type": "list",
+      "items": [
+        {
+          "key": "x",
+          "title": "一"
+        },
+        {
+          "key": "x",
+          "title": "二"
+        }
+      ]
+    }
+  ]
+}

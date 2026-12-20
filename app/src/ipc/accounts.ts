@@ -49,6 +49,8 @@ export type AuthErrorCode =
   | "ServiceUnavailable"
   /** Minecraft 服务拒绝了启动器所用的微软应用（client_id 未获批准）；没有 detail，重试只会得到同样的结果。 */
   | "AppNotApproved"
+  /** 这个构建没有可用的微软登录 client_id（没有内嵌，也没填）；没有 detail，填上 client_id 之前重试没用。 */
+  | "MsaClientIdMissing"
   | "ReloginRequired"
   | "InvalidUsername"
   | "Yggdrasil"
@@ -59,9 +61,27 @@ export type AuthErrorCode =
   | "CredentialDeserialize"
   | "Dpapi"
   | "OfflineStoreSerialize"
-  | "OfflineStoreDeserialize";
+  | "OfflineStoreDeserialize"
+  /** 换皮肤的写接口限流（429），没有重试；detail 为 { step: string; retry_after: number | null }，retry_after 是服务器给的秒数。冷却期内同一账户再换直接报它、不发请求。 */
+  | "RateLimited"
+  /** 皮肤服务拒绝了这次更换；detail 为 { status: number; error: string | null; error_message: string }，message 带服务器原文。 */
+  | "TextureRejected"
+  /** 外置验证服务器不允许从落樱上传这种材质；detail 为 { texture: "skin" | "cape" }。 */
+  | "TextureUploadNotAllowed";
 
-export const DEVICE_CODE_EVENT = "aurora://device-code";
+export const DEVICE_CODE_EVENT = "petalfall://device-code";
+
+/**
+ * 后端在后台改写了账户记录时推送：后台提前续期、启动前的验证与续期、启动时顺带同步的外置角色档案。名字、皮肤、
+ * 状态与验证时刻都可能变了，收到后重读账户列表并让这个账户的皮肤重取。账户页的刷新、登录、切换与删除由界面自己发起，
+ * 后端不为它们推这个事件。
+ */
+export const ACCOUNT_CHANGED_EVENT = "petalfall://account-changed";
+
+export interface AccountChangedEvent {
+  /** 改了的账户；null 是后端的通知积压、挤掉了几条，不知道是哪几个账户：整份重读，所有账户的皮肤都重取。 */
+  uuid: string | null;
+}
 
 /** 微软登录进入设备码阶段时推送，供界面展示待输入短码与验证网址。 */
 export interface DeviceCode {
@@ -86,7 +106,7 @@ export interface AuthServerDto {
 export interface AuthlibProfileDto {
   uuid: string;
   name: string;
-  /** 取不到皮肤时为 null，画剪影。 */
+  /** 拿不到远程皮肤时是按角色 UUID 选的默认皮肤；UUID 不是 32 位十六进制时为 null，画人偶。 */
   skin: SkinInfoDto | null;
 }
 
@@ -114,6 +134,9 @@ export const cancelMicrosoftLogin = (): Promise<boolean> => invoke<boolean>("can
 
 export const onDeviceCode = (handler: (code: DeviceCode) => void): Promise<UnlistenFn> =>
   listen<DeviceCode>(DEVICE_CODE_EVENT, handler);
+
+export const onAccountChanged = (handler: (event: AccountChangedEvent) => void): Promise<UnlistenFn> =>
+  listen<AccountChangedEvent>(ACCOUNT_CHANGED_EVENT, handler);
 
 /**
  * 探测验证服务器（总时限 10 秒）。没写协议头时按 https 补全。地址不合法报 invalid_argument，

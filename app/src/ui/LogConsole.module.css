@@ -1,11 +1,20 @@
 .console {
   --log-min-height: 340px;
+  /* 一行四列的前三列宽：时间 / 级别 / 来源；行模板与画布的最小宽共用 */
+  --log-col-time: 64px;
+  --log-col-level: 44px;
+  --log-col-source: 52px;
   position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
   min-width: 0;
   min-height: var(--log-min-height);
+}
+
+/* 来源一栏写产品名：英文名比中文名长，12 号等宽字 9 个字母要 65px */
+.console:lang(en) {
+  --log-col-source: 66px;
 }
 
 .header {
@@ -31,6 +40,9 @@
   border-radius: 9px;
   background: var(--sk-bg-2);
   color: var(--sk-text-2);
+  transition:
+    background-color var(--sk-dur-hover) var(--sk-ease),
+    color var(--sk-dur-hover) var(--sk-ease);
 }
 
 .headIcon[data-live] {
@@ -49,6 +61,62 @@
   box-shadow: 0 0 0 2px var(--sk-surface);
 }
 
+/*
+ * 头部下面的工具行：查找一组（页面放的选择控件、搜索框、计数、上一处与下一处）在前，筛选一组在后。
+ * 查找组的基准宽装得下定宽的选择控件、最窄的搜索框与后面三件，两组并排放不下时筛选整组换到下一行，查找组铺满这一行
+ */
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-8);
+}
+
+.find {
+  display: flex;
+  flex: 1 1 440px;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+.search {
+  flex: 1 1 160px;
+  min-width: 120px;
+}
+
+/* 计数与两个箭头挨得紧一些，读作搜索框的附属 */
+.steps {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sk-space-2);
+}
+
+/*
+ * 计数槽：最宽的几种文案（五位数的「第几处/共几处」、当前语言的「无结果」）各占一层不可见的占位，与计数叠在同一格里，
+ * 槽宽取其中最宽的一条。计数变了位数、换成「无结果」都不推动后面的箭头；比占位还宽的极端计数照内容变宽
+ */
+.matchSlot {
+  display: inline-grid;
+  flex: none;
+  justify-items: center;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--sk-lh-caption);
+  white-space: nowrap;
+}
+
+.matchReserve,
+.matchCount {
+  grid-area: 1 / 1;
+}
+
+.matchReserve {
+  visibility: hidden;
+}
+
 .filters {
   display: flex;
   flex-wrap: wrap;
@@ -56,6 +124,20 @@
   gap: var(--sk-space-8);
 }
 
+/*
+ * 省略说明条外面那层出现动画的包裹，排在滚动区内容的最前面：粘在滚动区顶上（不换行时横向滚动也不走），叠在滚过去的行上面。
+ * 自身高 0、条从它下沿溢出来：出现、收起都不挪动后面的画布（挪了就是一次布局位移），行让出的那一截由组件经虚拟列表的上内边距给。
+ * 高 0 时退场不被抽出布局，原地淡出。宽度是滚动区的内容宽，不盖住滚动条槽，滚动条全长可见
+ */
+.omittedSlot {
+  position: sticky;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  height: 0;
+}
+
+/* 底色不透明：盖住从下面滚过去的行。字体回到界面字体，不随滚动区用等宽字 */
 .omitted {
   display: flex;
   flex: none;
@@ -64,22 +146,75 @@
   min-height: 30px;
   padding: var(--sk-space-4) var(--sk-space-16);
   border-bottom: 1px solid var(--sk-line);
+  background: var(--sk-surface);
+  font-family: var(--sk-font);
   font-size: var(--sk-fs-caption);
+  font-weight: var(--sk-w-body);
+  font-variant-ligatures: normal;
   line-height: var(--sk-lh-caption);
   color: var(--sk-text-2);
 }
 
+/* 不折行、放不下时省略号截断：条高只有一种，组件量一次就够，不随宽度变化重新让位 */
+.omittedText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * 省略行数的计数槽：按四位定宽、右对齐，用等宽数字（1ch 取的是字体里 0 的宽，不比一位等宽数字窄），位数在四位以内变化时后面的文字不右移。
+ * 自己会涨的只有实时会话里自动换行超出显示上限的那部分，会话至多留 5000 行、超出的至多 3000，四位够用；
+ * 留底的省略数可能更大，但它不随输出变化
+ */
+.omittedCount {
+  display: inline-block;
+  min-width: 4ch;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+/*
+ * 自成层叠上下文：说明条的 z-index 只在日志区里比高低，焦点环那一层压得住它，它也不越出日志区去盖别的东西。
+ * 下角圆角由所在页面经 --log-corner 给：日志区贴着外面卡片的下沿时取卡片内沿的半径，焦点环与滚动区的底色沿它收住，
+ * 不在角上越出卡片的圆角。不给时是直角
+ */
 .area {
   position: relative;
   display: flex;
+  isolation: isolate;
   flex: 1;
   min-height: 0;
+  border-bottom-left-radius: var(--log-corner, 0);
+  border-bottom-right-radius: var(--log-corner, 0);
 }
 
+/*
+ * 键盘聚焦日志区的焦点环：画在滚动区外面这一层、叠在说明条之上。画在滚动区自己身上的话，粘在顶上、底色不透明的说明条
+ * 会盖住焦点环的上沿与条高范围内的左右两截。框与滚动区重合（滚动区撑满日志区），圆角同样取日志区的
+ */
+.area:has(> .scroller:focus-visible)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-bottom-left-radius: inherit;
+  border-bottom-right-radius: inherit;
+  box-shadow: inset 0 0 0 2px var(--sk-accent);
+  pointer-events: none;
+}
+
+/*
+ * 滚动条槽常驻：日志从不满一屏长到溢出（或筛选后只剩几行）时，自动换行的行宽不再跟着滚动条变 10px、重新折行。
+ * 关掉浏览器的滚动锚定：行靠 transform 定位，锚定看不准；头部截行与说明条出现的找补由组件按行高自己做。
+ */
 .scroller {
   flex: 1;
   min-width: 0;
   overflow: auto;
+  overflow-anchor: none;
+  scrollbar-gutter: stable;
   border-bottom-left-radius: inherit;
   border-bottom-right-radius: inherit;
   background: color-mix(in srgb, var(--sk-bg-2) 55%, transparent);
@@ -92,45 +227,61 @@
   outline: none;
 }
 
-.scroller:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--sk-accent);
-}
-
+/*
+ * 不换行时，横向可滚的宽度按全部显示行里最长的正文算（--log-text-cols 由组件给出，单位是等宽字符位），
+ * 不随渲染窗口里恰好有哪几行而伸缩：横向滚到长行末尾再纵向滚动，横向位置不会被夹回去。
+ * 固定部分是三列定宽、三个列间距、左右内边距（右边已扣掉滚动条槽）与左边框。
+ */
 .canvas {
   position: relative;
-  min-width: 100%;
+  min-width: max(
+    100%,
+    calc(var(--log-col-time) + var(--log-col-level) + var(--log-col-source) + 3 * var(--sk-space-10) + 2 * var(--sk-space-16) - var(--sk-scrollbar-size) + 2.5px + var(--log-text-cols) * 1ch)
+  );
 }
 
-/* 筛选后一行不剩：日志区顶端一行弱色说明，与日志行同样的左右内边距 */
+/*
+ * 筛选后一行不剩：日志区顶端一行弱色说明，与日志行同样的左右内边距（右边扣掉常驻的滚动条槽）。
+ * 往下平移省略说明条的高度（--log-omitted-pad 由组件写在滚动区上），不被条盖住。只动 translate：说明已在屏上时条出现、收起，
+ * 它沿落定弹簧滑开、滑回（data-glide 由组件给，和条同一次出没的不给），不一帧跳过去
+ */
 .filteredEmpty {
-  padding: var(--sk-space-8) var(--sk-space-16) 0;
+  padding: var(--sk-space-8) calc(var(--sk-space-16) - var(--sk-scrollbar-size)) 0 var(--sk-space-16);
   color: var(--sk-text-2);
   font-family: var(--sk-font);
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
+  translate: 0 var(--log-omitted-pad);
 }
 
-/* 一行四列：时间 / 级别 / 来源 / 正文；左边框给级别第三种表达（文字、颜色之外） */
+:global(:root:not([data-sk-reduced])) .filteredEmpty[data-glide] {
+  transition: translate var(--sk-spring-settle-dur) var(--sk-spring-settle);
+}
+
+/*
+ * 一行四列：时间 / 级别 / 来源 / 正文；左边框给级别第三种表达（文字、颜色之外）。
+ * 右内边距扣掉日志区常驻的滚动条槽：槽本身就是右侧留白，两边加起来与左边一样宽
+ */
 .line {
   --log-tone: transparent;
   position: absolute;
   top: 0;
   left: 0;
   display: grid;
-  grid-template-columns: 64px 44px 52px auto;
+  grid-template-columns: var(--log-col-time) var(--log-col-level) var(--log-col-source) auto;
   column-gap: var(--sk-space-10);
   box-sizing: border-box;
   width: max-content;
   min-width: 100%;
   height: 22px;
-  padding: var(--sk-space-2) var(--sk-space-16);
+  padding: var(--sk-space-2) calc(var(--sk-space-16) - var(--sk-scrollbar-size)) var(--sk-space-2) var(--sk-space-16);
   border-left: 2.5px solid var(--log-tone);
   color: var(--sk-text);
   white-space: pre;
 }
 
 .console[data-wrap] .line {
-  grid-template-columns: 64px 44px 52px minmax(0, 1fr);
+  grid-template-columns: var(--log-col-time) var(--log-col-level) var(--log-col-source) minmax(0, 1fr);
   width: 100%;
   height: auto;
   white-space: pre-wrap;
@@ -187,6 +338,21 @@
   color: color-mix(in srgb, var(--sk-danger) 70%, var(--sk-text));
 }
 
+/*
+ * 搜索命中的每一处铺一层强调色，当前一处换实色。不加内边距：等宽正文里一处的宽度就是那几个字符，
+ * 不换行时画布按字符位数给的宽度与自动换行时的折行位置都不变
+ */
+.match {
+  border-radius: 2px;
+  background: var(--sk-accent-line);
+  color: inherit;
+}
+
+.match[data-current-match] {
+  background: var(--sk-accent);
+  color: var(--sk-accent-ink);
+}
+
 .cursor {
   display: inline-block;
   width: 7px;
@@ -223,8 +389,25 @@
   transition: scale var(--sk-spring-tap-dur) var(--sk-spring-tap);
 }
 
+/* 悬停叠层：朝提高对比度的方向叠一层（反色胶囊在日樱下叠暗、夜樱下叠亮）。translate 让胶囊自成层叠上下文，叠层垫在文字之下 */
+.jump::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--sk-fill-hover);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--sk-dur-hover) var(--sk-ease);
+}
+
+.jump:hover::before {
+  opacity: 1;
+}
+
 .jump:active {
-  scale: 0.96;
+  scale: 0.97;
 }
 
 .jump:focus-visible {
@@ -235,16 +418,4 @@
   scale: none;
   opacity: 0.85;
   transition: none;
-}
-
-.srOnly {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
 }

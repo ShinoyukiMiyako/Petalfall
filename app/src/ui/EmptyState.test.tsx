@@ -11,7 +11,7 @@ afterEach(() => {
 
 describe("EmptyState", () => {
   it("插画变体：同时备好 96 与 64 两档空状态图，标题、正文、动作依次排列", () => {
-    view = render(<EmptyState scene="sapling" title="还没有实例" body="新建一个实例开始游戏。" action={<button type="button">新建实例</button>} />);
+    view = render(<EmptyState scene="sapling" title="暂无实例" body="新建一个实例开始游戏。" action={<button type="button">新建实例</button>} />);
     const root = view.container.firstElementChild as HTMLElement;
     expect(root.dataset.variant).toBe("art");
     const arts = root.querySelectorAll("svg[data-scene='sapling']");
@@ -20,7 +20,7 @@ describe("EmptyState", () => {
     expect(root.querySelector("circle")?.getAttribute("cy")).toBe("52");
     const texts = [...root.children].slice(1).map((el) => [el.tagName, el.textContent]);
     expect(texts).toEqual([
-      ["P", "还没有实例"],
+      ["P", "暂无实例"],
       ["P", "新建一个实例开始游戏。"],
       ["DIV", "新建实例"],
     ]);
@@ -35,12 +35,12 @@ describe("EmptyState", () => {
   });
 
   it("图标变体：浅强调底座 + 24 档图标；标题可指定标题标签；没有正文与动作时不渲染空节点", () => {
-    view = render(<EmptyState icon="filter" title="没有符合条件的实例" titleAs="h3" />);
+    view = render(<EmptyState icon="filter" title="暂无符合条件的实例" titleAs="h3" />);
     const root = view.container.firstElementChild as HTMLElement;
     expect(root.dataset.variant).toBe("icon");
     expect(root.querySelector("svg[data-scene]")).toBeNull();
     expect(root.querySelector("svg")?.getAttribute("width")).toBe("24");
-    expect(root.querySelector("h3")?.textContent).toBe("没有符合条件的实例");
+    expect(root.querySelector("h3")?.textContent).toBe("暂无符合条件的实例");
     expect(root.children).toHaveLength(2);
   });
 

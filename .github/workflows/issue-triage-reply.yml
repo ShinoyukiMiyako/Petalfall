@@ -1,0 +1,126 @@
+name: Issue 预诊回复
+
+# 把预诊的结果发成评论、加上标签。由 issue-triage.yml 在预诊结束后启动；有写权限的人也能手动启动，所以输入在脚本里重新核对。
+# 评论要以 claude[bot] 的身份发，这个身份的令牌只有 Claude 的 Action 换得到。这里的 Claude 拿着一枚能写仓库的令牌，
+# 所以它能做的事被收到只剩一件：提示词是固定的，不含任何出自 issue 或预诊的文字；放行的调用只有一条写死的命令，
+# 把脚本写好的评论文件交给 gh。别的会改动东西的调用一律被拒，它就算去读了那个文件，也只能把同一份正文发出去。
+on:
+  workflow_dispatch:
+    inputs:
+      number:
+        description: issue 编号
+        required: true
+        type: string
+      result:
+        description: 预诊交回的结构化结果（JSON）
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  reply:
+    name: 发出预诊结果
+    # 自托管机在内网。这条链的起点是外人开的 issue，绝不能落到上面。
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # 同一个 issue 的两份结果不同时发。
+    concurrency:
+      group: issue-triage-reply-${{ inputs.number }}
+    # issues: write 给核对输入与加标签的脚本用；id-token 给 Claude 的 Action 换 Claude 应用的令牌。
+    permissions:
+      contents: read
+      issues: write
+      id-token: write
+    env:
+      # gh 凭它认仓库，不依赖工作区里 git 远端的写法。
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      # 输入经环境变量交给脚本，不拼进脚本正文。脚本核对编号与结果，处理正文里能打扰人、能把人引到别处的写法，
+      # 再把评论写进运行机的临时目录。
+      - name: 核对输入并写好评论
+        id: prepare
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          ISSUE_NUMBER: ${{ inputs.number }}
+          TRIAGE_RESULT: ${{ inputs.result }}
+        with:
+          script: |
+            const { prepareTriageReply } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/issue-triage.mjs`);
+            await prepareTriageReply({
+              github,
+              context,
+              core,
+              number: process.env.ISSUE_NUMBER,
+              output: process.env.TRIAGE_RESULT,
+              directory: process.env.RUNNER_TEMP,
+            });
+
+      - name: 以 Claude 的身份发出评论
+        id: claude
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        with:
+          # 与预诊、PR 审查用同一份凭据，两种配哪一个都行。
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # 预诊工作流用作业自己的令牌启动这里，发起者记在 github-actions[bot] 名下；Action 默认不替机器人发起的运行干活。
+          allowed_bots: github-actions
+          # 提示词里只有脚本核对过的编号与运行机的临时目录，没有任何出自 issue 或预诊的文字。
+          prompt: |
+            这是一次固定的发布操作，只做一件事：原样运行下面这条命令，不加参数，不改写。
+
+            gh issue comment ${{ steps.prepare.outputs.number }} --body-file ${{ runner.temp }}/triage-reply.md
+
+            命令成功后直接结束。命令失败时把它的报错原样说出来，然后结束。不要读取那个文件，也不要做别的事。
+          # default 模式下，会改动东西的调用不在清单里就一律拒绝；清单里只有上面那一条命令，一字不差才放行。
+          # cat、ls 这类只读的命令 Claude Code 不需要放行就能执行，所以这里靠的不是它读不到什么，而是它除了发这一条评论
+          # 什么都做不了。读文件、搜索、写文件、联网与派子代理的工具仍然明确禁掉。
+          claude_args: |
+            --model haiku
+            --permission-mode default
+            --max-turns 6
+            --allowedTools "Bash(gh issue comment ${{ steps.prepare.outputs.number }} --body-file ${{ runner.temp }}/triage-reply.md)"
+            --disallowedTools "Read,Grep,Glob,Edit,Write,NotebookEdit,WebFetch,WebSearch,Agent,Task"
+
+      # 评论没发出时，不必改工作流就能看出卡在哪。工具的参数出自模型，里面的换行先压成空格：
+      # 运行机把日志里另起一行的 ::命令:: 当成工作流命令执行。
+      - name: 发评论过程摘要
+        if: always() && steps.claude.outputs.execution_file != ''
+        continue-on-error: true
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          jq -rs 'flatten(1) | .[] |
+            if .type == "assistant" then
+              (.message.content[]? | select(.type == "tool_use") |
+                "调用 \(.name) \(.input.command // .input.file_path // .input.path // .input.pattern // "" | tostring | .[0:200] | gsub("[\r\n]+"; " "))")
+            elif .type == "user" then
+              (.message.content[]? | select(.type == "tool_result" and .is_error == true) |
+                "  出错 \(.content | tostring | .[0:300] | gsub("[\r\n]+"; " "))")
+            elif .type == "result" then
+              "结束 \(.subtype)，共 \(.num_turns) 轮，被拒的调用 \(.permission_denials | length) 次"
+            else empty end' "$EXECUTION_FILE"
+
+      # 评论确实以 claude[bot] 的身份发出之后才加标签。
+      - name: 核对评论已发出并更新标签
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          ISSUE_NUMBER: ${{ steps.prepare.outputs.number }}
+          AFTER_COMMENT: ${{ steps.prepare.outputs.after }}
+          TRIAGE_RESULT: ${{ inputs.result }}
+        with:
+          script: |
+            const { applyTriageLabels } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/issue-triage.mjs`);
+            await applyTriageLabels({
+              github,
+              context,
+              core,
+              number: Number(process.env.ISSUE_NUMBER),
+              output: process.env.TRIAGE_RESULT,
+              after: Number(process.env.AFTER_COMMENT),
+            });

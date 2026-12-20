@@ -1,0 +1,86 @@
+name: Windows 交叉编译工具链
+description: 在 GitHub 托管的 ubuntu-24.04 上开始安装钉住版本的交叉编译工具链，系统包与 Rust 一侧在后台装；要用之前先跑 xwin-toolchain-wait 等它装完并核对
+
+# 这里的版本要和 dev 自托管机上的一致，升级时两边一起改：rustc 1.99.1、cargo-xwin 0.23.1；node 与 pnpm 见 node-toolchain。
+# 自托管机是 Ubuntu 26.04，系统层的 LLVM、NSIS、NASM 来自它的 apt（21、3.10、3.01）；noble 里没有这几个版本，
+# 这里取 noble 里最接近的 LLVM 20、NSIS 3.09、NASM 2.16.01。
+# cmake 不装，镜像自带的也不动：aws-lc-sys 在 Windows x86_64 上有预生成的绑定，选的是 cc 构建器，这次构建走不到 cmake。
+# 不用 actions/cache：缓存条目同仓库的其他工作流运行也能写入，要签发布签名的包每次都从干净的机器装起。
+#
+# apt 装系统包、Rust 一侧（rustup、编 cargo-xwin、下 CRT 与 SDK）这两串互不依赖，各自要一到几分钟，
+# 放在后台与 node 的安装、作业里后面那几步不用 Rust 的步骤同时跑；Actions 没有步骤级的并行，只能靠跨步骤的后台进程。
+# 后台进程的输出与退出码写在 $RUNNER_TEMP/xwin-toolchain 下，xwin-toolchain-wait 等两串都结束、把输出贴进日志，
+# 有一串失败就让作业失败，再核对装上的工具。用到 Rust、LLVM、NSIS、NASM 的步骤都要排在它之后。
+runs:
+  using: composite
+  steps:
+    # 下面 apt 钉的版本只在 noble 的 amd64 上有；换了镜像在这里说清楚，不让 apt 只报一句找不到版本。
+    - name: 检查运行环境
+      shell: bash
+      run: |
+        . /etc/os-release
+        arch="$(dpkg --print-architecture)"
+        if [ "$ID" != ubuntu ] || [ "$VERSION_ID" != 24.04 ] || [ "$arch" != amd64 ]; then
+          echo "::error::这套工具链的 apt 版本按 Ubuntu 24.04 amd64 钉的，当前是 $PRETTY_NAME $arch"
+          exit 1
+        fi
+
+    # NASM 也要装：aws-lc-sys 找得到 nasm 就现场汇编，找不到才用 crate 自带的预编译目标文件，自托管机走的是前一条路。
+    # LLVM 装带版本号的包，再把 /usr/lib/llvm-<版本>/bin 放到 PATH 最前：镜像自带 clang 16 到 18，不带版本号的 clang 指向 18，
+    # 放在最前，构建拿到的 clang、lld-link、llvm-lib、llvm-rc 才都是这里钉的这一份。目录在 apt 装完之前还不存在，
+    # 这一步就写进 PATH 不碍事：后台装完之前的步骤都不调这几个工具，汇合之后再核对 PATH 上找到的是不是它们。
+    # clang-cl 在 clang-tools-20 里，这里不装：cargo-xwin 本来就会在自己的缓存目录里建一个指向 PATH 上 clang 的 clang-cl，
+    # 但那个目录排在 PATH 最后；先在前面放一个同样的链接，镜像以后带上别的 clang-cl 也抢不到前面。
+    # LLVM 20 只在 noble-updates 和 noble-security 里，Ubuntu 发了新修订版旧的就会下架，那时 apt 报找不到版本，改钉新修订版即可。
+    # 镜像自带的 stable 会随镜像更新，后台另装一个按版本号命名的 Rust 工具链并设为默认。
+    # cargo-xwin 默认取微软清单里最新的 CRT 和 SDK。自托管机的缓存是第一次构建时按当时的最新版下的，之后一直复用；
+    # 托管机每次都新下，不钉的话微软一更新清单，包就换了一套 CRT。钉的版本清单里没有时 cargo-xwin 直接报错。
+    # 预先下好：构建时 cargo-xwin 看到缓存里的 DONE 记录就不再联网。几个 XWIN_ 变量写进 GITHUB_ENV，构建用的才是这一份缓存；
+    # 后台进程写不了 GITHUB_ENV、GITHUB_PATH（步骤结束后 Runner 就不再读），所以都在这一步写。
+    # cargo-xwin 不像 xwin 命令行那样要显式接受许可：它的 README 写明用它即视为接受，源码里也没有这道开关。
+    # XWIN_ARCH 不设，取默认的 x86_64 与 aarch64，缓存内容才能和自托管机按默认下的直接比摘要。
+    # 后台进程的标准输入、输出、错误都要重定向：留着任何一个，这一步都会一直等它退出。退出码先写临时文件再改名，
+    # 等的那一边看到文件时内容已经写全。
+    - name: 在后台安装系统包与 Rust 工具链
+      shell: bash
+      env:
+        NSIS_VERSION: "3.09-4ubuntu1"
+        NASM_VERSION: "2.16.01-1build1"
+        LLVM_MAJOR: "20"
+        LLVM_VERSION: "1:20.1.2-0ubuntu1~24.04.3"
+        RUST_VERSION: "1.99.1"
+        CARGO_XWIN_VERSION: "0.23.1"
+        XWIN_VERSION: "17"
+        XWIN_CRT_VERSION: "14.44.17.14"
+        XWIN_SDK_VERSION: "10.0.26100"
+      run: |
+        state="$RUNNER_TEMP/xwin-toolchain"
+        if [ -e "$state" ]; then
+          echo "::error::$state 已经存在：同一个作业里只能装一次这套工具链"
+          exit 1
+        fi
+        llvm_bin="/usr/lib/llvm-$LLVM_MAJOR/bin"
+        shim_bin="$state/bin"
+        mkdir -p "$shim_bin"
+        ln -sfn "$llvm_bin/clang" "$shim_bin/clang-cl"
+        export XWIN_CACHE_DIR="$RUNNER_TEMP/cargo-xwin"
+        {
+          echo "LLVM_MAJOR=$LLVM_MAJOR"
+          echo "LLVM_BIN=$llvm_bin"
+          echo "SHIM_BIN=$shim_bin"
+        } > "$state/paths.env"
+        for task in apt rust; do
+          (
+            status=0
+            bash "$GITHUB_ACTION_PATH/$task.sh" || status=$?
+            echo "$status" > "$state/$task.status.part"
+            mv "$state/$task.status.part" "$state/$task.status"
+          ) < /dev/null > "$state/$task.log" 2>&1 &
+        done
+        echo "$llvm_bin" >> "$GITHUB_PATH"
+        echo "$shim_bin" >> "$GITHUB_PATH"
+        for name in XWIN_CACHE_DIR XWIN_VERSION XWIN_CRT_VERSION XWIN_SDK_VERSION; do
+          echo "$name=${!name}" >> "$GITHUB_ENV"
+        done
+
+    - uses: ./.github/actions/node-toolchain

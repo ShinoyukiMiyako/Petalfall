@@ -26,11 +26,13 @@
   cursor: pointer;
   user-select: none;
   outline: none;
+  /* 不透明度也过渡：按钮在眼前变成禁用（任务收尾时的取消键）时淡到半透明，不在 1 与 0.5 之间一帧硬切 */
   transition:
     transform var(--sk-spring-tap-dur) var(--sk-spring-tap),
     background-color var(--sk-dur-hover) var(--sk-ease),
     border-color var(--sk-dur-hover) var(--sk-ease),
-    color var(--sk-dur-hover) var(--sk-ease);
+    color var(--sk-dur-hover) var(--sk-ease),
+    opacity var(--sk-dur-hover) var(--sk-ease);
 }
 
 .button[data-has-icon] {
@@ -69,6 +71,20 @@
 
 .label {
   min-width: 0;
+  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
+}
+
+/* 后置图标的翻转（展开收起的箭头）：只转独立的 rotate，与按下的 transform 缩放互不覆盖 */
+.iconRight {
+  transition: rotate var(--sk-spring-settle-dur) var(--sk-spring-settle);
+}
+
+.button[data-icon-right-flipped] .iconRight {
+  rotate: 180deg;
+}
+
+:global([data-sk-reduced]) .iconRight {
+  transition: none;
 }
 
 /* ---- 主：全站唯一的渐变填充 + 强调投影 + 顶边高光 ---- */
@@ -105,8 +121,12 @@
   color: var(--sk-text-2);
 }
 
-.button[data-variant="ghost"]:hover:not(:disabled, [aria-disabled="true"]) {
-  background: var(--sk-bg-2);
+/*
+ * 悬停与按下的底是下方的叠层：实色 bg-2 在夜樱的卡片、浮层与弹窗上只差 1.01-1.04:1，落在凹陷区与行悬停（本身就是 bg-2）上完全看不出。
+ * text-2 留在叠层上悬停最低 3.68:1、按下最低 3.02:1，字与图标一并提到 text；按下也要提，键盘按住空格时只有 :active、没有 :hover
+ */
+.button[data-variant="ghost"]:hover:not(:disabled, [aria-disabled="true"]),
+.button[data-variant="ghost"]:active:not(:disabled, [aria-disabled="true"]) {
   color: var(--sk-text);
 }
 
@@ -127,11 +147,11 @@
 }
 
 /*
- * 实心变体的悬停与按下：只朝提高文字对比度的方向叠一层（日樱叠暗、夜樱叠亮），叠层做透明度过渡。
+ * 悬停与按下叠一层，叠层做透明度过渡。实心变体只朝提高文字对比度的方向叠（日樱叠暗、夜樱叠亮）；幽灵变体没有底，叠层就是它的悬停底。
  * 不用 filter: brightness()：它会把强调底上的字压回 4.5:1 以下。
+ * 每个变体都挂着这一层（次按钮的一直透明）：幽灵与次按钮互换（分类胶囊选中、取消）时叠层淡出，而不是随伪元素消失在一帧里跳掉。
  */
-.button[data-variant="primary"]::before,
-.button[data-variant="danger"]::before {
+.button::before {
   content: "";
   position: absolute;
   inset: -1px;
@@ -144,12 +164,14 @@
 }
 
 .button[data-variant="primary"]:hover:not(:disabled, [aria-disabled="true"])::before,
-.button[data-variant="danger"]:hover:not(:disabled, [aria-disabled="true"])::before {
+.button[data-variant="danger"]:hover:not(:disabled, [aria-disabled="true"])::before,
+.button[data-variant="ghost"]:hover:not(:disabled, [aria-disabled="true"])::before {
   opacity: 1;
 }
 
 .button[data-variant="primary"]:active:not(:disabled, [aria-disabled="true"])::before,
-.button[data-variant="danger"]:active:not(:disabled, [aria-disabled="true"])::before {
+.button[data-variant="danger"]:active:not(:disabled, [aria-disabled="true"])::before,
+.button[data-variant="ghost"]:active:not(:disabled, [aria-disabled="true"])::before {
   background: var(--sk-fill-press);
   opacity: 1;
 }
@@ -187,15 +209,49 @@
   cursor: progress;
 }
 
-/* 无前置图标的加载态：指示居中叠在按钮上，文字隐去但保留占位，按钮宽度不变 */
+/*
+ * 无前置图标的加载态：指示居中叠在按钮上，文字淡去但保留占位，按钮宽度不变。
+ * 用透明度而不是 visibility：能过渡，文字也留在可访问性树里，加载中的按钮不丢名称。
+ */
 .button[data-loading]:not([data-has-icon]) .label {
-  visibility: hidden;
+  opacity: 0;
+  transition: opacity var(--sk-dur-out) var(--sk-ease-in);
 }
 
+/* ---- 图标位：新旧两层叠在同一格里，换内容时按钮尺寸不变 ---- */
+.glyphSlot {
+  display: inline-grid;
+  flex: none;
+  /*
+   * 各层按自身尺寸居中，不用默认的拉伸：宽窄不同的两层交接（向导步骤圆里序号换勾号）时，格子随较宽的一层撑开、缩回，
+   * 被拉伸的窄层内容靠左，会跟着横移半个宽度差。
+   */
+  place-items: center;
+}
+
+/*
+ * 弹性盒去掉行内图标的基线留白，图标位正好是图标的尺寸。
+ * 入场与淡出由脚本在换内容的那一刻起（见 GlyphSlot），这里不挂关键帧：挂在属性上的关键帧会随子树显隐重播。
+ */
+.glyph {
+  display: flex;
+  grid-area: 1 / 1;
+}
+
+/* 当前层画在退场层之上。接回的层 key 较小、DOM 里排在前面，靠 order 调画序而不挪节点（挪节点会让加载指示的旋转重来） */
+.glyph:not([data-leaving]) {
+  order: 1;
+}
+
+/* 退场层静止时就是透明的：淡出播完、还没来得及移除的那一帧，它也不会盖在新内容上 */
+.glyph[data-leaving] {
+  opacity: 0;
+}
+
+/* 写在图标位之后：同为单类选择器，靠先后顺序盖掉 inline-grid */
 .centerSpinner {
   position: absolute;
   inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: grid;
+  place-items: center;
 }

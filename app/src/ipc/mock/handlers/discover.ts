@@ -1,7 +1,8 @@
 // 发现页的假后端：搜索与详情读共用的工程目录（ipc/mock/catalog），五种可搜类型、两个平台（含双平台合并卡与只在
 // 单个平台上的工程）都在里面。参数按后端同样的规则校验（任一项非法整体报 invalid_argument），筛选、排序、翻页语义
-// 与后端一致；装资源包、光影、数据包的长任务登记任务、推送带 task_id 的进度事件并响应取消。Mod 走 install_mod，
-// 在 handlers/mods 里，与实例的 Mod 状态放在一起。
+// 与后端一致；中文查询按目录里的假中文名表改写，搜索卡与详情按同一张表挂中文名。
+// 装资源包、光影、数据包与另存到文件夹的长任务登记任务、推送带 task_id 的进度事件并响应取消。
+// Mod 走 handlers/mods 里的 install_mod，与实例的 Mod 状态放在一起。
 
 import type {
   DependencyProject,
@@ -12,23 +13,50 @@ import type {
   ProjectDetail,
   ResourceInstallOutcomeDto,
   ResourceType,
+  SavedFileDto,
   SearchCursor,
   SearchEntry,
   SearchResultDto,
   SkippedPlatform,
   SortField,
+  ZhCandidate,
+  ZhKind,
+  ZhQuery,
 } from "../../discover";
 import { IpcError } from "../../errors";
 import type { ModLoader } from "../../mods";
 import { CORE_EVENT, type CoreEvent } from "../../tasks";
-import { findMockSource, findMockVersion, mockProjects, newestFirst, sourceVersions, sourcesGameVersions, sourcesLoaders, type MockProject, type MockSource } from "../catalog";
+import {
+  findMockSource,
+  findMockVersion,
+  mockProjects,
+  mockZhEntries,
+  mockZhName,
+  newestFirst,
+  sourceVersions,
+  sourcesGameVersions,
+  sourcesLoaders,
+  type MockProject,
+  type MockSource,
+  type MockZhEntry,
+} from "../catalog";
 import { emitMockEvent } from "../events";
 import type { MockArgs, MockHandlers, MockPersist } from "../types";
-import { acquireMockInstance, ensureMockSavesFreeForWriting, markMockSavesWritten, mockInstanceWorlds, recordMockPack } from "./instances";
-import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
+import { ensureMockGameDir, mockGameDir } from "./config";
+import { acquireMockInstance, ensureMockGameClosed, ensureMockSavesFreeForWriting, markMockSavesWritten, mockInstanceWorlds, mockIsolated, mockPackContent, mockSelectedPacks, recordMockPack } from "./instances";
+import { beginMockTask, endMockTask, isMockTaskCancelled, untilMockTaskResumed } from "./tasks";
 
-/** 假游戏目录；只用来拼返回给界面的路径。 */
-export const MOCK_GAME_DIR = "D:/Games/.minecraft";
+function gameRoot(): string {
+  return mockGameDir().replaceAll("/", "\\").replace(/\\+$/, "");
+}
+
+export function mockVersionDir(id: string): string {
+  return `${gameRoot()}\\versions\\${id}`;
+}
+
+export function mockContentDir(id: string): string {
+  return mockIsolated(id) ? mockVersionDir(id) : gameRoot();
+}
 
 const MAX_SEARCH_LIMIT = 50;
 const PLATFORMS: readonly PlatformId[] = ["modrinth", "curseforge"];
@@ -36,7 +64,20 @@ const RESOURCE_TYPES: readonly ResourceType[] = ["mod", "modpack", "resource_pac
 const DISCOVERABLE: readonly DiscoverableType[] = ["mod", "modpack", "resource_pack", "shader", "data_pack"];
 const LOADERS: readonly ModLoader[] = ["fabric", "quilt", "forge", "neoforge", "liteloader"];
 const SORTS: readonly SortField[] = ["relevance", "downloads", "follows", "newest", "updated"];
-const CATEGORY_KEY = /^[a-z0-9-]{1,64}$/;
+const CATEGORY_KEY = /^[a-z0-9+-]{1,64}$/;
+
+/**
+ * 各类型下 CurseForge 有同义分类的分类键，与后端的分类对照表（category_map）一致；不在这里的键（含别的类型才有的键）
+ * 换算不到 CurseForge 的分类。
+ */
+const CURSEFORGE_MAPPED_CATEGORIES: Readonly<Record<ResourceType, readonly string[]>> = {
+  mod: ["adventure", "equipment", "food", "library", "magic", "mobs", "optimization", "storage", "technology", "utility", "worldgen"],
+  modpack: ["adventure", "combat", "lightweight", "magic", "multiplayer", "quests", "technology"],
+  resource_pack: ["16x", "32x", "64x", "128x", "256x", "512x+", "fonts", "modded", "realistic"],
+  shader: ["fantasy", "realistic", "vanilla-like"],
+  data_pack: ["adventure", "library", "magic", "technology", "utility"],
+  plugin: [],
+};
 
 function pageUrl(platform: PlatformId, slug: string): string {
   return platform === "modrinth" ? `https://modrinth.com/project/${slug}` : `https://www.curseforge.com/minecraft/${slug}`;
@@ -68,6 +109,7 @@ function searchEntry(project: MockProject): SearchEntry {
     date_modified: project.dateModified,
     page_url: pageUrl(primary.platform, primary.slug),
     sources: project.sources.map(hitSource),
+    zh_name: mockZhName(project.resourceType, project.sources),
   };
 }
 
@@ -162,17 +204,94 @@ function sortItems(items: SearchEntry[], sort: SortField, published: (e: SearchE
   }
 }
 
+/** 对中文查询的选择。 */
+type ZhMode = { mode: "auto" } | { mode: "raw" } | { mode: "pick"; kind: ZhKind; mcmodId: number };
+
+const ZH_PICK = /^pick:(mod|modpack):(\d+)$/;
+const HAN = /\p{Script=Han}/u;
+/** 排名最多取这么多：第 1 名之外的候选最多 5 个。 */
+const ZH_RANK_LIMIT = 6;
+
+function parseZhMode(raw: string): ZhMode {
+  if (raw === "auto" || raw === "raw") return { mode: raw };
+  const m = ZH_PICK.exec(raw);
+  if (m === null) throw invalid(`中文查询的选择不合法：${raw}`);
+  const mcmodId = Number(m[2]);
+  if (mcmodId < 1 || mcmodId > U32_MAX) throw invalid(`中文查询的选择不合法：${raw}`);
+  return { mode: "pick", kind: m[1] as ZhKind, mcmodId };
+}
+
+/** 模组与数据包在模组表里找，整合包在整合包表里找，资源包、光影不找。 */
+function zhKinds(types: readonly ResourceType[]): ZhKind[] {
+  const kinds: ZhKind[] = [];
+  if (types.some((t) => t === "mod" || t === "data_pack")) kinds.push("mod");
+  if (types.includes("modpack")) kinds.push("modpack");
+  return kinds;
+}
+
+/** 与后端同一种归一化：全角转半角、转小写，只留字母、数字与汉字。 */
+function normalizeZh(text: string): string {
+  return text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+function zhCandidate(entry: MockZhEntry): ZhCandidate {
+  return { kind: entry.kind, mcmod_id: entry.mcmod_id, zh: entry.zh[0], en: entry.en };
+}
+
+/** 候选排名：与某个名字完全相同的在前，其次主名包含查询的，再次别名包含的；同档按表里的顺序。 */
+function rankZh(input: string, kinds: readonly ZhKind[]): MockZhEntry[] {
+  const q = normalizeZh(input);
+  const scored: { entry: MockZhEntry; score: number }[] = [];
+  for (const entry of mockZhEntries()) {
+    if (!kinds.includes(entry.kind)) continue;
+    const [main, ...aliases] = entry.zh.map(normalizeZh);
+    if (main === q || aliases.includes(q)) scored.push({ entry, score: 0 });
+    else if (main.includes(q)) scored.push({ entry, score: 1 });
+    else if (aliases.some((a) => a.includes(q))) scored.push({ entry, score: 2 });
+  }
+  return scored
+    .sort((a, b) => a.score - b.score)
+    .slice(0, ZH_RANK_LIMIT)
+    .map((s) => s.entry);
+}
+
+/**
+ * 中文查询的改写：查询含汉字、资源类型要在对照表里找时才处理，否则为 null（选择照样校验，只是不看）。
+ * 改写后的关键词是候选的英文名；按原文与表里没有匹配时原样发出。
+ */
+function planZh(input: string, kinds: readonly ZhKind[], mode: ZhMode): ZhQuery | null {
+  if (kinds.length === 0 || !HAN.test(input)) return null;
+  const ranked = rankZh(input, kinds);
+  switch (mode.mode) {
+    case "pick": {
+      const picked = mockZhEntries().find((e) => e.kind === mode.kind && e.mcmod_id === mode.mcmodId);
+      if (picked === undefined) throw invalid(`中文名对照表里没有 ${mode.kind} 条目 ${mode.mcmodId}`);
+      const others = ranked.filter((e) => e !== picked).slice(0, ZH_RANK_LIMIT - 1);
+      return { input, sent: picked.en, outcome: "picked", used: zhCandidate(picked), others: others.map(zhCandidate) };
+    }
+    case "raw":
+      return { input, sent: input, outcome: "raw", used: null, others: ranked.slice(0, ZH_RANK_LIMIT - 1).map(zhCandidate) };
+    case "auto": {
+      const [top, ...rest] = ranked;
+      if (top === undefined) return { input, sent: input, outcome: "no_match", used: null, others: [] };
+      return { input, sent: top.en, outcome: "auto", used: zhCandidate(top), others: rest.map(zhCandidate) };
+    }
+  }
+}
+
 function searchResources(args: MockArgs): SearchResultDto {
   const read = argReader("search_resources", args);
+  const zhMode = parseZhMode(read.string("zh"));
   const limit = read.integer("limit");
   if (limit < 1 || limit > MAX_SEARCH_LIMIT) throw invalid(`每页条数须在 1 到 ${MAX_SEARCH_LIMIT} 之间，收到 ${limit}`);
-  const category = read.nullableString("category");
-  if (category !== null && !CATEGORY_KEY.test(category)) throw invalid(`分类键不合法：${category}`);
+  const categories = read.strings("categories");
+  const badCategory = categories.find((c) => !CATEGORY_KEY.test(c));
+  if (badCategory !== undefined) throw invalid(`分类键不合法：${badCategory}`);
   const gameVersions = read.strings("gameVersions").map((v) => v.trim());
   if (gameVersions.some((v) => v === "" || /\p{Cc}/u.test(v))) throw invalid("游戏版本不能为空或含控制字符");
   const cursor = parseCursor(args.cursor);
   const rawQuery = read.nullableString("query");
-  const query = rawQuery === null ? "" : rawQuery.trim().toLowerCase();
+  const input = rawQuery === null ? "" : rawQuery.trim();
   const types = read.strings("resourceTypes").map((t) => parseOne(RESOURCE_TYPES, t, `未知资源类型 ${t}`));
   const loaders = read.strings("loaders").map((l) => parseOne(LOADERS, l, `未知加载器 ${l}`));
   const rawSort = read.string("sort");
@@ -181,13 +300,30 @@ function searchResources(args: MockArgs): SearchResultDto {
   const only = rawPlatform === null ? null : parsePlatform(rawPlatform);
 
   const wanted: readonly ResourceType[] = types.length === 0 ? DISCOVERABLE : types;
+  const zhQuery = planZh(input, zhKinds(wanted), zhMode);
+  const query = (zhQuery === null ? input : zhQuery.sent).toLowerCase();
+  // 与后端同序：先记用户筛掉的平台，CurseForge 参与时才换算分类。带分类时 CurseForge 只按第一种类型搜，
+  // 有键换算不到就整次不发往它，按查询里的顺序列出这几个键
+  const skipped: SkippedPlatform[] = [];
+  if (only === "curseforge") skipped.push({ platform: "modrinth", reason: "filtered", categories: [] });
+  if (only === "modrinth") {
+    skipped.push({ platform: "curseforge", reason: "filtered", categories: [] });
+  } else {
+    const unmapped = categories.filter((c) => !CURSEFORGE_MAPPED_CATEGORIES[wanted[0]].includes(c));
+    if (unmapped.length > 0) skipped.push({ platform: "curseforge", reason: "category_unmapped", categories: unmapped });
+  }
+  const searched = PLATFORMS.filter((p) => !skipped.some((s) => s.platform === p));
+  // 带分类时 CurseForge 只搜第一种类型，别的类型的工程在 CurseForge 一侧搜不到
+  const curseforgeTypes: readonly ResourceType[] = categories.length > 0 ? [wanted[0]] : wanted;
   const published = new Map<SearchEntry, string>();
   const matched: SearchEntry[] = [];
   for (const project of mockProjects()) {
-    // 只搜一个平台时，合并卡只剩那个平台的一份：卡面、数字、来源都只按它算
-    const sources = only === null ? project.sources : project.sources.filter((s) => s.platform === only);
+    // 只搜到一个平台时，合并卡只剩那个平台的一份：卡面、数字、来源都只按它算
+    const sources = project.sources.filter(
+      (s) => searched.includes(s.platform) && (s.platform !== "curseforge" || curseforgeTypes.includes(project.resourceType)),
+    );
     if (sources.length === 0 || !wanted.includes(project.resourceType)) continue;
-    if (category !== null && !project.categories.includes(category)) continue;
+    if (!categories.every((c) => project.categories.includes(c))) continue;
     if (loaders.length > 0 && !sourcesLoaders(sources).some((l) => loaders.includes(l))) continue;
     if (gameVersions.length > 0 && !sourcesGameVersions(sources).some((v) => gameVersions.includes(v))) continue;
     if (query !== "" && !`${project.title} ${project.description}`.toLowerCase().includes(query)) continue;
@@ -205,13 +341,13 @@ function searchResources(args: MockArgs): SearchResultDto {
   const nextOffset = offset + page.length;
   const exhausted = nextOffset >= sorted.length;
   const side = { offset: nextOffset, exhausted, total: sorted.length, absorbed: [] };
-  const skipped: SkippedPlatform[] = only === null ? [] : PLATFORMS.filter((p) => p !== only).map((platform) => ({ platform, reason: "filtered" }));
   return {
     hits: page,
     total: sorted.length,
     errors: [],
     skipped,
     next_cursor: exhausted ? null : { modrinth: side, curseforge: { ...side, absorbed: [] } },
+    zh_query: zhQuery,
   };
 }
 
@@ -280,6 +416,7 @@ function projectDetail(args: MockArgs): ProjectDetail {
     latest_version: latest === undefined ? null : latest,
     dependencies: dependencyProjects(platform, source),
     distribution_allowed: true,
+    zh_name: mockZhName(project.resourceType, [source]),
   };
 }
 
@@ -303,6 +440,7 @@ export async function simulateDownload(taskId: string, label: string, totalBytes
   const owner = eventOwner(taskId, step);
   emitCoreEvent({ ...owner, kind: "stage", message: `开始下载 ${label}` });
   for (let quarter = 0; quarter <= 4; quarter++) {
+    await untilMockTaskResumed(taskId);
     if (isMockTaskCancelled(taskId)) throw new IpcError("cancelled", "已取消");
     const bytes = Math.round((totalBytes * quarter) / 4);
     emitCoreEvent({
@@ -360,10 +498,54 @@ export function mockPackFiles(versionId: string): readonly MockPackFile[] {
   return known === undefined ? [] : known;
 }
 
-/** 同一目录下同名文件覆盖旧的那份，与落盘时一致。 */
-function recordPackFile(versionId: string, file: MockPackFile): void {
-  const kept = mockPackFiles(versionId).filter((f) => !(f.type === file.type && f.world === file.world && f.file_name === file.file_name));
-  packFiles.set(versionId, [...kept, file]);
+/**
+ * 实例里此刻在的资源包、光影文件（文件夹形式的不算）。取实例内容里资源标签那一份：本地添加、移除与从平台装的都在里面，
+ * 与后端读同一个目录一致；只记平台装过的那一份认不出本地添加的旧版本。
+ */
+export function mockPresentPacks(versionId: string, type: "resource_pack" | "shader"): { file_name: string; size: number }[] {
+  const content = mockPackContent(versionId);
+  const packs = type === "resource_pack" ? content.resource_packs : content.shader_packs;
+  return packs.filter((p) => !p.is_dir).map((p) => ({ file_name: p.file_name, size: p.size_bytes }));
+}
+
+/** 同一目录下同名文件覆盖旧的那份，换下来的旧文件（replaced）一并去掉，与落盘时一致。 */
+function recordPackFile(versionId: string, file: MockPackFile, replaced: readonly string[]): void {
+  const outgoing = (f: MockPackFile) => f.type === file.type && f.world === file.world && (f.file_name === file.file_name || replaced.includes(f.file_name));
+  packFiles.set(versionId, [...mockPackFiles(versionId).filter((f) => !outgoing(f)), file]);
+}
+
+/**
+ * 装 fileName 时要换下来的旧版本，挑法与后端一致：认得出的里面，存档中的数据包全换；资源包与光影换启用着的那些，一个都没启用时
+ * 只换最新的那个。
+ */
+export function outdatedPacks(versionId: string, type: MockPackFile["type"], world: string | null, source: MockSource, fileName: string): string[] {
+  const present = (type === "data_pack" ? mockPackFiles(versionId).filter((f) => f.type === type && f.world === world) : mockPresentPacks(versionId, type)).filter(
+    (f) => f.file_name !== fileName,
+  );
+  const recognized = newestFirst(sourceVersions(source))
+    .filter((v) => present.some((f) => f.file_name === v.file_name && (v.file_size === null || v.file_size === f.size)))
+    .map((v) => v.file_name);
+  if (type === "data_pack") return recognized;
+  const selected = mockSelectedPacks(versionId, type);
+  const inUse = recognized.filter((name) => selected.includes(name));
+  return inUse.length > 0 ? inUse : recognized.slice(0, 1);
+}
+
+/** 存档里的数据包文件：从平台装的与本地添加的。 */
+export function mockWorldPacks(versionId: string, world: string): MockPackFile[] {
+  return mockPackFiles(versionId).filter((f) => f.type === "data_pack" && f.world === world);
+}
+
+/** 本地添加的数据包落进存档，同名的换掉，与 add_data_packs 一致。 */
+export function putMockWorldPack(versionId: string, world: string, fileName: string, size: number): void {
+  recordPackFile(versionId, { type: "data_pack", world, file_name: fileName, size }, []);
+}
+
+export function dropMockWorldPack(versionId: string, world: string, fileName: string): void {
+  packFiles.set(
+    versionId,
+    mockPackFiles(versionId).filter((f) => !(f.type === "data_pack" && f.world === world && f.file_name === fileName)),
+  );
 }
 
 /** 实例改名时资源文件跟着走（它们就在实例目录里）。 */
@@ -372,6 +554,13 @@ export function renameMockPackFiles(from: string, to: string): void {
   if (known === undefined) return;
   packFiles.delete(from);
   packFiles.set(to, known);
+}
+
+/** 复制实例时资源文件给新实例各记一份（后端随实例目录与存档整份复制），两边此后各改各的。 */
+export function cloneMockPackFiles(from: string, to: string): void {
+  const known = packFiles.get(from);
+  if (known === undefined) return;
+  packFiles.set(to, known.map((file) => ({ ...file })));
 }
 
 /** 实例删除时一并忘掉，免得同名新实例凭空带着旧的资源包。 */
@@ -385,13 +574,14 @@ function installResource(args: MockArgs): Promise<ResourceInstallOutcomeDto> {
   const versionId = read.string("versionId");
   const rawType = read.string("resourceType");
   const resourceType = parseOne(RESOURCE_TYPES, rawType, `未知资源类型 ${rawType}`);
-  if (resourceType === "modpack" || resourceType === "plugin") throw invalid(`${rawType} 不能作为单个资源装进实例`);
-  if (resourceType === "mod") throw invalid("Mod 要经 install_mod 安装，不能作为单个资源装进实例");
+  if (resourceType === "modpack" || resourceType === "plugin") throw invalid(`${rawType} 不能作为单个资源安装到实例`);
+  if (resourceType === "mod") throw invalid("Mod 需经 install_mod 安装，不能作为单个资源安装到实例");
   const world = read.nullableString("world");
   const platform = parsePlatform(read.string("platform"));
   const projectId = read.string("projectId");
   const fileVersionId = read.string("fileVersionId");
-  // 与后端同序：全部入参解析完再占住实例（modifying），之后登记任务
+  // 与后端同序：全部入参解析完先核对游戏目录，再占住实例（modifying），之后登记任务
+  ensureMockGameDir(args, "install_resource");
   const hold = acquireMockInstance(versionId, "modifying");
   // 数据包写进存档目录，与后端一样先记下再查备份、恢复与读存档的导出
   const unmark = resourceType === "data_pack" ? markMockSavesWritten(versionId) : () => undefined;
@@ -408,13 +598,51 @@ function installResource(args: MockArgs): Promise<ResourceInstallOutcomeDto> {
     }
   }
   return runMockTask(taskId, async () => {
-    if (resourceType === "data_pack" && world === null) throw invalid("安装目标不对：数据包要指明装进哪个存档");
-    if (resourceType !== "data_pack" && world !== null) throw invalid("安装目标不对：只有数据包需要指定存档");
+    if (resourceType === "data_pack" && world === null) throw invalid("安装目标无效：数据包需要指定目标存档");
+    if (resourceType !== "data_pack" && world !== null) throw invalid("安装目标无效：只有数据包需要指定存档");
     const worlds = requireInstalled(versionId);
     if (world !== null && !worlds.includes(world)) {
-      throw new IpcError("world_not_found", `实例 ${versionId} 里没有存档 ${world}`, { version_id: versionId, world });
+      throw new IpcError("world_not_found", `未找到实例 ${versionId} 中的存档 ${world}`, { version_id: versionId, world });
     }
-    if (findMockSource(platform, projectId) === undefined) throw notFound(platform, projectId);
+    const found = findMockSource(platform, projectId);
+    if (found === undefined) throw notFound(platform, projectId);
+    const version = findMockVersion(platform, projectId, fileVersionId);
+    if (version === undefined) {
+      throw new IpcError("mod_version_not_found", `平台 ${platform === "modrinth" ? "Modrinth" : "CurseForge"} 上工程 ${projectId} 未找到版本 ${fileVersionId}`);
+    }
+    const { file_name, file_size } = version.info;
+    if (file_size === null) throw new Error(`mock 目录里的版本 ${fileVersionId} 缺少 file_size`);
+    // 与后端一样在下载前定下要换的旧文件；要换时游戏必须关着，下载完、换之前再查一次
+    const replaced = outdatedPacks(versionId, resourceType, world, found.source, file_name);
+    if (replaced.length > 0) ensureMockGameClosed(versionId);
+    await simulateDownload(taskId, file_name, file_size);
+    if (replaced.length > 0) ensureMockGameClosed(versionId);
+    // 数据包装进存档，实例内容里没有它的列表
+    if (resourceType !== "data_pack") recordMockPack(versionId, resourceType, file_name, file_size, replaced);
+    recordPackFile(versionId, { type: resourceType, world, file_name, size: file_size }, replaced);
+    const dir = world === null ? RESOURCE_DIRS[resourceType] : `saves\\${world}\\${RESOURCE_DIRS[resourceType]}`;
+    return {
+      file_name,
+      path: `${mockContentDir(versionId)}\\${dir}\\${file_name}`,
+      platform,
+      resource_type: resourceType,
+      world,
+      replaced,
+      active: resourceType === "data_pack" ? null : mockSelectedPacks(versionId, resourceType).includes(file_name),
+    };
+  }).finally(release);
+}
+
+/** 另存到文件夹：不核对游戏目录、不占实例。mock 不记文件夹里有什么，总按原名落盘。 */
+function saveResourceFile(args: MockArgs): Promise<SavedFileDto> {
+  const read = argReader("save_resource_file", args);
+  const taskId = read.string("taskId");
+  const folder = read.string("folder");
+  const platform = parsePlatform(read.string("platform"));
+  const projectId = read.string("projectId");
+  const fileVersionId = read.string("fileVersionId");
+  if (!/^([A-Za-z]:[\\/]|\\\\)/.test(folder)) throw invalid(`另存的文件夹必须是绝对路径：${folder}`);
+  return runMockTask(taskId, async () => {
     const version = findMockVersion(platform, projectId, fileVersionId);
     if (version === undefined) {
       throw new IpcError("mod_version_not_found", `平台 ${platform === "modrinth" ? "Modrinth" : "CurseForge"} 上工程 ${projectId} 未找到版本 ${fileVersionId}`);
@@ -422,24 +650,15 @@ function installResource(args: MockArgs): Promise<ResourceInstallOutcomeDto> {
     const { file_name, file_size } = version.info;
     if (file_size === null) throw new Error(`mock 目录里的版本 ${fileVersionId} 缺少 file_size`);
     await simulateDownload(taskId, file_name, file_size);
-    // 数据包装进存档，实例内容里没有它的列表
-    if (resourceType !== "data_pack") recordMockPack(versionId, resourceType, file_name, file_size);
-    recordPackFile(versionId, { type: resourceType, world, file_name, size: file_size });
-    const dir = world === null ? RESOURCE_DIRS[resourceType] : `saves/${world}/${RESOURCE_DIRS[resourceType]}`;
-    return {
-      file_name,
-      path: `${MOCK_GAME_DIR}/versions/${versionId}/${dir}/${file_name}`,
-      platform,
-      resource_type: resourceType,
-      world,
-    };
-  }).finally(release);
+    return { file_name, path: `${folder.replace(/[\\/]$/, "")}\\${file_name}` };
+  });
 }
 
 export const handlers: MockHandlers = {
   search_resources: searchResources,
   project_detail: projectDetail,
   install_resource: installResource,
+  save_resource_file: saveResourceFile,
 };
 
 export function reset(): void {

@@ -1,4 +1,4 @@
-// 账户页上各处共用的动作：切换、删除、刷新、重新登录、复制 UUID。全部经 useRunner 或外壳的 copyText 走外层统一错误处理，
+// 账户页上各处共用的动作：切换、删除、刷新、重新登录、复制 UUID、开关「更换皮肤」弹窗。全部经 useRunner 或外壳的 copyText 走外层统一错误处理，
 // 页面不自己捕获。切换的结果在本页原位可见（聚光卡换人、描边移动），所以不弹通知；删除的通知由状态层发。
 
 import { useState } from "react";
@@ -6,9 +6,9 @@ import { ACTION_ERROR } from "../../copy/flows";
 import type { Account } from "../../domain/adapt";
 import { useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
-import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
+import { shallowArrayEqual, useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import { MANUAL_LOGIN } from "../../state/login";
-import { busyInstanceId } from "../../state/selectors";
+import { activeSessions } from "../../state/selectors";
 import { ACCOUNTS_COPY } from "./copy";
 import { deleteConfirm } from "./model";
 
@@ -23,22 +23,31 @@ export interface AccountActions {
   copyFromMenu(text: string): void;
   /** 正在刷新的账户（按钮显示进行中）。 */
   refreshing: ReadonlySet<string>;
+  /** 正开着「更换皮肤」弹窗的账户；没开为 null。 */
+  skinDialog: string | null;
+  /** 打开某个账户的「更换皮肤」弹窗，不用先设为当前账户。 */
+  openSkinDialog(uuid: string): void;
+  closeSkinDialog(): void;
 }
 
-export function useAccountActions(): AccountActions {
-  const accounts = useLauncherSelector((s) => s.accounts);
-  const currentAccountId = useLauncherSelector((s) => s.currentAccountId);
-  // 正在运行的游戏用的是哪个账户：删除确认要说明游戏不受影响
-  const gameAccount = useLauncherSelector((s) => (busyInstanceId(s) !== null && s.session !== null ? s.session.accountUuid : null));
+/**
+ * accounts 与 currentAccountId 是页面正在画的那份（延后的快照），不在这里另订阅：删除确认的文案按眼前的列表算，
+ * 账户列表一变时页面正文也不会因为这里的订阅在同步提交里跟着重渲染。
+ */
+export function useAccountActions(accounts: readonly Account[], currentAccountId: string | null): AccountActions {
+  // 加载或运行中的各局用的账户：删除其中任一个时确认要说明游戏不受影响。只取账户 uuid 这串原始值，
+  // 会话因日志与进度换引用时不跟着重渲染
+  const gameAccounts = useLauncherSelector((s) => activeSessions(s).map((session) => session.accountUuid), shallowArrayEqual);
   const actions = useLauncherActions();
   const { confirm, copyText } = useShell();
   const run = useRunner();
   const [refreshing, setRefreshing] = useState<ReadonlySet<string>>(() => new Set());
+  const [skinDialog, setSkinDialog] = useState<string | null>(null);
 
   const switchTo = (uuid: string) => void run(() => actions.selectAccount(uuid), ACTION_ERROR.selectAccount);
 
   const remove = (account: Account) => {
-    const copy = deleteConfirm(account, accounts, currentAccountId, gameAccount === account.uuid);
+    const copy = deleteConfirm(account, accounts, currentAccountId, gameAccounts.includes(account.uuid));
     void confirm({ ...copy, tone: "danger" }).then((ok) => {
       if (ok) void run(() => actions.removeAccount(account.uuid), ACTION_ERROR.removeAccount);
     });
@@ -62,5 +71,8 @@ export function useAccountActions(): AccountActions {
 
   const copyFromMenu = (text: string) => void copyText(text);
 
-  return { switchTo, remove, refresh, relogin, copyText, copyFromMenu, refreshing };
+  const openSkinDialog = (uuid: string) => setSkinDialog(uuid);
+  const closeSkinDialog = () => setSkinDialog(null);
+
+  return { switchTo, remove, refresh, relogin, copyText, copyFromMenu, refreshing, skinDialog, openSkinDialog, closeSkinDialog };
 }

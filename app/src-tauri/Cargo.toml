@@ -1,7 +1,7 @@
 [package]
-name = "aurora-tauri"
+name = "petalfall-tauri"
 version = "0.1.0"
-description = "Petalfall 的 Tauri 外壳：把 aurora-core 门面通过 IPC 暴露给 React 前端"
+description = "Petalfall 的 Tauri 外壳：把 petalfall-core 门面通过 IPC 暴露给 React 前端"
 authors = ["Petalfall"]
 edition = "2021"
 license.workspace = true
@@ -10,7 +10,7 @@ license.workspace = true
 
 [lib]
 # `_lib` 后缀避免 lib 与 bin 同名（Windows 上的已知冲突，见 rust-lang/cargo#8519）。
-name = "aurora_tauri_lib"
+name = "petalfall_tauri_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -24,16 +24,33 @@ tauri-plugin-opener = "2"
 # opener 与 updater 没有对应的 JS 包：外链由 opener 注入的脚本接管，打开文件夹与自更新都走 Rust 命令。
 # 系统选择文件夹 / 文件对话框：更改游戏目录、导入本地整合包都要拿磁盘绝对路径，
 # 而 WebView 里的 <input type="file"> 出于安全拿不到路径。
-tauri-plugin-dialog = "~2.7"
+tauri-plugin-dialog = "~2.9"
 # 启动器自更新：检查、下载、安装新版本；安装包由发布环境用私钥签名，客户端以内置公钥校验。
 # 装完后的重启用 tauri 自带的 AppHandle::restart，不需要 process 插件。
-tauri-plugin-updater = "~2.10"
+# 至少 2.12：从这一版起可以要求签名里带版本号（requireSignedVersion，由 CI 注入配置打开），
+# 伪造清单再也不能把旧版本的合法包配上新版本号诱导降级（CVE-2026-95625）。
+# 2.13.3 起换成 minisign-verify 0.3，2.14.1 起再换成 base64 0.23；下面为了对上它的错误类型锁着同样的版本，
+# 升级时三处一起换，并重新核对验签失败的分类，所以先锁在 2.12。
+# 关掉默认特性是为了不带上 2.11 起默认开的 system-proxy：它经特性合并会让全程序的
+# reqwest 客户端改走 Windows 系统代理，这是产品行为的变化，不能随依赖升级顺带发生。
+tauri-plugin-updater = { version = "~2.12", default-features = false, features = ["rustls-tls", "zip"] }
+# 自更新换源要分清验签失败的种类：插件把验签错误原样包成 Minisign 变体，只有字节对不上签名
+# （InvalidSignature）才换下一个源，换了钥匙、签名解不开这些与源无关的立即停；这个错误类型只能从这个 crate 拿。
+# 写 "0.2" 与插件的要求一致，两边解析到同一个 0.2.x，才是同一个类型。
+minisign-verify = "0.2"
+# 检查更新时先验清单里那段包签名的全局签名（Ed25519），不必先把安装包下回来；minisign-verify 只给
+# 「拿着整个文件验」的接口，这一步得自己验。与 rustls 带进来的是同一个 0.17.x，不多一份编译。
+ring = "0.17"
+# 清单里的签名串与内嵌的公钥都是 base64 文本，验全局签名前要先解开。测试里还要造签名串不是合法 base64 时
+# 插件报的 Base64 错误，它包的是 base64 的 DecodeError；写 "0.22" 与插件的要求一致，两边解析到同一个
+# 0.22.x，才是同一个类型。
+base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # 门面：前端全部能力经此 crate 暴露，业务调用不直接依赖任何下层 crate。
-aurora-core = { path = "../../crates/aurora-core" }
+petalfall-core = { path = "../../crates/petalfall-core" }
 # 品牌常量与数据目录定位（日志要和 config.json 落在同一处）。
-aurora-base = { path = "../../crates/aurora-base" }
+petalfall-base = { path = "../../crates/petalfall-base" }
 # managed state 用 tokio::sync::RwLock；事件转发用 mpsc + spawn；兜底显示窗口与取消宽限要计时。
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 # 日志：下层各 crate 只发事件，subscriber 在此层配置。必须开 time 特性，
@@ -42,18 +59,21 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "time"] }
 # 自定义协议的路径解码：实例 id 可含中文与空格，WebView 发来的是百分号编码形式。
 percent-encoding = "2"
+# 认更新插件留在临时目录里的目录名：中间一段是新版本号（update_leftovers.rs）。
+semver = "1"
 
 # 生产构建关闭 WebView2 浏览器加速键要直接调 ICoreWebView2Settings3。
 # 两者版本必须与 Cargo.lock 里 wry 所用的一致：Tauri 升级带来版本错位时这里会编译失败，
 # 这是有意的硬失败，提醒同步升级。
 [target.'cfg(windows)'.dependencies]
-webview2-com = "0.38.2"
-windows-core = "0.61"
+webview2-com = "0.39.1"
+windows-core = "0.62"
 # 主窗口的原生拖放（drop.rs）要自己注册 IDropTarget、读拖入数据里的文件列表与文字。
 # 设置页判断有没有两块能切换的显卡（gpu.rs）要经 DXGI 按高性能与省电偏好枚举适配器。
 # 同一数据目录只跑一个启动器（single_instance.rs）要具名事件。
+# 复制截图（clipboard.rs）要往系统剪贴板里放位图。
 # 版本同样跟着 webview2-com 所用的 windows 走，HWND 等类型才是同一个。
-windows = { version = "0.61", features = [
+windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
@@ -61,6 +81,7 @@ windows = { version = "0.61", features = [
     "Win32_Security",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
+    "Win32_System_DataExchange",
     "Win32_System_Memory",
     "Win32_System_Ole",
     "Win32_System_SystemServices",
@@ -76,5 +97,9 @@ tokio = { version = "1", features = ["test-util"] }
 tempfile = "3"
 # 命令层集成测试用本地 mock 端点（设备码登录、版本清单）。
 wiremock = "0.6"
-# 整合包导入的命令层测试要现场打一个 .mrpack；特性与 aurora-modpack 一致，不引入 C 依赖的压缩后端。
+# 整合包导入的命令层测试要现场打一个 .mrpack；特性与 petalfall-modpack 一致，不引入 C 依赖的压缩后端。
 zip = { version = "8", default-features = false, features = ["deflate-flate2"] }
+# 窗口摆放的随机化用例：固定种子，挂了能复现。
+fastrand = "2"
+# 卡面图片导入的命令层测试要现场编码一张 PNG；与 petalfall-core 同一版本，不多拉格式。
+image = { version = "0.25", default-features = false, features = ["png"] }

@@ -4,15 +4,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IpcError } from "../ipc/errors";
 import type { BackupResultDto, InstanceDto } from "../ipc/instances";
-import { GAME_EXIT_EVENT } from "../ipc/launch";
+import { GAME_EXIT_EVENT, type GameExitEvent } from "../ipc/launch";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, callsOf, deferred, emit, instanceDto, resetRecorder, settle, startedStore } from "../test/launcher";
+import { sessionOf } from "./selectors";
 import type { LauncherStore } from "./store";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
 
-const JDK_21 = { component: "java-runtime-delta", version: { major: 21, minor: 0, security: 5, build: 11, raw: "21.0.5" }, java_executable: "C:/jdk21/bin/java.exe" };
+const JDK_21 = { component: "java-runtime-delta", version: { major: 21, minor: 0, security: 5, patch: 0, build: 11, raw: "21.0.5" }, java_executable: "C:/jdk21/bin/java.exe" };
 
 let instances: InstanceDto[];
 let store: LauncherStore;
@@ -60,7 +61,7 @@ async function create(id: string): Promise<void> {
     return { id };
   });
   ipc.overrides.set("set_sidebar_pins", (args) => args.pins);
-  const settings = { description: null, cover: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
+  const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
   ipc.overrides.set("get_instance_settings", () => settings);
   ipc.overrides.set("set_instance_settings", (args) => args.settings);
   await store.actions.createInstance({ name: id, mcVersion: "1.21.1", loader: "vanilla", loaderVersion: null, cover: "grass" });
@@ -95,12 +96,19 @@ async function click(title: string): Promise<void> {
   await settle();
 }
 
-/** 点通知上的「启动」，返回实际启动的实例；再让这一局结束，下一次点击不撞替换确认。 */
+/** 这个实例那条会话的会话 id：退出事件按它投递。 */
+function sessionIdOf(id: string): string {
+  const s = sessionOf(store.getState(), id);
+  if (s === null) throw new Error(`「${id}」没有会话`);
+  return s.taskId;
+}
+
+/** 点通知上的「启动」，返回实际启动的实例；再让这一局结束，下一次点击不被准入规则挡住。 */
 async function launchedBy(title: string): Promise<unknown> {
   await click(title);
   const launched = callsOf(ipc, "launch_game").at(-1);
   if (launched === undefined) throw new Error(`点「${title}」没有发起启动`);
-  emit(GAME_EXIT_EVENT, { version_id: launched.versionId, exit_code: 0, crashed: false, killed: false, duration_ms: 1000 });
+  emit(GAME_EXIT_EVENT, { session_id: launched.taskId, version_id: launched.versionId, exit_code: 0, crashed: false, killed: false, duration_ms: 1000 });
   await settle();
   return launched.versionId;
 }
@@ -126,15 +134,15 @@ describe("发通知之前的等待里落盘的改名：按新名字发", () => {
     await settle();
     const report = deferred<null>();
     ipc.overrides.set("last_crash", () => report.promise);
-    emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 1000 });
+    emit(GAME_EXIT_EVENT, { session_id: sessionIdOf("生存"), version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 1000 } satisfies GameExitEvent);
     await settle();
     await rename("生存", "生存二");
 
     report.resolve(null);
     await settle();
 
-    expect(routeOf("「生存二」崩溃了")).toEqual({ page: "instance", id: "生存二", tab: "crash" });
-    expect(store.getState().session).toMatchObject({ instanceId: "生存二", crash: { status: "unavailable" } });
+    expect(routeOf("「生存二」已崩溃")).toEqual({ page: "instance", id: "生存二", tab: "crash" });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存二", phase: "crashed", crash: { status: "unavailable" } }]);
   });
 
   it("补全落地读实例列表期间改名：通知写新名字，启动落到新名字", async () => {
@@ -162,11 +170,11 @@ describe("发通知之前的等待里落盘的改名：按新名字发", () => {
     gate.resolve();
     await settle();
 
-    expect(store.getState().session).toBeNull();
+    expect(store.getState().sessions).toEqual([]);
   });
 
   it("Java 装好后写设置期间改名：通知与启动动作落到新名字", async () => {
-    const settings = { description: null, cover: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
+    const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
     const written = deferred<void>();
     ipc.overrides.set("install_java", () => JDK_21);
     ipc.overrides.set("get_instance_settings", () => settings);
@@ -181,7 +189,7 @@ describe("发通知之前的等待里落盘的改名：按新名字发", () => {
     written.resolve();
     await settle();
 
-    expect(toast("Java 21 已就绪").body).toBe("「生存二」下次启动会用它");
+    expect(toast("Java 21 已就绪").body).toBe("「生存二」将在下次启动时使用");
     expect(await launchedBy("Java 21 已就绪")).toBe("生存二");
   });
 
@@ -212,11 +220,11 @@ describe("换游戏目录后留着的通知", () => {
 });
 
 describe("改名后点击留着的通知：闭包动作", () => {
-  it("新建已就绪的「启动」：启动新名字，不报实例不存在", async () => {
+  it("新建已安装完成的「启动」：启动新名字，不报实例不存在", async () => {
     await create("新世界");
     await rename("新世界", "老世界");
-    expect(await launchedBy("「新世界」已就绪")).toBe("老世界");
-    expect(store.getState().session).toMatchObject({ instanceId: "老世界" });
+    expect(await launchedBy("「新世界」已安装完成")).toBe("老世界");
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "老世界" }]);
   });
 
   it("已修复的「启动」：启动新名字", async () => {
@@ -264,7 +272,7 @@ describe("改名后点击留着的通知：启动失败的修复动作", () => {
     await click("「生存」启动失败");
 
     expect(callsOf(ipc, "launch_game").at(-1)).toMatchObject({ versionId: "生存二", quickPlay: { kind: "singleplayer", world_dir_name: "w1" } });
-    expect(store.getState().session).toMatchObject({ instanceId: "生存二", phase: "running" });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存二", phase: "running" }]);
   });
 
   it("修复实例：补全任务排在新名字上", async () => {
@@ -289,7 +297,7 @@ describe("改名后点击留着的通知：启动失败的修复动作", () => {
   });
 
   it("改为自动选择 Java：写新名字的实例设置，接着启动新名字", async () => {
-    const settings = { description: null, cover: null, isolation: "follow_global", memory_mb: null, java: "D:/jdk/bin/java.exe", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
+    const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "D:/jdk/bin/java.exe", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
     ipc.overrides.set("get_instance_settings", () => settings);
     ipc.overrides.set("set_instance_settings", (args) => args.settings);
     await failLaunch("生存", "java_pinned_missing", { path: "D:/jdk/bin/java.exe", pinned_by: "instance" });
@@ -302,13 +310,14 @@ describe("改名后点击留着的通知：启动失败的修复动作", () => {
   });
 
   it("完整日志：导航到新名字的日志页", async () => {
-    await failLaunch("生存", "spawn_failed", { message: "拒绝访问" });
+    await failLaunch("生存", "spawn_failed", { message: { kind: "spawn", message: "无法启动 java.exe：拒绝访问", program: "java.exe", error: "拒绝访问" } });
     await rename("生存", "生存二");
     expect(routeOf("「生存」启动失败")).toEqual({ page: "instance", id: "生存二", tab: "logs" });
+    expect(store.getState().sessions).toMatchObject([{ failure: { code: "spawn_failed", params: { message: "无法启动 java.exe：拒绝访问" } } }]);
   });
 
   it("别的实例改名不动这一条", async () => {
-    await failLaunch("生存", "spawn_failed", { message: "拒绝访问" });
+    await failLaunch("生存", "spawn_failed", { message: { kind: "spawn", message: "无法启动 java.exe：拒绝访问", program: "java.exe", error: "拒绝访问" } });
     await rename("创造", "创造二");
     expect(routeOf("「生存」启动失败")).toEqual({ page: "instance", id: "生存", tab: "logs" });
   });
@@ -328,12 +337,12 @@ describe("改名后点击留着的通知：路由动作", () => {
 
   it("查看诊断：指向新名字的崩溃页", async () => {
     await store.actions.launch("生存");
-    emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 1000 });
+    emit(GAME_EXIT_EVENT, { session_id: sessionIdOf("生存"), version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 1000 } satisfies GameExitEvent);
     await settle();
 
     await rename("生存", "生存二");
 
-    expect(routeOf("「生存」崩溃了")).toEqual({ page: "instance", id: "生存二", tab: "crash" });
+    expect(routeOf("「生存」已崩溃")).toEqual({ page: "instance", id: "生存二", tab: "crash" });
   });
 });
 
@@ -344,7 +353,7 @@ describe("旧名字被别的实例用上：不跳到错的实例", () => {
     await create("生存");
 
     expect(await launchedBy("「生存」已修复")).toBe("生存二");
-    expect(await launchedBy("「生存」已就绪")).toBe("生存");
+    expect(await launchedBy("「生存」已安装完成")).toBe("生存");
   });
 
   it("把别的实例改成旧名字：两条通知各跟各的实例", async () => {
@@ -390,12 +399,12 @@ describe("实例删除后留着的通知", () => {
 
   it("改名之后再删：通知跟到了新名字，动作同样摘掉", async () => {
     await store.actions.launch("生存");
-    emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 1000 });
+    emit(GAME_EXIT_EVENT, { session_id: sessionIdOf("生存"), version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 1000 } satisfies GameExitEvent);
     await settle();
     await rename("生存", "生存二");
 
     await remove("生存二");
 
-    expect(toast("「生存」崩溃了").action).toBeUndefined();
+    expect(toast("「生存」已崩溃").action).toBeUndefined();
   });
 });

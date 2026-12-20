@@ -1,0 +1,46 @@
+name: CLA
+
+# 这两个事件都只取默认分支上的工作流文件，fork 改不到这里。作业带写权限响应 fork 的 PR，
+# 所以只调 API，只加载默认分支的脚本，绝不能 checkout 或执行 PR 里的任何文件。
+on:
+  pull_request_target:
+    # 改目标分支只发 edited。提交集合随新的基分支变了，旧基分支下算出的 success 却还留在 head 提交上，
+    # 不重查就能把没核对过的提交带进别的分支。
+    types: [opened, synchronize, reopened, edited]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  check-signatures:
+    # 不能和提交状态 cla 同名：同名时两者都要通过，被下面的并发顶掉的运行会把已签署的 PR 卡住。
+    name: 检查 CLA 签署
+    # 仓库里没有 dependabot.yml，没配 Dependabot 的版本更新，跳过 dependabot[bot] 这一条眼下碰不到它开的 PR。
+    # 跳过它也不是因为令牌只读：pull_request_target 下 Dependabot 的运行照样拿到下面的写权限，只有基分支是 Dependabot
+    # 建的才只读。只改标题、正文的 edited 不带 changes.base，不重查。
+    if: >-
+      github.actor != 'dependabot[bot]' &&
+      (github.event_name == 'pull_request_target' || github.event.issue.pull_request) &&
+      (github.event.action != 'edited' || github.event.changes.base)
+    # 这台自托管机在内网，fork 能触发的作业绝不能落到上面。
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # 同一 PR 串行，否则两次运行会各发一条机器人评论。排队的运行被顶掉没关系，后一次会重扫整条 PR。
+    concurrency:
+      group: cla-${{ github.event.pull_request.number || github.event.issue.number }}
+    permissions:
+      contents: write
+      pull-requests: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { runClaCheck } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/cla-check.mjs`);
+            await runClaCheck({ github, context, core });

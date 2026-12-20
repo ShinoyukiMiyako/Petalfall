@@ -1,12 +1,29 @@
-// 皮肤的取片与排布：头像（正脸 + 帽子层）与正面立绘（头、身体、双臂、双腿，各有内外两层）。
-// 坐标单位为皮肤像素；64 × 32 的旧格式皮肤没有左臂、左腿与身体外层：左侧用右侧水平镜像，外层只画帽子。
+// 皮肤的取片与排布：头像（正脸 + 帽子层）与立绘方框。坐标单位为皮肤像素；立绘的盒子与 UV 在 figure3d.ts。
 
-import { armWidth, type SkinModel } from "../illustrations/silhouette";
+export type SkinModel = "wide" | "slim";
 
-export type { SkinModel } from "../illustrations/silhouette";
+/** 臂宽：宽体型 4、细体型 3（皮肤像素）。 */
+export function armWidth(model: SkinModel): 3 | 4 {
+  return model === "slim" ? 3 : 4;
+}
 
-/** 后端皮肤信息：远程皮肤按 sha1 取，默认皮肤按白名单路径取。 */
-export type SkinRef = { kind: "remote"; sha1: string; model: SkinModel; hat: boolean } | { kind: "default"; path: string; model: SkinModel };
+/** 档案里当前启用的披风：sha1 是协议 /cape/ 路径的键。 */
+export type CapeRef = { sha1: string };
+
+/**
+ * 后端皮肤信息：远程皮肤按 sha1 取，默认皮肤按白名单路径取；draft 是换皮肤时还没上传的草稿（或换下的上一张），
+ * 按草稿键取，体型由弹窗里选的决定。cape 与皮肤来源无关，没有披风时整个字段不出现；只有立绘画它，头像不画。
+ */
+export type SkinRef =
+  | { kind: "remote"; sha1: string; model: SkinModel; hat: boolean; cape?: CapeRef }
+  | { kind: "default"; path: string; model: SkinModel; cape?: CapeRef }
+  | { kind: "draft"; key: string; model: SkinModel; hat: boolean; cape?: CapeRef };
+
+/**
+ * 头像与立绘收的皮肤：SkinRef 有皮肤，null 没有可用皮肤（画人偶），"loading" 皮肤信息还在读、还不知道有没有。
+ * 读取中保留正在显示的那一张，读到再换：换了账户时不先落回人偶、再淡入新皮肤。
+ */
+export type SkinSource = SkinRef | null | "loading";
 
 export type AvatarSize = 24 | 32 | 40 | 48;
 
@@ -20,7 +37,16 @@ export const AVATAR_SPECS: Readonly<Record<AvatarSize, { face: number; radius: n
 
 export type FigureScale = 4 | 5 | 6;
 
+/** 立绘在页面布局里占的方框：底边就是脚底基线。 */
 export const FIGURE_SIZE = { width: 16, height: 32 } as const;
+
+/**
+ * 3D 投影的外框比布局方框四周各大这么多。yaw 转满一圈时手臂外缘离中线最远 9.24；
+ * 俯视让帽子后角升到基线以上 33.11、脚尖落到基线以下 1.24，四周都在 2 以内，余量留给接缝重叠。
+ */
+export const FIGURE_FRAME_PAD = 2;
+
+export const FIGURE_FRAME = { width: FIGURE_SIZE.width + 2 * FIGURE_FRAME_PAD, height: FIGURE_SIZE.height + 2 * FIGURE_FRAME_PAD } as const;
 
 export const FACE_RECT = { x: 8, y: 8, w: 8, h: 8 } as const;
 export const HAT_RECT = { x: 40, y: 8, w: 8, h: 8 } as const;
@@ -33,48 +59,7 @@ export function skinFormat(width: number, height: number): "modern" | "legacy" |
   return null;
 }
 
-export interface FigureLayer {
-  /** 皮肤上的取片左上角。 */
-  sx: number;
-  sy: number;
-  w: number;
-  h: number;
-  /** 立绘上的放置左上角。 */
-  dx: number;
-  dy: number;
-  /** 水平镜像（旧格式的左臂、左腿取自右侧）。 */
-  mirror: boolean;
-}
-
-/**
- * 立绘的绘制层，按先内层后外层、自上而下的顺序。右臂、右腿在画面左侧（玩家面朝屏幕）。
- */
-export function figureLayers(model: SkinModel, format: "modern" | "legacy"): FigureLayer[] {
-  const a = armWidth(model);
-  const part = (sx: number, sy: number, w: number, h: number, dx: number, dy: number, mirror = false): FigureLayer => ({ sx, sy, w, h, dx, dy, mirror });
-  if (format === "legacy") {
-    return [
-      part(8, 8, 8, 8, 4, 0),
-      part(20, 20, 8, 12, 4, 8),
-      part(44, 20, a, 12, 4 - a, 8),
-      part(44, 20, a, 12, 12, 8, true),
-      part(4, 20, 4, 12, 4, 20),
-      part(4, 20, 4, 12, 8, 20, true),
-      part(40, 8, 8, 8, 4, 0),
-    ];
-  }
-  return [
-    part(8, 8, 8, 8, 4, 0),
-    part(20, 20, 8, 12, 4, 8),
-    part(44, 20, a, 12, 4 - a, 8),
-    part(36, 52, a, 12, 12, 8),
-    part(4, 20, 4, 12, 4, 20),
-    part(20, 52, 4, 12, 8, 20),
-    part(40, 8, 8, 8, 4, 0),
-    part(20, 36, 8, 12, 4, 8),
-    part(44, 36, a, 12, 4 - a, 8),
-    part(52, 52, a, 12, 12, 8),
-    part(4, 36, 4, 12, 4, 20),
-    part(4, 52, 4, 12, 8, 20),
-  ];
+/** 披风图只认 64 × 32：高清披风、22 × 17 的旧披风都不画。 */
+export function capeFormat(width: number, height: number): boolean {
+  return width === 64 && height === 32;
 }

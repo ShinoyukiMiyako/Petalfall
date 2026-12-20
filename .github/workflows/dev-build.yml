@@ -1,0 +1,811 @@
+name: Dev 构建
+
+# 更新清单本身没有签名，防降级靠两处配套：签名用 signer sign --app-version 把版本写进可信注释，
+# 打包时给更新插件注入 requireSignedVersion: true。以后的正式版、测试版流水线也必须同时带上这两处。
+
+# 分发链路：自托管机构建，upload-cn 再在同一类国内的自托管机上把两个包传进杭州 OSS（国内主源 cn），只拿 cn 的凭据。
+# publish 在 GitHub 托管机上签名，把引导程序和 NSIS 包传到香港 OSS（国内备源 hk）和 R2（海外 global，经 dl.petalfall.org），
+# cn 没由 upload-cn 传过时也传 cn，三个桶都按公网地址逐个匿名读回核对，再生成带 x-size
+# 与 x-sources 的清单。同一份清单发两处：滚动预发布 dev-build（dev.35 及更早的客户端只认这里，下载也只走清单的
+# url，即 github），和香港机上的 petalfall.org/updates/dev/latest.json（新客户端先查这里，再按「文件下载源」在
+# cn、hk、global、github 之间换源）。两处字节相同：publish 重建预发布，publish-hk 把同一份清单推到香港机，
+# 两处都从公网读回核对。换哪个源下载，验的都是清单里同一个签名，
+# 所以源本身不用可信：桶和 CDN 被换了包，插件验签会拒收，客户端接着换下一个源。
+
+# 这台是内网自托管机，公开仓库绝不能在这里加 pull_request 触发：那等于让任何 fork 在内网跑代码。
+on:
+  push:
+    branches: [dev]
+
+# 并发组按作业分，不设工作流级的：工作流级取消会把已经重建预发布、还没推完香港的运行整个掐掉，香港停在旧版，
+# 新客户端先查香港、拿到 2xx 就不再问 GitHub。三个组各自的取舍、upload-cn 为什么不进组，都写在各作业上。
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+# tag 名不能叫 dev：和分支同名后 git 引用会有歧义。dev.35 及更早的 dev 包只按这个 tag 下的 latest.json 检查更新，
+# 新的把它排在香港清单之后作后备，清单里的 github 源也指向这个 tag；改名要同时改启动器里的 DEV_RELEASE_TAG，
+# 否则已装的 dev 包再也收不到更新。
+env:
+  TAG: dev-build
+
+jobs:
+  # 编译之前先读出各通道已发布的最高版本，过版本先后检查与数据格式号不倒退的检查：不过时不用先白编十几分钟。
+  # 只采信用各通道公钥验得过签名的清单与 Release 附件，tag 名只用来定位，伪造的 tag、乱写的清单都抬不高也压不低结果。
+  # 跑在一次性托管机上，不放在内网自托管机：那台机器不该多一条外网依赖。读的都是公开的清单、Release 附件与 tag，
+  # 所以只读、不挂环境、不引用任何机密与仓库令牌。dev 的版本号也在这里算，build 原样写进安装包：
+  # 发出去的必须就是过了检查的那一个版本号。出厂底线同理，由这里读出的验过签的版本算出，build 原样编进包里。
+  release-heads:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      floors: ${{ steps.floors.outputs.floors }}
+    steps:
+      # 数据格式号的检查要读 HEAD 里的源码，并从 origin 取滚动预发布 tag 所指的提交，所以完整检出，不做稀疏检出。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # 公式与原先在 build 里算的相同：tauri.conf.json 的基础号加运行序号。基础号的形状由版本先后检查去查。
+      - name: 算出 dev 版本号
+        id: version
+        working-directory: app
+        run: |
+          version="$(node -p "require('./src-tauri/tauri.conf.json').version")-dev.$GITHUB_RUN_NUMBER"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # 香港清单回 404、Release 上没有附件算这一处没有；其余取不到、验不过的情形都让构建失败，跳过会让结果偏低。
+      - name: 读出各通道已发布的版本
+        run: node .github/scripts/release-heads.mjs read "$GITHUB_REPOSITORY" "$RUNNER_TEMP/release-heads.json"
+
+      # 基础号形如 X.Y.0、主版本至少为 1；本包高于已发布的测试版与正式版；基础号一次只能抬一格。
+      # dev 每次推送都发布，没有只打 notice 的演练模式，恒传 release。
+      - name: 版本先后检查
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: node .github/scripts/release-heads.mjs gate dev release "$VERSION" "$RUNNER_TEMP/release-heads.json"
+
+      # 本提交的数据格式号不能小于滚动预发布 tag 所指提交里的号：只有把加号的提交回退掉，号才会倒退，这里挡的就是这种情形。
+      # tag 不存在（别的运行正在重建预发布）或那个提交里还没有这个常量时跳过，打 notice。
+      - name: 检查数据格式号没有倒退
+        run: node .github/scripts/release-heads.mjs data-format dev release "$RUNNER_TEMP/release-heads.json" "$GITHUB_REPOSITORY"
+
+      # 出厂底线：比 dev 慢的测试版、正式版此刻验过签的最高版本，一行 JSON。启动器立即切换到更慢的通道时，目标低于它就不切换：
+      # 清单本身没有签名，装上之后、第一次检查之前，回放签名合法的更旧的包靠它挡下。
+      # 分两行写：赋值时命令替换失败，这一步跟着失败；写成 echo "floors=$(…)" 的话，失败会被 echo 吞掉，交出空的底线。
+      - name: 算出出厂底线
+        id: floors
+        run: |
+          floors="$(node .github/scripts/release-heads.mjs floors dev "$RUNNER_TEMP/release-heads.json")"
+          echo "floors=$floors" >> "$GITHUB_OUTPUT"
+
+  # 自托管机只构建、不碰更新签名私钥：它跨任务常驻，私钥落在这里，一旦机器被污染就能给后门包签上合法签名。
+  build:
+    needs: release-heads
+    runs-on: [self-hosted, Linux, X64, petalfall]
+    timeout-minutes: 30
+    # 新推送只取消还在构建的旧运行：滚动预发布只留最新一个包，旧构建做完也会被覆盖，不如直接取消。
+    # 旧运行过了这个作业就不再受新推送影响。反过来，重跑旧运行的 build 同样会取消新运行正在跑的构建。
+    concurrency:
+      group: dev-build
+      cancel-in-progress: true
+    # 微软登录 client_id 只在构建时内嵌，仓库里不放。它不是机密，每个安装包里都有，所以放仓库变量。
+    # CurseForge API key 同样要编进每个安装包，谁都能从 exe 里取出，到这台机器上不比 client_id 多泄露什么；
+    # 它放 secret 只为让公开的 Actions 日志遮住它。签名私钥这类真正的机密仍然不进这台机器。
+    # 出厂底线取 release-heads 算出的那一份，同样编进包里。
+    # 放在 job 级：每一步编译看到的都是同一个值，缓存不会来回失效。
+    # PETALFALL_OFFICIAL_BUILD 让编译本身也检查 client_id、CurseForge key 与出厂底线：以后的正式版流水线照抄这几行就有同样的兜底。
+    env:
+      PETALFALL_MSA_CLIENT_ID: ${{ vars.PETALFALL_MSA_CLIENT_ID }}
+      PETALFALL_CURSEFORGE_API_KEY: ${{ secrets.PETALFALL_CURSEFORGE_API_KEY }}
+      PETALFALL_OFFICIAL_BUILD: "1"
+      PETALFALL_RELEASE_FLOORS: ${{ needs.release-heads.outputs.floors }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      installer-name: ${{ steps.bundle.outputs.installer-name }}
+      bootstrap-name: ${{ steps.bootstrap.outputs.bootstrap-name }}
+      cli-version: ${{ steps.version.outputs.cli-version }}
+    steps:
+      # 只认 GUID：空白或带换行的值会让启动器把它当成没有，下面在 exe 里的查找也会因此失效
+      - name: 检查微软登录 client_id
+        run: |
+          if ! [[ "$PETALFALL_MSA_CLIENT_ID" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]]; then
+            echo "::error::仓库变量 PETALFALL_MSA_CLIENT_ID 没有配置或不是 GUID，打出来的包登不了微软账户"
+            exit 1
+          fi
+
+      # 带空白的值启动器会当成没有，下面在 exe 里的查找也会因此失效
+      - name: 检查 CurseForge API key
+        run: |
+          if ! [[ "$PETALFALL_CURSEFORGE_API_KEY" =~ ^[[:graph:]]+$ ]]; then
+            echo "::error::仓库 secret PETALFALL_CURSEFORGE_API_KEY 没有配置或含空白，打出来的包用不了 CurseForge"
+            exit 1
+          fi
+
+      # 只读 RAM 子用户的凭据只给检查与拉取两步用，不放作业级 env（第三方依赖的安装与 build.rs 无需见到它）
+      - name: 检查中文名对照表读取凭据
+        env:
+          PETALFALL_MOD_NAMES_KEY: ${{ secrets.PETALFALL_MOD_NAMES_KEY }}
+        run: |
+          if ! [[ "$PETALFALL_MOD_NAMES_KEY" =~ ^[^[:space:]:]+:[^[:space:]:]+$ ]]; then
+            echo "::error::仓库 secret PETALFALL_MOD_NAMES_KEY 没有配置或不是 <AccessKeyId>:<AccessKeySecret> 格式，无法拉取中文名对照表"
+            exit 1
+          fi
+
+      # 同一块盘上还有别的项目的 Runner，余量不够就在这里失败，不能把盘写满。
+      # 依赖升级后旧产物不会自己清掉，缓存超过 15G 就直接重来。一次完整的缓存约 3 到 4G，门槛贴着它时，
+      # 依赖一变旧产物叠上去就超线，隔几次就冷编一回；根分区还有一百多 G，留出几轮的余地。
+      - name: 检查磁盘余量
+        run: |
+          if [ -d "$CARGO_TARGET_DIR" ] && [ "$(du -s -BG "$CARGO_TARGET_DIR" | cut -f1 | tr -dc 0-9)" -gt 15 ]; then
+            rm -rf "$CARGO_TARGET_DIR"
+          fi
+          avail="$(df --output=avail -BG / | tail -1 | tr -dc 0-9)"
+          echo "磁盘余量 ${avail}G"
+          test "$avail" -ge 3
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 安装依赖
+        working-directory: app
+        run: pnpm install --frozen-lockfile
+
+      # Runner 是 32 核，服务内存上限 12G（MemoryHigh）；8 个 worker 时 vitest 整棵进程树的峰值约 4.5G。
+      - name: 前端质量门
+        working-directory: app
+        run: |
+          pnpm typecheck
+          pnpm lint:tokens
+          pnpm test --maxWorkers=8
+
+      # node --test 不认目录参数，这里由 shell 展开成文件列表。
+      - name: 工作流脚本测试
+        run: node --test .github/scripts/*.test.mjs
+
+      # 许可清单用 cargo metadata --frozen 现取，crate 必须先下好。
+      - name: 下载 Rust 依赖
+        run: cargo fetch --locked
+
+      # 从私有桶按仓库里钉住的 SHA-256 拉取中文名对照表，核对摘要与 TSV 格式后写入编译目录。
+      # 排在前端质量门与工作流脚本测试之后：保证这两套检查在无 TSV 的干净检出下也能通过。
+      - name: 拉取中文名对照表
+        env:
+          PETALFALL_MOD_NAMES_KEY: ${{ secrets.PETALFALL_MOD_NAMES_KEY }}
+        run: |
+          node .github/scripts/fetch-mod-names.mjs
+          test -s crates/petalfall-modplatform/data/mcmod-names.tsv
+
+      # 安装包和前端显示的版本号都以 tauri.conf.json 为准，只改这一处两边才一致。版本号由 release-heads 算好、查过，
+      # 这里原样写入，不再自己算：写进包里的必须就是过了版本先后检查的那一个。
+      # 签名在另一台机器上做，用的 CLI 版本要和这里锁定的一致，一并传出去。
+      # 锁定的 CLI 必须支持 signer sign --app-version；正式版、测试版流水线同样要带它并注入 requireSignedVersion。
+      - name: 写入 dev 版本号
+        id: version
+        working-directory: app
+        env:
+          VERSION: ${{ needs.release-heads.outputs.version }}
+        run: |
+          if [ -z "$VERSION" ]; then
+            echo "::error::release-heads 作业没有交出版本号"
+            exit 1
+          fi
+          node -e "
+            const fs = require('fs');
+            const path = 'src-tauri/tauri.conf.json';
+            const conf = JSON.parse(fs.readFileSync(path, 'utf8'));
+            conf.version = process.argv[1];
+            fs.writeFileSync(path, JSON.stringify(conf, null, 2));
+          " "$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "cli-version=$(node -p "require('@tauri-apps/cli/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      # 预览版开启插件系统，发行构建从资源目录的 plugin-runtime/petalfall-js.wasm 读内置 JS 运行时。
+      # 仓库里的 tauri.conf.json 故意不列它：测试版与正式版不含插件系统，未先跑构建脚本时本机编译也不该被它拦住。
+      # 下载包（wasi-sdk 与 QuickJS-NG）跨运行缓存在自托管机上，build.sh 每次仍核对 SHA-256；开头清掉上次被取消可能留下的临时目录。
+      - name: 构建插件运行时模块
+        run: |
+          runtime_cache="${XDG_CACHE_HOME:-$HOME/.cache}/petalfall/plugin-runtime"
+          mkdir -p "$runtime_cache"
+          rm -rf "$runtime_cache"/build.* "$runtime_cache"/*.part
+          ln -sfn "$runtime_cache" plugin-runtime/.cache
+          trap 'rm -f plugin-runtime/.cache' EXIT
+          bash plugin-runtime/build.sh
+          test -s plugin-runtime/out/petalfall-js.wasm
+          node -e "
+            const fs = require('fs');
+            const path = 'app/src-tauri/tauri.conf.json';
+            const conf = JSON.parse(fs.readFileSync(path, 'utf8'));
+            conf.bundle.resources = { ...conf.bundle.resources, '../../plugin-runtime/out/petalfall-js.wasm': 'plugin-runtime/petalfall-js.wasm' };
+            fs.writeFileSync(path, JSON.stringify(conf, null, 2));
+          "
+
+      # 写进公钥插件才会注册，dev 包才能自更新。只写公钥、不开 createUpdaterArtifacts，打包就不要私钥；
+      # 仓库里的配置故意不带公钥，见启动器 commands/updater.rs 的模块说明。
+      # requireSignedVersion 让客户端拒收签名里没有版本、或签的版本和清单不同的更新。它必须和下面
+      # signer sign --app-version 同版或更晚上线：CI 要是退回不写版本的旧 CLI，所有新客户端都会拒收更新。
+      - name: 写入开发版更新公钥
+        working-directory: app
+        run: |
+          node -e "
+            const fs = require('fs');
+            const path = 'src-tauri/tauri.conf.json';
+            const conf = JSON.parse(fs.readFileSync(path, 'utf8'));
+            conf.plugins = { ...conf.plugins, updater: { pubkey: fs.readFileSync('../.github/dev-updater.pub', 'utf8').trim(), requireSignedVersion: true } };
+            fs.writeFileSync(path, JSON.stringify(conf, null, 2));
+          "
+
+      # 工作区每次都被清空，构建缓存放在 CARGO_TARGET_DIR；旧安装包不清就会越积越多。
+      - name: 构建 Windows 安装包
+        id: bundle
+        working-directory: app
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          bundle_dir="$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/bundle"
+          rm -rf "$bundle_dir"
+          pnpm tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis
+          # 构建缓存里旧的编译产物要是没随这个变量重编，包里就没有 client_id；直接在 exe 里找一遍
+          if ! grep -qF -e "$PETALFALL_MSA_CLIENT_ID" -- "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/Petalfall.exe"; then
+            echo "::error::Petalfall.exe 里没有内嵌微软登录 client_id"
+            exit 1
+          fi
+          if ! grep -qF -e "$PETALFALL_CURSEFORGE_API_KEY" -- "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/Petalfall.exe"; then
+            echo "::error::Petalfall.exe 里没有内嵌 CurseForge API key"
+            exit 1
+          fi
+          # 正式对照表首行固定带生成脚本路径，未注入时的空表注释没有这一串；核对产物确已编入完整对照表
+          if ! grep -qF -e ".github/scripts/mod-names.mjs" -- "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/Petalfall.exe"; then
+            echo "::error::Petalfall.exe 里没有内嵌中文名对照表"
+            exit 1
+          fi
+          # aws-lc 的 CPU 抖动熵源初始化失败会直接终止进程，.cargo/config.toml 把它关了。它编进来时 exe 会导出一组
+          # 名字里带 jent_ 的函数；配置没生效、被带目标后缀的同名变量盖掉、或依赖升级后开关换了名字，都只有在 exe 里找才知道
+          if grep -qF -e "jent_entropy_collector_alloc" -- "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/Petalfall.exe"; then
+            echo "::error::Petalfall.exe 里编进了 aws-lc 的 CPU 抖动熵源"
+            exit 1
+          fi
+          # tauri-build 把 bundle.resources 拷到发行产物目录下；核对运行时模块已按约定路径落位，避免打包时漏掉。
+          if ! cmp -s -- ../plugin-runtime/out/petalfall-js.wasm "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/plugin-runtime/petalfall-js.wasm"; then
+            echo "::error::发行产物目录里缺少或不一致的 plugin-runtime/petalfall-js.wasm"
+            exit 1
+          fi
+          installer="$bundle_dir/nsis/Petalfall_${VERSION}_x64-setup.exe"
+          test -f "$installer"
+          echo "installer=$installer" >> "$GITHUB_OUTPUT"
+          echo "installer-name=$(basename "$installer")" >> "$GITHUB_OUTPUT"
+
+      # 壳不内嵌 NSIS，拼接放在最后：Runner 跑不了 Windows 程序，pack-setup 的自检是这条路上唯一的验证。
+      # 将来要签名的话，外层签名必须插在 pack-setup 之后。publish 里的更新签名又得排在外层签名之后：
+      # 引导程序就是更新包，外层签名会改写文件，更新签名必须签最终发出去的字节。
+      - name: 构建首装引导程序
+        id: bootstrap
+        working-directory: app
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          INSTALLER: ${{ steps.bundle.outputs.installer }}
+        run: |
+          # 壳的版本号指向启动器的配置，构建脚本却只盯自己这份，不碰一下 exe 的版本资源会停在上一次。
+          touch src-tauri-setup/tauri.conf.json
+          TAURI_APP_PATH=src-tauri-setup pnpm tauri build --no-bundle --runner cargo-xwin --target x86_64-pc-windows-msvc
+          cargo test --release --locked -p petalfall-setup-payload -p petalfall-release
+          release_dir="$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release"
+          bootstrap_dir="$release_dir/bundle/installer"
+          bootstrap="$bootstrap_dir/Petalfall-Installer-${VERSION}-x64.exe"
+          mkdir -p "$bootstrap_dir"
+          cargo run --release --locked -p petalfall-setup-payload --bin pack-setup -- \
+            "$release_dir/petalfall-setup.exe" "$INSTALLER" "$release_dir/Petalfall.exe" "$VERSION" "$bootstrap"
+          test -f "$bootstrap"
+          echo "bootstrap=$bootstrap" >> "$GITHUB_OUTPUT"
+          echo "bootstrap-name=$(basename "$bootstrap")" >> "$GITHUB_OUTPUT"
+          du -sh "$CARGO_TARGET_DIR"
+
+      # 启动器下载验签之后读引导程序的载荷头，按它判断这个包能不能装、认不认得换通道安装，所以从产物里读回来核对：
+      # magic 是 PFSETUP2，版本等于本包，数据格式号等于源码里的常量，能力位第 0 位为 1。
+      - name: 核对载荷头
+        id: payload
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          BOOTSTRAP: ${{ steps.bootstrap.outputs.bootstrap }}
+        run: |
+          header="$(cargo run --release --locked -p petalfall-setup-payload --bin inspect-setup -- "$BOOTSTRAP")"
+          IFS=$'\t' read -r magic header_version data_format caps <<< "$header"
+          node .github/scripts/release-heads.mjs payload "$VERSION" "$magic" "$header_version" "$data_format" "$caps"
+
+      # 启动器按偏好的通道挑公钥验包，两把都编进 Petalfall.exe；构建缓存里旧的编译产物要是没随 .pub 文件重编，
+      # 包里缺了哪一把，偏好那个通道的用户就收不到更新。按注入公钥时同样的读法去掉首尾空白，在 exe 里逐把找。
+      # 出厂底线同理：旧产物没随这个变量重编，包里就是上一次的底线，切换时按旧底线放行，在 exe 里按原样找一遍。
+      - name: 核对内嵌的更新公钥
+        run: |
+          exe="$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/Petalfall.exe"
+          for pub in .github/dev-updater.pub .github/release-updater.pub; do
+            key="$(node -p "require('fs').readFileSync(process.argv[1], 'utf8').trim()" "$pub")"
+            # 空串对 grep -F 来说处处都匹配，核对就形同虚设
+            if [ -z "$key" ]; then
+              echo "::error::$pub 是空的"
+              exit 1
+            fi
+            if ! grep -qF -e "$key" -- "$exe"; then
+              echo "::error::Petalfall.exe 里没有内嵌 $pub 的更新公钥"
+              exit 1
+            fi
+          done
+          # 同上，空串处处都匹配
+          if [ -z "$PETALFALL_RELEASE_FLOORS" ]; then
+            echo "::error::release-heads 作业没有交出出厂底线"
+            exit 1
+          fi
+          if ! grep -qF -e "$PETALFALL_RELEASE_FLOORS" -- "$exe"; then
+            echo "::error::Petalfall.exe 里没有内嵌出厂底线 $PETALFALL_RELEASE_FLOORS"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.bundle.outputs.installer }}
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
+      # archive: false 时一步只能传一个文件，两个包各占一步。
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.bootstrap.outputs.bootstrap }}
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
+  # cn（杭州 OSS）由这台国内的自托管机上传：从 GitHub 托管机往杭州跨境上传常整个挂住，掐断重传几次也一样，托管机按公网
+  # 地址读杭州却一直正常。这里只往 cn 传两个包，publish 照旧传 hk、global，并按公网地址读回 cn、字节一致才记 ok：
+  # 这台机器传错了字节，清单也不会列 cn。凭据放在单独的环境 updates-dev-cn 里，只有一对只能往 petalfall-dl-cn 的 dev/ 写的
+  # OSS 凭据；签名私钥、R2 与 hk 的凭据、香港推送钥都不进这台跨任务常驻的机器。环境里没配凭据时只打警告、写进作业摘要，
+  # 作业照样成功，publish 照旧自己往 cn 传。
+  # 交给 publish 的信号是作业输出 cn-run：只在这一次尝试里走完了 cn 的上传才有值，等于这一次的 $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT。
+  # 只重跑 publish 时这个作业不跟着重跑，输出还是上一次尝试的，对象在另一个目录，publish 比对不上就照旧自己传。
+  # 排在 publish 的「检查版本号没有倒退」之前（release-heads 的版本先后检查仍在它之前）：那个检查要和重建预发布一起在
+  # dev-publish 组里串行，挪不出 publish；这个作业也进不了那个组，同组只留一个排队者，它排进去会顶掉别的运行排着的 publish。
+  # 代价是会在那里失败的运行（整体重跑了已发布的运行、运行序号被重数）先往 cn 的 dev/ 下写了一个目录，30 天后随生命周期规则删掉。
+  # 不设并发组：它只往本次运行独有的目录写，不碰预发布和清单，运行之间没有要串行的东西；进了组反而会被同组后排进来的作业顶掉，
+  # 重跑旧运行时会把新运行排着的这一步顶掉，新运行的 publish 只好退回跨境上传。
+  # 只由推送 dev 触发（见文件开头），fork 的 PR 跑不到这里。
+  upload-cn:
+    needs: build
+    runs-on: [self-hosted, Linux, X64, petalfall]
+    environment: updates-dev-cn
+    # 两个包各传一次 cn、传完即读回，每个包最多 600 秒（upload-to-mirrors.sh）
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      cn-run: ${{ steps.upload.outputs.run }}
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      INSTALLER: ${{ github.workspace }}/dist/${{ needs.build.outputs.installer-name }}
+      BOOTSTRAP: ${{ github.workspace }}/dist/${{ needs.build.outputs.bootstrap-name }}
+    steps:
+      # 两个都空是还没配：只打警告、记进作业摘要，后面几步跳过。只配了一个是配错了，照样失败，不能当成没配悄悄退回。
+      - name: 检查国内上传凭据
+        id: credentials
+        env:
+          OSS_CN_ACCESS_KEY_ID: ${{ secrets.OSS_CN_ACCESS_KEY_ID }}
+          OSS_CN_ACCESS_KEY_SECRET: ${{ secrets.OSS_CN_ACCESS_KEY_SECRET }}
+        run: |
+          if [ -n "$OSS_CN_ACCESS_KEY_ID" ] && [ -n "$OSS_CN_ACCESS_KEY_SECRET" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          elif [ -z "$OSS_CN_ACCESS_KEY_ID" ] && [ -z "$OSS_CN_ACCESS_KEY_SECRET" ]; then
+            echo "::warning::作业所在的环境里没有配置 OSS_CN_ACCESS_KEY_ID 与 OSS_CN_ACCESS_KEY_SECRET，cn 照旧由托管机上的发布作业上传"
+            echo "**cn 由托管机上传**：作业所在的环境里没有配置国内上传凭据 OSS_CN_ACCESS_KEY_ID、OSS_CN_ACCESS_KEY_SECRET，这次 cn 照旧由托管机上的发布作业上传。" >> "$GITHUB_STEP_SUMMARY"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::作业所在的环境里 OSS_CN_ACCESS_KEY_ID 与 OSS_CN_ACCESS_KEY_SECRET 只配了一个"
+            exit 1
+          fi
+
+      # 这台机器的工作区跨作业保留，build 也在这里检出；与 build 同样完整检出，不在共用的工作区里留下稀疏检出的设置。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.credentials.outputs.configured == 'true'
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.credentials.outputs.configured == 'true'
+        with:
+          name: ${{ needs.build.outputs.installer-name }}
+          path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.credentials.outputs.configured == 'true'
+        with:
+          name: ${{ needs.build.outputs.bootstrap-name }}
+          path: dist
+
+      # 对象键与 publish 同一条规则（dev-distribution.mjs key），publish 读回的就是这里传的地址。凭据换成脚本认的名字，只进这一步。
+      # 给上传记录是为了按通道的规矩处理 cn：dev 上 cn 传不上只打警告、写进作业摘要，照样交出 cn-run，publish 读回时同样对不上，
+      # 清单不列 cn；beta 上 cn 不许缺，传不上就让这个作业失败。记录只留在这个作业里，里面只有 cn，不拿去生成清单。
+      # cn-run 写在循环之后：脚本以 1 退出时这一步就此失败，cn-run 是空的，publish 照旧自己传。
+      - name: 上传到 cn
+        id: upload
+        if: steps.credentials.outputs.configured == 'true'
+        env:
+          OSS_CI_ACCESS_KEY_ID: ${{ secrets.OSS_CN_ACCESS_KEY_ID }}
+          OSS_CI_ACCESS_KEY_SECRET: ${{ secrets.OSS_CN_ACCESS_KEY_SECRET }}
+        run: |
+          for file in "$BOOTSTRAP" "$INSTALLER"; do
+            key="$(node .github/scripts/dev-distribution.mjs key "$VERSION" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$(basename "$file")")"
+            bash .github/scripts/upload-to-mirrors.sh --only cn "$key" "$file" "$RUNNER_TEMP/cn-record.tsv"
+          done
+          echo "run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+  # 签名与发布在 GitHub 托管的一次性机器上做，私钥只在这里出现，而且只给签名那一步。
+  # 存储桶凭据和香港推送私钥同理，各自只进用到它的那一步。签名私钥与它们都放在 GitHub 环境 updates-dev 里，作业声明了环境才拿得到。
+  # upload-cn 失败也照样发布：dev 上 cn 本来就允许缺，这里照旧自己往 cn 传。条件里不能省 needs.build.result：
+  # 写了状态函数就不再默认要求前面的作业都成功，build 失败或被取消时这里不该跑。
+  publish:
+    needs: [build, upload-cn]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    # 上传用的是镜像预装的 aws-cli，publish-hk 推送用的是镜像里的 OpenSSH；固定镜像版本，免得 ubuntu-latest 换代时跟着悄悄变
+    runs-on: ubuntu-24.04
+    environment: updates-dev
+    # 两个包各传三个桶再逐个读回，杭州和香港对 GitHub 托管机都是跨境，按慢的情况放宽。每个桶每个包最多 600 秒
+    # （upload-to-mirrors.sh），dev 上 cn 传不上只降级、后面的包不再传它，平时三个桶各只要几秒。
+    timeout-minutes: 30
+    # 发布阶段不能半路取消：重建预发布是先删后建，掐在中间 GitHub 上就没有预发布，旧客户端检查更新只剩 404。
+    # 不取消也让各运行的 publish 串行，版本检查到重建之间不会有别的运行改预发布。同组只留一个排队者，
+    # 更新的运行排进来会顶掉还在排队的旧运行：旧版反正要被它覆盖，被顶掉的运行显示取消，不用补。
+    concurrency:
+      group: dev-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      INSTALLER: ${{ github.workspace }}/dist/${{ needs.build.outputs.installer-name }}
+      BOOTSTRAP: ${{ github.workspace }}/dist/${{ needs.build.outputs.bootstrap-name }}
+      HK_MANIFEST_URL: https://petalfall.org/updates/dev/latest.json
+    steps:
+      # 持钥的机器上只放用得到的文件：验签、分发与读锁文件的脚本，开发版公钥，锁定签名 CLI 的锁文件。非 cone 模式才能按文件取。
+      # upload-to-mirrors.sh 按自己所在的目录调用 dev-distribution.mjs 与 check-download.sh，这三个缺一不可。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /.github/dev-updater.pub
+            /.github/scripts/check-download.sh
+            /.github/scripts/dev-distribution.mjs
+            /.github/scripts/locked-cli.mjs
+            /.github/scripts/upload-to-mirrors.sh
+            /.github/scripts/verify-update-signature.mjs
+            /app/pnpm-lock.yaml
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.installer-name }}
+          path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.bootstrap-name }}
+          path: dist
+
+      # 插件只装比自己新的版本。工作流改名或重建会让运行序号从 1 重数，发出去的版本号比已装的小，
+      # dev 包会一直以为自己是最新，在这里挡下来。新客户端先读香港清单，所以两处都要比；香港机上还没有清单时 404，跳过。
+      # 整体重跑（Re-run all jobs）时运行序号不变，GitHub 上已经是这个版本，同样在这里停下。
+      # 排在签名和上传之前：会在这里失败的运行不该先往三个桶各传两个包、再跨境读回一遍。检查之后隔着上传和读回才重建
+      # 预发布，这段时间别的运行改不了预发布：重建只在 publish 里做，publish 在 dev-publish 组里串行。
+      - name: 检查版本号没有倒退
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          previous=()
+          if assets="$(gh release view "$TAG" --json assets --jq '.assets[].name')" && grep -qx latest.json <<< "$assets"; then
+            gh release download "$TAG" -p latest.json -O "$RUNNER_TEMP/previous-github.json"
+            previous+=("$RUNNER_TEMP/previous-github.json")
+          else
+            echo "滚动预发布上还没有清单，跳过"
+          fi
+          status="$(curl --silent --show-error --retry 3 --max-time 60 --output "$RUNNER_TEMP/previous-hk.json" --write-out '%{http_code}' "$HK_MANIFEST_URL")"
+          case "$status" in
+            200) previous+=("$RUNNER_TEMP/previous-hk.json") ;;
+            404) echo "香港机上还没有 dev 清单，跳过" ;;
+            *)
+              echo "::error::读香港清单 $HK_MANIFEST_URL 返回 HTTP $status"
+              exit 1
+              ;;
+          esac
+          if [ "${#previous[@]}" -eq 0 ]; then
+            exit 0
+          fi
+          # 整体重跑时 publish 停在这里，publish-hk 跟着跳过；产物又已被重编的字节覆盖，单独让 publish-hk 跑，
+          # 读回 GitHub 一般也对不上，这次运行推不了香港。第一次尝试就撞上 GitHub 同号，只能是别的运行发的。
+          # 报错按这些情况分别给出走得通的补法。
+          node -e "
+            const fs = require('fs');
+            const path = require('path');
+            const parse = (v) => {
+              const m = /^(\d+)\.(\d+)\.(\d+)(?:-dev\.(\d+))?$/.exec(v);
+              if (m === null) throw new Error('认不出的版本号 ' + v);
+              return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? Infinity : Number(m[4])];
+            };
+            const [now, attempt, ...files] = process.argv.slice(1);
+            const current = parse(now);
+            const published = files.map((file) => ({ name: path.basename(file), version: JSON.parse(fs.readFileSync(file, 'utf8')).version }));
+            const firstDifference = (version) => {
+              const before = parse(version);
+              return current.findIndex((x, k) => x !== before[k]);
+            };
+            const sameVersion = (name) => {
+              if (name === 'previous-github.json') {
+                if (attempt === '1') {
+                  return 'GitHub 预发布上已经是版本 ' + now + '，可这是本运行的第一次尝试，发布它的是另一个同号的运行：运行序号被重数了（工作流改名或重建），dev 包不会更新过去';
+                }
+                const hk = published.find((entry) => entry.name === 'previous-hk.json');
+                if (hk !== undefined && firstDifference(hk.version) === -1) {
+                  return '版本号 ' + now + ' 在 GitHub 预发布和香港清单上都已发布：本运行在之前的尝试里已经发布完，这次整体重跑（Re-run all jobs）多余，不用再补';
+                }
+                return 'GitHub 预发布上已经是版本 ' + now + '：本运行在之前的尝试里发布过，这次是整体重跑（Re-run all jobs）。之前那次尝试要是只有 publish-hk 失败，本该在那次尝试上用 Re-run failed jobs 只重跑 publish-hk；整体重跑时 build 已重编并覆盖了引导程序产物，publish-hk 读回 GitHub 会对不上，而这次尝试里失败的是 publish，再点 Re-run failed jobs 也只会在这里再停一次。这次运行补不了香港：往 dev 推新提交出新版本，或者手工把发布过的那次尝试的 latest.json 产物（和预发布上的 latest.json 字节相同）推到香港';
+              }
+              if (name === 'previous-hk.json') {
+                return '香港清单上已经是版本 ' + now + '，GitHub 预发布上却不是：运行序号被重数了，或者推送香港之后预发布被手工删改过，dev 包不会更新过去';
+              }
+              throw new Error('不认识的已发布清单 ' + name);
+            };
+            for (const { name, version } of published) {
+              const i = firstDifference(version);
+              if (i === -1) throw new Error(sameVersion(name));
+              if (current[i] < parse(version)[i]) throw new Error('版本号 ' + now + ' 不比 ' + name + ' 里已发布的 ' + version + ' 新，dev 包不会更新过去');
+            }
+          " "$VERSION" "$GITHUB_RUN_ATTEMPT" "${previous[@]}"
+
+      # 持钥的作业里不跑包管理器：npm exec、pnpm install 按 registry 当下给的元数据取包，还会跑安装脚本，
+      # 拿到的不一定是锁文件里那一份。这里只取 CLI 本体和 Linux x64 的原生绑定两个 tarball，按锁文件记的 integrity
+      # 核对后直接解开，不执行任何脚本；绑定由 CLI 自己按 node_modules 的解析找到。这一步不拿私钥。
+      - name: 按锁文件取签名 CLI
+        id: cli
+        env:
+          CLI_VERSION: ${{ needs.build.outputs.cli-version }}
+        run: |
+          node .github/scripts/locked-cli.mjs app/pnpm-lock.yaml "$CLI_VERSION" > "$RUNNER_TEMP/tauri-cli.tsv"
+          cli_root="$RUNNER_TEMP/tauri-cli/node_modules/@tauri-apps"
+          while IFS=$'\t' read -r name integrity; do
+            tarball="$RUNNER_TEMP/$name-$CLI_VERSION.tgz"
+            curl --fail --silent --show-error --location --retry 3 --max-time 300 --output "$tarball" \
+              "https://registry.npmjs.org/@tauri-apps/$name/-/$name-$CLI_VERSION.tgz" < /dev/null
+            actual="sha512-$(openssl dgst -sha512 -binary "$tarball" | base64 -w0)"
+            if [ "$actual" != "$integrity" ]; then
+              echo "::error::@tauri-apps/$name@$CLI_VERSION 的 integrity 是 $actual，锁文件里记的是 $integrity"
+              exit 1
+            fi
+            mkdir -p "$cli_root/$name"
+            tar -xzf "$tarball" -C "$cli_root/$name" --strip-components=1
+            echo "@tauri-apps/$name@$CLI_VERSION 与锁文件一致：$integrity"
+          done < "$RUNNER_TEMP/tauri-cli.tsv"
+          test -f "$cli_root/cli/tauri.js"
+          test -f "$cli_root/cli-linux-x64-gnu/cli.linux-x64-gnu.node"
+          echo "tauri=$cli_root/cli/tauri.js" >> "$GITHUB_OUTPUT"
+
+      # 更新包是引导程序，不是 NSIS 包。更新插件把下载到的任何 PE 都当 NSIS 包，按默认的 passive 模式和
+      # restart_after_install（默认 true）拼成 /P /UPDATE /R /ARGS <启动器参数> 拉起，配置了 installerArgs 才会再往后接；
+      # 引导程序认得 /UPDATE，现有安装判定为升级时直接升级到登记目录，
+      # 其余情况退回交互向导；等落樱退出、失败重试都用它自己的页面。WebView2 不可用或建窗失败时才以插件默认会带的
+      # 开关和照样转义的启动器参数（/P[ /R] /UPDATE /ARGS <…>）拉起内嵌的 NSIS 包，开关顺序与 2.12.0 不同，
+      # NSIS 模板按 GetOptions 逐个找开关、不看顺序。
+      # --app-version 把版本写进可信注释，受全局签名保护；客户端开了 requireSignedVersion，拿它和清单里的
+      # version 比，伪造清单给旧包配上更高的版本号也骗不到降级。漏传时 CLI 只打警告照样签，靠下一步验签挡下。
+      - name: 给更新包签名
+        env:
+          TAURI_CLI: ${{ steps.cli.outputs.tauri }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.DEV_UPDATER_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.DEV_UPDATER_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::环境 updates-dev 里没有配置 DEV_UPDATER_PRIVATE_KEY" >&2
+            exit 1
+          fi
+          node "$TAURI_CLI" signer sign --app-version "$VERSION" "$BOOTSTRAP"
+          test -s "$BOOTSTRAP.sig"
+
+      # 私钥和仓库里的公钥不是一对时 CLI 只打警告照样签，发出去的包所有 dev 用户都会拒收。
+      # 签名里的版本和文件名也在这里核对：版本对不上，开了 requireSignedVersion 的客户端同样会拒收。
+      - name: 按公钥验签
+        run: node .github/scripts/verify-update-signature.mjs .github/dev-updater.pub "$BOOTSTRAP" "$BOOTSTRAP.sig" "$VERSION"
+
+      # 引导程序是更新包，NSIS 包是首装被拦时的备用包，两个都进三个桶，桶、端点与公网主机见 dev-distribution.mjs。
+      # 对象键是 dev/<版本>-<运行号>-<运行次数>/<文件名>：桶上禁止覆盖写，publish 在重建预发布之前失败时，重跑它会换一个目录，
+      # 不会撞上上次传了一半的对象（重建之后的步骤在 publish-hk 里，重跑语义见那里）。带运行号是与 beta 共用一套键规则：
+      # dev 的版本号本身带运行序号，beta 的版本号在传完包才失败的运行之后会重复，见 dev-distribution.mjs；
+      # dev/ 前缀 30 天后由桶的生命周期规则删掉。必须排在签名与验签之后，传上去的就是最终发出去的字节。
+      # 每传完一个桶就不带凭据、按客户端会用的公网地址读回，一致才记进上传记录。dev 上 cn 传不上（含超过时限）只打警告、
+      # 写进作业摘要，清单不列 cn、其余源照发：少一个源只是让大陆用户改走 hk，为它停发的话所有客户端都收不到这一版。
+      # hk、global 传不上照样让 publish 失败。
+      # cn 已由 upload-cn 在这一次尝试里从国内传过（它交来的运行标识等于这一次的）时，这里不往 cn 传、不用 cn 的凭据，只按公网
+      # 地址读回 cn，一致才记 ok，对不上按上面 cn 的规矩降级。upload-cn 没配凭据、失败了，或交来的是上一次尝试的结果时，
+      # 照旧从这里往 cn 传。beta-release.yml 的 stage 用的是同一段脚本。
+      - name: 上传到三个存储桶
+        env:
+          OSS_CI_ACCESS_KEY_ID: ${{ secrets.OSS_CI_ACCESS_KEY_ID }}
+          OSS_CI_ACCESS_KEY_SECRET: ${{ secrets.OSS_CI_ACCESS_KEY_SECRET }}
+          R2_CI_ACCESS_KEY_ID: ${{ secrets.R2_CI_ACCESS_KEY_ID }}
+          R2_CI_SECRET_ACCESS_KEY: ${{ secrets.R2_CI_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          CN_RUN: ${{ needs.upload-cn.outputs.cn-run }}
+          CN_RESULT: ${{ needs.upload-cn.result }}
+        run: |
+          cn=()
+          if [ "$CN_RUN" = "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]; then
+            cn=(--readback-only cn)
+            echo "cn 已由 upload-cn 从国内传过，这里只按公网地址读回核对"
+          elif [ -n "$CN_RUN" ]; then
+            echo "::warning::upload-cn 交来的是运行标识 $CN_RUN 的结果，这一次是 $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT：它没跟着重跑，传的是另一个目录，cn 改从托管机上传。要让国内机重传，单独重跑 upload-cn，依赖它的作业会跟着重跑"
+          elif [ "$CN_RESULT" != success ]; then
+            echo "::warning::upload-cn 的结果是 $CN_RESULT，cn 改从托管机上传"
+          else
+            echo "upload-cn 所在的环境里没有配置国内上传凭据，cn 照旧从托管机上传"
+          fi
+          for file in "$BOOTSTRAP" "$INSTALLER"; do
+            key="$(node .github/scripts/dev-distribution.mjs key "$VERSION" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$(basename "$file")")"
+            bash .github/scripts/upload-to-mirrors.sh "${cn[@]}" "$key" "$file" "$RUNNER_TEMP/mirror-record.tsv"
+          done
+
+      # url 是 dev.35 及更早的客户端唯一会用的源，取 github：桶里 dev/ 下的对象 30 天后被删，dev 停更久了指向桶的 url
+      # 会让旧客户端一直 404，预发布附件跟着当前预发布走、不会过期。x-sources 只列上传记录里传上了引导程序的桶，再加 github，
+      # 新客户端按「文件下载源」排序，失败换下一个，不受 url 取哪个影响。x-size 是引导程序的字节数，客户端下载超过它就中止。
+      # github 源指向下面重建的同一个预发布，那时才存在，重建后再读回。文件名带版本号，清单和包总是同一次构建的。
+      # 写完从文件读回来按确切的键集合、源名、主机白名单、https 和带版本的路径校验，源要与上传记录对得上：拼错的键插件只会忽略，
+      # 不会在任何地方报错。
+      - name: 生成并校验开发版更新清单
+        id: manifest
+        run: |
+          manifest="$RUNNER_TEMP/latest.json"
+          node .github/scripts/dev-distribution.mjs build "$VERSION" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$BOOTSTRAP" "$GITHUB_REPOSITORY" "$TAG" "$GITHUB_SHA" "$RUNNER_TEMP/mirror-record.tsv" "$manifest"
+          node .github/scripts/dev-distribution.mjs validate "$manifest" "$VERSION" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$BOOTSTRAP" "$GITHUB_REPOSITORY" "$TAG" "$RUNNER_TEMP/mirror-record.tsv"
+          cat "$manifest"
+          echo "manifest=$manifest" >> "$GITHUB_OUTPUT"
+
+      # 客户端拿来比对的是清单里的 version 和 signature，不是上面的 .sig 文件。从写好的清单里取出这一对
+      # 按同一脚本再验一遍，清单拼错字段、读错文件时在发布前挡下。客户端从哪个源下载，验的都是这一对。
+      - name: 按清单验签
+        env:
+          MANIFEST: ${{ steps.manifest.outputs.manifest }}
+        run: |
+          signature="$RUNNER_TEMP/manifest.sig"
+          manifest_version="$(node -e "
+            const fs = require('fs');
+            const [manifestPath, signaturePath] = process.argv.slice(1);
+            const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+            const { signature } = manifest.platforms['windows-x86_64'];
+            if (typeof manifest.version !== 'string' || typeof signature !== 'string') {
+              throw new Error('清单缺 version 或 windows-x86_64 的 signature');
+            }
+            fs.writeFileSync(signaturePath, signature);
+            process.stdout.write(manifest.version);
+          " "$MANIFEST" "$signature")"
+          node .github/scripts/verify-update-signature.mjs .github/dev-updater.pub "$BOOTSTRAP" "$signature" "$manifest_version"
+
+      # publish-hk 推到香港的必须是下面发到 GitHub 的同一份字节，经产物交过去。要排在重建预发布之前：
+      # 这一步失败时预发布还没动，publish 照常能重跑；重建是 publish 的最后一步，之后不再有会失败的步骤。
+      # archive: false 时产物以文件名命名，publish-hk 按 latest.json 取。
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.manifest.outputs.manifest }}
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
+      # 资产里的 latest.json 就是上面校验过、publish-hk 推到香港的同一个文件。
+      - name: 更新滚动预发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MANIFEST: ${{ steps.manifest.outputs.manifest }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release delete "$TAG" --cleanup-tag --yes
+          fi
+          gh release create "$TAG" \
+            "$BOOTSTRAP#首次安装用这个，也是自动更新包" \
+            "$INSTALLER#原生 NSIS 包，引导程序内嵌的就是它，首装包被拦截时可用" \
+            "$MANIFEST#开发版自动更新清单" \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "Dev 构建 $VERSION" \
+            --notes "dev 分支 ${GITHUB_SHA::8} 的自动构建：每合入一次就发一版，改动最先到，也最可能有问题。首次安装用 Petalfall-Installer，被安全软件拦下时换原生 NSIS 包。交叉编译，没有代码签名证书；装好后启动器会自动检查开发版更新，下载的更新包就是 Petalfall-Installer，可能来自国内外几个下载源，都有签名校验。"
+
+  # 预发布重建之后的步骤单独成一个作业。这之后失败时 publish 不能重跑：GitHub 上已是这个版本，版本检查会挡下；
+  # 放过它，重新生成的清单换了对象目录和 pub_date，put-manifest 也不收同版本、不同字节的清单。香港却还停在旧版，
+  # 新客户端先查香港、拿到 2xx 就不再问 GitHub，一直看不到这次更新。所以这里失败时用 Re-run failed jobs
+  # 只重跑这个作业：推的还是 publish 交来的同一份清单，香港机落后时照常替换，已经写进去时视为无变化。
+  # 不能点 Re-run all jobs：build 会重编并覆盖引导程序产物，这里读回 GitHub 时对不上，publish 又会在版本检查处停下，
+  # 这次运行就补不了香港了。
+  # 条件要写全：不写时默认要求整条依赖链上的作业都成功，upload-cn 失败而 publish 照样重建了预发布时，这里会被跳过，香港停在旧版。
+  publish-hk:
+    needs: [build, publish]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.publish.result == 'success' }}
+    # 与 publish 同一个镜像
+    runs-on: ubuntu-24.04
+    environment: updates-dev
+    # 两次读回 GitHub（check-download.sh 每次最多 600 秒）、推送（ssh 最多 3 次）和最多 5 次回读，各步的上限加起来
+    # 超过 15 分钟；按最坏情况放到 30 分钟，免得每一步都还在自己的上限内、作业却先被时限掐掉。
+    timeout-minutes: 30
+    # 不和 publish 共用一个组：同组只留一个排队者，后排进来的会顶掉先排着的，共用时这里排进去会顶掉别的运行
+    # 排着的 publish，那一版就没人发了。不取消正在跑的：推送、回读做到一半被掐，香港会停在旧版。
+    # 和别的运行的 publish 并行是安全的：那边先重建了预发布，这里读回 GitHub 不符就失败、拒推，不会把旧清单推到香港；
+    # 读回之后那边才重建的，那个运行的 publish-hk 在这个组里排在后面，接着推上新版，两个运行不会同时推。
+    # 排着的这个作业被更新运行的同名作业顶掉时，香港由那个运行推上更新的版本，不用补。
+    concurrency:
+      group: dev-publish-hk
+      cancel-in-progress: false
+    env:
+      BOOTSTRAP: ${{ github.workspace }}/dist/${{ needs.build.outputs.bootstrap-name }}
+      MANIFEST: ${{ github.workspace }}/dist/latest.json
+      HK_MANIFEST_URL: https://petalfall.org/updates/dev/latest.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.bootstrap-name }}
+          path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: latest.json
+          path: dist
+
+      # github 源只在预发布重建后才存在。资产里的 latest.json 也按旧客户端用的地址读回：它和香港那份必须字节相同。
+      # 重跑时更新的运行要是已经重建了预发布，这里对不上而失败，不会把旧清单推到香港。
+      - name: 读回 GitHub 源
+        run: |
+          url="$(node -e "
+            const fs = require('fs');
+            const entry = JSON.parse(fs.readFileSync(process.argv[1], 'utf8')).platforms['windows-x86_64'];
+            process.stdout.write(entry['x-sources'].find((source) => source.name === 'github').url);
+          " "$MANIFEST")"
+          bash .github/scripts/check-download.sh github "$url" "$BOOTSTRAP"
+          bash .github/scripts/check-download.sh "github 清单" "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/latest.json" "$MANIFEST"
+
+      # 新客户端先查这份清单。私钥只进这一步，脚本把它写到 $RUNNER_TEMP、权限 600、用完即删；
+      # 香港机上的强制命令把这把钥匙绑在 dev 通道，只能替换 dev 清单。主机公钥钉在 .github/petalfall-hk.known_hosts。
+      - name: 推送香港清单
+        env:
+          HK_MANIFEST_SSH_KEY: ${{ secrets.HK_MANIFEST_SSH_KEY }}
+        run: bash .github/scripts/push-hk-manifest.sh "$MANIFEST"
+
+      # 脚本回显的 sha256 只说明文件写对了；客户端读的是经公网 HTTPS 给出的那份，Content-Type 也得是 JSON。
+      # 最多试 5 次，都不符就让作业失败：这时新客户端读到的还是旧清单，收不到这次更新，重跑这个作业补上。
+      - name: 经公网回读香港清单
+        run: |
+          want="$(sha256sum "$MANIFEST" | cut -d' ' -f1)"
+          fetched="$RUNNER_TEMP/hk-readback.json"
+          json_type='^application/json(;.*)?$'
+          for attempt in 1 2 3 4 5; do
+            if content_type="$(curl --fail --silent --show-error --max-time 60 --output "$fetched" --write-out '%{content_type}' "$HK_MANIFEST_URL")"; then
+              got="$(sha256sum "$fetched" | cut -d' ' -f1)"
+              if [ "$got" = "$want" ] && [[ "$content_type" =~ $json_type ]]; then
+                echo "香港清单已生效：sha256 $got，Content-Type $content_type"
+                exit 0
+              fi
+              echo "第 $attempt 次回读：sha256 $got，Content-Type $content_type，本地清单是 $want"
+            else
+              echo "第 $attempt 次回读失败"
+            fi
+            if [ "$attempt" -lt 5 ]; then
+              sleep 5
+            fi
+          done
+          echo "::error::$HK_MANIFEST_URL 回读 5 次都和本地清单不符"
+          exit 1

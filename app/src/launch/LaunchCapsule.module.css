@@ -2,6 +2,21 @@
  * 启动胶囊。容器不裁切：运行面的光晕画在胶囊外缘；进度填充单独放进裁切层。
  * 底色与描边不在容器上，而在几张叠层上交叉淡入（不过渡 background-color）。
  */
+.root {
+  display: inline-flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sk-space-6);
+  max-width: 100%;
+}
+
+.root[data-block] {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+}
+
 .capsule {
   --capsule-h: 48px;
   --capsule-inner: calc(var(--capsule-h) - 14px);
@@ -72,19 +87,31 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sk-info) 35%, transparent);
 }
 
-/* 运行面的外环光晕：独立叠层，只动不透明度；窗口外为静止帧 0.5 */
-.glow {
+/* 运行面的外环光晕：独立叠层，只动不透明度。外层（.glowLayer）随运行面淡入淡出，里层（.glow）呼吸 */
+.glowLayer {
   position: absolute;
   inset: 0;
   z-index: -1;
   border-radius: inherit;
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--sk-ok) 22%, transparent);
-  opacity: 0.5;
   pointer-events: none;
 }
 
+/* 窗口外为静止帧 0.5 */
+.glow {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--sk-ok) 22%, transparent);
+  opacity: 0.5;
+}
+
+/*
+ * 整个呼吸窗口（3 个周期）写成一段只播一次的关键帧：从静止帧 0.5 起，在 0.2 与 0.9 之间呼吸，最后回到 0.5 停住。
+ * 首尾都是静止帧，窗口开始与结束时不跳变，也不收窄呼吸幅度；三次最亮仍落在各周期的中点，与角标的呼吸同相。
+ * 窗口内新挂载的光晕按窗口起点取负延迟，跳到这一段里同一时刻。
+ */
 :global(:root[data-sk-breath]:not([data-sk-reduced])) .glow {
-  animation: glow var(--sk-loop-breath) var(--sk-ease-breath) infinite;
+  animation: glow calc(var(--sk-loop-breath) * 3) var(--sk-ease-breath);
   /* 未设置时整条声明在计算期失效，回到初始值 0 */
   animation-delay: var(--breath-delay);
 }
@@ -92,10 +119,16 @@
 @keyframes glow {
   0%,
   100% {
-    opacity: 0.2;
+    opacity: 0.5;
   }
-  50% {
+  16.667%,
+  50%,
+  83.333% {
     opacity: 0.9;
+  }
+  33.333%,
+  66.667% {
+    opacity: 0.2;
   }
 }
 
@@ -114,11 +147,14 @@
   inset: 0;
   border-radius: inherit;
   background: linear-gradient(90deg, var(--sk-accent-soft), var(--sk-accent-soft-2));
-  will-change: transform;
 }
 
 .fill[data-tone="info"] {
   background: var(--sk-info-soft);
+}
+
+.fill[data-tone="warn"] {
+  background: var(--sk-warn-soft);
 }
 
 /* ---- 面 ---- */
@@ -134,6 +170,11 @@
 /* 就绪与修复面是整枚按钮，铺满胶囊（就绪面的按钮外面有一层 display: contents 的提示包裹） */
 .face:has(.go) {
   padding: 0;
+}
+
+/* 右端没有按钮的面（安装中、已结束）：7px 是给圆按钮留的，文字要离圆头再远一些 */
+.face:not(:has(.go, .actions, .iconAction)) {
+  padding-right: var(--sk-space-20);
 }
 
 .go {
@@ -152,17 +193,20 @@
   color: var(--sk-accent-ink);
   box-shadow: var(--sk-accent-glow), var(--sk-gloss);
   font-family: inherit;
-  font-size: 15px;
+  font-size: var(--sk-fs-section);
   font-weight: var(--sk-w-title);
   white-space: nowrap;
   cursor: pointer;
   outline: none;
-  transition: transform var(--sk-spring-tap-dur) var(--sk-spring-tap);
+  /* 透明度过渡给带原因禁用的进出（存档备份开始、结束）：整枚按钮不在一帧里闪成半透明 */
+  transition:
+    transform var(--sk-spring-tap-dur) var(--sk-spring-tap),
+    opacity var(--sk-dur-hover) var(--sk-ease);
 }
 
+/* 大号只放宽内边距；字号与中号同取 section，字阶里没有 16 这一档 */
 .capsule[data-size="lg"] .go {
   padding: 0 30px 0 26px;
-  font-size: 16px;
 }
 
 /* 悬停叠一层，只朝提高对比度的方向，不用 filter */
@@ -183,6 +227,21 @@
 
 .go:active {
   transform: scale(0.97);
+}
+
+/*
+ * 减少动画：按压反馈只有透明度，按下与松开都要即时，与同一面上的其它按钮一致。松开时落到的是上面 .go 的过渡，
+ * 所以这里整枚按钮都不留透明度过渡；带原因禁用的进出随之一步到位，同 .iconAction 的禁用。
+ */
+:global([data-sk-reduced]) .go {
+  transition: none;
+}
+
+/* 减少动画：不缩放，按下时瞬时降到 0.85 不透明度 */
+:global([data-sk-reduced]) .go:active:not([data-disabled]) {
+  transform: none;
+  opacity: 0.85;
+  transition: none;
 }
 
 .go:focus-visible {
@@ -241,31 +300,58 @@
   line-height: 1.25;
 }
 
+/* 行高随 .text 的 1.25，不换 body 的 22：中号胶囊内高 34，22 加副行就超出了；按 1.25 两行合计 32.5 */
 .title {
-  overflow: hidden;
-  font-size: 13.5px;
+  font-size: var(--sk-fs-body);
   font-weight: var(--sk-w-title);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
+/*
+ * 副行有实例名与失败原因，是中文，字号取 caption；行高随 .text 的 1.25，不换 caption 的 18：
+ * 中号胶囊内高 34，标题行 14 × 1.25 再加 18 就超出了
+ */
 .sub {
-  overflow: hidden;
   color: var(--sk-text-2);
-  font-size: 11.5px;
+  font-size: var(--sk-fs-caption);
   font-variant-numeric: tabular-nums;
+}
+
+/*
+ * 一行文字的槽：可见文字（.value）与占宽的候选文案（.reserve）叠在同一格。带 data-slot 时格宽只取候选里最宽的一条，
+ * 可见文字宽度记 0、再撑满格子：文字怎么换胶囊都不变宽；格子被压窄（撑满父宽的胶囊）时可见文字省略。
+ */
+.line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.line > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+  overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
+.line[data-slot] > .value {
+  width: 0;
+  min-width: 100%;
+}
+
+.reserve {
+  visibility: hidden;
+}
+
+/* 百分比靠右贴着取消按钮：位数变化时「%」不动 */
 .pct {
   flex: none;
   padding: 0 var(--sk-space-4);
   color: var(--sk-accent-strong);
-  font-size: 18px;
+  font-size: var(--sk-fs-heading);
   font-weight: var(--sk-w-title);
   font-variant-numeric: tabular-nums;
+  text-align: end;
 }
 
 .dot {
@@ -288,7 +374,10 @@
   gap: var(--sk-space-4);
 }
 
-/* 胶囊内按钮：高 = 胶囊高 − 14，中性底 */
+/*
+ * 胶囊内按钮：高 = 胶囊高 − 14。中性的只出现在失败与崩溃面上，底与悬停铺半透明叠层：实色 bg-2 落在日樱的 danger-tint 上
+ * 只差 1.02:1，「完整日志」这类按钮几乎看不见；叠层随所在的面加深或提亮，日夜都看得出
+ */
 .pill {
   display: inline-flex;
   align-items: center;
@@ -297,10 +386,10 @@
   padding: 0 var(--sk-space-14);
   border: 0;
   border-radius: var(--sk-r-pill);
-  background: var(--sk-bg-2);
+  background: var(--sk-fill-hover);
   color: var(--sk-text);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: var(--sk-fs-small);
   font-weight: var(--sk-w-title);
   white-space: nowrap;
   cursor: pointer;
@@ -311,11 +400,17 @@
 }
 
 .pill:hover:not([aria-disabled="true"]) {
-  background: var(--sk-bg-3);
+  background: var(--sk-fill-press);
 }
 
 .pill:active:not([aria-disabled="true"]) {
   transform: scale(0.96);
+}
+
+:global([data-sk-reduced]) .pill:active:not([aria-disabled="true"]) {
+  transform: none;
+  opacity: 0.85;
+  transition: none;
 }
 
 .pill:focus-visible {
@@ -324,6 +419,14 @@
 
 .pill[aria-disabled="true"] {
   cursor: default;
+}
+
+.pillIcon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
 }
 
 .pill[data-tone="ok"] {
@@ -349,13 +452,34 @@
   cursor: pointer;
   outline: none;
   transition:
+    transform var(--sk-spring-tap-dur) var(--sk-spring-tap),
     background-color var(--sk-dur-hover) var(--sk-ease),
     color var(--sk-dur-hover) var(--sk-ease);
 }
 
+/*
+ * 悬停与按下铺半透明叠层：实色 bg-2 落在夜樱加载面的 surface 上只差 1.04:1、日樱失败面的 danger-tint 上只差 1.02:1，
+ * 看不出悬停
+ */
 .iconAction:hover:not([aria-disabled="true"]) {
-  background: var(--sk-bg-2);
+  background: var(--sk-fill-hover);
   color: var(--sk-text);
+}
+
+/*
+ * 方形图标按钮的按压：与同一面上胶囊内按钮的按压同一手感，小控件缩得更深一点。
+ * 叠层换成 fill-press；图标同样提到 text，键盘按住空格时只有 :active、没有 :hover
+ */
+.iconAction:active:not([aria-disabled="true"]) {
+  background: var(--sk-fill-press);
+  color: var(--sk-text);
+  transform: scale(0.94);
+}
+
+:global([data-sk-reduced]) .iconAction:active:not([aria-disabled="true"]) {
+  transform: none;
+  opacity: 0.85;
+  transition: none;
 }
 
 .iconAction:focus-visible {
@@ -364,14 +488,30 @@
 
 .iconAction[aria-disabled="true"] {
   cursor: default;
-  opacity: 0.5;
+  opacity: var(--sk-disabled);
 }
 
-.srOnly {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+/*
+ * 入口下方留出的提醒行（下架确认期内等）：用警示淡底与实色文字，在卡片与暗色封面底上都清晰可读。
+ * 宽度封顶、超出折行：这一行比胶囊宽时会撑开整列，把头图上的实例名挤成省略号
+ */
+.hint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-6);
+  max-width: 340px;
+  margin: 0;
+  padding: var(--sk-space-4) var(--sk-space-10);
+  border-radius: var(--sk-r-sm);
+  background: var(--sk-warn-tint);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sk-warn) 35%, transparent);
+  color: var(--sk-text);
+  font-family: var(--sk-font);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+}
+
+.hint :global(svg) {
+  flex: none;
+  color: var(--sk-warn);
 }

@@ -7,13 +7,16 @@ import { act, Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GAME_LOG_EVENT } from "../../ipc/launch";
 import { CORE_EVENT, type TaskRecordDto } from "../../ipc/tasks";
+import { SPEED_REFRESH_MS } from "../../lib/progress-display";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider } from "../../shell/shell";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
+import { sessionById } from "../../state/selectors";
 import { render, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, cancelledError, deferred, emit, resetRecorder, settle, type Deferred } from "../../test/launcher";
 import TasksPage from "./index";
+import styles from "./tasks.module.css";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
@@ -122,11 +125,25 @@ const HISTORY: TaskRecordDto[] = [
   record("cancelled-java", "cancelled", { progress: 0.374, spec: { command: "install_java", args: { requiredMajor: 18 } } }),
 ];
 
-function rowText(title: string): string {
+/** 在场的节点：换组的行、清空的组还在原处淡出，自己或某个祖先标了 inert，不算。 */
+const live = (el: Element) => el.closest("[inert]") === null;
+
+function rowOf(title: string): HTMLLIElement {
   if (view === undefined) throw new Error("页面还没有挂载");
-  const found = [...view.container.querySelectorAll<HTMLLIElement>("ul > li")].filter((li) => li.textContent?.includes(title));
+  const found = [...view.container.querySelectorAll<HTMLLIElement>("ul > li")].filter(live).filter((li) => li.textContent?.includes(title));
   if (found.length !== 1) throw new Error(`标题含「${title}」的任务行有 ${found.length} 个`);
-  return found[0].textContent ?? "";
+  return found[0];
+}
+
+function rowText(title: string): string {
+  return rowOf(title).textContent ?? "";
+}
+
+/** 区域里第一条在场进度条报给读屏的百分数（百分数文字随平滑逐帧走，这里读目标值）。 */
+function progressOf(root: Element): string | null {
+  const bar = [...root.querySelectorAll('[role="progressbar"]')].find(live);
+  if (bar === undefined) throw new Error("这里没有进度条");
+  return bar.getAttribute("aria-valuenow");
 }
 
 beforeEach(() => {
@@ -181,7 +198,7 @@ async function mountBusy() {
   const queued = launcher.state.tasks.filter((t) => t.status === "queued");
   expect(running).toHaveLength(3);
   expect(queued).toHaveLength(1);
-  expect(launcher.state.session).toMatchObject({ instanceId: "创造", phase: "running" });
+  expect(launcher.state.sessions).toEqual([expect.objectContaining({ instanceId: "创造", phase: "running" })]);
   return { running, queued };
 }
 
@@ -201,8 +218,11 @@ describe("下载任务页按片订阅", () => {
     }
 
     expect(launcher.state.tasks.find((t) => t.id === hot.id)?.progress).toBe(1);
-    // 进度相关的部件如实跟上：行内与通道里都写到 100%
-    expect(rowText(hot.title)).toContain("100%");
+    // 进度相关的部件如实跟上：行内与通道里的进度都到 100%
+    expect(progressOf(rowOf(hot.title))).toBe("100");
+    const lane = [...(view?.container.querySelectorAll("ol > li") ?? [])].find((li) => li.textContent?.includes(hot.title));
+    if (lane === undefined) throw new Error("通道里没有这个任务");
+    expect(progressOf(lane)).toBe("100");
     expect(renders.rows.get(hot.id)).toBe((rowsBefore.get(hot.id) as number) + 20);
     for (const id of [...cold, ...queued].map((t) => t.id).concat(HISTORY.map((r) => r.id))) expect(renders.rows.get(id)).toBe(rowsBefore.get(id));
     expect({ LanesCard: renders.LanesCard, ThroughputCard: renders.ThroughputCard, PageHeader: renders.PageHeader, SegmentedControl: renders.SegmentedControl }).toEqual({
@@ -213,15 +233,66 @@ describe("下载任务页按片订阅", () => {
     });
   });
 
+  it("已下大小到点补字：只重画那一小段文字，任务行与吞吐卡本身都不重渲染", async () => {
+    const { running } = await mountBusy();
+    const [hot] = running;
+    const progress = (bytes: number) =>
+      act(() => {
+        emit(CORE_EVENT, { kind: "download", task_id: `${hot.id}#1`, total: 100, finished: 30, bytes, total_bytes: 100 * MB, speed: 2 * MB });
+      });
+    // 从 0 开始传的第一条直接换上；同一拍里再报一条，字先停在上一拍
+    progress(30 * MB);
+    progress(40 * MB);
+    expect(rowText(hot.title)).toContain("30.0 MB / 100 MB");
+    const rowsBefore = new Map(renders.rows);
+    const cardBefore = renders.ThroughputCard;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SPEED_REFRESH_MS);
+    });
+    expect(rowText(hot.title)).toContain("40.0 MB / 100 MB");
+    expect(renders.rows.get(hot.id)).toBe(rowsBefore.get(hot.id));
+    expect(renders.ThroughputCard).toBe(cardBefore);
+  });
+
+  it("速度到点补字：只重画那一小段文字，任务行与吞吐卡本身都不重渲染", async () => {
+    const { running } = await mountBusy();
+    const [hot] = running;
+    const flowSpeed = () => {
+      const found = [...(view?.container.querySelectorAll(`.${styles.flowSpeed}`) ?? [])].filter(live);
+      if (found.length !== 1) throw new Error(`在场的总速度有 ${found.length} 处`);
+      return found[0].textContent;
+    };
+    const progress = (speed: number) =>
+      act(() => {
+        emit(CORE_EVENT, { kind: "download", task_id: `${hot.id}#1`, total: 100, finished: 30, bytes: 30 * MB, total_bytes: 100 * MB, speed });
+      });
+    // 从 0 起步的速度直接换上；同一拍里再报一个快得多的，字先停在上一拍
+    progress(2 * MB);
+    progress(6 * MB);
+    expect(rowText(hot.title)).toContain("2.0 MB/s");
+    expect(flowSpeed()).toBe("2.0 MB/s");
+    const rowsBefore = new Map(renders.rows);
+    const cardBefore = renders.ThroughputCard;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SPEED_REFRESH_MS);
+    });
+    // 间隔满时补上平滑后的值：6 - (6 - 2) * e^-0.5 ≈ 3.57 MB/s，行与卡同一拍换
+    expect(rowText(hot.title)).toContain("3.6 MB/s");
+    expect(flowSpeed()).toBe("3.6 MB/s");
+    expect(renders.rows.get(hot.id)).toBe(rowsBefore.get(hot.id));
+    expect(renders.ThroughputCard).toBe(cardBefore);
+  });
+
   it("游戏运行中推 20 批日志：页面子树一次都不提交", async () => {
     await mountBusy();
+    const [{ taskId: sessionId }] = launcher.state.sessions;
     commits = 0;
     for (let i = 1; i <= 20; i++) {
       act(() => {
-        emit(GAME_LOG_EVENT, { version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
+        emit(GAME_LOG_EVENT, { session_id: sessionId, version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
       });
     }
-    expect(launcher.state.session?.logs).toHaveLength(20);
+    expect(sessionById(launcher.state, sessionId)?.logs).toHaveLength(20);
     expect(commits).toBe(0);
   });
 
@@ -229,7 +300,11 @@ describe("下载任务页按片订阅", () => {
     const { running, queued } = await mountBusy();
     const rowsBefore = new Map(renders.rows);
     const cardBefore = renders.ThroughputCard;
-    for (let i = 0; i < 3; i++) act(() => void vi.advanceTimersByTime(1000));
+    for (let i = 0; i < 3; i++) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+    }
     for (const t of running) expect(renders.rows.get(t.id)).toBe((rowsBefore.get(t.id) as number) + 3);
     for (const id of queued.map((t) => t.id).concat(HISTORY.map((r) => r.id))) expect(renders.rows.get(id)).toBe(rowsBefore.get(id));
     expect(renders.ThroughputCard).toBe(cardBefore + 3);
@@ -239,22 +314,16 @@ describe("下载任务页按片订阅", () => {
     const { running, queued } = await mountBusy();
     const [first] = running;
     const [next] = queued;
-    const rowOf = (title: string): HTMLLIElement => {
-      if (view === undefined) throw new Error("页面还没有挂载");
-      const found = [...view.container.querySelectorAll<HTMLLIElement>("ul > li")].filter((li) => li.textContent?.includes(title));
-      if (found.length !== 1) throw new Error(`标题含「${title}」的任务行有 ${found.length} 个`);
-      return found[0];
-    };
     const row = rowOf(next.title);
     const cancel = row.querySelector<HTMLButtonElement>('button[aria-label="取消任务"]');
     if (cancel === null) throw new Error("排队中的任务行没有取消键");
-    cancel.focus();
+    act(() => cancel.focus());
     expect(document.activeElement).toBe(cancel);
 
     await act(async () => {
       const run = javaRuns.get(`${first.id}#1`);
       if (run === undefined) throw new Error("运行中的任务没有对应的安装命令");
-      run.resolve({ component: "java-runtime-gamma", version: { major: 8, minor: 0, security: 0, build: 1, raw: "8.0.0+1" }, java_executable: "C:/Petal/runtime/8/bin/java.exe" });
+      run.resolve({ component: "java-runtime-gamma", version: { major: 8, minor: 0, security: 0, patch: 0, build: 1, raw: "8.0.0+1" }, java_executable: "C:/Petal/runtime/8/bin/java.exe" });
       await settle();
     });
 
@@ -274,7 +343,7 @@ describe("下载任务页按片订阅", () => {
     });
     const header = () => {
       if (view === undefined) throw new Error("页面还没有挂载");
-      return [...view.container.querySelectorAll("section > h2")].map((h) => h.textContent);
+      return [...view.container.querySelectorAll("section h2")].filter(live).map((h) => h.textContent);
     };
     expect(header()).toEqual(["进行中 · 4", "已结束 · 3"]);
     const headerRenders = renders.PageHeader;

@@ -7,10 +7,14 @@
   --from-l: 97%;
   --to-s: 50%;
   --to-l: 90%;
+  --tile-x: 0px;
+  --tile-y: 0px;
   position: relative;
   overflow: hidden;
   isolation: isolate;
   color: var(--sk-text);
+  /* 换成媒体形态时文字色跟着新的一层淡过去，不在图还没显出来时就先变白 */
+  transition: color var(--sk-dur-in) var(--sk-ease-out);
 }
 
 :global(:root[data-sk-mode="night"]) .cover {
@@ -20,7 +24,11 @@
   --to-l: 25%;
 }
 
-.cover[data-source="art"] {
+/*
+ * 渐变底画在 art 层自己身上：远程图或平铺淡入期间它垫在下面，不随卡面根的形态一起换掉。
+ * 色相取这一层自己的 --hue：换了色相时新旧两层各是各的颜色，交叉淡化
+ */
+.art {
   background: linear-gradient(
     135deg,
     /* sk-guard-allow T1: 卡面底色公式，色相来自数据，分量来自上面的私有变量 */
@@ -41,7 +49,61 @@
   display: block;
   width: 100%;
   height: 100%;
+}
+
+/*
+ * 盖在旧层上的新层（媒体晚到，或换了色相、方块、图片）连同压暗整层淡入；媒体盖上来时身份方块同时淡出，淡完由组件卸下。
+ * 往下换反过来：旧层叠在垫到下面的新形态上淡出，同一时长同一曲线；远程图淡出时身份方块同时淡入
+ */
+.art[data-reveal],
+.media[data-reveal] {
   animation: reveal var(--sk-dur-reveal) var(--sk-ease-out);
+}
+
+.art[data-conceal],
+.media[data-conceal] {
+  animation: conceal var(--sk-dur-reveal) var(--sk-ease-out) forwards;
+}
+
+.identity[data-arriving] {
+  animation: reveal var(--sk-dur-reveal) var(--sk-ease-out);
+}
+
+.identity[data-leaving] {
+  animation: conceal var(--sk-dur-reveal) var(--sk-ease-out) forwards;
+}
+
+/* 减少动画：只保留不超过 200ms 的透明度淡入淡出 */
+:global([data-sk-reduced]) .art[data-reveal],
+:global([data-sk-reduced]) .media[data-reveal] {
+  animation: reveal var(--sk-dur-in) var(--sk-ease-out);
+}
+
+:global([data-sk-reduced]) .art[data-conceal],
+:global([data-sk-reduced]) .media[data-conceal] {
+  animation: conceal var(--sk-dur-in) var(--sk-ease-out) forwards;
+}
+
+:global([data-sk-reduced]) .identity[data-arriving] {
+  animation: reveal var(--sk-dur-in) var(--sk-ease-out);
+}
+
+:global([data-sk-reduced]) .identity[data-leaving] {
+  animation: conceal var(--sk-dur-in) var(--sk-ease-out) forwards;
+}
+
+/*
+ * 材质平铺层比卡面四周各大出 --tile-overhang（由组件按视差上限给出），视差位移时不露边。
+ * 静止时微糊：8 px 一格的材质像素硬边很抢眼，压在上面的标题读起来吃力；2 px 正好化开格子边缘，
+ * 又还认得出是哪种方块，再大就糊成一片色块。悬停对焦清晰。
+ */
+.tile {
+  --tile-blur: 2px;
+  position: absolute;
+  top: calc(-1 * var(--tile-overhang));
+  left: calc(-1 * var(--tile-overhang));
+  display: block;
+  filter: blur(var(--tile-blur));
 }
 
 @keyframes reveal {
@@ -50,7 +112,13 @@
   }
 }
 
-/* 夜樱下大于 96 的远程图压暗一档 */
+@keyframes conceal {
+  to {
+    opacity: 0;
+  }
+}
+
+/* 夜樱下大于 96 的远程图与材质平铺压暗一档 */
 .media::after {
   content: "";
   position: absolute;
@@ -58,7 +126,12 @@
   background: rgba(0, 0, 0, var(--sk-tex-dim));
 }
 
-.cover[data-source="remote"] {
+.cover[data-source="remote"],
+.cover[data-source="texture"] {
+  --tag-ink: var(--sk-on-media-2);
+  --tag-ink-strong: var(--sk-on-media);
+  --tag-line: var(--sk-on-media-2);
+  --icon-button-base: var(--sk-surface);
   background: var(--sk-bg-2);
   color: var(--sk-on-media);
   text-shadow: var(--sk-media-text-shadow);
@@ -94,16 +167,34 @@
   height: 100%;
 }
 
-/* ---- 悬停（在可点宿主内）：底纹上浮、远程图微放大，Settle；减少动画时没有悬停变化 ---- */
-:global(:root:not([data-sk-reduced])) .art,
+/*
+ * ---- 悬停（在可点宿主内）：底纹上浮（渐变底不动）、远程图微放大，Settle；平铺对焦清晰并跟随指针反向位移
+ * （位移由组件按弹簧逐帧写进 --tile-x / --tile-y，这里不再挂位移过渡）。减少动画时没有悬停变化，平铺保持静止形态 ----
+ */
+:global(:root:not([data-sk-reduced])) .pattern,
 :global(:root:not([data-sk-reduced])) .image {
   transition: transform var(--sk-spring-settle-dur) var(--sk-spring-settle);
 }
 
-:global(:root:not([data-sk-reduced]) :is(a, button, [role="button"], [data-sk-hover-host]):hover) .art {
+/*
+ * 有意的例外：动效只动 transform 与 opacity，这里却对 filter 做过渡。悬停对焦同一时刻只发生在指针下的那一张卡面上，
+ * 平铺层悬停时已提成合成层，Chromium 在合成线程上播 blur 的过渡，不回到主线程重绘；换成透明度叠两层又多一张整面画布。
+ */
+:global(:root:not([data-sk-reduced])) .tile {
+  translate: var(--tile-x) var(--tile-y);
+  transition: filter var(--sk-dur-in) var(--sk-ease-out);
+}
+
+:global(:root:not([data-sk-reduced]) :is(a, button, [role="button"], [data-sk-hover-host]):hover) .pattern {
   transform: translateY(-4px);
 }
 
 :global(:root:not([data-sk-reduced]) :is(a, button, [role="button"], [data-sk-hover-host]):hover) .image {
   transform: scale(1.03);
+}
+
+/* 悬停期间位移逐帧在变：先提成合成层，免得每帧重绘这张画布 */
+:global(:root:not([data-sk-reduced]) :is(a, button, [role="button"], [data-sk-hover-host]):hover) .tile {
+  filter: none;
+  will-change: translate;
 }

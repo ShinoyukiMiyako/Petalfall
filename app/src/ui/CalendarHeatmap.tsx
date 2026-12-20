@@ -1,12 +1,38 @@
 // 游玩日历：按月展示每日游玩时长，点某天查看当天详情。
 // 月份翻页按钮放在所在卡片的 CardHeader 操作区；当日详情由页面用 Inset 放在旁边。
 // 周一为首列。没有记录的日子（数据范围外、未来日期）不可选，但键盘仍能停在上面，方向键移动的节奏才可预期。
-// 颜色之外，时长同时写进每格的可访问名称。
+// 日格统一中性底，有游玩的日子按档位放一枚花期图形；图形之外，时长同时写进每格的可访问名称。
+// 网格固定画 6 周，不足的周用空格补齐：翻月时日历高度不变，图例与所在卡片不跟着跳。
+// 翻月与游玩数据到达时，日格整块淡入一次，翻月时还从所去月份的那一侧滑进来；日格本身不做颜色过渡，主题切换仍是一帧换完。
 
+import { useAnimate, useReducedMotionConfig } from "framer-motion";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { formatPlaytime } from "../domain/format";
+import { BloomStage, bloomSize, type BloomMode } from "../art/illustrations/BloomStage";
+import { fade, springs, tabPanel, type PanelFrom } from "../lib/motion";
 import { cx } from "../lib/util";
 import styles from "./CalendarHeatmap.module.css";
+import { CALENDAR_COPY } from "./copy";
+
+/** 换月时日格的起点横移（px）：取横排标签换面板的来向起点，翻到后一个月为 1，前一个月为 -1。 */
+function monthEnterX(dir: PanelFrom["dir"]): number {
+  const hidden = tabPanel.hidden;
+  const from: PanelFrom = { axis: "x", dir };
+  const start = typeof hidden === "function" ? hidden(from, {}, {}) : hidden;
+  if (typeof start === "string" || typeof start.x !== "number") throw new Error("横排标签面板的来向起点缺少 x");
+  return start.x;
+}
+
+/** 一个月最多跨 6 周（首日在周日且有 31 天时恰好 6 周）。 */
+export const CALENDAR_WEEKS = 6;
+
+/**
+ * 日格与图例里花期图形的格宽（CSS px）。取整数：每格按整设备像素向下取，非整数格宽在 100% 缩放下画出来比留的盒子小一圈。
+ * 格宽 2 时四档都是 18 × 20，连同左上角的日期数字放得进 34 × 30 的日格，几何见样式表的 .bloom。
+ */
+const BLOOM_CELL = 2;
+
+/** 花期图形的槽位：四档的盒子同大，取其一，图形正好填满槽，同一列的枝对得齐。 */
+const BLOOM_SLOT = bloomSize(4, BLOOM_CELL);
 
 export type HeatLevel = 0 | 1 | 2 | 3 | 4;
 
@@ -92,13 +118,12 @@ export function shiftMonthKeepDay(date: string, n: number): string {
   return dateKey({ y: target.y, m: target.m, d: Math.min(d, daysInMonth(target.y, target.m)) });
 }
 
-const WEEK_HEAD = ["一", "二", "三", "四", "五", "六", "日"] as const;
-
 /** 单格的可访问名称：「10月30日 周五，游玩 2 小时 15 分钟」。没有记录写「无记录」，今天另加「今天」。 */
 export function calendarDayLabel(date: string, minutes: number | undefined, isToday: boolean): string {
   const { m, d } = parseDate(date);
-  const play = minutes === undefined ? "无记录" : minutes === 0 ? "没有游玩" : `游玩 ${formatPlaytime(minutes)}`;
-  return `${m}月${d}日 周${WEEK_HEAD[weekdayIndex(date)]}，${play}${isToday ? "，今天" : ""}`;
+  const play = minutes === undefined ? CALENDAR_COPY.noRecord : minutes === 0 ? CALENDAR_COPY.notPlayed : CALENDAR_COPY.played(minutes);
+  const weekday = weekdayIndex(date);
+  return isToday ? CALENDAR_COPY.today(m, d, weekday, play) : CALENDAR_COPY.day(m, d, weekday, play);
 }
 
 // ---------------------------------------------------------------- 组件
@@ -117,10 +142,12 @@ export interface CalendarHeatmapProps {
   /** 可翻到的月份范围（含两端），YYYY-MM。 */
   minMonth: string;
   maxMonth: string;
+  /** 画出来的明暗，日格与图例里的花期图形按它取枝色；通用组件不读外观状态，由页面传入。 */
+  mode: BloomMode;
   className?: string;
 }
 
-export function CalendarHeatmap({ month, minutes, today, selected, onSelect, onMonthChange, minMonth, maxMonth, className }: CalendarHeatmapProps) {
+export function CalendarHeatmap({ month, minutes, today, selected, onSelect, onMonthChange, minMonth, maxMonth, mode, className }: CalendarHeatmapProps) {
   const { y, m } = parseMonth(month);
   parseMonth(minMonth);
   parseMonth(maxMonth);
@@ -134,6 +161,7 @@ export function CalendarHeatmap({ month, minutes, today, selected, onSelect, onM
   const [focusDate, setFocusDate] = useState<string | null>(null);
   const pendingFocus = useRef<string | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
+  const [weeksRef, animateWeeks] = useAnimate<HTMLDivElement>();
 
   useLayoutEffect(() => {
     const wanted = pendingFocus.current;
@@ -149,7 +177,6 @@ export function CalendarHeatmap({ month, minutes, today, selected, onSelect, onM
   const first = dateKey({ y, m, d: 1 });
   const last = dateKey({ y, m, d: total });
   const lead = weekdayIndex(first);
-  const weeks = Math.ceil((lead + total) / 7);
   const inMonth = (k: string | null): k is string => k !== null && monthOf(k) === month;
   const preferred = [focusDate, selected, today].find(inMonth);
   const tabStop = preferred === undefined ? first : preferred;
@@ -205,50 +232,75 @@ export function CalendarHeatmap({ month, minutes, today, selected, onSelect, onM
     moveTo(next);
   };
 
-  const cells = Array.from({ length: weeks * 7 }, (_, i) => {
+  const cells = Array.from({ length: CALENDAR_WEEKS * 7 }, (_, i) => {
     const day = i - lead + 1;
     return day >= 1 && day <= total ? dateKey({ y, m, d: day }) : null;
   });
+  // 换了月份，或游玩数据从无到有（加载完成）：整块日格换一批，淡入一次。
+  // 换月时还从所去月份的那一侧滑进来（往后翻从右侧，往前翻从左侧），与横排标签换面板同一组参数；减少动画时只淡入
+  const batch = `${month}:${minutes.size > 0 ? "data" : "empty"}`;
+  const reduced = useReducedMotionConfig() === true;
+  // 挂载时的那一批跟着所在页面的入场走，不另外淡入
+  const shownBatch = useRef({ batch, month });
+  useLayoutEffect(() => {
+    const shown = shownBatch.current;
+    if (shown.batch === batch) return;
+    shownBatch.current = { batch, month };
+    // 同一个网格原地换内容，不靠换 key 重挂：重挂会把停在日格上的键盘焦点丢到 body。起点先在提交时写上，
+    // 首帧就看不到新内容在原位一闪
+    const weeks = weeksRef.current;
+    const x = shown.month === month || reduced ? null : monthEnterX(month > shown.month ? 1 : -1);
+    weeks.style.opacity = "0";
+    if (x === null) {
+      void animateWeeks(weeks, { opacity: [0, 1] }, fade.in);
+      return;
+    }
+    weeks.style.transform = `translateX(${x}px)`;
+    void animateWeeks(weeks, { opacity: [0, 1], x: [x, 0] }, { ...springs.settle, opacity: fade.in });
+  }, [batch, month, reduced, weeksRef, animateWeeks]);
 
   return (
     <div className={cx(styles.calendar, className)}>
-      <div ref={gridRef} className={styles.grid} role="grid" aria-label={`${y} 年 ${m} 月游玩日历`} onKeyDown={onKeyDown}>
+      <div ref={gridRef} className={styles.grid} role="grid" aria-label={CALENDAR_COPY.grid(y, m)} onKeyDown={onKeyDown}>
         <div className={styles.row} role="row">
-          {WEEK_HEAD.map((w) => (
-            <div key={w} className={styles.head} role="columnheader" aria-label={`星期${w}`}>
-              {w}
+          {CALENDAR_COPY.weekdays.map((name, i) => (
+            <div key={name} className={styles.head} role="columnheader" aria-label={CALENDAR_COPY.weekdayNames[i]}>
+              {name}
             </div>
           ))}
         </div>
-        {Array.from({ length: weeks }, (_, w) => (
-          <div key={w} className={styles.row} role="row">
-            {cells.slice(w * 7, w * 7 + 7).map((date, c) =>
-              date === null ? (
-                <div key={c} className={styles.blank} role="gridcell" />
-              ) : (
-                <DayCell
-                  key={date}
-                  date={date}
-                  minutes={minutes.get(date)}
-                  isToday={date === today}
-                  isSelected={date === selected}
-                  tabbable={date === tabStop}
-                  onPick={() => {
-                    setFocusDate(date);
-                    onSelect(date);
-                  }}
-                />
-              ),
-            )}
-          </div>
-        ))}
+        <div ref={weeksRef} className={styles.weeks} role="rowgroup">
+          {Array.from({ length: CALENDAR_WEEKS }, (_, w) => (
+            <div key={w} className={styles.row} role="row">
+              {cells.slice(w * 7, w * 7 + 7).map((date, c) =>
+                date === null ? (
+                  <div key={c} className={styles.blank} role="gridcell" />
+                ) : (
+                  <DayCell
+                    key={date}
+                    date={date}
+                    minutes={minutes.get(date)}
+                    isToday={date === today}
+                    isSelected={date === selected}
+                    tabbable={date === tabStop}
+                    mode={mode}
+                    onPick={() => {
+                      setFocusDate(date);
+                      onSelect(date);
+                    }}
+                  />
+                ),
+              )}
+            </div>
+          ))}
+        </div>
       </div>
       <div className={styles.legend}>
-        <span>少</span>
-        {([0, 1, 2, 3, 4] as const).map((level) => (
-          <span key={level} className={styles.swatch} data-level={level} aria-hidden="true" />
+        <span>{CALENDAR_COPY.less}</span>
+        {([1, 2, 3, 4] as const).map((level) => (
+          <BloomStage key={level} level={level} mode={mode} cell={BLOOM_CELL} />
         ))}
-        <span>多</span>
+        <span>{CALENDAR_COPY.more}</span>
       </div>
     </div>
   );
@@ -260,18 +312,20 @@ interface DayCellProps {
   isToday: boolean;
   isSelected: boolean;
   tabbable: boolean;
+  mode: BloomMode;
   onPick: () => void;
 }
 
-function DayCell({ date, minutes, isToday, isSelected, tabbable, onPick }: DayCellProps) {
+function DayCell({ date, minutes, isToday, isSelected, tabbable, mode, onPick }: DayCellProps) {
   const recorded = minutes !== undefined;
+  const level = recorded ? heatLevel(minutes) : null;
   return (
     <div className={styles.cell} role="gridcell" aria-selected={isSelected}>
       <button
         type="button"
         className={styles.day}
         data-date={date}
-        data-level={recorded ? heatLevel(minutes) : "none"}
+        data-level={level === null ? "none" : level}
         data-today={isToday || undefined}
         data-selected={isSelected || undefined}
         aria-label={calendarDayLabel(date, minutes, isToday)}
@@ -283,6 +337,11 @@ function DayCell({ date, minutes, isToday, isSelected, tabbable, onPick }: DayCe
         }}
       >
         {parseDate(date).d}
+        {level !== null && level !== 0 && (
+          <span className={styles.bloom} style={BLOOM_SLOT}>
+            <BloomStage level={level} mode={mode} cell={BLOOM_CELL} />
+          </span>
+        )}
       </button>
     </div>
   );

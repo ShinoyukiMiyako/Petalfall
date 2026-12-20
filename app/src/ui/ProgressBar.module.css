@@ -35,16 +35,15 @@
 }
 
 .bar[data-tone="muted"] {
-  --bar-fill: var(--sk-text-3);
+  --bar-fill: var(--sk-line-strong);
 }
 
-/* 填充铺满轨道，位移由组件按平滑后的进度写入 */
+/* 填充铺满轨道，位移由组件按平滑后的进度写入。不写常驻 will-change：任务页几十行进度条会各占一个合成层 */
 .fill {
   position: absolute;
   inset: 0;
   border-radius: inherit;
   background: var(--bar-fill);
-  will-change: transform;
 }
 
 /* 宽 40% 的光带从左外侧扫到右外侧（位移相对光带自身宽度） */
@@ -83,5 +82,19 @@
   }
   50% {
     opacity: 0.8;
+  }
+}
+
+/* 系统对比度主题：渐变背景会被去掉，填充改用系统强调色并退出强制配色，否则底色被改成和轨道一样的 Canvas。
+ * 轨道用 outline 画边界而不用 border：border 会把轨道撑高，填充的位置跟着变。 */
+@media (forced-colors: active) {
+  .bar {
+    outline: 1px solid CanvasText;
+  }
+
+  .fill,
+  .indeterminate {
+    forced-color-adjust: none;
+    background: Highlight;
   }
 }

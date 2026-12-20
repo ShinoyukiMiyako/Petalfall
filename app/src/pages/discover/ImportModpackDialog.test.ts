@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { IpcError } from "../../ipc/errors";
 import type { ModpackPreviewDto, PackModDto } from "../../ipc/modpack";
+import { APP_NAME } from "../../lib/app-info";
 import { claimStatuses, destinationDir } from "./BlockedFilesModal";
-import { droppedFile, excludedPaths, previewErrorText, typedPath } from "./ImportModpackDialog";
+import { droppedFile, excludedPaths, importLayoutKey, previewErrorText, readFace, shownChooseError, typedPath } from "./ImportModpackDialog";
 
 describe("droppedFile", () => {
   it("一次拖进几个文件时读第一个整合包，扩展名不分大小写", () => {
@@ -42,17 +43,17 @@ describe("typedPath", () => {
 describe("previewErrorText", () => {
   it("CurseForge 包要联网查文件信息才数得出 Mod：网络失败给统一说法，不露底层请求错误", () => {
     expect(previewErrorText(new IpcError("network_failed", "error sending request for url (https://api.curseforge.com/v1/mods/files)"))).toBe(
-      "CurseForge 整合包要联网向平台查文件信息，联网后再读一次",
+      "CurseForge 整合包需要联网向平台查询文件信息。请连接网络后重新读取",
     );
   });
 
   it("能归类的码给统一说法，其余照后端原文", () => {
-    expect(previewErrorText(new IpcError("modpack_corrupt", "zip 头损坏"))).toBe("文件不完整或已损坏，重新下载一份再试");
-    expect(previewErrorText(new IpcError("modpack_manifest_invalid", "缺少 minecraft 字段"))).toBe("整合包清单读不出来：缺少 minecraft 字段");
+    expect(previewErrorText(new IpcError("modpack_corrupt", "zip 头损坏"))).toBe("文件不完整或已损坏，请重新下载后重试");
+    expect(previewErrorText(new IpcError("modpack_manifest_invalid", "缺少 minecraft 字段"))).toBe("无法读取整合包清单：缺少 minecraft 字段");
     expect(previewErrorText(new IpcError("curseforge_key_missing", "CurseForge API key 未配置"))).toBe(
-      "有文件只能从 CurseForge 下载，需要先设置环境变量 AURORA_CURSEFORGE_API_KEY",
+      "部分文件只能从 CurseForge 下载。请先设置环境变量 PETALFALL_CURSEFORGE_API_KEY",
     );
-    expect(previewErrorText(new IpcError("curseforge_key_rejected", "403"))).toContain("CurseForge 拒绝了下载密钥");
+    expect(previewErrorText(new IpcError("curseforge_key_rejected", "403"))).toBe(`无法连接 CurseForge，更新${APP_NAME}后可能恢复`);
     expect(previewErrorText(new IpcError("io", "读文件失败"))).toBe("读文件失败");
   });
 
@@ -62,7 +63,7 @@ describe("previewErrorText", () => {
       entry: "overrides/配置/说明.txt",
       method: 93,
     });
-    expect(previewErrorText(error)).toBe("这个整合包用了不支持的压缩方式（overrides/配置/说明.txt），用整合包作者发布的原始文件再试");
+    expect(previewErrorText(error)).toBe("此整合包使用了不支持的压缩方式（overrides/配置/说明.txt）。请使用整合包作者发布的原始文件重试");
     expect(() => previewErrorText(new IpcError("modpack_unsupported_compression", "x", { path: "a.zip", method: 93 }))).toThrow("没有带条目名");
     expect(() => previewErrorText(new IpcError("modpack_unsupported_compression", "x"))).toThrow("没有带条目名");
   });
@@ -87,6 +88,58 @@ describe("excludedPaths", () => {
 
   it("重新读取后不再是可选文件、或不在清单里的落点不带上", () => {
     expect(excludedPaths(preview, new Set(["mods/a.jar", "mods/gone.jar", "mods/b.jar"]))).toEqual(["mods/b.jar"]);
+  });
+});
+
+describe("readFace", () => {
+  it("刚开始读：读取面只占位不露面；过了加载门的延迟才露出", () => {
+    expect(readFace(true, "pending")).toBe("pending");
+    expect(readFace(true, "skeleton")).toBe("shown");
+  });
+
+  it("读完了门还留着读取面（露出后至少停留同样久）时照旧露着；门收起才没有读取面", () => {
+    expect(readFace(false, "skeleton")).toBe("shown");
+    expect(readFace(false, "content")).toBeNull();
+  });
+});
+
+describe("shownChooseError", () => {
+  const OLD = "文件不完整或已损坏，请重新下载后重试";
+  const NEW = "只支持 .mrpack 与 .zip 文件";
+
+  it("等待期界面照旧：上一次读完时的错误先留着，这一次的结果还不算", () => {
+    expect(shownChooseError("pending", null, OLD)).toBe(OLD);
+    expect(shownChooseError("pending", NEW, OLD)).toBe(OLD);
+    expect(shownChooseError("pending", null, null)).toBeNull();
+  });
+
+  it("读取面露出时收起错误；读完按这一次的结果", () => {
+    expect(shownChooseError("shown", null, OLD)).toBeNull();
+    expect(shownChooseError(null, NEW, OLD)).toBe(NEW);
+    expect(shownChooseError(null, null, OLD)).toBeNull();
+  });
+});
+
+describe("importLayoutKey", () => {
+  const confirm = { reread: false, blocked: 2, extras: 1, bundled: 0 };
+
+  it("只随步骤、底部那一处说明、有没有其他可选文件、有没有自带 jar、选文件步的错误变化", () => {
+    const keys = [
+      importLayoutKey(null, null),
+      importLayoutKey(null, "文件不完整或已损坏，请重新下载后重试"),
+      importLayoutKey(confirm, null),
+      importLayoutKey({ ...confirm, reread: true }, null),
+      importLayoutKey({ ...confirm, blocked: 0 }, null),
+      importLayoutKey({ ...confirm, extras: 0 }, null),
+      importLayoutKey({ ...confirm, bundled: 1 }, null),
+    ];
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("重读期间受限数怎么变都不量布局（那一处已经是重读行）；可选文件与自带 jar 的个数变了而有无没变也不量", () => {
+    expect(importLayoutKey({ reread: true, blocked: 2, extras: 1, bundled: 0 }, null)).toBe(importLayoutKey({ reread: true, blocked: 0, extras: 1, bundled: 0 }, null));
+    expect(importLayoutKey({ ...confirm, extras: 3 }, null)).toBe(importLayoutKey(confirm, null));
+    expect(importLayoutKey({ ...confirm, bundled: 4 }, null)).toBe(importLayoutKey({ ...confirm, bundled: 1 }, null));
   });
 });
 

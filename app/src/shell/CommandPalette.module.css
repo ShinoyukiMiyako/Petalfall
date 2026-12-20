@@ -35,6 +35,8 @@
   box-shadow: var(--sk-shadow-lg);
   color: var(--sk-text);
   outline: none;
+  /* 面板顶边锚定在标题栏下方：缩放以顶边中点为原点，开合时像从顶端落下、收回顶端，顶边不上下漂 */
+  transform-origin: top center;
 }
 
 :global(:root[data-sk-tier="compact"]) .panel {
@@ -53,7 +55,7 @@
   height: 56px;
   padding: 0 var(--sk-space-16) 0 var(--sk-space-18);
   border-bottom: 1px solid var(--sk-line);
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
 }
 
 .input {
@@ -71,15 +73,21 @@
 }
 
 .input::placeholder {
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
 }
 
+/*
+ * 定高而不是最大高：结果条数随每次键入变化，按内容收缩时面板下沿与底栏会跟着上下跳几百像素；
+ * 窗口矮到放不下时仍随面板的最大高收缩。滚动槽常驻，结果从溢出变成放得下时各行不再横跳，
+ * 右侧留白由这条槽承担，所以右内边距为 0
+ */
 .list {
   position: relative;
   flex: 0 1 auto;
-  max-height: min(400px, 52vh);
-  padding: var(--sk-space-6);
+  height: min(400px, 52vh);
+  padding: var(--sk-space-6) 0 var(--sk-space-6) var(--sk-space-6);
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .group + .group {
@@ -91,7 +99,7 @@
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
   font-weight: var(--sk-w-medium);
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
 }
 
 .option {
@@ -139,7 +147,7 @@
   white-space: nowrap;
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
 }
 
 .optionGo {
@@ -163,11 +171,23 @@
   background: var(--sk-bg-2);
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
 }
 
 .footItem {
   display: inline-flex;
   align-items: center;
   gap: var(--sk-space-6);
+}
+
+/* 插件命令打开网址前的确认框：完整网址单独成行，长网址在任意位置折行，不被弹窗截断 */
+.confirmUrl {
+  display: block;
+  margin-top: var(--sk-space-6);
+  color: var(--sk-text);
+  font-family: var(--sk-mono);
+  font-size: var(--sk-fs-mono);
+  line-height: var(--sk-lh-mono);
+  overflow-wrap: anywhere;
+  user-select: text;
 }

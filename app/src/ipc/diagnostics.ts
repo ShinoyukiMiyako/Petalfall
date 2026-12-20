@@ -4,6 +4,8 @@ import { invoke } from "./bridge";
 import type { LogLineDto } from "./launch";
 
 export type CrashCategory =
+  /** 玩家按住 F3+C 十秒触发的调试崩溃，后端保证这时线索只有这一条。 */
+  | "manual_debug_crash"
   | "java_version_mismatch"
   | "out_of_memory"
   /** Java 不接受自定义的 JVM 参数。 */
@@ -76,7 +78,12 @@ export interface JavaUsedDto {
 /**
  * 不阻断启动、但值得在诊断里引用的提醒。game_path：游戏目录含 ! 或这个版本读不了的非 ASCII 字符（只有 1.17 之前的 Forge 才算）；
  * instance_name：实例名含同样的字符，且这个名字落在路径上；onedrive_folder / icloud_folder：游戏目录在同步盘里；
- * long_player_name：角色名超过 16 个字符且游戏不低于 1.20.3；jvm_*：自定义 JVM 参数里的内存写法不对、最小大于最大、最大低于 512 MB。
+ * long_player_name：角色名超过 16 个字符且游戏不低于 1.20.3；player_name_chars：角色名含空格或非 ASCII 字符且游戏是 1.20.2 或 1.20.3；
+ * jvm_*：自定义 JVM 参数里的内存写法不对、最小大于最大、最大低于 512 MB；
+ * auto_memory_short：自动分配的内存被本机上限封顶（物理内存总量或 32 位 Java），或启动时空闲内存少于分配的量；
+ * mod_missing_dependency：已启用的 Mod 缺必需前置，或能提供它的文件已停用；mod_dependency_version：前置的版本不满足要求方的约束；
+ * mod_duplicate：同一个 mod id 有两个及以上已启用的文件。三者都在校验游戏文件阶段由依赖体检记下，缺的是哪些写在启动日志里；
+ * assets_incomplete：启动前补过之后仍有资源文件没下完，不超过总数的一成，先放过了。
  */
 export type LaunchWarningCode =
   | "game_path"
@@ -84,9 +91,15 @@ export type LaunchWarningCode =
   | "onedrive_folder"
   | "icloud_folder"
   | "long_player_name"
+  | "player_name_chars"
   | "jvm_memory_unit"
   | "jvm_min_over_max"
-  | "jvm_max_too_low";
+  | "jvm_max_too_low"
+  | "auto_memory_short"
+  | "mod_missing_dependency"
+  | "mod_dependency_version"
+  | "mod_duplicate"
+  | "assets_incomplete";
 
 export interface CrashReportDto {
   /** 游戏退出的 Unix 毫秒；对粘贴文本的诊断为 null。 */
@@ -129,6 +142,44 @@ export const lastCrash = (versionId: string): Promise<CrashReportDto | null> => 
 /** 该实例最近一次启动的日志；从没启动过为 null。 */
 export const lastLaunchLog = (versionId: string): Promise<LaunchLogDto | null> => invoke<LaunchLogDto | null>("last_launch_log", { versionId });
 
+/** 保留着的一局启动日志。 */
+export interface LaunchSessionDto {
+  /** 会话开始的 Unix 毫秒，读这一局的日志凭它指定。 */
+  started_at: number;
+  /** 会话还在进行、或启动器在会话中途退出时为 null。 */
+  ended: { at: number; outcome: SessionOutcome } | null;
+  /** 这一局是不是 lastLaunchLog 读的 latest.log。 */
+  latest: boolean;
+}
+
+/**
+ * 该实例保留着的各局启动日志（至多 5 局），新的在前；从没启动过为空。latest.log 在列时排第一、latest 为 true，
+ * 它不存在或头部读不懂时不列，第一项就是一份归档。
+ */
+export const listLaunchLogs = (versionId: string): Promise<LaunchSessionDto[]> => invoke<LaunchSessionDto[]>("list_launch_logs", { versionId });
+
+/** 开始于 startedAt 的那一局的启动日志；那一局已被较新的启动轮换淘汰时为 null。 */
+export const launchLog = (versionId: string, startedAt: number): Promise<LaunchLogDto | null> => invoke<LaunchLogDto | null>("launch_log", { versionId, startedAt });
+
+/** 在资源管理器里定位一局启动日志；startedAt 为 null 时是最近一次启动的那份。文件已不在时报 invalid_argument（reason 为 launch_log_missing）。 */
+export const revealLaunchLog = (versionId: string, startedAt: number | null): Promise<void> => invoke<void>("reveal_launch_log", { versionId, startedAt });
+
 /** 把一条前端诊断写进启动器日志文件，不弹任何界面。没有附加字段时传 {}。 */
 export const logDiagnostic = (level: DiagnosticLevel, message: string, fields: Record<string, unknown>): Promise<void> =>
   invoke<void>("log_diagnostic", { level, message, fields });
+
+/** 导出诊断包的结果。 */
+export interface DiagnosticBundleDto {
+  path: string;
+  size_bytes: number;
+  /** 没能收进包的内容，每条一句、已脱敏；全部收齐时为空数组。 */
+  skipped: string[];
+}
+
+/**
+ * 把诊断信息脱敏后打包写到 dest（保存对话框选定的 .zip，已存在则覆盖）。versionId 为 null 时只收落樱自身的日志与环境。
+ * dest 不是绝对路径或不是 .zip 时以 invalid_argument 拒绝（detail.field 为 dest，detail.reason 为 not_absolute / not_zip）；
+ * 实例不存在时以 version_not_installed 拒绝。
+ */
+export const exportDiagnosticBundle = (versionId: string | null, dest: string): Promise<DiagnosticBundleDto> =>
+  invoke<DiagnosticBundleDto>("export_diagnostic_bundle", { versionId, dest });

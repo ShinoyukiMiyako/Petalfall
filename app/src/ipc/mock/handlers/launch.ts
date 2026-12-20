@@ -1,9 +1,12 @@
-// 启动链路的假后端：八阶段推进、同一时间只运行一个游戏、结束与退出、游玩统计。
+// 启动链路的假后端：九阶段推进、按会话 id 记的会话表（准入规则与后端相同：不设局数上限，同一时刻只放一局加载，两局不能
+// 用同一个工作目录）、结束与退出、游玩统计。
 // 游戏不会自己退出：浏览器里看界面时用 endMockGame 模拟正常退出或崩溃，用 failNextMockLaunch 模拟启动失败，
 // 用 setMockLaunchWarnings 给下一份崩溃报告带上启动提醒。崩溃报告只扫会话日志，不模拟 hs_err 与 crash-reports 文件。
 
+import type { FailureCode } from "../../../domain/types";
+import type { FailureReasonDto, LaunchCauseDto } from "../../backend-reasons";
 import type { ConfigDto } from "../../config";
-import type { CrashClueDto, CrashReportDto, ExitCodeKind, ExitCodeNoteDto, LaunchLogDto, LaunchWarningCode, SessionOutcome } from "../../diagnostics";
+import type { CrashClueDto, CrashReportDto, ExitCodeKind, ExitCodeNoteDto, LaunchLogDto, LaunchSessionDto, LaunchWarningCode, SessionOutcome } from "../../diagnostics";
 import { IpcError } from "../../errors";
 import {
   BUSY_ERROR_CODE,
@@ -15,6 +18,7 @@ import {
   WORLD_BACKUP_EVENT,
   type BusyDetail,
   type GameExitEvent,
+  type GameLogEvent,
   type InstanceMinutesDto,
   type LaunchedDto,
   type LaunchPhaseEvent,
@@ -27,13 +31,24 @@ import {
   type PlayStatsDto,
   type QuickPlayArg,
   type QuickPlayUnsupportedDetail,
+  type RunningGameDto,
   type WorldBackupEvent,
 } from "../../launch";
 import { emitMockEvent } from "../events";
 import type { MockArgs, MockHandlers } from "../types";
 import { mockAccountFacts } from "./accounts";
-import { handlers as configHandlers, mockWorldBackupSettings, requireStruct, samePath, tauriArgError } from "./config";
-import { acquireMockInstanceWithBases, autoBackupMockWorlds, ensureMockSavesFreeForLaunch, mockInheritanceChain, mockInstanceQuickPlay, mockInstanceWorlds, type MockChainHold } from "./instances";
+import { MOCK_DATA_DIR, handlers as configHandlers, mockWorldBackupSettings, requireStruct, samePath, tauriArgError } from "./config";
+import {
+  acquireMockInstanceWithBases,
+  autoBackupMockWorlds,
+  ensureMockSavesFreeForLaunch,
+  mockInheritanceChain,
+  mockInstanceQuickPlay,
+  mockInstanceWorlds,
+  mockWorkingDir,
+  type MockChainHold,
+} from "./instances";
+import { ensureNoMockModpackPending } from "./modpack-sync";
 import { serverKey } from "./system";
 import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
 
@@ -42,6 +57,7 @@ const MS_PER_MINUTE = 60_000;
 const DAY_MS = 86_400_000;
 
 const STAGES: { phase: LaunchPhaseName; label: string }[] = [
+  { phase: "preparing", label: "验证账户" },
   { phase: "preparing", label: "检查 Java" },
   { phase: "preparing", label: "校验游戏文件" },
   { phase: "preparing", label: "补全库文件" },
@@ -53,21 +69,24 @@ const STAGES: { phase: LaunchPhaseName; label: string }[] = [
 ];
 
 /** 每个失败码在哪个阶段出现，与后端检查它的阶段一致。 */
-const FAILURE_STAGE: Record<string, number> = {
-  java_missing: 0,
-  java_pinned_missing: 0,
-  java_too_old: 0,
+const FAILURE_STAGE: Readonly<Record<FailureCode, number>> = {
+  java_missing: 1,
+  java_pinned_missing: 1,
+  java_too_old: 1,
   account_relogin: 0,
   account_refresh_network: 0,
   account_service_down: 0,
   account_app_not_approved: 0,
-  version_broken: 1,
-  path_unsupported: 1,
-  loader_library_missing: 2,
-  files_offline: 3,
-  files_failed: 3,
-  disk_full: 3,
-  spawn_failed: 6,
+  account_client_id_missing: 0,
+  version_broken: 2,
+  path_unsupported: 2,
+  loader_library_missing: 3,
+  files_offline: 4,
+  files_failed: 4,
+  disk_full: 4,
+  natives_in_use: 5,
+  spawn_failed: 7,
+  pre_launch_failed: 2,
 };
 
 /** 崩溃时追加的游戏输出，最后一行是诊断命中的那一行。 */
@@ -84,9 +103,9 @@ const OOM_MARKER = "OutOfMemoryError";
 
 /** 与后端的退出码对照表一致；nativeCrash 为真的码在日志没有命中时兜底出一条 native_crash 线索。 */
 const EXIT_CODES: ReadonlyMap<number, { kind: ExitCodeKind; summary: string; nativeCrash: boolean }> = new Map([
-  [-1073741819, { kind: "access_violation", summary: "访问冲突（STATUS_ACCESS_VIOLATION）：进程读写了不允许访问的内存", nativeCrash: true }],
-  [-1073740791, { kind: "stack_buffer_overrun", summary: "紧急中止（STATUS_STACK_BUFFER_OVERRUN）：进程检测到栈缓冲区溢出或主动快速失败", nativeCrash: true }],
-  [1, { kind: "generic_failure", summary: "进程报错退出，具体原因要看日志", nativeCrash: false }],
+  [-1073741819, { kind: "access_violation", summary: "访问冲突：游戏进程读写了不允许访问的内存，多见于显卡驱动、Java 本体或带本地库的 Mod", nativeCrash: true }],
+  [-1073740791, { kind: "stack_buffer_overrun", summary: "进程紧急中止：进程自行触发了紧急中止，Java 遇到致命错误后常以此退出码退出，JVM 错误日志中通常有更多线索", nativeCrash: true }],
+  [1, { kind: "generic_failure", summary: "报错退出：退出码 1 只表示进程报错退出，具体原因请查看日志", nativeCrash: false }],
 ]);
 
 /** 与后端 format!("0x{:08X}", code as u32) 一致。 */
@@ -108,7 +127,7 @@ function mockDiagnoses(log: LaunchLogDto, exitCode: number | null): CrashClueDto
       {
         category: "out_of_memory",
         summary: "内存不足",
-        advice: "调高最大内存（-Xmx），减少同时加载的 Mod 与高清材质。",
+        advice: "请调高最大内存（-Xmx），并减少同时加载的 Mod 与高清材质。32 位 Java 无法分配大内存，请改用 64 位 Java。",
         detail: null,
         matched: log.lines[hit].text,
         line: hit + 1,
@@ -122,8 +141,8 @@ function mockDiagnoses(log: LaunchLogDto, exitCode: number | null): CrashClueDto
   return [
     {
       category: "native_crash",
-      summary: `游戏进程异常退出，${known.summary}`,
-      advice: "先更新显卡驱动，再换一个 Java 版本试试；带本地库的 Mod 也可能是线索。",
+      summary: `游戏进程异常退出（退出码 ${exitHex(exitCode)}，${known.summary}）`,
+      advice: "日志中未匹配到已知原因。此问题常见于显卡驱动、Java 本体或带本地库的 Mod。可先更新显卡驱动，再更换 Java 版本重试。",
       detail: exitHex(exitCode),
       matched: "",
       line: 0,
@@ -134,22 +153,26 @@ function mockDiagnoses(log: LaunchLogDto, exitCode: number | null): CrashClueDto
 }
 
 interface Occupant {
+  /** 会话 id：启动时的 taskId。 */
+  sessionId: string;
   versionId: string;
-  phase: BusyDetail["phase"];
+  phase: "loading" | "running";
   startedAt: number;
   runningSince: number;
   /** 实例占用：从启动一直持有到游戏退出，期间改名、删除、补全被拒绝，Mod 与设置的改动照常。 */
   hold: MockChainHold;
   /** 启动时的游戏目录：这一局记在它下面，游戏运行期间换了游戏目录也记回这里。 */
   gameDir: string;
+  /** 启动时解析出的工作目录：之后的启动按它判工作目录互斥，运行期间改了隔离设置也不变。解析不出时为 null，不参与互斥。 */
+  workingDir: string | null;
   /** 这一局进过的存档，退出后的自动备份只备份它们。mock 没有 level.dat 的修改时间，知道的只有直达的那一个。 */
   played: string[];
 }
 
 interface PendingFailure {
-  code: string;
+  code: FailureCode;
   message: string;
-  params: Record<string, string | number>;
+  params: Record<string, string | number | LaunchCauseDto>;
 }
 
 /** 账户验证类的失败码：以这些码失败的启动记一笔，供之后「以离线方式进单人」判定。 */
@@ -157,12 +180,13 @@ const ACCOUNT_FAILURE_CODES: ReadonlySet<string> = new Set(["account_relogin", "
 
 /** 降级被拒绝时正文里的原因，与后端的说法一致。 */
 const OFFLINE_FALLBACK_REFUSAL_TEXT: Readonly<Record<OfflineFallbackRefusal, string>> = {
-  offline_account: "离线账户本来就不经验证",
+  offline_account: "离线账户本身不经过验证",
   relogin_required: "登录已失效，需要重新登录",
-  no_recent_failure: "没有这个账户最近一次验证失败的记录，先重试一次启动",
+  no_recent_failure: "未找到此账户最近一次验证失败的记录，请先重试启动",
 };
 
-let occupant: Occupant | null = null;
+/** 加载与运行中的各局，按会话 id 记；Map 的插入顺序即登记先后。 */
+let sessions = new Map<string, Occupant>();
 let pendingFailure: PendingFailure | null = null;
 /**
  * 每个账户最近一次账户验证类的失败：账户 uuid -> 失败码。与后端一样只在内存里，不随 persist 落盘，
@@ -170,7 +194,10 @@ let pendingFailure: PendingFailure | null = null;
  */
 let accountFailures = new Map<string, string>();
 let lastQuickPlay: QuickPlayArg | null = null;
-let logs = new Map<string, LaunchLogDto>();
+/** 各实例保留着的会话日志，旧的在前、最后一份是 latest.log。 */
+let logs = new Map<string, LaunchLogDto[]>();
+/** 与后端 logfile.rs 的 KEEP_SESSIONS 一致：连同 latest.log 保留的份数。 */
+const KEEP_SESSION_LOGS = 5;
 let crashes = new Map<string, CrashReportDto>();
 /** 下一份崩溃报告带的启动提醒；用一次就清空。 */
 let pendingWarnings: LaunchWarningCode[] = [];
@@ -261,10 +288,28 @@ function emitPhase(taskId: string, stageIndex: number, download?: LaunchPhaseEve
   emitMockEvent(LAUNCH_PHASE_EVENT, payload);
 }
 
-function pushLines(versionId: string, lines: LogLineDto[]): void {
-  const log = logs.get(versionId);
+/** 某实例最近一局的会话日志（latest.log）；从没启动过为 undefined。 */
+function latestLog(versionId: string): LaunchLogDto | undefined {
+  return logs.get(versionId)?.at(-1);
+}
+
+/** 会话日志目录里某个文件的路径。 */
+function sessionLogPath(versionId: string, fileName: string): string {
+  return `D:/mc/versions/${versionId}/logs/${fileName}`;
+}
+
+/** 新开一局的会话日志：上一份 latest.log 按它的开始时刻改名归档，与后端一样连同新的这份只留最近 KEEP_SESSION_LOGS 份。 */
+function openLog(versionId: string, startedAt: number): void {
+  const kept = (logs.get(versionId) ?? []).map((log) => (log.path.endsWith("/latest.log") ? { ...log, path: sessionLogPath(versionId, `${log.started_at}.log`) } : log));
+  kept.push({ path: sessionLogPath(versionId, "latest.log"), started_at: startedAt, lines: [], omitted: 0, ended: null });
+  logs.set(versionId, kept.slice(-KEEP_SESSION_LOGS));
+}
+
+function pushLines(sessionId: string, versionId: string, lines: LogLineDto[]): void {
+  const log = latestLog(versionId);
   if (log) log.lines.push(...lines);
-  emitMockEvent(GAME_LOG_EVENT, { version_id: versionId, lines });
+  const payload: GameLogEvent = { session_id: sessionId, version_id: versionId, lines };
+  emitMockEvent(GAME_LOG_EVENT, payload);
 }
 
 function line(source: LogLineDto["source"], level: LogLevelName, text: string): LogLineDto {
@@ -272,7 +317,7 @@ function line(source: LogLineDto["source"], level: LogLevelName, text: string): 
 }
 
 function endLog(versionId: string, outcome: SessionOutcome): void {
-  const log = logs.get(versionId);
+  const log = latestLog(versionId);
   if (log) log.ended = { at: Date.now(), outcome };
 }
 
@@ -303,22 +348,22 @@ function optionalStringArg(command: string, args: MockArgs, key: string): string
 }
 
 /** Rust 侧的 Option<QuickPlayArg>（按 kind 区分的内部标签枚举）：缺键与 null 都是普通启动。 */
-function quickPlayArg(args: MockArgs): QuickPlayArg | null {
+export function quickPlayArg(args: MockArgs, command = "launch_game"): QuickPlayArg | null {
   const raw = args.quickPlay;
   if (raw === undefined || raw === null) return null;
-  if (typeof raw !== "object" || Array.isArray(raw)) throw tauriArgError("launch_game", "quickPlay", "expected an internally tagged enum");
+  if (typeof raw !== "object" || Array.isArray(raw)) throw tauriArgError(command, "quickPlay", "expected an internally tagged enum");
   const kind = (raw as Record<string, unknown>).kind;
   if (kind === "singleplayer") {
-    const record = requireStruct(raw, ["kind", "world_dir_name"], "launch_game", "quickPlay");
-    if (typeof record.world_dir_name !== "string") throw tauriArgError("launch_game", "quickPlay", "missing field `world_dir_name`");
+    const record = requireStruct(raw, ["kind", "world_dir_name"], command, "quickPlay");
+    if (typeof record.world_dir_name !== "string") throw tauriArgError(command, "quickPlay", "missing field `world_dir_name`");
     return { kind, world_dir_name: record.world_dir_name };
   }
   if (kind === "multiplayer") {
-    const record = requireStruct(raw, ["kind", "address"], "launch_game", "quickPlay");
-    if (typeof record.address !== "string") throw tauriArgError("launch_game", "quickPlay", "missing field `address`");
+    const record = requireStruct(raw, ["kind", "address"], command, "quickPlay");
+    if (typeof record.address !== "string") throw tauriArgError(command, "quickPlay", "missing field `address`");
     return { kind, address: record.address };
   }
-  throw tauriArgError("launch_game", "quickPlay", `unknown variant \`${String(kind)}\`, expected \`singleplayer\` or \`multiplayer\``);
+  throw tauriArgError(command, "quickPlay", `unknown variant \`${String(kind)}\`, expected \`singleplayer\` or \`multiplayer\``);
 }
 
 /** 与后端「校验游戏文件」阶段的检查同序：版本支持这种直达方式，世界文件夹还在，服务器地址合法。 */
@@ -333,22 +378,36 @@ function checkQuickPlay(versionId: string, quickPlay: QuickPlayArg): void {
   if (quickPlay.kind === "singleplayer") {
     const worlds = mockInstanceWorlds(versionId);
     if (worlds === null || !worlds.includes(quickPlay.world_dir_name)) {
-      throw new IpcError("world_not_found", `实例 ${versionId} 里没有存档 ${quickPlay.world_dir_name}`, { version_id: versionId, world: quickPlay.world_dir_name });
+      throw new IpcError("world_not_found", `未找到实例 ${versionId} 中的存档 ${quickPlay.world_dir_name}`, { version_id: versionId, world: quickPlay.world_dir_name });
     }
     return;
   }
   serverKey(quickPlay.address);
 }
 
-function busy(current: Occupant): IpcError {
-  const verb = current.phase === "running" ? "正在运行" : "正在启动";
-  const detail: BusyDetail = { version_id: current.versionId, phase: current.phase };
-  return new IpcError(BUSY_ERROR_CODE, `${current.versionId} ${verb}，同一时间只能运行一个游戏`, detail);
+/** 与后端会话表收下一局时同序：会话 id 重复、有别的局在加载，依次判；放行为 null。不设局数上限。 */
+function admission(sessionId: string): IpcError | null {
+  if (sessions.has(sessionId)) return new IpcError("invalid_argument", `会话 ${sessionId} 已存在`, { field: "taskId" });
+  const loading = [...sessions.values()].find((o) => o.phase === "loading");
+  if (loading !== undefined) {
+    const detail: BusyDetail = { reason: "loading", version_id: loading.versionId, phase: "loading" };
+    return new IpcError(BUSY_ERROR_CODE, `${loading.versionId} 正在启动，完成后才能启动其他实例`, detail);
+  }
+  return null;
+}
+
+/** 与后端登记工作目录时一致：表里按登记先后第一局与它用同一个工作目录的挡住它，报 busy；放行为 null。 */
+function workingDirRefusal(workingDir: string): IpcError | null {
+  const holder = [...sessions.values()].find((o) => o.workingDir !== null && samePath(o.workingDir, workingDir));
+  if (holder === undefined) return null;
+  const verb = holder.phase === "running" ? "正在运行" : "正在启动";
+  const detail: BusyDetail = { reason: "working_dir", version_id: holder.versionId, phase: holder.phase };
+  return new IpcError(BUSY_ERROR_CODE, `${holder.versionId} ${verb}，与此实例共用工作目录。请为其中一个实例开启隔离后再同时运行`, detail);
 }
 
 function refuseOfflineFallback(name: string, reason: OfflineFallbackRefusal): IpcError {
   const detail: OfflineFallbackRefusedDetail = { field: OFFLINE_FALLBACK_FIELD, reason, account: name };
-  return new IpcError("invalid_argument", `${name} 不能以离线方式进单人：${OFFLINE_FALLBACK_REFUSAL_TEXT[reason]}`, detail);
+  return new IpcError("invalid_argument", `${name} 无法以离线方式进单人：${OFFLINE_FALLBACK_REFUSAL_TEXT[reason]}`, detail);
 }
 
 /**
@@ -374,22 +433,31 @@ async function launchGame(args: MockArgs): Promise<LaunchedDto> {
   const uuid = optionalStringArg("launch_game", args, "accountUuid");
   const name = optionalStringArg("launch_game", args, "offlineName");
   const offlineFallback = boolArg("launch_game", args, "offlineFallback");
+  const skipPreLaunch = boolArg("launch_game", args, "skipPreLaunch");
   const quickPlay = quickPlayArg(args);
   if ((uuid === null) === (name === null)) throw new IpcError("invalid_argument", "启动需提供 account_uuid 与 offline_name 二者之一");
-  if (occupant) throw busy(occupant);
-  // 与后端同序：先占全局唯一的游戏槽，再连同继承链上的基底占住实例（新建、补全、改名、删除进行中报 instance_busy），
-  // 再查别的不隔离实例有没有在备份、存档有没有正被打进整合包，最后登记任务；基底一直占到游戏退出，游戏期间要读它的客户端 jar 与 natives，
-  // 转去自动备份时放开：备份只碰实例自己的存档。
+  // 与后端一样取启动这一刻的游戏目录（启动用的是那一刻的门面快照）。
+  const gameDir = mockConfig().game_dir;
+  const refused = admission(taskId);
+  if (refused !== null) throw refused;
+  // 与后端同序：先进会话表，再连同继承链上的基底占住实例（新建、补全、改名、删除进行中报 instance_busy），再解析工作目录并与
+  // 别的局比对，再查别的不隔离实例有没有在备份、存档有没有正被打进整合包，最后登记任务；任一步被拒，实例占用一起放开。
+  // 基底一直占到游戏退出，游戏期间要读它的客户端 jar 与 natives，转去自动备份时放开：备份只碰实例自己的存档。
   const hold = acquireMockInstanceWithBases(versionId, "launching", mockInheritanceChain(versionId));
+  const workingDir = mockWorkingDir(versionId, gameDir);
   try {
+    const shared = workingDir === null ? null : workingDirRefusal(workingDir);
+    if (shared !== null) throw shared;
     ensureMockSavesFreeForLaunch(versionId);
+    // 上次的整合包更新或回滚停在半途时实例里新旧文件混着，与后端一样先拒绝启动，等整合包卡上继续完成或回到中断前的版本
+    ensureNoMockModpackPending(versionId);
     beginMockTask(taskId);
   } catch (error) {
     hold.release();
     throw error;
   }
-  // 后端在占住槽与实例之后、开局取账户身份时才判定（并消耗那条失败记录），被拒就全部放开：占用失败的降级不能把记录用掉。
-  // 直达目标在其后的「校验游戏文件」阶段才查，所以槽被占、实例在忙时报的是 busy 与 instance_busy，而不是直达的错误。
+  // 后端在进表并占住实例之后、开局取账户身份时才判定（并消耗那条失败记录），被拒就全部放开：占用失败的降级不能把记录用掉。
+  // 直达目标在其后的「校验游戏文件」阶段才查，所以被准入规则挡住、实例在忙时报的是 busy 与 instance_busy，而不是直达的错误。
   let offlineAs: string | null;
   try {
     offlineAs = offlineFallback ? admitOfflineFallback(uuid, name) : null;
@@ -401,11 +469,9 @@ async function launchGame(args: MockArgs): Promise<LaunchedDto> {
   }
   lastQuickPlay = quickPlay;
   const startedAt = Date.now();
-  // 与后端一样取启动这一刻的游戏目录（启动用的是那一刻的门面快照）。
-  const gameDir = mockConfig().game_dir;
   const played = quickPlay !== null && quickPlay.kind === "singleplayer" ? [quickPlay.world_dir_name] : [];
-  occupant = { versionId, phase: "loading", startedAt, runningSince: startedAt, hold, gameDir, played };
-  logs.set(versionId, { path: `D:/mc/versions/${versionId}/logs/latest.log`, started_at: startedAt, lines: [], omitted: 0, ended: null });
+  sessions.set(taskId, { sessionId: taskId, versionId, phase: "loading", startedAt, runningSince: startedAt, hold, gameDir, workingDir, played });
+  openLog(versionId, startedAt);
   const failure = pendingFailure;
   pendingFailure = null;
   try {
@@ -417,24 +483,25 @@ async function launchGame(args: MockArgs): Promise<LaunchedDto> {
         throw new IpcError("cancelled", "已取消");
       }
       emitPhase(taskId, index);
-      pushLines(versionId, [line("launcher", "info", STAGES[index].label)]);
+      pushLines(taskId, versionId, [line("launcher", "info", STAGES[index].label)]);
       if (index === 0 && offlineAs !== null) {
-        pushLines(versionId, [line("launcher", "warn", `以离线方式进单人：${offlineAs} 这一局不经账户验证，只能玩单人游戏`)]);
+        pushLines(taskId, versionId, [line("launcher", "warn", `以离线方式进单人：${offlineAs} 本次游戏未验证账户，只能游玩单人游戏`)]);
       }
-      // 降级启动不刷新登录，账户验证类的失败轮不到它；别的阶段的失败照常
-      const skipped = failure !== null && offlineAs !== null && ACCOUNT_FAILURE_CODES.has(failure.code);
+      // 降级启动不刷新登录，账户验证类的失败轮不到它；跳过启动前命令的那一次不会再因它失败；别的阶段的失败照常
+      const skipped =
+        failure !== null && ((offlineAs !== null && ACCOUNT_FAILURE_CODES.has(failure.code)) || (skipPreLaunch && failure.code === "pre_launch_failed"));
       if (failure && !skipped && FAILURE_STAGE[failure.code] === index) {
-        pushLines(versionId, [line("launcher", "error", `启动失败：${failure.message}`)]);
+        pushLines(taskId, versionId, [line("launcher", "error", `启动失败：${failure.message}`)]);
         endLog(versionId, "failed");
         if (uuid !== null && ACCOUNT_FAILURE_CODES.has(failure.code)) accountFailures.set(uuid, failure.code);
         throw new IpcError(failure.code, failure.message, failure.params);
       }
-      if (index === 3) {
-        emitPhase(taskId, 3, { total: 0, finished: 0, bytes: 0, total_bytes: 0, speed: 0 });
+      if (index === 4) {
+        emitPhase(taskId, 4, { total: 0, finished: 0, bytes: 0, total_bytes: 0, speed: 0 });
       }
     }
   } catch (error) {
-    occupant = null;
+    sessions.delete(taskId);
     hold.release();
     throw error;
   } finally {
@@ -443,17 +510,18 @@ async function launchGame(args: MockArgs): Promise<LaunchedDto> {
   // 验证通过的一局说明账户已恢复，上一次的失败作废；降级的一局没经验证，记录在判定时已经消耗
   if (uuid !== null && offlineAs === null) accountFailures.delete(uuid);
   hold.setActivity("running");
-  occupant = { versionId, phase: "running", startedAt, runningSince: Date.now(), hold, gameDir, played };
+  sessions.set(taskId, { sessionId: taskId, versionId, phase: "running", startedAt, runningSince: Date.now(), hold, gameDir, workingDir, played });
   emitPhase(taskId, STAGES.length - 1);
-  pushLines(versionId, [line("game", "info", "[12:00:00] [main/INFO]: Loading Minecraft")]);
+  pushLines(taskId, versionId, [line("game", "info", "[12:00:00] [main/INFO]: Loading Minecraft")]);
   return { pid: MOCK_PID, offline: offlineAs !== null };
 }
 
 /** 游戏退出的收尾：记游玩、崩溃时留报告，先放开占用再推退出事件，与后端顺序一致。 */
-function finishGame(exitCode: number | null, killed: boolean, durationMs: number): void {
-  if (!occupant || occupant.phase !== "running") throw new Error("mock 里没有运行中的游戏");
+function finishGame(sessionId: string, exitCode: number | null, killed: boolean, durationMs: number): void {
+  const occupant = sessions.get(sessionId);
+  if (occupant === undefined || occupant.phase !== "running") throw new Error(`mock 里没有运行中的会话 ${sessionId}`);
   const { versionId } = occupant;
-  const log = logs.get(versionId);
+  const log = latestLog(versionId);
   if (log === undefined) throw new Error(`mock 丢了 ${versionId} 的会话日志`);
   const crashed = !killed && exitCode !== 0;
   const outcome: SessionOutcome = killed ? "killed" : crashed ? "crashed" : "exited";
@@ -461,12 +529,13 @@ function finishGame(exitCode: number | null, killed: boolean, durationMs: number
     const known = exitCode === null ? undefined : EXIT_CODES.get(exitCode);
     const tail = known !== undefined && known.nativeCrash ? NATIVE_CRASH_TAIL : CRASH_TAIL;
     pushLines(
+      sessionId,
       versionId,
       tail.map((text) => line("game", text.includes(OOM_MARKER) ? "error" : text.includes("/WARN]") ? "warn" : "info", text)),
     );
   }
   const code = exitCode === null ? "未知" : String(exitCode);
-  pushLines(versionId, [line("launcher", crashed ? "error" : "info", `游戏${crashed ? "异常" : ""}退出（退出码 ${code}）`)]);
+  pushLines(sessionId, versionId, [line("launcher", crashed ? "error" : "info", `游戏${crashed ? "异常退出" : killed ? "已结束" : "已退出"}（退出码 ${code}）`)]);
   endLog(versionId, outcome);
   const exitedAt = Date.now();
   addPlay(occupant.gameDir, versionId, exitedAt, durationMs);
@@ -489,18 +558,18 @@ function finishGame(exitCode: number | null, killed: boolean, durationMs: number
   }
   const { hold, played } = occupant;
   const auto = mockWorldBackupSettings().auto;
-  // 收尾记账写完后再推退出事件，与后端同序：关着自动备份时占用同游戏槽一起放开，前端收到退出时已经可以改名、删除；
+  // 收尾记账写完后再推退出事件，与后端同序：关着自动备份时实例占用同这一局一起从会话表放开，前端收到退出时已经可以改名、删除；
   // 开着时实例原地转成备份、基底当即放开，这期间实例不能改名、删除或再次启动，基底能启动
   if (auto) hold.intoBackup();
   else hold.release();
-  occupant = null;
-  const payload: GameExitEvent = { version_id: versionId, exit_code: exitCode, crashed, killed, duration_ms: durationMs };
+  sessions.delete(sessionId);
+  const payload: GameExitEvent = { session_id: sessionId, version_id: versionId, exit_code: exitCode, crashed, killed, duration_ms: durationMs };
   emitMockEvent(GAME_EXIT_EVENT, payload);
   if (!auto) return;
   const finish = () => {
     const backedUp = autoBackupMockWorlds(versionId, played);
     hold.release();
-    const backup: WorldBackupEvent = { instance_id: versionId, backed_up: backedUp, failed: [] };
+    const backup: WorldBackupEvent = { session_id: sessionId, instance_id: versionId, backed_up: backedUp, failed: [] };
     emitMockEvent(WORLD_BACKUP_EVENT, backup);
   };
   const pause = pausedAutoBackup;
@@ -524,15 +593,22 @@ export function pauseNextMockAutoBackup(): () => void {
   };
 }
 
-/** 模拟游戏自己退出（退出码非 0 即崩溃）。durationMs 缺省为从进程起来到现在。 */
-export function endMockGame(exitCode: number | null, durationMs?: number): void {
-  if (!occupant) throw new Error("mock 里没有运行中的游戏");
-  finishGame(exitCode, false, durationMs === undefined ? Date.now() - occupant.runningSince : durationMs);
+/**
+ * 模拟游戏自己退出（退出码非 0 即崩溃）。durationMs 缺省为从进程起来到现在。不给 instanceId 时要求恰好一局在运行，
+ * 给了就结束这个实例运行中的那一局。
+ */
+export function endMockGame(exitCode: number | null, durationMs?: number, instanceId?: string): void {
+  const running = [...sessions.values()].filter((o) => o.phase === "running" && (instanceId === undefined || o.versionId === instanceId));
+  const target = running[0];
+  if (target === undefined) throw new Error(instanceId === undefined ? "mock 里没有运行中的游戏" : `mock 里「${instanceId}」没有运行中的游戏`);
+  if (running.length > 1) throw new Error(`mock 里有 ${running.length} 局在运行，请指明结束哪个实例的`);
+  finishGame(target.sessionId, exitCode, false, durationMs === undefined ? Date.now() - target.runningSince : durationMs);
 }
 
 /** 下一次改名或删除时游玩记录没跟上的原因；null 为照常。 */
 let pendingRecordsFailure: string | null = null;
 let playRecordsUnreadable: string | null = null;
+const PLAYTIME_PATH = `${MOCK_DATA_DIR}\\playtime.json`;
 
 /**
  * 下一次改名或删除时游玩记录没跟上（模拟 playtime.json 读写失败）：目录、侧栏固定与当前选中照常改好，命令报
@@ -556,9 +632,13 @@ export function setMockLaunchWarnings(codes: LaunchWarningCode[]): void {
 }
 
 /** 下一次启动在对应阶段以该失败码失败。 */
-export function failNextMockLaunch(code: string, params: Record<string, string | number>, message = `模拟的启动失败 ${code}`): void {
-  if (!(code in FAILURE_STAGE)) throw new Error(`未知的启动失败码 ${code}`);
+export function failNextMockLaunch(code: string, params: Record<string, string | number | LaunchCauseDto>, message = `模拟的启动失败 ${code}`): void {
+  if (!isFailureStageCode(code)) throw new Error(`未知的启动失败码 ${code}`);
   pendingFailure = { code, message, params };
+}
+
+function isFailureStageCode(code: string): code is FailureCode {
+  return Object.hasOwn(FAILURE_STAGE, code);
 }
 
 /** 最近一次通过了参数与直达检查的 launch_game 带的 quickPlay；普通启动为 null。 */
@@ -566,14 +646,14 @@ export function lastMockQuickPlay(): QuickPlayArg | null {
   return lastQuickPlay;
 }
 
-/** 模拟 playtime.json 读不懂：实例列表照常返回、每个实例带上这个原因，游玩统计报错；传 null 恢复。 */
+/** 模拟 playtime.json 读不懂：实例列表照常返回、每个实例带上原因，游玩统计报错；cause 是解析器给的那一段，传 null 恢复。 */
 export function setMockPlayRecordsUnreadable(cause: string | null): void {
   playRecordsUnreadable = cause;
 }
 
 /** playtime.json 读不懂的原因；读得懂为 null。 */
-export function mockPlayRecordsError(): string | null {
-  return playRecordsUnreadable;
+export function mockPlayRecordsError(): FailureReasonDto | null {
+  return playRecordsUnreadable === null ? null : { kind: "play_records", path: PLAYTIME_PATH, error: playRecordsUnreadable };
 }
 
 /** 诊断 mock 读取用。 */
@@ -587,8 +667,31 @@ export function mockPlaySummary(versionId: string): { playtime_min: number; last
 }
 
 export function mockLaunchLog(versionId: string): LaunchLogDto | null {
-  const log = logs.get(versionId);
+  const log = latestLog(versionId);
   return log === undefined ? null : log;
+}
+
+/** 保留着的各局，新的在前。 */
+export function mockLaunchSessions(versionId: string): LaunchSessionDto[] {
+  return (logs.get(versionId) ?? []).map((log) => ({ started_at: log.started_at, ended: log.ended, latest: log.path.endsWith("/latest.log") })).reverse();
+}
+
+/** 开始于 startedAt 的那一局；已被轮换淘汰为 null。 */
+export function mockSessionLog(versionId: string, startedAt: number): LaunchLogDto | null {
+  const log = logs.get(versionId)?.find((l) => l.started_at === startedAt);
+  return log === undefined ? null : log;
+}
+
+/**
+ * 直接放进一个实例保留着的几局日志（旧的在前，最后一份是 latest.log），超出保留份数的从旧的丢起；测试与截图用，
+ * 不经过启动。路径按后端的轮换规则给出。
+ */
+export function seedMockLaunchLogs(versionId: string, sessions: readonly Omit<LaunchLogDto, "path">[]): void {
+  const kept = sessions.slice(-KEEP_SESSION_LOGS);
+  logs.set(
+    versionId,
+    kept.map((log, i) => ({ ...log, path: sessionLogPath(versionId, i === kept.length - 1 ? "latest.log" : `${log.started_at}.log`) })),
+  );
 }
 
 export function mockCrashReport(versionId: string): CrashReportDto | null {
@@ -641,7 +744,7 @@ export function renameMockLaunchRecords(from: string, to: string): void {
     moveKey(book.totals, from, to);
     for (const day of book.days.values()) moveKey(day, from, to);
   }
-  moveKey(logs, from, to, (log) => ({ ...log, path: relocated(log.path, from, to) }));
+  moveKey(logs, from, to, (kept) => kept.map((log) => ({ ...log, path: relocated(log.path, from, to) })));
   moveKey(crashes, from, to, (report) => ({
     ...report,
     log_path: report.log_path === null ? null : relocated(report.log_path, from, to),
@@ -675,7 +778,7 @@ function playStats(args: MockArgs): PlayStatsDto {
       to: range.to,
     });
   }
-  if (playRecordsUnreadable !== null) throw new IpcError("instance_failed", playRecordsUnreadable);
+  if (playRecordsUnreadable !== null) throw new IpcError("instance_failed", `解析 游玩记录 失败: ${PLAYTIME_PATH}`, { causes: [playRecordsUnreadable] });
   const totals = new Map<string, number>();
   const days: PlayDayDto[] = [];
   // 统计只看当前游戏目录；没记过的目录与后端一样读作一本空账。
@@ -696,14 +799,19 @@ function playStats(args: MockArgs): PlayStatsDto {
 
 export const handlers: MockHandlers = {
   launch_game: launchGame,
-  stop_game: () => {
-    if (occupant?.phase === "running") finishGame(1, true, Date.now() - occupant.runningSince);
+  // 与后端一样只按会话 id 查运行中的那一局：查不到、或还在加载（用 cancel_task 取消）都是空操作
+  stop_game: (args) => {
+    const sessionId = stringArg("stop_game", args, "sessionId");
+    const occupant = sessions.get(sessionId);
+    if (occupant?.phase === "running") finishGame(sessionId, 1, true, Date.now() - occupant.runningSince);
   },
+  // 页面刷新即后端重开，内存里的游戏随之没了，也没有上次留下的记录：开机这一问永远是空的。接回的样子由测试改写这条命令来看
+  running_game: (): RunningGameDto => ({ games: [], broken_records: [] }),
   play_stats: playStats,
 };
 
 export function reset(): void {
-  occupant = null;
+  sessions = new Map();
   pausedAutoBackup = null;
   pendingFailure = null;
   accountFailures = new Map();

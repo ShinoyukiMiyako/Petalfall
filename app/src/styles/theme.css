@@ -60,17 +60,12 @@
   --color-sk-selection: var(--sk-selection);
   --color-sk-scroll-thumb: var(--sk-scroll-thumb);
   --color-sk-scroll-thumb-hover: var(--sk-scroll-thumb-hover);
-  --color-sk-heat-1: var(--sk-heat-1);
-  --color-sk-heat-2: var(--sk-heat-2);
-  --color-sk-heat-3: var(--sk-heat-3);
-  --color-sk-heat-4: var(--sk-heat-4);
   --color-sk-petal-0: var(--sk-petal-0);
   --color-sk-petal-1: var(--sk-petal-1);
   --color-sk-petal-2: var(--sk-petal-2);
   --color-sk-petal-3: var(--sk-petal-3);
   --color-sk-petal-4: var(--sk-petal-4);
   --color-sk-blossom-heart: var(--sk-blossom-heart);
-  --color-sk-wood: var(--sk-wood);
   --color-sk-leaf: var(--sk-leaf);
   --color-sk-loader-vanilla: var(--sk-loader-vanilla);
   --color-sk-loader-fabric: var(--sk-loader-fabric);
@@ -81,7 +76,6 @@
   --color-sk-on-media: var(--sk-on-media);
   --color-sk-on-media-2: var(--sk-on-media-2);
   --color-sk-win-close: var(--sk-win-close);
-  --color-sk-win-close-active: var(--sk-win-close-active);
   --color-sk-win-close-ink: var(--sk-win-close-ink);
 
   /* 圆角 */

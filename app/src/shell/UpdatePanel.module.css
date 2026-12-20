@@ -11,6 +11,13 @@
   gap: var(--sk-space-12);
 }
 
+/* 正文末尾随阶段替换的状态块：换阶段时整块换掉、新块淡入，块内几段（失败说明与后端原文）保持与正文同样的间距 */
+.status {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-12);
+}
+
 .notes {
   display: flex;
   flex-direction: column;
@@ -44,31 +51,60 @@
   min-width: 0;
 }
 
+/*
+ * 已下 / 总大小的文字槽按最长的写法定宽、右对齐：「1023 MB / 1023 MB」17 个字符，数字等宽，
+ * 字母 M 比数字宽、空格与斜杠比数字窄，合起来不到 17ch。
+ * 首条进度把「0 B」换成两段大小、换源后又回到「0 B」、KB 进到 MB 时，同一行的进度条长度都不变
+ */
 .progressText {
   flex: none;
+  min-width: 17ch;
+  text-align: right;
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
   color: var(--sk-text-2);
   font-variant-numeric: tabular-nums;
 }
 
-/* 说明块最多两行，后端原文可能更长，放在块外才不被截断 */
+/* 换源提示的读屏节点没换源时也挂着、是空的，与进度行包在一起，空着时才不多占一道面板间距；有字时补回同样的间距 */
+.sourceNote:not(:empty) {
+  margin-top: var(--sk-space-12);
+}
+
+/* 说明块最多两行，后端原文可能更长，放在块外才不被截断；试过多个下载源时原文逐行一个源，换行要保留 */
 .failureRaw {
   margin: 0;
   color: var(--sk-text-2);
   font-family: var(--sk-mono);
-  font-size: var(--sk-fs-mono-sm);
-  line-height: var(--sk-lh-mono-sm);
+  font-size: var(--sk-fs-mono);
+  line-height: var(--sk-lh-mono);
+  white-space: pre-line;
   overflow-wrap: anywhere;
   user-select: text;
 }
 
-.installing {
+/*
+ * 底栏的按钮行铺满底栏：「跳过此版本」「取消切换」靠左，其余靠右。换阶段时退场的键被抽出布局、相对这一行定位，在原处淡出，
+ * 所以这一行要是定位元素
+ */
+.footerRow {
+  position: relative;
   display: flex;
+  flex: 1 1 0;
+  min-width: 0;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-end;
   gap: var(--sk-space-10);
-  padding: var(--sk-space-32) 0;
-  font-size: var(--sk-fs-small);
-  color: var(--sk-text-2);
+}
+
+/* 每个键外那层：按钮是 inline-flex，包在块里会多出行框的下沿空隙，底栏就高了几像素 */
+.footerItem {
+  display: flex;
+  flex: none;
+}
+
+.footerStart {
+  display: flex;
+  flex: none;
+  margin-right: auto;
 }

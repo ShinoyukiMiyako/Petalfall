@@ -27,7 +27,7 @@ let loads: number;
 
 /** 与发现页一样：列表尾一直在视野里（结果少），能接下一页就接。 */
 function Harness() {
-  const current = useResultPages(searchArgsOf(DEFAULT_FILTERS, ""), null);
+  const current = useResultPages(searchArgsOf(DEFAULT_FILTERS, "", []), null);
   pages = current;
   const { canLoadMore, loadMore } = current;
   useEffect(() => {
@@ -59,8 +59,8 @@ describe("useResultPages：下一页没有进展", () => {
   it("一个平台失败、另一个已经到底：下一页原地踏步时按下一页失败呈现，不再接着翻；重试成功后照常接上", async () => {
     let curseForgeDown = true;
     ipc.overrides.set("search_resources", (args: IpcArgs) => {
-      if (args.cursor === null) return result([entry("A")], { total: 1, errors: [{ platform: "curseforge", message: "503 Service Unavailable" }], next_cursor: STUCK });
-      if (curseForgeDown) return result([], { total: 1, errors: [{ platform: "curseforge", message: "503 Service Unavailable" }], next_cursor: STUCK });
+      if (args.cursor === null) return result([entry("A")], { total: 1, errors: [{ platform: "curseforge", code: "mod_platform_failed", message: "503 Service Unavailable" }], next_cursor: STUCK });
+      if (curseForgeDown) return result([], { total: 1, errors: [{ platform: "curseforge", code: "mod_platform_failed", message: "503 Service Unavailable" }], next_cursor: STUCK });
       return result([entry("C", { platform: "curseforge" })], { total: 2, next_cursor: null });
     });
     view = render(<Harness />);
@@ -89,7 +89,7 @@ describe("useResultPages：下一页没有进展", () => {
     const moved: SearchCursor = { ...STUCK, modrinth: { offset: 2, exhausted: false, total: 3, absorbed: [] } };
     const first: SearchCursor = { ...STUCK, modrinth: { offset: 1, exhausted: false, total: 3, absorbed: [] } };
     ipc.overrides.set("search_resources", (args: IpcArgs) => {
-      const failed = [{ platform: "curseforge" as const, message: "503" }];
+      const failed = [{ platform: "curseforge" as const, code: "mod_platform_failed", message: "503" }];
       if (args.cursor === null) return result([entry("A")], { total: 3, errors: failed, next_cursor: first });
       if (JSON.stringify(args.cursor) === JSON.stringify(first)) return result([entry("B")], { total: 3, errors: failed, next_cursor: moved });
       return result([entry("C")], { total: 3, next_cursor: null });

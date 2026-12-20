@@ -6,6 +6,7 @@ import { JAVA_AUTO } from "../../domain/adapt";
 import { samePath } from "../../domain/paths";
 import { runtimeComplete } from "../../domain/rules";
 import type { GpuAdapterDto, GpuAdaptersDto, JavaInstallationDto } from "../../state/queries/catalog";
+import { JAVA_COPY } from "./game-copy";
 
 export type JavaNote =
   | { kind: "pinned" }
@@ -15,13 +16,14 @@ export type JavaNote =
   | { kind: "missing"; majors: number[]; remedy: "auto" | "manual" | "pinned" }
   | { kind: "bits32" };
 
-/** 主版本降序；同主版本按小版本、补丁号降序，路径兜底保证顺序稳定。 */
+/** 主版本降序；同主版本按小版本、安全更新号、紧急修复号降序，路径兜底保证顺序稳定。 */
 export function sortRuntimes(list: readonly JavaInstallationDto[]): JavaInstallationDto[] {
   return [...list].sort(
     (a, b) =>
       b.version.major - a.version.major ||
       b.version.minor - a.version.minor ||
       b.version.security - a.version.security ||
+      b.version.patch - a.version.patch ||
       a.path.localeCompare(b.path),
   );
 }
@@ -115,8 +117,20 @@ export function javaNotes(defaultJava: string, runtimes: readonly JavaInstallati
   return notes;
 }
 
+/** 运行时列表骨架在本次会话还没扫过时画几块：一台机器上常见的是一个自带的加一个托管的。 */
+export const RUNTIME_SKELETON_DEFAULT = 2;
+/** 骨架列表的行数上限：再多的位置留空。 */
+export const RUNTIME_SKELETON_MAX = 6;
+
+/** 运行时列表的骨架画几块（不含「自动选择」）：上次扫到几个就画几个，至多 RUNTIME_SKELETON_MAX 块。 */
+export function runtimeSkeletonTiles(lastCount: number | null): number {
+  if (lastCount === null) return RUNTIME_SKELETON_DEFAULT;
+  if (!Number.isInteger(lastCount) || lastCount < 0) throw new Error(`运行时个数必须是非负整数，收到 ${lastCount}`);
+  return Math.min(lastCount, RUNTIME_SKELETON_MAX);
+}
+
 export function joinMajors(majors: readonly number[]): string {
-  return majors.map((m) => `Java ${m}`).join("、");
+  return JAVA_COPY.majorList(majors);
 }
 
 /** 两次扫描之间按路径比较：新出现的与消失的运行时个数。 */

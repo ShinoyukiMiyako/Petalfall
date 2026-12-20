@@ -1,5 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { HERO_TAG_LIMIT, SWITCH_MENU_LIMIT, continueTarget, heroTags, latestWorld, recencyOf, recentInstances, sortByRecency, switchOptions, worldName } from "./instances";
+import {
+  HERO_TAG_LIMIT,
+  WHEEL_IDLE_MS,
+  WHEEL_NOTCH_PX,
+  WHEEL_STEP_PX,
+  continueTarget,
+  createWheelAccumulator,
+  heroDeckInstances,
+  heroTags,
+  latestWorld,
+  recencyOf,
+  sortByRecency,
+  wheelStep,
+  worldName,
+  wrapDeckIndex,
+} from "./instances";
 import { summary, world } from "./test-data";
 
 describe("新近度与排序", () => {
@@ -16,20 +31,80 @@ describe("新近度与排序", () => {
   });
 });
 
-describe("继续游玩指向的实例", () => {
-  const list = [summary("旧", { lastPlayedAt: 100 }), summary("近", { lastPlayedAt: 900 }), summary("新建", { createdAt: 500, lastPlayedAt: null })];
+describe("继续游玩大卡的实例序列与默认目标", () => {
+  const list = [
+    summary("旧", { lastPlayedAt: 100, createdAt: 50 }),
+    summary("近", { lastPlayedAt: 900, createdAt: 200 }),
+    summary("刚建未启动", { createdAt: 1500, lastPlayedAt: null }),
+  ];
 
-  it("配置里设过当前实例就用它，哪怕它不是最近玩的", () => {
-    expect(continueTarget(list, "旧")?.id).toBe("旧");
+  it("固定以最晚启动过的实例排在首位；启动过的实例排在尚未启动过的新建实例前面", () => {
+    expect(heroDeckInstances(list).map((i) => i.id)).toEqual(["近", "旧", "刚建未启动"]);
+    expect(continueTarget(list)?.id).toBe("近");
   });
 
-  it("没设过或设过的已被删除：取最近玩过或最新建的", () => {
-    expect(continueTarget(list, null)?.id).toBe("近");
-    expect(continueTarget(list, "已删除")?.id).toBe("近");
+  it("本次运行里新启动的局（尚未退出写盘）立即跃升为榜首", () => {
+    const starts = new Map<string, number>([["旧", 2000]]);
+    expect(heroDeckInstances(list, starts).map((i) => i.id)).toEqual(["旧", "近", "刚建未启动"]);
+    expect(continueTarget(list, starts)?.id).toBe("旧");
   });
 
-  it("一个实例都没有为 null", () => {
-    expect(continueTarget([], null)).toBeNull();
+  it("所有实例都未启动过时按创建时间倒序兜底；一个实例都没有为 null", () => {
+    const unplayed = [summary("先建", { createdAt: 100 }), summary("后建", { createdAt: 400 })];
+    expect(heroDeckInstances(unplayed).map((i) => i.id)).toEqual(["后建", "先建"]);
+    expect(continueTarget(unplayed)?.id).toBe("后建");
+    expect(continueTarget([])).toBeNull();
+  });
+});
+
+describe("继续游玩大卡的滚轮步进与循环下标", () => {
+  it("离散鼠标滚轮（按行模式，或像素模式下单格 >= WHEEL_NOTCH_PX）：每一格立即切一张，连续快速拨动不丢格", () => {
+    const acc = createWheelAccumulator();
+    expect(wheelStep({ deltaX: 0, deltaY: WHEEL_NOTCH_PX, deltaMode: 0 }, acc, 0)).toBe(1);
+    expect(wheelStep({ deltaX: 0, deltaY: 100, deltaMode: 0 }, acc, 20)).toBe(1);
+    expect(wheelStep({ deltaX: 0, deltaY: 120, deltaMode: 0 }, acc, 40)).toBe(1);
+    expect(wheelStep({ deltaX: 0, deltaY: -100, deltaMode: 0 }, acc, 60)).toBe(-1);
+    expect(wheelStep({ deltaX: 0, deltaY: 3, deltaMode: 1 }, acc, 80)).toBe(1);
+    expect(wheelStep({ deltaX: 0, deltaY: -1, deltaMode: 1 }, acc, 95)).toBe(-1);
+  });
+
+  it("触控板连续滑动：累加满 WHEEL_STEP_PX 切一张并清掉余量，收尾小惯性不误切第二张", () => {
+    const acc = createWheelAccumulator();
+    const chunk = Math.ceil(WHEEL_STEP_PX / 3);
+    expect(wheelStep({ deltaX: 0, deltaY: chunk, deltaMode: 0 }, acc, 0)).toBe(0);
+    expect(wheelStep({ deltaX: 0, deltaY: chunk, deltaMode: 0 }, acc, 16)).toBe(0);
+    expect(wheelStep({ deltaX: 0, deltaY: chunk, deltaMode: 0 }, acc, 32)).toBe(1);
+    // 松手后的惯性尾巴不足阈值，不切第二张
+    expect(wheelStep({ deltaX: 0, deltaY: 18, deltaMode: 0 }, acc, 48)).toBe(0);
+    expect(wheelStep({ deltaX: 0, deltaY: 12, deltaMode: 0 }, acc, 64)).toBe(0);
+  });
+
+  it("反向滑动或停顿超过 WHEEL_IDLE_MS：立即清掉旧方向余量，反向第一轮满阈值即响应", () => {
+    const acc = createWheelAccumulator();
+    expect(wheelStep({ deltaX: 0, deltaY: 40, deltaMode: 0 }, acc, 0)).toBe(0);
+    // 反向滑动不必先抵消之前的 +40
+    expect(wheelStep({ deltaX: 0, deltaY: -30, deltaMode: 0 }, acc, 16)).toBe(0);
+    expect(wheelStep({ deltaX: 0, deltaY: -30, deltaMode: 0 }, acc, 32)).toBe(-1);
+
+    // 停顿超时后旧余量作废
+    expect(wheelStep({ deltaX: 0, deltaY: 40, deltaMode: 0 }, acc, 50)).toBe(0);
+    expect(wheelStep({ deltaX: 0, deltaY: 30, deltaMode: 0 }, acc, 50 + WHEEL_IDLE_MS + 10)).toBe(0);
+    expect(wheelStep({ deltaX: 0, deltaY: 30, deltaMode: 0 }, acc, 50 + WHEEL_IDLE_MS + 26)).toBe(1);
+  });
+
+  it("横向滚轮或双指横滑同样折算成步进；零位移返回 0", () => {
+    const acc = createWheelAccumulator();
+    expect(wheelStep({ deltaX: 0, deltaY: 0, deltaMode: 0 }, acc, 0)).toBe(0);
+    expect(wheelStep({ deltaX: 100, deltaY: 0, deltaMode: 0 }, acc, 10)).toBe(1);
+    expect(wheelStep({ deltaX: -100, deltaY: 0, deltaMode: 0 }, acc, 20)).toBe(-1);
+  });
+
+  it("循环下标在首尾两端平滑回绕", () => {
+    expect(wrapDeckIndex(0, 1, 5)).toBe(1);
+    expect(wrapDeckIndex(4, 1, 5)).toBe(0);
+    expect(wrapDeckIndex(0, -1, 5)).toBe(4);
+    expect(wrapDeckIndex(2, -3, 5)).toBe(4);
+    expect(wrapDeckIndex(0, 1, 0)).toBe(0);
   });
 });
 
@@ -61,45 +136,6 @@ describe("继续游玩大卡的信息标签", () => {
   it("Mod 数为 0 或数不出来时不挂", () => {
     expect(heroTags(summary("原版", { modCount: 0 }))).toEqual([{ kind: "version", mcVersion: "1.21.1" }, { kind: "loader" }]);
     expect(heroTags(summary("损坏", { modCount: null }))).toEqual([{ kind: "version", mcVersion: "1.21.1" }, { kind: "loader" }]);
-  });
-});
-
-describe("最近游玩", () => {
-  it("排除大卡上的实例与没玩过的，按上次游玩倒序截到档位张数", () => {
-    const list = [
-      summary("a", { lastPlayedAt: 10 }),
-      summary("b", { lastPlayedAt: 50 }),
-      summary("当前", { lastPlayedAt: 99 }),
-      summary("没玩过"),
-      summary("c", { lastPlayedAt: 30 }),
-      summary("d", { lastPlayedAt: 40 }),
-      summary("e", { lastPlayedAt: 20 }),
-    ];
-    expect(recentInstances(list, "当前", 4).map((i) => i.id)).toEqual(["b", "d", "c", "e"]);
-    expect(recentInstances(list, null, 6).map((i) => i.id)).toEqual(["当前", "b", "d", "c", "e", "a"]);
-    expect(recentInstances([summary("没玩过")], null, 4)).toEqual([]);
-  });
-});
-
-describe("「换一个」菜单", () => {
-  const many = Array.from({ length: 11 }, (_, i) => summary(`实例${i}`, { lastPlayedAt: 1000 - i, mcVersion: i === 3 ? null : `1.${i}` }));
-
-  it("按新近度最多 8 个，当前项标出，版本识别不出时没有版本", () => {
-    const options = switchOptions(many, "实例0");
-    expect(options).toHaveLength(SWITCH_MENU_LIMIT);
-    expect(options[0]).toEqual({ id: "实例0", name: "实例0", current: true, mcVersion: "1.0" });
-    expect(options[3]).toEqual({ id: "实例3", name: "实例3", current: false, mcVersion: null });
-    expect(options.filter((o) => o.current)).toHaveLength(1);
-  });
-
-  it("当前实例排不进前 8 时替换掉第 8 个，总数不变", () => {
-    const options = switchOptions(many, "实例10");
-    expect(options.map((o) => o.id)).toEqual(["实例0", "实例1", "实例2", "实例3", "实例4", "实例5", "实例6", "实例10"]);
-    expect(options[7].current).toBe(true);
-  });
-
-  it("当前实例不在列表里是调用错误", () => {
-    expect(() => switchOptions(many, "已删除")).toThrow("不在实例列表里");
   });
 });
 

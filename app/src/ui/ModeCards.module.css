@@ -1,10 +1,13 @@
+/* 有几个选项就一行几等分：日樱、夜樱、跟随系统三张卡排一行 */
 .modes {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
   gap: var(--sk-space-12);
 }
 
 .card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-10);
@@ -18,7 +21,9 @@
   text-align: left;
   cursor: pointer;
   outline: none;
-  transition: border-color var(--sk-dur-hover) var(--sk-ease);
+  transition:
+    transform var(--sk-spring-tap-dur) var(--sk-spring-tap),
+    border-color var(--sk-dur-hover) var(--sk-ease);
 }
 
 .card:hover,
@@ -26,21 +31,48 @@
   border-color: var(--sk-accent-line);
 }
 
-.card[aria-checked="true"] {
+/* 选中外环画在常驻叠层上，只淡入淡出，与外框描边色的过渡同步 */
+.card::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
   outline: 3px solid var(--sk-accent-soft);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--sk-dur-hover) var(--sk-ease);
+}
+
+.card[aria-checked="true"]::after {
+  opacity: 1;
 }
 
 .card:focus-visible {
   box-shadow: var(--sk-focus);
 }
 
-/* ---- 迷你预览：颜色只取外观预览令牌，经组件私有变量分到各部件 ---- */
+/* 可点的卡按下微缩：点已选中的那张也有回应 */
+.card:active {
+  transform: scale(0.99);
+}
+
+/* 减少动画：不缩放，按下时瞬时降到 0.85 不透明度 */
+:global([data-sk-reduced]) .card:active {
+  transform: none;
+  opacity: 0.85;
+  transition: none;
+}
+
+/* ---- 迷你预览：底色、边框、文字线与胶囊取外观预览令牌，经组件私有变量分到各部件；花枝用插画自己的固定调色板 ---- */
 .mini {
+  position: relative;
   box-sizing: border-box;
   display: flex;
-  gap: var(--sk-space-6);
+  flex-direction: column;
+  justify-content: flex-end;
   height: 118px;
   padding: var(--sk-space-8);
+  overflow: hidden;
   border: 1px solid var(--mini-line);
   border-radius: var(--sk-r-sm);
   background: var(--mini-bg);
@@ -48,14 +80,12 @@
 
 .mini[data-mode="day"] {
   --mini-bg: var(--sk-preview-day-bg);
-  --mini-surface: var(--sk-preview-day-surface);
   --mini-line: var(--sk-preview-day-line);
   --mini-line-2: var(--sk-preview-day-line-2);
 }
 
 .mini[data-mode="night"] {
   --mini-bg: var(--sk-preview-night-bg);
-  --mini-surface: var(--sk-preview-night-surface);
   --mini-line: var(--sk-preview-night-line);
   --mini-line-2: var(--sk-preview-night-line-2);
 }
@@ -84,71 +114,68 @@
   --mini-accent: var(--sk-preview-night-moss);
 }
 
-.side {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--sk-space-4);
-  width: 22px;
-  padding-top: var(--sk-space-4);
-  border-radius: var(--sk-r-xs);
-  background: var(--mini-surface);
-}
-
-.side > i {
-  width: 10px;
-  height: 10px;
-  border-radius: var(--sk-space-2);
-  background: var(--mini-line-2);
-}
-
-.side > i[data-accent] {
-  background: var(--mini-accent);
-}
-
-.main {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: var(--sk-space-4);
-  min-width: 0;
-}
-
-.bar {
-  height: 8px;
-  width: 46%;
-  border-radius: var(--sk-space-2);
-  background: var(--mini-line-2);
-}
-
-.hero {
-  position: relative;
-  flex: 1;
-  border-radius: var(--sk-r-xs);
-  background: var(--mini-surface);
-}
-
-.hero > b {
+/*
+ * 插画框挪出预览的右上角：主枝从框外伸进来，探出去的部分由预览的圆角裁掉。
+ * 两个类名才压得过插画组件自己的相对定位
+ */
+.mini .branch {
   position: absolute;
-  left: var(--sk-space-8);
-  bottom: var(--sk-space-8);
-  width: 32px;
+  top: -22px;
+  right: -8px;
+}
+
+/* 左下：两条中性文字线，下面一枚强调色胶囊 */
+.copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sk-space-4);
+}
+
+.copy > i {
+  height: 6px;
+  border-radius: var(--sk-space-2);
+  background: var(--mini-line-2);
+}
+
+.copy > i:first-child {
+  width: 58%;
+}
+
+.copy > i + i {
+  width: 36%;
+}
+
+.copy > b {
+  width: 30px;
   height: 10px;
+  margin-top: var(--sk-space-2);
   border-radius: var(--sk-r-pill);
   background: var(--mini-accent);
 }
 
-.row {
+/*
+ * 跟随系统：日樱在左、夜樱在右，两幅并排各占一半，每半都是完整的一小幅。
+ * 中间的分界是夜樱那半的左边框；外侧圆角只留在整块的四角
+ */
+.split {
   display: flex;
-  gap: var(--sk-space-4);
-  height: 22px;
 }
 
-.row > i {
+.split > .mini {
   flex: 1;
-  border-radius: var(--sk-r-xs);
-  background: var(--mini-surface);
+  min-width: 0;
+}
+
+.split > .mini[data-mode="day"] {
+  border-right: none;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.split > .mini[data-mode="night"] {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
 }
 
 /* ---- 标签行：图标 + 名称与说明 + 单选圆 ---- */
@@ -188,6 +215,7 @@
   border: 1.5px solid var(--sk-line-strong);
   border-radius: var(--sk-r-pill);
   background: var(--sk-surface);
+  transition: border-color var(--sk-dur-hover) var(--sk-ease);
 }
 
 .radio::after {
@@ -209,4 +237,9 @@
 
 [aria-checked="true"] > .label > .radio::after {
   transform: scale(1);
+}
+
+/* 减少动画：内圆不缩放，选中即到位 */
+:global([data-sk-reduced]) .radio::after {
+  transition: none;
 }

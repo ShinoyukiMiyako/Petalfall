@@ -1,0 +1,101 @@
+name: 等 Windows 交叉编译工具链装好
+description: 等 xwin-toolchain 在后台装的系统包与 Rust 工具链都装完，任何一串失败就让作业失败，再核对并记录装上的版本
+
+outputs:
+  xwin-cache-sha256:
+    description: xwin 缓存里 crt、sdk 下普通文件的 SHA-256 摘要，算法见「核对并记录工具链版本」一步
+    value: ${{ steps.verify.outputs.xwin-cache-sha256 }}
+runs:
+  using: composite
+  steps:
+    # 两串后台安装哪串先失败就先报哪串：钉的 apt 版本被 Ubuntu 下架时，不用再等 cargo-xwin 编完、CRT 下完。
+    # 后台的输出在这里按串贴进日志。作业的 timeout-minutes 兜底，这里另设一个上限，卡住时报得出是在等哪一串。
+    - name: 等后台安装结束
+      shell: bash
+      run: |
+        state="$RUNNER_TEMP/xwin-toolchain"
+        if [ ! -f "$state/paths.env" ]; then
+          echo "::error::没找到 xwin-toolchain 的后台安装记录：这一步之前要先跑 ./.github/actions/xwin-toolchain"
+          exit 1
+        fi
+        report() {
+          echo "::group::后台安装 $1 的输出"
+          cat "$state/$1.log"
+          echo "::endgroup::"
+        }
+        deadline=$((SECONDS + 2700))
+        pending=(apt rust)
+        while [ "${#pending[@]}" -gt 0 ]; do
+          left=()
+          for task in "${pending[@]}"; do
+            if [ ! -f "$state/$task.status" ]; then
+              left+=("$task")
+              continue
+            fi
+            report "$task"
+            status="$(cat "$state/$task.status")"
+            if [ "$status" != 0 ]; then
+              echo "::error::后台安装 $task 失败，退出码 $status，输出见上面的分组"
+              exit 1
+            fi
+          done
+          pending=("${left[@]}")
+          if [ "${#pending[@]}" -eq 0 ]; then
+            break
+          fi
+          if [ "$SECONDS" -ge "$deadline" ]; then
+            for task in "${pending[@]}"; do
+              report "$task"
+            done
+            echo "::error::等后台安装 ${pending[*]} 超过 45 分钟还没结束"
+            exit 1
+          fi
+          sleep 2
+        done
+
+    # 在这一步核对 PATH 上实际找到的是不是 xwin-toolchain 装的那份。
+    # 同一个 CRT、SDK 版本号下微软还会换补丁版的包，版本号说明不了下到的是哪一份，另记一个缓存内容的摘要；
+    # 在自托管机的 <XWIN_CACHE_DIR>/xwin 下按同样的命令算一遍就能比对；--text 让每行的格式不随平台的默认读取模式变。
+    # 版本号的首行用 sed 取：head 提前关管道会让前面的命令收到 SIGPIPE，在 pipefail 下整步失败。
+    - id: verify
+      name: 核对并记录工具链版本
+      shell: bash
+      run: |
+        . "$RUNNER_TEMP/xwin-toolchain/paths.env"
+        expect_on_path() {
+          local found
+          if ! found="$(command -v "$1")"; then
+            echo "::error::PATH 上找不到 $1"
+            exit 1
+          fi
+          if [ "$found" != "$2" ]; then
+            echo "::error::PATH 上的 $1 是 $found，应为 $2"
+            exit 1
+          fi
+        }
+        expect_on_path clang-cl "$SHIM_BIN/clang-cl"
+        for tool in clang lld-link llvm-lib llvm-rc llvm-dlltool; do
+          expect_on_path "$tool" "$LLVM_BIN/$tool"
+        done
+        if [ ! -s "$XWIN_CACHE_DIR/xwin/DONE" ]; then
+          echo "::error::$XWIN_CACHE_DIR/xwin 下没有 cargo-xwin 的 DONE 记录，构建时会重新联网下载"
+          exit 1
+        fi
+        xwin_digest="$(cd "$XWIN_CACHE_DIR/xwin" && find crt sdk -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum --text | sha256sum | cut -d ' ' -f 1)"
+
+        echo "node $(node --version)，npm $(npm --version)，pnpm $(pnpm --version)（$(command -v pnpm)）"
+        rustup --version
+        rustc --version
+        cargo --version
+        rustup target list --installed
+        cargo xwin --version
+        clang-cl --version | sed -n 1p
+        lld-link --version
+        echo "makensis $(makensis -VERSION)"
+        nasm -v
+        dpkg-query -W nsis nasm "clang-$LLVM_MAJOR" "lld-$LLVM_MAJOR" "llvm-$LLVM_MAJOR"
+        for name in XWIN_CACHE_DIR XWIN_VERSION XWIN_CRT_VERSION XWIN_SDK_VERSION; do
+          echo "$name=${!name}"
+        done
+        echo "xwin 缓存里 crt、sdk 下普通文件的 SHA-256 摘要：$xwin_digest"
+        echo "xwin-cache-sha256=$xwin_digest" >> "$GITHUB_OUTPUT"

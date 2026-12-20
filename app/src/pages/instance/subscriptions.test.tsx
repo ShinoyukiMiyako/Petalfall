@@ -17,11 +17,15 @@ import type { InstalledMod, UpdateCandidate } from "../../ipc/mods";
 import { CORE_EVENT } from "../../ipc/tasks";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
+import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import { routeKey, type InstanceTab } from "../../state/route";
-import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
+import { sessionOf } from "../../state/selectors";
+import type { SessionState } from "../../state/session";
+import { render, stepFrames, stubMatchMedia, stubResizeObserver } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
-import { bootOverrides, configDto, deferred, emit, instanceDto, resetRecorder, settle } from "../../test/launcher";
+import { bootOverrides, configDto, deferred, emit, instanceDto, memoryAdviceDto, resetRecorder, settle } from "../../test/launcher";
+import { MORE_MENU_LABEL } from "../../ui/MoreMenu";
 import { RemoteImageProvider } from "../../ui/remote-image";
 import { HERO_COPY, OVERVIEW_COPY } from "./copy";
 import InstancePage from "./index";
@@ -144,7 +148,6 @@ const ID = "樱花生存";
 const OTHER = "创造";
 const NOW = new Date(2026, 9, 31, 12, 0, 0).getTime();
 
-let view: Rendered | undefined;
 let launcher: LauncherApi;
 let nav: NavApi;
 let commits = 0;
@@ -167,18 +170,20 @@ const flush = () =>
   });
 
 async function open(tab: InstanceTab, id = ID) {
-  view = render(
-    <LauncherProvider>
-      <ShellProvider>
-        <RemoteImageProvider resolve={(url) => Promise.resolve(url)}>
-          <Probe />
-          <Profiler id="page" onRender={() => void (commits += 1)}>
-            <Routed />
-          </Profiler>
-          <OverlayRoot />
-        </RemoteImageProvider>
-      </ShellProvider>
-    </LauncherProvider>,
+  render(
+    <AppearanceProvider initial={DEFAULT_APPEARANCE}>
+      <LauncherProvider>
+        <ShellProvider>
+          <RemoteImageProvider resolve={(url) => Promise.resolve(url)}>
+            <Probe />
+            <Profiler id="page" onRender={() => void (commits += 1)}>
+              <Routed />
+            </Profiler>
+            <OverlayRoot />
+          </RemoteImageProvider>
+        </ShellProvider>
+      </LauncherProvider>
+    </AppearanceProvider>,
   );
   await flush();
   act(() => nav.go({ page: "instance", id, tab }));
@@ -190,17 +195,25 @@ async function launch(id: string) {
     await launcher.actions.launch(id);
     await settle(20);
   });
-  expect(launcher.state.session).toMatchObject({ instanceId: id, phase: "running" });
+  expect(sessionOf(launcher.state, id)).toMatchObject({ instanceId: id, phase: "running" });
 }
 
-/** 20 批日志，每批一行；之后会话里正好 20 行。 */
+/** 这个实例此刻那条会话；没有就抛错。 */
+function sessionFor(id: string): SessionState {
+  const session = sessionOf(launcher.state, id);
+  if (session === null) throw new Error(`「${id}」没有会话`);
+  return session;
+}
+
+/** 给这个实例的那一局推 20 批日志，每批一行；之后它的会话里正好 20 行。 */
 function logs(id: string) {
+  const sessionId = sessionFor(id).taskId;
   for (let i = 1; i <= 20; i++) {
     act(() => {
-      emit(GAME_LOG_EVENT, { version_id: id, lines: [{ level: i % 5 === 0 ? "warn" : "info", source: "game", text: `第 ${i} 行` }] });
+      emit(GAME_LOG_EVENT, { session_id: sessionId, version_id: id, lines: [{ level: i % 5 === 0 ? "warn" : "info", source: "game", text: `第 ${i} 行` }] });
     });
   }
-  expect(launcher.state.session?.logs).toHaveLength(20);
+  expect(sessionFor(id).logs).toHaveLength(20);
 }
 
 function mod(fileName: string, name: string): InstalledMod {
@@ -219,6 +232,9 @@ function mod(fileName: string, name: string): InstalledMod {
 const settings: InstanceSettingsDto = {
   description: null,
   cover: null,
+  cover_image: null,
+  background: "follow",
+  background_image: null,
   isolation: "follow_global",
   memory_mb: null,
   java: "auto",
@@ -287,25 +303,22 @@ beforeEach(() => {
   ipc.overrides.set("launch_game", () => ({ pid: 4242 }));
   ipc.overrides.set("get_instance_settings", () => settings);
   ipc.overrides.set("list_mods", () => [mod("sodium.jar", "Sodium"), mod("lithium.jar", "Lithium")]);
-  ipc.overrides.set("check_updates", () => []);
+  ipc.overrides.set("check_updates", () => ({ checked: ["lithium.jar", "sodium.jar"], candidates: [] }));
   ipc.overrides.set("list_instance_content", () => ({
     resource_packs: [],
     shader_packs: [],
-    worlds: [{ dir_name: "w1", level_status: "ok", level_error: null, name: "新世界", mode: "survival", last_played: NOW - 60_000, size_bytes: 1024, modified_at: null }],
+    worlds: [{ dir_name: "w1", level_status: "ok", level_error: null, name: "新世界", mode: "survival", last_played: NOW - 60_000, game_version: null, size_bytes: 1024, modified_at: null }],
   }));
-  ipc.overrides.set("detect_java", () => [{ path: "C:/Java/jdk-21/bin/java.exe", version: { major: 21, minor: 0, security: 5, build: 0, raw: "21.0.5" }, is_64bit: true, vendor: "Microsoft", source: "registry", missing_files: [] }]);
-  ipc.overrides.set("memory_advice", () => ({ total_mb: 32768, available_mb: 16000, tier: "modded", recommended_mb: 6144 }));
+  ipc.overrides.set("detect_java", () => [{ path: "C:/Java/jdk-21/bin/java.exe", version: { major: 21, minor: 0, security: 5, patch: 0, build: 0, raw: "21.0.5" }, is_64bit: true, vendor: "Microsoft", source: "registry", missing_files: [] }]);
+  ipc.overrides.set("memory_advice", () => memoryAdviceDto({ version_id: ID }));
   ipc.overrides.set("last_crash", () => crash);
   ipc.overrides.set("last_launch_log", () => null);
   ipc.overrides.set("list_history", () => history);
-  ipc.overrides.set("rollback_checks", () => history.map((e) => ({ event_id: e.id, can_rollback: e.kind === "update", reason: e.kind === "update" ? null : "安装事件不支持回滚" })));
+  ipc.overrides.set("rollback_checks", () => history.map((e) => ({ event_id: e.id, can_rollback: e.kind === "update", reason: e.kind === "update" ? null : { kind: e.kind } })));
 });
 
 afterEach(() => {
-  view?.unmount();
-  view = undefined;
   vi.unstubAllGlobals();
-  vi.useRealTimers();
 });
 
 describe("实例详情：本实例运行中，20 批游戏日志", () => {
@@ -387,7 +400,9 @@ describe("实例详情：本实例的进度在走", () => {
     expect(percent(progress)).toBe("50%");
     expect(document.body.textContent).toContain(HERO_COPY.installing("50%"));
     if (tab === "overview") {
-      const banner = OVERVIEW_COPY.installProgress("50%", formatSpeed(1_000_000), formatBytes(40_000));
+      // 横幅的百分数与进度条同一份平滑：逐帧走到这一批的进度，只改文字节点，不让任何部件重渲染
+      await stepFrames(40);
+      const banner = `50%${OVERVIEW_COPY.installProgressTail(formatSpeed(1_000_000), formatBytes(40_000))}`;
       expect(document.body.textContent).toContain(banner);
     }
     expect(renders).toEqual(before);
@@ -413,7 +428,44 @@ describe("实例详情：本实例的进度在走", () => {
       });
     }
     expect(document.body.textContent).toContain(HERO_COPY.installing("50%"));
-    if (tab === "overview") expect(document.body.textContent).toContain(OVERVIEW_COPY.installProgress("50%", formatSpeed(1_000_000), formatBytes(40_000)));
+    if (tab === "overview") {
+      await stepFrames(40);
+      expect(document.body.textContent).toContain(`50%${OVERVIEW_COPY.installProgressTail(formatSpeed(1_000_000), formatBytes(40_000))}`);
+    }
+    expect(renders).toEqual(before);
+  });
+
+  it("新建报了在第几步，再来 20 次下载进度：横幅写整体百分比与第几步、不写这一批的总量，头图、标签条与概览不重渲染", async () => {
+    const name = "周末生存";
+    ipc.overrides.set("install_version", () => new Promise(() => undefined));
+    await open("overview");
+    await act(async () => {
+      await launcher.actions.createInstance({ name, mcVersion: "1.21.1", loader: "fabric", loaderVersion: "0.16.10", cover: "cherry_planks" });
+      await settle(20);
+    });
+    act(() => nav.go({ page: "instance", id: name, tab: "overview" }));
+    await flush();
+    const task = launcher.state.tasks.find((t) => t.instanceId === name);
+    if (task === undefined || task.status !== "running") throw new Error("新建任务应在进行中");
+    const before = { ...renders };
+    act(() => {
+      emit(CORE_EVENT, { kind: "phase", task_id: `${task.id}#1`, plan: ["metadata", "downloads", "template"], index: 1 });
+    });
+    for (let i = 1; i <= 20; i++) {
+      act(() => {
+        emit(CORE_EVENT, { kind: "download", task_id: `${task.id}#1`, total: 40, finished: i, bytes: i * 1000, total_bytes: 40_000, transferred: i * 1000, speed: 1_000_000 });
+      });
+    }
+    // 权重 1 + 30 + 1 = 32，第一步占 1，下载这一步走了一半：(1 + 15) / 32
+    const progress = launcher.state.tasks.find((t) => t.id === task.id)?.progress;
+    if (progress === undefined) throw new Error("新建任务不见了");
+    expect(progress).toBeCloseTo(16 / 32, 10);
+    expect(document.body.textContent).toContain(HERO_COPY.installing("50%"));
+    await stepFrames(40);
+    expect(document.body.textContent).toContain(`50%${OVERVIEW_COPY.installStepProgressTail("第 2 步，共 3 步：下载所需文件", formatSpeed(1_000_000))}`);
+    expect(document.body.textContent).not.toContain(formatBytes(40_000));
+    // 头图胶囊的副行放不下整句，写短的
+    expect(document.body.textContent).toContain("下载所需文件 · 第 2/3 步");
     expect(renders).toEqual(before);
   });
 
@@ -423,18 +475,17 @@ describe("实例详情：本实例的进度在走", () => {
     await open("overview");
     act(() => void launcher.actions.launch(ID));
     await flush();
-    const session = launcher.state.session;
-    if (session === null) throw new Error("启动后应有会话");
+    const session = sessionFor(ID);
     const step = (finished: number) =>
       act(() => {
-        emit(LAUNCH_PHASE_EVENT, { task_id: session.taskId, phase: "downloading", stage_index: 3, download: { finished, total: 100, bytes: 0, total_bytes: null, speed: 2048 } });
+        emit(LAUNCH_PHASE_EVENT, { task_id: session.taskId, phase: "downloading", stage_index: 4, download: { finished, total: 100, bytes: 0, total_bytes: null, speed: 2048 } });
       });
     step(0);
     await flush();
-    expect(launcher.state.session?.phase).toBe("downloading");
+    expect(sessionFor(ID).phase).toBe("downloading");
     const before = { ...renders };
     for (let i = 1; i <= 20; i++) step(i);
-    expect(launcher.state.session?.download?.done).toBe(20);
+    expect(sessionFor(ID).download?.done).toBe(20);
     expect(document.body.textContent).toContain(SESSION_COPY.downloadProgress(20, 100, 2048));
     expect(renders).toEqual(before);
   });
@@ -445,21 +496,20 @@ describe("实例详情：本实例的进度在走", () => {
     await open("logs");
     act(() => void launcher.actions.launch(ID));
     await flush();
-    const session = launcher.state.session;
-    if (session === null) throw new Error("启动后应有会话");
+    const session = sessionFor(ID);
     const step = (finished: number) =>
       act(() => {
-        emit(LAUNCH_PHASE_EVENT, { task_id: session.taskId, phase: "downloading", stage_index: 3, download: { finished, total: 100, bytes: 0, total_bytes: null, speed: 2048 } });
+        emit(LAUNCH_PHASE_EVENT, { task_id: session.taskId, phase: "downloading", stage_index: 4, download: { finished, total: 100, bytes: 0, total_bytes: null, speed: 2048 } });
       });
     step(0);
     await flush();
-    expect(launcher.state.session?.phase).toBe("downloading");
+    expect(sessionFor(ID).phase).toBe("downloading");
     expect(renders.LogConsole).toBeGreaterThan(0);
-    const logsBefore = launcher.state.session?.logs;
+    const logsBefore = sessionFor(ID).logs;
     const before = { ...renders };
     for (let i = 1; i <= 20; i++) step(i);
-    expect(launcher.state.session?.download?.done).toBe(20);
-    expect(launcher.state.session?.logs).toBe(logsBefore);
+    expect(sessionFor(ID).download?.done).toBe(20);
+    expect(sessionFor(ID).logs).toBe(logsBefore);
     expect(renders).toEqual(before);
   });
 });
@@ -541,7 +591,7 @@ describe("实例详情的弹窗：本实例运行中、另一个实例在补全"
     }));
     await open("overview");
     const taskId = await busyAround();
-    act(() => control("button", HERO_COPY.more).click());
+    act(() => control("button", MORE_MENU_LABEL).click());
     act(() => control('[role="menuitem"]', HERO_COPY.exportModpack).click());
     await flush();
     expect((dialogTitled("导出整合包").querySelector('input[value="1.0.0"]') as HTMLInputElement | null)?.value).toBe("1.0.0");
@@ -575,7 +625,7 @@ describe("Mod 标签：本实例的更新任务在跑", () => {
 
   it("20 次下载进度：表格不重渲染，摘要行的进度条照走，这一行的更新键照旧挡着", async () => {
     ipc.overrides.set("list_mods", () => [{ ...mod("sodium.jar", "Sodium"), source }, mod("lithium.jar", "Lithium")]);
-    ipc.overrides.set("check_updates", (): UpdateCandidate[] => [{ file_name: "sodium.jar", title: "Sodium", current_version_id: "v1", current_version_number: "1.0.0", latest }]);
+    ipc.overrides.set("check_updates", () => ({ checked: ["lithium.jar", "sodium.jar"], candidates: [{ file_name: "sodium.jar", title: "Sodium", current_version_id: "v1", current_version_number: "1.0.0", latest }] }));
     ipc.overrides.set("update_mod", () => new Promise(() => undefined));
     await open("mods");
     const rowUpdate = () => {
@@ -654,7 +704,7 @@ describe("Mod 标签的批量条与更新预览：另一个实例在运行、第
     });
     ipc.overrides.set("last_crash", () => null);
     ipc.overrides.set("list_mods", () => [modWithSource("sodium.jar", "Sodium", "AANobbMI"), modWithSource("lithium.jar", "Lithium", "gvQqBUqZ")]);
-    ipc.overrides.set("check_updates", () => [candidate("sodium.jar", "Sodium", "AANobbMI"), candidate("lithium.jar", "Lithium", "gvQqBUqZ")]);
+    ipc.overrides.set("check_updates", () => ({ checked: ["lithium.jar", "sodium.jar"], candidates: [candidate("sodium.jar", "Sodium", "AANobbMI"), candidate("lithium.jar", "Lithium", "gvQqBUqZ")] }));
     ipc.overrides.set("mod_update_changelog", () => ({ version_id: "AANobbMI-v2", format: "markdown", body: "- 修复了区块边缘的闪烁" }));
     ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
     await open("mods");

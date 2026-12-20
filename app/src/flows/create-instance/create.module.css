@@ -1,12 +1,16 @@
 /*
  * 新建实例弹窗（lg、主体无内边距）：左栏预览与步骤导航，右栏当前步骤。
- * 弹窗挂在浮层根里，窗口三档下尺寸不变：主体固定高，换步时弹窗不随内容忽高忽低，960 × 720 下也放得下。
+ * 弹窗挂在浮层根里，窗口三档下尺寸不变：主体固定高，换步时弹窗不随内容忽高忽低，960 × 640 下也放得下。
  * 尺寸常量写成具名变量；色值、圆角、阴影、间距一律取令牌。
  */
 
+/*
+ * 主体高 436：最小窗口 640 高时，扣掉弹窗层上下留白 2 × 24、上下描边、头部 84（56 的标题图标加上下内边距）与底栏 69，
+ * 主体最多 437。主体再高，最小窗口里弹窗主体每一步都多出几像素的滚动，和步骤自己的滚动条叠成两条
+ */
 .layout {
   --cr-rail-width: 232px;
-  --cr-body-height: 440px;
+  --cr-body-height: 436px;
   display: grid;
   grid-template-columns: var(--cr-rail-width) minmax(0, 1fr);
   height: var(--cr-body-height);
@@ -14,10 +18,9 @@
 
 /* ---------------------------------------------------------------- 底栏 */
 
+/* 两句提示叠在同一格：宽度取长的那句，换步时只交叉淡化，右边按钮行的宽度不变 */
 .footHint {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sk-space-4);
+  display: inline-grid;
   min-width: 0;
   overflow: hidden;
   color: var(--sk-text-2);
@@ -25,15 +28,107 @@
   white-space: nowrap;
 }
 
+.footHintLine {
+  display: inline-flex;
+  grid-area: 1 / 1;
+  align-items: center;
+  gap: var(--sk-space-4);
+  opacity: 0;
+  transition: opacity var(--sk-dur-out) var(--sk-ease-in);
+}
+
+.footHintLine[data-current] {
+  opacity: 1;
+  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
+}
+
+/*
+ * 按钮行占满提示之外的宽度并靠右：宽度不随按钮增减而变，「上一步」出没时「取消」才有位置可让（让位只认定宽的容器）。
+ */
+.footActions {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sk-space-10);
+  min-width: 0;
+}
+
+.footItem {
+  display: flex;
+  flex: none;
+}
+
+/*
+ * 主按钮的前置图标位常驻，「下一步」时透明并缩小；进确认步淡入并弹到原大，与按钮图标位换图标的 pop 同一口径。
+ * 过渡只挂在当前那层：创建中图标位换成加载指示时，换下的那层由按钮自己的脚本淡出，不能被这里的过渡接走
+ */
+.primaryButton [data-glyph]:not([data-leaving]) {
+  transition:
+    opacity var(--sk-dur-in) var(--sk-ease-out),
+    scale var(--sk-spring-pop-dur) var(--sk-spring-pop);
+}
+
+.primaryButton[data-face="next"] [data-glyph] {
+  opacity: 0;
+  scale: 0.6;
+  transition:
+    opacity var(--sk-dur-out) var(--sk-ease-in),
+    scale var(--sk-dur-out) var(--sk-ease-in);
+}
+
+/* 减少动画：不缩放，只淡入淡出 */
+:global([data-sk-reduced]) .primaryButton [data-glyph] {
+  scale: none;
+}
+
+/* 主按钮的文案各一层：只有当前那层不透明，换文案时旧的原地淡出、新的原地淡入 */
+.primaryFace {
+  opacity: 0;
+  transition: opacity var(--sk-dur-out) var(--sk-ease-in);
+}
+
+.primaryFace[data-current] {
+  opacity: 1;
+  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
+}
+
+/*
+ * 「下一步」连同后置箭头铺满按钮（定位基准是按钮自己），按不带前置图标的按钮那样居中：
+ * 左右内边距与文字、箭头的间距取按钮 md 档的同一组令牌，文字与箭头停在原来后置箭头的按钮上的位置
+ */
+.primaryNext {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--sk-space-8) - 1px);
+  padding-inline: var(--sk-space-14);
+}
+
+/* 「创建并开始安装」「正在创建…」两层叠在同一格，接在图标位后面 */
+.primaryLabels {
+  display: inline-grid;
+}
+
+.primaryLabel {
+  grid-area: 1 / 1;
+}
+
 /* ---------------------------------------------------------------- 左栏 */
 
+/*
+ * 竖向正好放满主体的 436：上内边距 16 + 预览卡 130（卡面 128 加上下 1px 描边）+ 间距 16 + 六行步骤 6 × 42 加行距 5 × 2
+ * + 下内边距 12。上内边距与右栏步骤的上内边距对齐，省下的只从底下扣。多 1px 就会常驻一条滚动条，还把内容挤窄一个滚动条宽
+ */
 .rail {
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-16);
   min-width: 0;
   min-height: 0;
-  padding: var(--sk-space-16) var(--sk-space-16) var(--sk-space-18) var(--sk-space-22);
+  padding: var(--sk-space-16) var(--sk-space-16) var(--sk-space-12) var(--sk-space-22);
   border-right: 1px solid var(--sk-line);
   overflow-y: auto;
 }
@@ -59,18 +154,27 @@
   padding: var(--sk-space-14) var(--cr-preview-clear) var(--sk-space-12) var(--sk-space-14);
 }
 
+/* 方块左边只有八十来像素，英文名字一行常放不下：最多折成两行 */
 .previewName {
+  display: -webkit-box;
   overflow: hidden;
   color: var(--sk-text);
   font-size: var(--sk-fs-section);
   font-weight: var(--sk-w-title);
   line-height: var(--sk-lh-section);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 
-/* 块级而非弹性盒：版本号加加载器版本可能超宽，块级容器里的行内内容才能出省略号 */
+/*
+ * 块级而非弹性盒：版本号加加载器版本可能超宽，块级容器里的行内内容才能出省略号。版本没到时空着也占一行。
+ * 这一行在方块下沿以下，用负外边距吃掉给方块让出的那一段，占满卡宽
+ */
 .previewMeta {
+  margin-right: calc(var(--sk-space-14) - var(--cr-preview-clear));
+  min-height: var(--sk-lh-caption);
   overflow: hidden;
   color: var(--sk-text-2);
   font-size: var(--sk-fs-caption);
@@ -87,7 +191,20 @@
   vertical-align: middle;
 }
 
+/* 名称与版本行自己写了文字色，盖过卡面给的媒体文字色：卡面显示材质平铺时在这里换 */
+.previewCover[data-source="texture"] .previewName {
+  color: var(--sk-on-media);
+}
+
+.previewCover[data-source="texture"] .previewMeta {
+  color: var(--sk-on-media-2);
+}
+
+/* 定位基准与层叠上下文：当前步的滑块垫在各行按钮之下 */
 .steps {
+  --cr-step-min-height: 42px;
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-2);
@@ -96,15 +213,28 @@
   list-style: none;
 }
 
+/* 当前步的底色：只有一块，换步时沿 translate 滑到新的一行，位置由脚本按当前行写入 */
+.stepMark {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: -1;
+  height: var(--cr-step-min-height);
+  border-radius: var(--sk-r);
+  background: var(--sk-accent-soft);
+  pointer-events: none;
+}
+
+/* 上下内边距 2：有值的行是标签 20 加值行 18，再加上下内边距正好是行的最小高度 42，有值无值的行一样高，滑块的高度对得上 */
 .stepButton {
-  --cr-step-min-height: 42px;
   display: flex;
   align-items: center;
   gap: var(--sk-space-10);
   box-sizing: border-box;
   width: 100%;
   min-height: var(--cr-step-min-height);
-  padding: var(--sk-space-4) var(--sk-space-8);
+  padding: var(--sk-space-2) var(--sk-space-8);
   border: 0;
   border-radius: var(--sk-r);
   background: transparent;
@@ -127,24 +257,57 @@
   box-shadow: var(--sk-focus);
 }
 
+/* 圆点换态（当前、完成、到达过）时底色、描边、字色渐变，和滑过来的当前步底色同一拍，不在换步那一帧突变 */
 .stepDot {
   --cr-step-dot: 24px;
+  --cr-step-dot-border: 1.5px;
+  position: relative;
   display: grid;
   flex: none;
   place-items: center;
   box-sizing: border-box;
   width: var(--cr-step-dot);
   height: var(--cr-step-dot);
-  border: 1.5px solid var(--sk-line-2);
+  border: var(--cr-step-dot-border) solid var(--sk-line-2);
   border-radius: var(--sk-r-pill);
   background: var(--sk-surface);
   color: var(--sk-text-2);
   font-size: var(--sk-fs-micro);
   font-weight: var(--sk-w-title);
   font-variant-numeric: tabular-nums;
+  transition:
+    background-color var(--sk-dur-hover) var(--sk-ease),
+    border-color var(--sk-dur-hover) var(--sk-ease),
+    color var(--sk-dur-hover) var(--sk-ease);
 }
 
+/* 当前步的渐变底与光晕：渐变与投影都不能过渡，画在叠层上，只淡入淡出这一层 */
+.stepDot::before {
+  content: "";
+  position: absolute;
+  inset: calc(var(--cr-step-dot-border) * -1);
+  border-radius: inherit;
+  background: var(--sk-accent-grad);
+  box-shadow: var(--sk-accent-glow);
+  opacity: 0;
+  transition: opacity var(--sk-dur-hover) var(--sk-ease);
+}
+
+/*
+ * 序号与勾号压在叠层之上。格子定死成勾号图标的尺寸、内容居中：序号的行高比图标高，
+ * 不定死的话换成勾号（或退回序号）时格子一帧变高变矮。居中由同一元素上图标位自己的 glyphSlot 提供，这里不另写
+ */
+.stepGlyph {
+  --cr-step-glyph: 12px;
+  position: relative;
+  width: var(--cr-step-glyph);
+  height: var(--cr-step-glyph);
+  line-height: var(--cr-step-glyph);
+}
+
+/* 定位基准：值行退场时抽出布局，跟着正在让位滑动的文字列一起走 */
 .stepText {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -163,15 +326,11 @@
 .stepValue {
   overflow: hidden;
   color: var(--sk-text-2);
-  font-size: var(--sk-fs-micro);
-  line-height: var(--sk-lh-micro);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.stepButton[data-state="current"] {
-  background: var(--sk-accent-soft);
 }
 
 .stepButton[data-state="current"] .stepLabel {
@@ -181,9 +340,11 @@
 
 .stepButton[data-state="current"] .stepDot {
   border-color: transparent;
-  background: var(--sk-accent-grad);
   color: var(--sk-accent-ink);
-  box-shadow: var(--sk-accent-glow);
+}
+
+.stepButton[data-state="current"] .stepDot::before {
+  opacity: 1;
 }
 
 .stepButton[data-state="done"] .stepDot {
@@ -218,7 +379,11 @@
   overflow: hidden;
 }
 
-/* 每一步各自是滚动容器：换步后新内容从顶部开始，不继承上一步的滚动位置 */
+/*
+ * 每一步各自是滚动容器：换步后新内容从顶部开始，不继承上一步的滚动位置。
+ * 块的增删由让位滑过去。滚动锚定照常开着：视野上方的块变高时浏览器挪滚动位置把可见内容留在原处，
+ * 让位认得挂在滚动容器自己身上的这一挪，按抵消后的位移算，不会再从上面滑下来一次
+ */
 .pane {
   display: flex;
   flex: 1;
@@ -255,6 +420,14 @@
   line-height: var(--sk-lh-heading);
 }
 
+/*
+ * 换步后没有可落焦点的选项时，焦点兜底落在标题上（tabIndex=-1，Tab 走不到），只为让读屏从新的一步读起。
+ * 按 Enter 换步之后的程序聚焦照样匹配 :focus-visible，全局兜底会沿整行标题画一圈强调色框，像是标题能操作
+ */
+.stepTitle:focus-visible {
+  outline: none;
+}
+
 .stepBody {
   margin: 0;
   color: var(--sk-text-2);
@@ -286,38 +459,125 @@
 
 /* ---------------------------------------------------------------- 版本与加载器版本：单选列表 */
 
+/* 筛选行不折行：计数的位数变化、字体回落时多出的一两个像素都不能把列表整体推下一行 */
 .filterRow {
   --cr-version-search: 160px;
   display: flex;
   flex: none;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--sk-space-8) var(--sk-space-16);
+  gap: var(--sk-space-16);
+}
+
+.versionSearch,
+.filterFixed {
+  flex: none;
 }
 
 .versionSearch {
   width: var(--cr-version-search);
 }
 
+/* 计数占住筛选行余下的宽度、靠右；清单没到时透明占位，到了原位淡入；真放不下时出省略号而不是换行 */
 .filterCount {
-  margin-left: auto;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
   color: var(--sk-text-2);
   font-size: var(--sk-fs-caption);
   font-variant-numeric: tabular-nums;
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
 }
 
-/* 列表自己滚动，标题与筛选条留在原位；四周留出聚焦环不被滚动裁切的余量 */
+.filterCount[data-pending] {
+  opacity: 0;
+  transition: opacity var(--sk-dur-out) var(--sk-ease-in);
+}
+
+/*
+ * 列表区：占住筛选行下面余下的高度，列表在里面自己滚动，标题与筛选条留在原位。骨架与列表在这一格里交叉淡化，
+ * 比这一格高的骨架被裁掉。四周外扩出聚焦环的余量，右侧再外扩一个滚动条槽宽：列表的槽位常驻、落在步骤的右内边距里，
+ * 筛到只剩几行时滚动条消失，行的右缘与行尾的加载器标签也不横移
+ */
+.listArea {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin: calc(var(--sk-space-4) * -1) calc((var(--sk-space-4) + var(--sk-scrollbar-size)) * -1) calc(var(--sk-space-4) * -1) calc(var(--sk-space-4) * -1);
+  overflow: hidden;
+}
+
+.listFill {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .list {
   display: flex;
   flex: 1;
   flex-direction: column;
   gap: var(--sk-space-6);
   min-height: 0;
-  margin: calc(var(--sk-space-4) * -1);
   padding: var(--sk-space-4);
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
+/* 列表区里不是列表的内容（加载失败、没有结果）：与列表的行左右对齐 */
+.listPad {
+  padding: var(--sk-space-4) calc(var(--sk-space-4) + var(--sk-scrollbar-size)) var(--sk-space-4) var(--sk-space-4);
+}
+
+/* 骨架行与真实的行同高，不被定高的列表区压扁 */
+.skeletonRow {
+  flex: none;
+}
+
+/*
+ * 骨架层里「比平时慢」的说明：排在骨架行之后，靠 sticky 贴住列表区（overflow: hidden 的滚动框）的下沿，
+ * 盖住最后一行骨架的下半截；列表区的高度不因它变。不用绝对定位：骨架层退场时被抽出布局、自己成了定位基准，
+ * 按下沿摆的说明会跟着跳到骨架层的底边（列表区之外）。底色挡住下面的骨架，文字与列表的行左对齐。
+ * 常驻、到点前透明，到点淡入；内容到达时随骨架层整层淡出
+ */
+.skeletonNote {
+  position: sticky;
+  bottom: 0;
+  margin: 0;
+  padding: var(--sk-space-8) var(--sk-space-4) var(--sk-space-4);
+  background: var(--sk-surface);
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  opacity: 0;
+  transition: opacity var(--sk-dur-out) var(--sk-ease-in);
+}
+
+.skeletonNote[data-shown] {
+  opacity: 1;
+  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
+}
+
+/* 列表区下方的说明行（离线缓存）：随内容一起出现，出现时只缩短列表区 */
+.listNoteItem {
+  flex: none;
+}
+
+.listNote {
+  margin: 0;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+}
+
+/*
+ * 行高 56：上下内边距比刻度少 1px，补的是描边，两行文字（20 + 2 + 18）正好放下，与骨架行同高。
+ * 打开快照后有几百行：视野外的行跳过布局与绘制
+ */
 .row {
   --cr-row-height: 56px;
   display: flex;
@@ -328,7 +588,9 @@
   width: 100%;
   min-width: 0;
   min-height: var(--cr-row-height);
-  padding: var(--sk-space-8) var(--sk-space-12);
+  padding: calc(var(--sk-space-8) - 1px) var(--sk-space-12);
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto var(--cr-row-height);
   border: 1px solid var(--sk-line-2);
   border-radius: var(--sk-r);
   background: var(--sk-surface);
@@ -528,7 +790,10 @@
   -webkit-line-clamp: 2;
 }
 
-/* 选中勾：加载器卡与封面样本共用，未选中时缩小隐藏，选中时弹出 */
+/*
+ * 选中勾：加载器卡与封面样本共用，未选中时缩小隐藏，选中时弹出。
+ * 过渡写在目标状态上：选中时淡入、缩放带回弹；取消时淡出更快、缩回不回弹
+ */
 .check {
   --cr-check: 20px;
   position: absolute;
@@ -545,13 +810,16 @@
   opacity: 0;
   scale: 0.5;
   transition:
-    opacity var(--sk-dur-hover) var(--sk-ease),
-    scale var(--sk-spring-pop-dur) var(--sk-spring-pop);
+    opacity var(--sk-dur-out) var(--sk-ease-in),
+    scale var(--sk-dur-out) var(--sk-ease-in);
 }
 
 [aria-checked="true"] > .check {
   opacity: 1;
   scale: 1;
+  transition:
+    opacity var(--sk-dur-in) var(--sk-ease-out),
+    scale var(--sk-spring-pop-dur) var(--sk-spring-pop);
 }
 
 /* ---------------------------------------------------------------- 外观：封面样本 */
@@ -593,11 +861,28 @@
   box-shadow: var(--sk-focus);
 }
 
+/* 画面格：高度由组件给定，卡面晚一拍补上时色样不变高 */
 .swatchArt {
+  position: relative;
+  display: block;
   flex: none;
 }
 
+/* 这一步入场播完才补上的卡面：铺满画面格、垫在方块下面淡入（只动透明度，减少动画下照样淡入） */
+.swatchCover {
+  position: absolute;
+  inset: 0;
+  animation: swatchReveal var(--sk-dur-in) var(--sk-ease-out);
+}
+
+@keyframes swatchReveal {
+  from {
+    opacity: 0;
+  }
+}
+
 .swatchBlock {
+  position: relative;
   display: grid;
   place-items: center;
   height: 100%;
@@ -605,7 +890,7 @@
 
 .swatchLabel {
   overflow: hidden;
-  padding: var(--sk-space-4) var(--sk-space-8);
+  padding: var(--sk-space-4) var(--sk-space-2);
   border-top: 1px solid var(--sk-line);
   font-size: var(--sk-fs-caption);
   font-weight: var(--sk-w-medium);
@@ -629,7 +914,7 @@
 .path {
   color: var(--sk-text-2);
   font-family: var(--sk-mono);
-  font-size: var(--sk-fs-mono-sm);
+  font-size: var(--sk-fs-mono);
   font-weight: var(--sk-w-mono);
   overflow-wrap: anywhere;
   white-space: normal;
@@ -691,10 +976,17 @@
   color: var(--sk-warn);
 }
 
+/* 脚注常驻占位，没勾任何 Mod 项时只是透明：随勾选出没时下面的行不跳 */
 .starterNote {
   margin: 0;
   color: var(--sk-text-2);
   font-size: var(--sk-fs-caption);
+  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
+}
+
+.starterNote[data-hidden] {
+  opacity: 0;
+  transition: opacity var(--sk-dur-out) var(--sk-ease-in);
 }
 
 /* 预计下载：数字等宽，「不含加载器」用弱色跟在后面 */
@@ -713,15 +1005,17 @@
 
 /* ---------------------------------------------------------------- 减少动画 */
 
-/* 只处理带缩放的几处：状态直接切换；只变颜色的过渡不算运动，照常保留 */
-:global([data-sk-reduced]) .check,
+/* 只处理带缩放的几处；只变颜色、透明度的过渡不算运动，照常保留 */
 :global([data-sk-reduced]) .radio::after {
   transition: none;
 }
 
-.slowHint {
-  margin: 0;
-  color: var(--sk-text-2);
-  font-size: var(--sk-fs-caption);
-  line-height: var(--sk-lh-caption);
+/* 选中勾不缩放，只淡入淡出 */
+:global([data-sk-reduced]) .check {
+  scale: 1;
+  transition: opacity var(--sk-dur-out) var(--sk-ease-in);
+}
+
+:global([data-sk-reduced]) [aria-checked="true"] > .check {
+  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
 }

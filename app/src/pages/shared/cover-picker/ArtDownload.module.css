@@ -1,0 +1,111 @@
+.full {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--sk-fs-body);
+  line-height: var(--sk-lh-body);
+  font-weight: var(--sk-w-medium);
+  color: var(--sk-text);
+}
+
+.body {
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text-2);
+}
+
+/*
+ * 状态区按最高的那种状态占位（小号按钮 30，进度是一行文字 20 + 间距 6 + 细进度条 4，也是 30）：
+ * 下载、收尾、失败之间换时部件不变高，居中的弹窗上下沿不跟着抖
+ */
+.status {
+  min-height: 30px;
+  margin-top: var(--sk-space-6);
+}
+
+/* 换了阶段，换上来的状态只淡入：同一块地方换内容，没有位移可言 */
+.actions[data-enter],
+.progress[data-enter],
+.finishing[data-enter] {
+  animation: statusIn var(--sk-dur-in) var(--sk-ease-out);
+}
+
+@keyframes statusIn {
+  from {
+    opacity: 0;
+  }
+}
+
+/* 紧凑档：说明在左、按钮在右；下载中进度占满整行 */
+.compact {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-12);
+  min-width: 0;
+}
+
+.compactBody {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 材质不全时紧凑档也有标题：标题与说明叠成一列占住左侧，与完整档同样的间距 */
+.compactText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  min-width: 0;
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sk-space-10);
+}
+
+.failed {
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-danger);
+}
+
+.progress {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--sk-space-6);
+  min-width: 0;
+}
+
+.progressText {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sk-space-10);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text);
+}
+
+.bytes {
+  flex: none;
+  color: var(--sk-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.finishing {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text-2);
+}

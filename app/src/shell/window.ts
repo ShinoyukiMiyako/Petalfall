@@ -7,7 +7,7 @@
 import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 import { createContext, createElement, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { inTauri } from "../ipc/bridge";
-import { restoreWindowWithoutFocus } from "../ipc/window";
+import { restoreWindowWithoutFocus, revealMainWindow } from "../ipc/window";
 import { onWindowDrop, type DropContentDto, type WindowDropEventDto } from "../ipc/window-drop";
 
 /** 关闭请求：挡住默认关闭后由外壳裁决，确认后再销毁窗口。 */
@@ -53,7 +53,8 @@ export function tauriWindowPort(): WindowPort {
   const win = getCurrentWindow();
   return {
     native: true,
-    show: () => win.show(),
+    // 后端记着上次是否最大化：要最大化的直接最大化地显示，不先以常态闪一下
+    show: () => revealMainWindow(),
     minimize: () => win.minimize(),
     // Tauri 的 unminimize 在 Windows 上会激活窗口，不激活的恢复只能由后端直接调系统接口
     restoreWithoutFocus: () => restoreWindowWithoutFocus(),
@@ -155,18 +156,29 @@ export function useWindowPort(): WindowPort {
  *
  * 「已显示」在那一帧真正触发时才记下：开发构建的 StrictMode 会把布局 effect 装上、拆掉再装一次，
  * 拆掉时那一帧被取消，若提前记下，第二次安装会以为已经显示过而什么都不做，窗口只能等后端兜底。
+ *
+ * 页面 hidden 时这一帧不来，这里不另开出路：宿主只在最小化时把 WebView2 设为不可见，能最小化的窗口已经显示过，
+ * 晚到的 show() 是空操作；启动期 WebView2 在不可见的窗口里照常出帧，这一帧才等得到，宿主不能在显示前把它设为不可见。
+ *
+ * 返回显示这一步落定了没有：show() 应答（显示了，或失败已进控制台）之后为真。要等窗口显示出来再做的后台工作
+ * （外壳预载其余页面）看它，免得和显示窗口抢宿主的 UI 线程；显示失败也照常放行，那些工作不靠窗口显示。
  */
-export function useRevealWindow(ready: boolean): void {
+export function useRevealWindow(ready: boolean): boolean {
   const port = useWindowPort();
   const shown = useRef(false);
+  const [settled, setSettled] = useState(false);
   useLayoutEffect(() => {
     if (!ready || shown.current) return;
     const frame = requestAnimationFrame(() => {
       shown.current = true;
-      port.show().catch((error: unknown) => console.error("窗口没能显示", error));
+      port
+        .show()
+        .catch((error: unknown) => console.error("窗口没能显示", error))
+        .then(() => setSettled(true));
     });
     return () => cancelAnimationFrame(frame);
   }, [port, ready]);
+  return settled;
 }
 
 /** 只为在 JSX 里包一层「首帧后显示窗口」：启动失败页与外壳错误页用。 */

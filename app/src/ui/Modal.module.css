@@ -13,10 +13,6 @@
   padding: var(--sk-space-24);
 }
 
-.layer[data-exiting] {
-  pointer-events: none;
-}
-
 /* 遮罩不加模糊：背后主页的花瓣逐帧更新，模糊会逐帧重算 */
 .scrim {
   position: absolute;
@@ -101,6 +97,13 @@
   line-height: var(--sk-lh-small);
 }
 
+/* 副标题读取中：骨架条占着正好一行字的高度，读到后原位换字，头部不变高 */
+.subtitle[data-pending] {
+  display: flex;
+  align-items: center;
+  height: var(--sk-lh-small);
+}
+
 .close {
   flex: none;
 }
@@ -112,14 +115,35 @@
   overscroll-behavior: contain;
 }
 
-.body[data-padded] {
-  padding: var(--sk-space-14) var(--sk-space-24) var(--sk-space-20);
+/*
+ * 面板形变途中不滚动：从旧位置滑过来的块越出新底边时不冒滚动条。hidden 保留滚动位置；留了槽位的主体槽位照留，宽度不变。
+ * 没留槽位的满版主体只在此刻没有滚动条时才带这个标记（见 Modal.tsx 的 marksBody）
+ */
+.body[data-morphing] {
+  overflow-y: hidden;
 }
 
-/* 底栏按钮右对齐、间距 10；左侧辅助动作推到最左 */
+/*
+ * 滚动条槽位常驻：切标签、换步、骨架换成内容让主体在超出与不超出可视高度之间来回时，主体里的东西不随滚动条出没横移。
+ * 带内边距的主体总有（右内边距少给一个滚动条的宽度，留白与左边一致）；满版主体由调用方选择，
+ * 默认不留，否则贴边的头图右侧会多出一条一直看得见的空槽。
+ */
+.body[data-gutter] {
+  scrollbar-gutter: stable;
+}
+
+.body[data-padded] {
+  padding: var(--sk-space-14) calc(var(--sk-space-24) - var(--sk-scrollbar-size)) var(--sk-space-20) var(--sk-space-24);
+}
+
+/*
+ * 底栏按钮右对齐、间距 10；左侧辅助动作推到最左。一行放不下时换行，不再按右对齐把最左的按钮挤出面板：
+ * 左侧那组留在第一行，右侧那组整组换到下一行靠右；哪一组单独一行仍放不下时，组内再换行
+ */
 .footer {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: var(--sk-space-10);
@@ -130,7 +154,24 @@
 
 .footerStart {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sk-space-10);
+  min-width: 0;
   margin-right: auto;
+}
+
+/*
+ * 右侧那组按钮：整组是底栏里的一项，按自己的整行宽度决定要不要换到下一行，不会留一个在上一行、另一个落到下一行。
+ * 占满左侧那组之外的宽度、组内靠右：调用方放进来的说明（flex: 1、靠左）照旧铺在按钮左边，
+ * 按钮行容器（flex: 1）照旧撑满。min-width: 0：不换行的长说明不把这一组撑出面板，按原样在组内截断
+ */
+.footerEnd {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sk-space-10);
+  min-width: 0;
 }

@@ -4,13 +4,16 @@ import {
   formatBytes,
   formatCount,
   formatDate,
+  formatDateShort,
   formatElapsed,
   formatMemory,
   formatPlaytime,
   formatPlaytimeShort,
   formatRelative,
   formatSpeed,
+  javaVersionText,
   percent,
+  setDateLocale,
 } from "./format";
 
 const KB = 1024;
@@ -172,5 +175,31 @@ describe("日期与钟点", () => {
     expect(formatDate(new Date(2027, 0, 5).getTime())).toBe("2027年1月5日");
     expect(clock(new Date(2026, 9, 30, 19, 4, 12).getTime())).toBe("19:04:12");
     expect(clock(new Date(2026, 9, 30, 9, 5, 7).getTime())).toBe("09:05:07");
+  });
+
+  it("绝对日期跟设定的区域走，设回 zh-CN 后与原来逐字相同", () => {
+    const ts = new Date(2026, 9, 30, 19, 4, 12).getTime();
+    try {
+      setDateLocale("en-US");
+      expect(formatDate(ts)).toBe("October 30, 2026");
+      expect(formatDate(new Date(2027, 0, 5).getTime())).toBe("January 5, 2027");
+      expect(formatDateShort(ts)).toBe("Oct 30, 2026");
+    } finally {
+      setDateLocale("zh-CN");
+    }
+    expect(formatDate(ts)).toBe("2026年10月30日");
+    expect(formatDateShort(ts)).toBe("2026年10月30日");
+  });
+});
+
+describe("Java 版本号", () => {
+  it("Java 8 及更早的写成 8u51，与托管 Java 更新一行的写法一致", () => {
+    expect(javaVersionText({ major: 8, minor: 0, security: 0, patch: 0, build: 421, raw: "1.8.0_421" })).toBe("8u421");
+    expect(javaVersionText({ major: 7, minor: 0, security: 0, patch: 0, build: 80, raw: "1.7.0_80" })).toBe("7u80");
+  });
+
+  it("9 起照 java -version 答的原样", () => {
+    expect(javaVersionText({ major: 21, minor: 0, security: 13, patch: 1, build: 1, raw: "21.0.13.1" })).toBe("21.0.13.1");
+    expect(javaVersionText({ major: 17, minor: 0, security: 8, patch: 0, build: 7, raw: "17.0.8" })).toBe("17.0.8");
   });
 });

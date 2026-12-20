@@ -119,5 +119,5 @@ export function deleteConfirm(account: Account, accounts: readonly Account[], cu
   else if (next.kind === "last") parts.push(DELETE_COPY.last);
   if (account.kind === "microsoft") parts.push(DELETE_COPY.microsoft);
   if (usedByRunningGame) parts.push(DELETE_COPY.running);
-  return { title: DELETE_COPY.title(account.name), body: parts.join(""), confirmLabel: DELETE_COPY.confirm };
+  return { title: DELETE_COPY.title(account.name), body: DELETE_COPY.body(parts), confirmLabel: DELETE_COPY.confirm };
 }

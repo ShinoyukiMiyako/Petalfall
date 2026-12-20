@@ -1,0 +1,42 @@
+.meter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-10);
+}
+
+.caption {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sk-space-16);
+}
+
+/* 阶段行常驻（没字时是一个不换行空格），这一块的高度与基线从一开始就和有字时一样 */
+.status {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+  min-width: 0;
+}
+
+.phase {
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text);
+}
+
+.slow {
+  margin: 0;
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  color: var(--sk-text-2);
+}
+
+.closeNote {
+  flex: none;
+  margin: 0;
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  color: var(--sk-text-2);
+}

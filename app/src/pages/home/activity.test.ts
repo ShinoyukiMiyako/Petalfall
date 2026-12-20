@@ -1,14 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { PlayDayDto, PlayStatsDto } from "../../state/queries/home";
 import {
-  BAR_MIN_FILL,
-  barFill,
   barValue,
   buildActivity,
   lastDays,
   localDateKey,
   minutesOn,
   monthSummary,
+  monthTopInstances,
   ratioPercent,
   statsRange,
   streakDays,
@@ -149,6 +148,30 @@ describe("月份汇总", () => {
     expect(monthSummary(a, "2026-10").minutes).toBe(expected);
     expect(minutesOn(a, "2026-10-12")).toBe(days[11].minutes);
   });
+
+  it("当月常玩实例按该月累计分钟数倒序汇总，跨月记录不混入", () => {
+    const a = buildActivity(
+      stats([
+        day("2026-09-30", 500, [["旧月", 500]]),
+        day("2026-10-03", 50, [
+          ["创造", 30],
+          ["生存", 20],
+        ]),
+        day("2026-10-20", 110, [
+          ["生存", 90],
+          ["红石", 20],
+        ]),
+      ]),
+      TODAY,
+    );
+    expect(monthTopInstances(a, "2026-10")).toEqual([
+      { versionId: "生存", minutes: 110 },
+      { versionId: "创造", minutes: 30 },
+      { versionId: "红石", minutes: 20 },
+    ]);
+    expect(monthTopInstances(a, "2026-09")).toEqual([{ versionId: "旧月", minutes: 500 }]);
+    expect(monthTopInstances(a, "2026-08")).toEqual([]);
+  });
 });
 
 describe("常玩加载器", () => {
@@ -180,21 +203,22 @@ describe("常玩加载器", () => {
   });
 });
 
-describe("近 7 天柱与累计", () => {
-  it("柱顶数值：满 60 分钟写小时（一位小数，整点不写 .0），否则写分钟", () => {
+describe("近 7 天时长短写与累计", () => {
+  it("日位上方的时长短写只舍不入：满 60 分钟写小时（一位小数，整点不写 .0），否则写分钟", () => {
     expect(barValue(0)).toBe("0m");
     expect(barValue(59)).toBe("59m");
+    // 59.6 分钟取整为 60，与悬停提示的「1 小时」一致
+    expect(barValue(59.6)).toBe("1h");
     expect(barValue(60)).toBe("1h");
+    expect(barValue(65)).toBe("1h");
+    expect(barValue(66)).toBe("1.1h");
     expect(barValue(90)).toBe("1.5h");
-    expect(barValue(125)).toBe("2.1h");
-  });
-
-  it("填充按 7 天最大值，最低 4%，最大值为 0 时全部 4%", () => {
-    expect(barFill(0, 120)).toBe(BAR_MIN_FILL);
-    expect(barFill(3, 120)).toBe(BAR_MIN_FILL);
-    expect(barFill(60, 120)).toBe(0.5);
-    expect(barFill(120, 120)).toBe(1);
-    expect(barFill(0, 0)).toBe(BAR_MIN_FILL);
+    expect(barValue(119)).toBe("1.9h");
+    expect(barValue(120)).toBe("2h");
+    expect(barValue(125)).toBe("2h");
+    expect(barValue(131)).toBe("2.1h");
+    expect(barValue(179)).toBe("2.9h");
+    expect(barValue(600)).toBe("10h");
   });
 
   it("累计时长按整小时四舍五入，占位项不计", () => {

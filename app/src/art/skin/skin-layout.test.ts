@@ -1,5 +1,23 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { AVATAR_SPECS, FACE_RECT, figureLayers, HAT_RECT, skinFormat, type AvatarSize } from "./layout";
+import { armWidth, AVATAR_SPECS, FACE_RECT, HAT_RECT, skinFormat, type AvatarSize } from "./layout";
+
+const avatarCss = readFileSync(new URL("./AccountAvatar.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+/** 选择器恰好是 selector 的那条规则的声明（属性 -> 值）；没有这条规则时为 null。 */
+function declarations(source: string, selector: string): Record<string, string> | null {
+  for (const rule of source.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+    if (!rule[1].split(",").map((s) => s.trim()).includes(selector)) continue;
+    const out: Record<string, string> = {};
+    for (const part of rule[2].split(";")) {
+      const colon = part.indexOf(":");
+      if (colon < 0) continue;
+      out[part.slice(0, colon).trim()] = part.slice(colon + 1).trim().replace(/\s+/g, " ");
+    }
+    return out;
+  }
+  return null;
+}
 
 describe("皮肤格式", () => {
   it("只接受 64 × 64 与 64 × 32", () => {
@@ -8,6 +26,10 @@ describe("皮肤格式", () => {
     expect(skinFormat(128, 128)).toBeNull();
     expect(skinFormat(64, 48)).toBeNull();
     expect(skinFormat(32, 32)).toBeNull();
+  });
+
+  it("臂宽：宽体型 4、细体型 3", () => {
+    expect([armWidth("wide"), armWidth("slim")]).toEqual([4, 3]);
   });
 });
 
@@ -22,55 +44,15 @@ describe("头像", () => {
     expect(FACE_RECT).toEqual({ x: 8, y: 8, w: 8, h: 8 });
     expect(HAT_RECT).toEqual({ x: 40, y: 8, w: 8, h: 8 });
   });
-});
 
-describe("立绘部件", () => {
-  const key = (l: { sx: number; sy: number; w: number; h: number; dx: number; dy: number; mirror: boolean }) =>
-    `${l.sx},${l.sy} ${l.w}x${l.h} -> ${l.dx},${l.dy}${l.mirror ? " 镜像" : ""}`;
-
-  it("新格式宽体型：六个部件内外两层，内层先画", () => {
-    expect(figureLayers("wide", "modern").map(key)).toEqual([
-      "8,8 8x8 -> 4,0",
-      "20,20 8x12 -> 4,8",
-      "44,20 4x12 -> 0,8",
-      "36,52 4x12 -> 12,8",
-      "4,20 4x12 -> 4,20",
-      "20,52 4x12 -> 8,20",
-      "40,8 8x8 -> 4,0",
-      "20,36 8x12 -> 4,8",
-      "44,36 4x12 -> 0,8",
-      "52,52 4x12 -> 12,8",
-      "4,36 4x12 -> 4,20",
-      "4,52 4x12 -> 8,20",
-    ]);
-  });
-
-  it("细体型手臂宽 3，右臂（画面左）从 x = 1 开始", () => {
-    const arms = figureLayers("slim", "modern").filter((l) => l.h === 12 && (l.dx === 1 || l.dx === 12) && l.dy === 8);
-    expect(arms.map(key)).toEqual(["44,20 3x12 -> 1,8", "36,52 3x12 -> 12,8", "44,36 3x12 -> 1,8", "52,52 3x12 -> 12,8"]);
-  });
-
-  it("旧格式：左臂、左腿取右侧镜像，外层只有帽子，取片都不越出 64 × 32", () => {
-    const layers = figureLayers("wide", "legacy");
-    expect(layers.map(key)).toEqual([
-      "8,8 8x8 -> 4,0",
-      "20,20 8x12 -> 4,8",
-      "44,20 4x12 -> 0,8",
-      "44,20 4x12 -> 12,8 镜像",
-      "4,20 4x12 -> 4,20",
-      "4,20 4x12 -> 8,20 镜像",
-      "40,8 8x8 -> 4,0",
-    ]);
-    for (const l of layers) expect(l.sy + l.h).toBeLessThanOrEqual(32);
-  });
-
-  it("所有部件落在 16 × 32 的立绘框内", () => {
-    for (const model of ["wide", "slim"] as const) {
-      for (const l of figureLayers(model, "modern")) {
-        expect(l.dx).toBeGreaterThanOrEqual(0);
-        expect(l.dx + l.w).toBeLessThanOrEqual(16);
-        expect(l.dy + l.h).toBeLessThanOrEqual(32);
-      }
-    }
+  it("当前账户外环画在独立叠层上，换当前账户时只过渡透明度；根元素不切换 box-shadow，也不裁掉方框外的外环", () => {
+    expect(declarations(avatarCss, ".avatar::after")).toMatchObject({
+      "box-shadow": "0 0 0 2px var(--sk-surface), 0 0 0 4px var(--sk-accent)",
+      opacity: "0",
+      transition: "opacity var(--sk-dur-hover) var(--sk-ease)",
+    });
+    expect(declarations(avatarCss, ".avatar[data-current]::after")).toEqual({ opacity: "1" });
+    expect(declarations(avatarCss, ".avatar[data-current]")).toBeNull();
+    expect(declarations(avatarCss, ".avatar")?.overflow).toBeUndefined();
   });
 });

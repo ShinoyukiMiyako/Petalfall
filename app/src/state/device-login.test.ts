@@ -79,7 +79,7 @@ describe("微软设备码登录", () => {
     expect(device(store).status).toBe("requesting");
     await vi.advanceTimersByTimeAsync(1);
     await settle();
-    expect(device(store)).toEqual({ status: "failed", code: DEVICE_CODE_TIMEOUT_CODE, message: "15 秒内没有收到代码", detail: null });
+    expect(device(store)).toEqual({ status: "failed", code: DEVICE_CODE_TIMEOUT_CODE, message: "15 秒内未收到代码", detail: null });
     expect(callsOf(ipc, "cancel_microsoft_login")).toHaveLength(1);
     await pending;
     emit(DEVICE_CODE_EVENT, CODE);
@@ -144,7 +144,7 @@ describe("微软设备码登录", () => {
     expect(store.getState().login).toBeNull();
     expect(store.getState().toasts.at(-1)).toMatchObject({ tone: "success", title: "已登录 Mock_Player", body: "正在启动「生存」" });
     expect(callsOf(ipc, "launch_game")).toEqual([expect.objectContaining({ versionId: "生存", accountUuid: "ms-1", quickPlay: null })]);
-    expect(store.getState().session).toMatchObject({ instanceId: "生存", phase: "preparing", accountName: "Mock_Player" });
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "preparing", accountName: "Mock_Player" }]);
     void pending;
     store.stop();
   });

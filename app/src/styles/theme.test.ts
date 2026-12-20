@@ -34,11 +34,14 @@ const block = (blocks: Block[], selector: string) => {
 };
 
 const ROOT = ":root";
+const TRADITIONAL = ":root:lang(zh-TW)";
+const SIMPLIFIED_IN_TRADITIONAL = ':root:lang(zh-TW) [lang="zh-CN"]';
 const AMETHYST = ':root[data-sk-accent="amethyst"]';
 const MOSS = ':root[data-sk-accent="moss"]';
 const NIGHT = ':root[data-sk-mode="night"]';
 const NIGHT_AMETHYST = ':root[data-sk-mode="night"][data-sk-accent="amethyst"]';
 const NIGHT_MOSS = ':root[data-sk-mode="night"][data-sk-accent="moss"]';
+const LITE = ":root[data-sk-lite]";
 
 const root = block(tokenBlocks, ROOT);
 const inline = block(themeBlocks, "@theme inline");
@@ -71,8 +74,37 @@ const mapped = (prefix: string) =>
   );
 
 describe("令牌声明骨架", () => {
-  it("令牌只在 :root 系列选择器上声明，顺序为 根、强调色、夜樱、夜樱强调色", () => {
-    expect(tokenBlocks.map((b) => b.selector)).toEqual([ROOT, AMETHYST, MOSS, NIGHT, NIGHT_AMETHYST, NIGHT_MOSS]);
+  it("令牌只在 :root 系列选择器上声明，顺序为 根、繁体字体、繁体界面里的简体正文、强调色、夜樱、夜樱强调色、性能模式", () => {
+    expect(tokenBlocks.map((b) => b.selector)).toEqual([ROOT, TRADITIONAL, SIMPLIFIED_IN_TRADITIONAL, AMETHYST, MOSS, NIGHT, NIGHT_AMETHYST, NIGHT_MOSS, LITE]);
+  });
+
+  it("繁体界面只换两个字体栈里的中文字体：微软雅黑换成微软正黑体，其余与根上一致", () => {
+    const traditional = (name: string) => root.get(name)?.replaceAll("Microsoft YaHei", "Microsoft JhengHei");
+    expect([...block(tokenBlocks, TRADITIONAL)]).toEqual([
+      ["--sk-font", traditional("--sk-font")],
+      ["--sk-mono", traditional("--sk-mono")],
+    ]);
+    expect(traditional("--sk-font")).toContain('"Microsoft JhengHei UI", "Microsoft JhengHei"');
+  });
+
+  it("繁体界面里标了简体的正文换回根上的两个字体栈，并重新取一次字体：继承来的是已经算好的正黑体", () => {
+    expect([...block(tokenBlocks, SIMPLIFIED_IN_TRADITIONAL)]).toEqual([
+      ["--sk-font", root.get("--sk-font")],
+      ["--sk-mono", root.get("--sk-mono")],
+      ["font-family", "var(--sk-font)"],
+    ]);
+  });
+
+  it("性能模式块只覆盖这五个令牌，且都是根上已声明的令牌：三档阴影与强调光晕换成透明阴影，卡片底换成表面色", () => {
+    const lite = block(tokenBlocks, LITE);
+    expect([...lite].sort(([a], [b]) => a.localeCompare(b))).toEqual([
+      ["--sk-accent-glow", "0 0 transparent"],
+      ["--sk-card", "var(--sk-surface)"],
+      ["--sk-shadow", "0 0 transparent"],
+      ["--sk-shadow-lg", "0 0 transparent"],
+      ["--sk-shadow-sm", "0 0 transparent"],
+    ]);
+    expect([...lite.keys()].filter((k) => !root.has(k))).toEqual([]);
   });
 
   it("强调色块只覆盖四个强调色基础令牌", () => {
@@ -118,7 +150,7 @@ describe("外观预览令牌", () => {
   });
 
   it("两种明暗的中性色与对应主题块的基础令牌逐个相同", () => {
-    for (const name of ["bg", "surface", "line", "line-2"]) {
+    for (const name of ["bg", "line", "line-2"]) {
       expect(root.get(`--sk-preview-day-${name}`), name).toBe(DAY.get(`--sk-${name}`));
       expect(root.get(`--sk-preview-night-${name}`), name).toBe(NIGHT_VALUES.get(`--sk-${name}`));
     }
@@ -143,8 +175,8 @@ describe("外观预览令牌", () => {
     expect(root.get("--sk-preview-ink")).toBe(DAY.get("--sk-accent-ink"));
   });
 
-  it("声明齐全：4 种中性色 x 2 种明暗、6 种强调色、3 个亮端、1 个对勾色", () => {
-    expect([...root.keys()].filter((k) => PREVIEW.test(k))).toHaveLength(4 * 2 + 6 + 3 + 1);
+  it("声明齐全：3 种中性色 x 2 种明暗、6 种强调色、3 个亮端、1 个对勾色", () => {
+    expect([...root.keys()].filter((k) => PREVIEW.test(k))).toHaveLength(3 * 2 + 6 + 3 + 1);
   });
 });
 
@@ -159,7 +191,7 @@ describe("Tailwind 主题映射", () => {
   it("每个颜色令牌都有 --color-sk-* 工具色，且同名（外观预览令牌只供预览组件引用，不进工具色）", () => {
     const colorTokens = [...root].filter(([k, v]) => isColorValue(k, v) && !k.startsWith("--sk-preview-")).map(([k]) => k).sort();
     const colors = mapped("--color-");
-    expect(colorTokens.length).toBeGreaterThan(60);
+    expect(colorTokens).toHaveLength(58);
     expect([...colors.values()].sort()).toEqual(colorTokens);
     for (const [utility, tokenName] of colors) expect(utility).toBe(tokenName.replace("--sk-", "--color-sk-"));
   });

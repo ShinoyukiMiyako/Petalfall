@@ -60,7 +60,11 @@
   color: var(--sk-text-2);
 }
 
-/* 动作与正文之间在部件间距之外再加 8 */
+/* 动作与正文之间在部件间距之外再加 8。几个按钮并排、留出间距，窄处放不下时折到下一行，仍居中 */
 .action {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sk-space-8);
   margin-top: var(--sk-space-8);
 }

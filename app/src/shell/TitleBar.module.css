@@ -1,21 +1,30 @@
 /*
  * 三列网格：左右两列各占剩余宽度的一半，中列状态岛按内容宽度居中于主列。
- * 右列不小于自身内容宽（max-content），窗口变窄时先压缩左列的标题。
+ * 右列不小于自身内容宽（max-content）。放不下时依次让位：左列先收起面包屑里的「实例库」一段（见 .crumbs），
+ * 再截短实例名，截到左列的下限（.start 的 min-width）为止，之后由状态岛收窄自己的名字。
+ * 左内边距让开伸出侧栏槽位的品牌字标。
  */
 .bar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+  grid-template-columns: minmax(auto, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
   gap: var(--sk-space-12);
   height: 56px;
-  padding-left: var(--sk-space-4);
+  padding-left: var(--sk-space-14);
 }
 
+/*
+ * 左列的下限：两个历史键 70，加上收起「实例库」之后的面包屑；面包屑最多算到 222，是最长的分页名
+ * （英文「Logs and history」连分隔符 150）加 72 的实例名。名字短、分页名短的用不满，只留实际要的那么多，不白占状态岛的地方。
+ * 不认识 calc-size 的旧内核退回第一条：左列没有下限
+ */
 .start {
+  --start-min: 292px;
   display: flex;
   align-items: center;
   gap: var(--sk-space-8);
   min-width: 0;
+  min-width: calc-size(min-content, min(size, var(--start-min)));
 }
 
 .center {
@@ -57,10 +66,40 @@
   transition: color var(--sk-dur-hover) var(--sk-ease);
 }
 
+/*
+ * 「实例库」与其后的实例名、分页名是两个换行单位：一行放得下就并排，放不下时「实例库」独占上一行，
+ * 行框只有一行高、贴着末行摆，上一行落在裁切之外，也就是整段收起。键盘走到它时不许换行，它回到行内，环看得见。
+ * 裁切边外放 4px 给聚焦环；行距要比它大，收起的那一行才不露边
+ */
 .crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-end;
+  align-items: baseline;
+  gap: var(--sk-space-8) var(--sk-space-6);
+  height: var(--sk-lh-heading);
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+
+.crumbs:has(.crumbLink:focus-visible) {
+  flex-wrap: nowrap;
+}
+
+.crumbRoot,
+.crumbHere {
   display: flex;
   align-items: baseline;
   gap: var(--sk-space-6);
+}
+
+.crumbRoot {
+  flex: none;
+}
+
+.crumbHere {
+  min-width: 0;
+  overflow: hidden;
 }
 
 .crumbLink {
@@ -114,16 +153,17 @@
   align-items: center;
   gap: var(--sk-space-8);
   box-sizing: border-box;
-  width: 208px;
+  width: 156px;
   height: 34px;
   padding: 0 var(--sk-space-6) 0 var(--sk-space-10);
   border: 1px solid var(--sk-line);
   border-radius: var(--sk-r-sm);
   background: var(--sk-surface);
   font: inherit;
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
   cursor: text;
   transition:
+    scale var(--sk-spring-tap-dur) var(--sk-spring-tap),
     border-color var(--sk-dur-hover) var(--sk-ease),
     color var(--sk-dur-hover) var(--sk-ease);
 }
@@ -134,7 +174,28 @@
 
 .search:hover {
   border-color: var(--sk-line-2);
-  color: var(--sk-text-2);
+  color: var(--sk-text);
+}
+
+/*
+ * 按压与同一条标题栏上的后退前进键一个手感：伪输入框按按钮的 0.97，方形图标入口按图标按钮的 0.94。
+ * 用独立的 scale 属性：入口跟着账户胶囊滑动的布局动画把 transform 写在行内样式上，写 transform 会被盖掉；
+ * 过渡里也不能有 transform，否则布局动画逐帧写的位移会被拖成一段补间
+ */
+.search:active {
+  scale: 0.97;
+}
+
+.searchIcon:active {
+  scale: 0.94;
+}
+
+/* 减少动画：不缩放，按下时瞬时降到 0.85 不透明度 */
+:global([data-sk-reduced]) .search:active,
+:global([data-sk-reduced]) .searchIcon:active {
+  scale: none;
+  opacity: 0.85;
+  transition: none;
 }
 
 .search:focus-visible,
@@ -166,16 +227,32 @@
   color: var(--sk-text-2);
   cursor: pointer;
   transition:
+    scale var(--sk-spring-tap-dur) var(--sk-spring-tap),
     background-color var(--sk-dur-hover) var(--sk-ease),
     color var(--sk-dur-hover) var(--sk-ease);
 }
 
+/*
+ * 悬停与按下铺半透明叠层，与同一条栏上的窗口三键一致。图标入口落在右上角的氛围晕染里：实色 bg-2 日樱比窗口底深、
+ * 比晕染最浓处浅（夜樱反过来），晕染渐淡的途中总有一处与它一样亮，悬停看不出；叠层不论落在哪一处都朝同一方向压一档。
+ * text-2 留在晕染最浓处的叠层上夜樱悬停最低 3.14:1、按下 2.60:1，图标提到 text；键盘按住空格时只有 :active，按下也写上
+ */
 .searchIcon:hover {
-  background: var(--sk-bg-2);
+  background: var(--sk-fill-hover);
   color: var(--sk-text);
 }
 
-/* ---- 窗口三键：命中区铺满栏高，可见底色只是中间 34×30 的圆角块 ---- */
+.searchIcon:active {
+  background: var(--sk-fill-press);
+  color: var(--sk-text);
+}
+
+/*
+ * ---- 窗口三键：命中区铺满栏高，可见底色只是 34 的圆 ----
+ * 三个圆之间与关闭键到窗口右缘都是 8px：关闭键的圆贴命中区左侧 4px 放，多出的宽度留在右边，
+ * 鼠标甩到右上角仍落在关闭键上。关闭键悬停只染浅红，按下才转正红，免得指针路过时一块红色闪过。
+ * 窗口失焦时字形不降色：text-3 对窗口底日樱只有约 2.1:1，叠上右上角的晕染后日夜都不到 3:1；失焦由标题降色交代。
+ */
 .window {
   display: flex;
   align-self: stretch;
@@ -196,6 +273,10 @@
 
 .winButton[data-close] {
   width: 46px;
+  justify-items: start;
+}
+
+.winButton[data-close] .winFace {
   margin-left: var(--sk-space-4);
 }
 
@@ -203,17 +284,16 @@
   display: inline-grid;
   place-items: center;
   width: 34px;
-  height: 30px;
-  border-radius: var(--sk-r-sm);
+  height: 34px;
+  border-radius: var(--sk-r-pill);
+  /* 焦点环（box-shadow）瞬时出现与消失，不进过渡 */
   transition:
     background-color var(--sk-dur-hover) var(--sk-ease),
-    color var(--sk-dur-hover) var(--sk-ease),
-    box-shadow var(--sk-dur-hover) var(--sk-ease);
+    color var(--sk-dur-hover) var(--sk-ease);
 }
 
 .winButton:hover .winFace {
-  background: var(--sk-bg-3);
-  box-shadow: inset 0 0 0 1px var(--sk-line-2);
+  background: var(--sk-fill-hover);
   color: var(--sk-text);
 }
 
@@ -222,20 +302,15 @@
 }
 
 .winButton[data-close]:hover .winFace {
-  background: var(--sk-win-close);
-  box-shadow: none;
-  color: var(--sk-win-close-ink);
+  background: var(--sk-danger-soft);
+  color: var(--sk-danger);
 }
 
 .winButton[data-close]:active .winFace {
-  background: var(--sk-win-close-active);
+  background: var(--sk-win-close);
   color: var(--sk-win-close-ink);
 }
 
 .winButton:focus-visible .winFace {
   box-shadow: var(--sk-focus);
-}
-
-.bar[data-blurred] .winButton:not(:hover) {
-  color: var(--sk-text-3);
 }

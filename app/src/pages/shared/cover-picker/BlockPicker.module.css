@@ -1,0 +1,139 @@
+/*
+ * 定位基准：材质载入时下载部件退场，被抽出布局、按它到最近定位祖先的偏移绝对定位。没有这一层时那个祖先是弹窗面板，
+ * 而弹窗同一刻开始形变，主体在形变期间带着 transform，成了绝对定位的包含块：偏移按面板量、按主体摆，
+ * 淡出的部件整体下移一个弹窗头部的高度，叠到页签上。这一层自己不随这次变化移动
+ */
+.body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-12);
+  min-width: 0;
+}
+
+.panel {
+  display: flex;
+  justify-content: center;
+}
+
+/* 我的图片页与搜索无结果：与网格视口同高，换页签时弹窗不跳动 */
+.page {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 搜索结果与无结果互换的那一层：接过面板的横向排法，网格照旧居中、无结果照旧撑满 */
+.swap {
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  min-width: 0;
+}
+
+/*
+ * 网格视口像原版物品栏的面板：凹陷的底，格子浮在上面。行与格的位置、尺寸由脚本按同一组常量给出
+ * （虚拟化要按它们算可见行），这里只取用 --picker-* 变量。
+ */
+.viewport {
+  position: relative;
+  flex: none;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  border: var(--picker-frame) solid var(--sk-line);
+  border-radius: var(--sk-r);
+  background: var(--sk-bg-2);
+  outline: none;
+}
+
+.viewport:focus-visible {
+  border-color: var(--sk-accent-line);
+}
+
+.spacer {
+  position: relative;
+}
+
+.row {
+  position: absolute;
+  display: grid;
+  grid-template-columns: repeat(var(--picker-columns), var(--picker-cell));
+  column-gap: var(--picker-gap);
+}
+
+.cell,
+.slot {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: var(--picker-cell);
+  height: var(--picker-cell);
+  border: 1px solid var(--sk-line);
+  border-radius: var(--sk-r-sm);
+}
+
+/* 空格子只画轮廓，像物品栏里没放东西的槽位 */
+.slot {
+  background: transparent;
+}
+
+.cell {
+  --cell-selected-ring: inset 0 0 0 2px var(--sk-accent);
+  position: relative;
+  background: var(--sk-surface);
+  cursor: pointer;
+  transition:
+    border-color var(--sk-dur-hover) var(--sk-ease),
+    background-color var(--sk-dur-hover) var(--sk-ease),
+    scale var(--sk-spring-tap-dur) var(--sk-spring-tap);
+}
+
+.cell:hover {
+  border-color: var(--sk-accent-line);
+  background: var(--sk-card-hover);
+}
+
+/* 按下：格子连同方块缩一点，像把方块按进物品栏的槽里；松手（或选中关窗前）弹回 */
+.cell:active {
+  scale: 0.94;
+}
+
+/* 减少动画：不缩放，按下时瞬时降到 0.85 不透明度 */
+:global([data-sk-reduced]) .cell:active {
+  scale: none;
+  opacity: 0.85;
+  transition: none;
+}
+
+/*
+ * 选中格：主色描边，内侧再压一道主色线，读作 2px 的框。内侧那道线画在常驻的 ::after 叠层上（盖住边框盒、圆角随格子），
+ * 只过渡透明度，与描边、底色同一时长同一曲线一起到；不随选中增删 outline。叠层画在方块之上，不接指针
+ */
+.cell::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  box-shadow: var(--cell-selected-ring);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--sk-dur-hover) var(--sk-ease);
+}
+
+.cell[aria-selected="true"] {
+  border-color: var(--sk-accent);
+  background: var(--sk-accent-soft);
+}
+
+.cell[aria-selected="true"]::after {
+  opacity: 1;
+}
+
+/* 键盘当前格：焦点环；抬到相邻格之上，环不被右边、下边的格子盖住 */
+.viewport[data-keyboard] .cell[data-active] {
+  z-index: 1;
+  box-shadow: var(--sk-focus);
+}

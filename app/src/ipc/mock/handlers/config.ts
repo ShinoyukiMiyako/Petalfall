@@ -7,24 +7,41 @@ import type {
   IsolationPolicy,
   MemorySettings,
   NamedDirectoryDto,
+  UiLanguage,
   WorldBackupSettings,
 } from "../../config";
-import { UI_LANGUAGES } from "../../config";
+import { checkProxyHost, normalizeProxyHost, PROXY_MODES, PROXY_PORT_RANGE, UI_LANGUAGES } from "../../config";
 import { IpcError } from "../../errors";
+import type { UsageNoticeAcceptanceDto } from "../../system";
+import { GAME_DIR_CHANGED_ERROR_CODE } from "../../tasks";
 import type { MockArgs, MockHandlers, MockPersist } from "../types";
 
 export const MOCK_DATA_DIR = "D:\\Games\\Launcher";
 const DEFAULT_GAME_DIR = `${MOCK_DATA_DIR}\\.minecraft`;
-// 真后端给默认目录显示产品名；ipc/ 引用不到品牌常量，mock 用中性名字。
-const DEFAULT_DIR_NAME = "默认目录";
+// 真后端给默认目录显示界面语言下的产品名；ipc/ 引用不到品牌常量，mock 用中性名字。
+const DEFAULT_DIR_NAME: Readonly<Record<UiLanguage, string>> = { "zh-CN": "默认目录", "en-US": "Default directory", "zh-TW": "預設目錄" };
 
 // mock 的「磁盘」：这些目录视为存在。真后端限时探测磁盘，这里用集合代替。
 const SEED_DISK = [DEFAULT_GAME_DIR, "C:\\Users\\player\\AppData\\Roaming\\.minecraft", "D:\\HMCL\\.minecraft"];
 // 带 versions 文件夹（已有游戏文件）的目录。
 const SEED_WITH_VERSIONS = ["C:\\Users\\player\\AppData\\Roaming\\.minecraft", "D:\\HMCL\\.minecraft"];
-// 「发现其它启动器目录」会探到的候选；只报告盘上存在且尚未记录的。
-const DISCOVERABLE: NamedDirectoryDto[] = [
-  { name: "官方启动器", path: "C:\\Users\\player\\AppData\\Roaming\\.minecraft" },
+// 这些目录 versions 下的版本名。真后端逐个目录数盘，这里写死；移动实例按它判重名、认可复用的基底，移进来的实例记在后面。
+// 当前目录的实例由实例 mock 管，不在这里。
+const SEED_VERSIONS: readonly (readonly [path: string, names: readonly string[]])[] = [
+  ["C:\\Users\\player\\AppData\\Roaming\\.minecraft", ["1.21.1", "1.20.1", "1.8.9"]],
+  [
+    "D:\\HMCL\\.minecraft",
+    ["樱花生存", "1.21.1", "1.20.1", "1.19.2", "1.18.2", "1.16.5", "1.12.2", "1.7.10", "fabric-loader-0.16.5-1.21.1", "1.20.1-forge-47.3.0", "空岛生存", "建筑服"],
+  ],
+];
+
+function seedVersions(): Map<string, string[]> {
+  return new Map(SEED_VERSIONS.map(([path, names]) => [norm(path), [...names]]));
+}
+// 「发现其它启动器目录」会探到的候选；只报告盘上存在且尚未记录的。官方启动器的名字按界面语言给。
+const OFFICIAL_DIRECTORY_NAME: Readonly<Record<UiLanguage, string>> = { "zh-CN": "官方启动器", "en-US": "Minecraft Launcher", "zh-TW": "Minecraft 啟動器" };
+const discoverable = (language: UiLanguage): NamedDirectoryDto[] => [
+  { name: OFFICIAL_DIRECTORY_NAME[language], path: "C:\\Users\\player\\AppData\\Roaming\\.minecraft" },
   { name: "HMCL", path: "D:\\HMCL\\.minecraft" },
   { name: "PCL2", path: "E:\\Plain Craft Launcher 2\\.minecraft" },
 ];
@@ -42,6 +59,8 @@ const DEFAULT_JAVA_AUTO = "auto";
 /** 存档备份两项的取值范围，与后端命令层的校验一致。 */
 const KEEP_PER_WORLD_RANGE = { min: 1, max: 50 } as const;
 const MAX_TOTAL_GB_RANGE = { min: 1, max: 1000 } as const;
+/** 下载速度上限的范围（字节/秒），与后端命令层的校验一致。 */
+const SPEED_LIMIT_RANGE = { min: 104_858, max: 1000 * 1024 * 1024 } as const;
 
 function seedConfig(): ConfigDto {
   return {
@@ -51,10 +70,15 @@ function seedConfig(): ConfigDto {
     download_source: "auto",
     version_list_source: "auto",
     download_concurrency: 64,
+    limit_download_speed: false,
+    download_speed_limit: 4 * 1024 * 1024,
     memory: { max_mb: 4096, min_mb: null, auto: true },
     isolation_policy: "mod_loaders_and_non_release",
     has_client_id: true,
+    microsoft_login_available: true,
     auto_download_java: true,
+    download_restricted_curseforge_files: false,
+    watch_downloads_for_curseforge_files: false,
     default_java: DEFAULT_JAVA_AUTO,
     after_launch: "minimize",
     check_updates: true,
@@ -66,7 +90,12 @@ function seedConfig(): ConfigDto {
     extra_java_paths: [],
     prefer_dedicated_gpu: false,
     skip_accessibility_onboarding: true,
+    follow_system_game_language: true,
+    new_instance_template: true,
     world_backup: { auto: true, keep_per_world: 5, max_total_gb: 20 },
+    proxy_mode: "system",
+    proxy_host: "",
+    proxy_port: null,
   };
 }
 
@@ -74,7 +103,10 @@ let config: ConfigDto = seedConfig();
 let extras: NamedDirectoryDto[] = [];
 let disk = new Set(SEED_DISK.map(norm));
 let withVersions = new Set(SEED_WITH_VERSIONS.map(norm));
+let versions = seedVersions();
 let firstRunCompleted = false;
+/** 与后端配置的 usage_notice 一致：确认过的须知版本与时刻，没确认过为 null。 */
+let usageNotice: UsageNoticeAcceptanceDto | null = null;
 
 /**
  * 与后端 FirstRunBaseline 一致：首次启动向导第一步之前的目录记录。第一步可以提交不止一次（回到第一步改了再离开），
@@ -98,6 +130,12 @@ export function samePath(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
+/** path 就是 dir 或在它下面，同一套大小写与分隔符口径。 */
+export function isMockPathWithin(path: string, dir: string): boolean {
+  const [p, d] = [norm(path), norm(dir)];
+  return p === d || p.startsWith(`${d}\\`);
+}
+
 /** 与后端 validate_game_dir 一致：去空白后不能为空、不能含 !、必须是绝对路径。返回规整后的路径。 */
 export function validateGameDir(raw: string): string {
   const path = raw.trim();
@@ -112,22 +150,82 @@ export function validateGameDir(raw: string): string {
 const PROBLEM_TEXT: Record<GameDirectoryProblem, string> = {
   empty: "路径为空",
   not_absolute: "不是绝对路径",
-  contains_bang: "路径里有「!」，Java 会读不出里面的游戏文件",
-  unavailable: "这个位置现在访问不到",
+  contains_bang: "路径中包含「!」，Java 将无法读取该目录中的游戏文件",
+  unavailable: "当前无法访问此位置",
 };
 
 function invalidGameDir(path: string, problem: GameDirectoryProblem): IpcError {
-  return new IpcError("invalid_game_directory", `游戏目录 ${path} 不能用：${PROBLEM_TEXT[problem]}`, { path, problem });
+  return new IpcError("invalid_game_directory", `游戏目录 ${path} 不可用：${PROBLEM_TEXT[problem]}`, { path, problem });
 }
 
+/** 与后端 directory_name 一致：默认目录记下的若是某种语言的默认名，仍按此刻的界面语言显示。 */
 function directoryName(path: string): string {
   const named = extras.find((d) => samePath(d.path, path));
+  const unnamed = named === undefined || Object.values(DEFAULT_DIR_NAME).includes(named.name);
+  if (unnamed && samePath(path, DEFAULT_GAME_DIR)) return DEFAULT_DIR_NAME[config.language];
   if (named) return named.name;
-  if (samePath(path, DEFAULT_GAME_DIR)) return DEFAULT_DIR_NAME;
   const parts = path.split(/[\\/]/).filter(Boolean);
   const label = parts[parts.length - 1] === ".minecraft" ? parts[parts.length - 2] : parts[parts.length - 1];
   // 盘根这类没有任何一级名字的路径，显示路径本身。
   return label === undefined ? path : label;
+}
+
+/** 当前游戏目录。 */
+/** 模拟配置里的界面语言：别的处理函数要按语言造数据时取它。 */
+export function mockUiLanguage(): UiLanguage {
+  return config.language;
+}
+
+export function mockGameDir(): string {
+  return config.game_dir;
+}
+
+/**
+ * 与后端 ensure_game_dir 同口径：按实例名动手的任务命令带来的 gameDir（入队那一刻的游戏目录）不是当前目录时报
+ * game_dir_changed，什么都不动。调用方与后端同序，放在占住实例、登记任务之前。缺这个参数是 Tauri 自己的参数错误。
+ */
+export function ensureMockGameDir(args: MockArgs, command: string): void {
+  const expected = args.gameDir;
+  if (typeof expected !== "string") throw tauriArgError(command, "gameDir", "missing required key gameDir");
+  const current = config.game_dir;
+  if (samePath(expected, current)) return;
+  throw new IpcError(GAME_DIR_CHANGED_ERROR_CODE, `当前游戏目录与发起任务时的目录不一致（发起时为 ${expected}，当前为 ${current}）`, { expected, current });
+}
+
+/** 游戏目录的显示名，与目录列表同一规则；还没记录的文件夹也按它推。 */
+export function mockGameDirectoryName(path: string): string {
+  return directoryName(path);
+}
+
+/** 当前目录或已记录的额外目录。 */
+export function isKnownMockGameDirectory(path: string): boolean {
+  return samePath(path, config.game_dir) || extras.some((d) => samePath(d.path, path));
+}
+
+/**
+ * 移动实例的目标，与后端同一口径：路径规则同游戏目录；已记录的目录此刻访问不到报 unavailable，
+ * 没记录的可以还不存在（移动时建出来）。返回规整后的路径。
+ */
+export function validateMockMoveTarget(raw: string): string {
+  const path = validateGameDir(raw);
+  if (isKnownMockGameDirectory(path) && !disk.has(norm(path))) throw invalidGameDir(path, "unavailable");
+  return path;
+}
+
+/** 别的游戏目录 versions 下的版本名；当前目录的实例由实例 mock 管，这里只有种子与移进来的。 */
+export function mockDirectoryVersions(path: string): readonly string[] {
+  const names = versions.get(norm(path));
+  return names === undefined ? [] : names;
+}
+
+/** 实例移进 path 后：目录建出来（含 versions），版本名记上，目录列表的版本数随之变。 */
+export function recordMockMovedVersions(path: string, names: readonly string[]): void {
+  const key = norm(path);
+  disk.add(key);
+  withVersions.add(key);
+  const listed = versions.get(key);
+  const known = listed === undefined ? [] : listed;
+  versions.set(key, [...known, ...names.filter((n) => !known.some((k) => k.toLowerCase() === n.toLowerCase()))]);
 }
 
 export function addExtraDirectory(name: string, path: string): void {
@@ -185,13 +283,22 @@ export function markFirstRunCompleted(): void {
   firstRunCompleted = true;
 }
 
+export function usageNoticeAcceptance(): UsageNoticeAcceptanceDto | null {
+  return usageNotice === null ? null : { ...usageNotice };
+}
+
+/** 与后端 accept_usage_notice 一致：替换之前的记录，时刻取此刻。版本号的校验由调用方做。 */
+export function recordUsageNoticeAcceptance(version: number): void {
+  usageNotice = { version, accepted_at: Date.now() };
+}
+
 /** 解析带名目录：路径按游戏目录规则，名字去空白后不能为空。 */
 export function parseNamedDirectory(raw: unknown, command: string): NamedDirectoryDto {
   const dto = requireStruct(raw, ["name", "path"], command, "extraDirectories");
   if (typeof dto.name !== "string" || typeof dto.path !== "string") throw tauriArgError(command, "extraDirectories", "name 与 path 须为字符串");
   const path = validateGameDir(dto.path);
   const name = dto.name.trim();
-  if (name === "") throw new IpcError("invalid_argument", `目录 ${path} 的名字不能为空`);
+  if (name === "") throw new IpcError("invalid_argument", `目录 ${path} 的名称不能为空`);
   return { name, path };
 }
 
@@ -260,6 +367,21 @@ export function mockWorldBackupSettings(): WorldBackupSettings {
   return config.world_backup;
 }
 
+/** 新实例是否沿用默认设置；实例 mock 的 template_info 与套用默认设置都按它。 */
+export function mockNewInstanceTemplate(): boolean {
+  return config.new_instance_template;
+}
+
+/** 受限的 CurseForge 文件是否改从拼出的 CDN 地址下载；整合包 mock 的受限夹具按它决定报不报 distribution_blocked。 */
+export function mockDownloadRestrictedCurseforgeFiles(): boolean {
+  return config.download_restricted_curseforge_files;
+}
+
+/** 手动下载清单打开期间是否自动认领下载文件夹里的文件；整合包 mock 的 claim_blocked_files_from_downloads 按它决定报不报 invalid_argument。 */
+export function mockWatchDownloadsForCurseforgeFiles(): boolean {
+  return config.watch_downloads_for_curseforge_files;
+}
+
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], what: string): T {
   if (!allowed.includes(value as T)) throw new IpcError("invalid_argument", `未知${what} ${String(value)}`);
   return value as T;
@@ -300,14 +422,36 @@ function updateConfig(args: MockArgs): void {
     if (value < 1 || value > 256) throw new IpcError("invalid_argument", `同时下载的文件数须在 1 到 256 之间，收到 ${value}`);
     next.download_concurrency = value;
   }
+  if (args.limitDownloadSpeed !== undefined) next.limit_download_speed = requireBoolean(args, "limitDownloadSpeed");
+  if (args.downloadSpeedLimit !== undefined) {
+    const value = args.downloadSpeedLimit;
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+      throw tauriArgError("update_config", "downloadSpeedLimit", "expected u64");
+    }
+    if (value < SPEED_LIMIT_RANGE.min || value > SPEED_LIMIT_RANGE.max) {
+      throw new IpcError("invalid_argument", `下载速度上限须在 ${SPEED_LIMIT_RANGE.min} 到 ${SPEED_LIMIT_RANGE.max} 字节/秒之间，收到 ${value}`);
+    }
+    next.download_speed_limit = value;
+  }
   if (args.memory !== undefined) next.memory = parseMemory(args.memory);
   if (args.isolationPolicy !== undefined) next.isolation_policy = oneOf(args.isolationPolicy, ISOLATION_POLICIES, "隔离档位");
   if (args.autoDownloadJava !== undefined) next.auto_download_java = requireBoolean(args, "autoDownloadJava");
+  if (args.downloadRestrictedCurseforgeFiles !== undefined) {
+    next.download_restricted_curseforge_files = requireBoolean(args, "downloadRestrictedCurseforgeFiles");
+  }
+  if (args.watchDownloadsForCurseforgeFiles !== undefined) {
+    next.watch_downloads_for_curseforge_files = requireBoolean(args, "watchDownloadsForCurseforgeFiles");
+  }
   if (args.cacheDirectory !== undefined) next.cache_directory = requireString(args, "cacheDirectory", "update_config");
+  const clearClientId = args.clearClientId !== undefined && requireBoolean(args, "clearClientId");
+  if (args.clientId !== undefined && clearClientId) throw new IpcError("invalid_argument", "clientId 与 clearClientId 不能同时提供");
   if (args.clientId !== undefined) {
     if (requireString(args, "clientId", "update_config").trim() === "") throw new IpcError("invalid_argument", "client_id 不能为空");
     next.has_client_id = true;
+    next.microsoft_login_available = true;
   }
+  // 假后端当作带着内嵌 client_id 的构建：清掉以后微软登录照常可用
+  if (clearClientId) next.has_client_id = false;
   if (args.selectedVersion !== undefined) next.selected_version = requireString(args, "selectedVersion", "update_config");
   if (args.afterLaunch !== undefined) next.after_launch = oneOf(args.afterLaunch, AFTER_LAUNCH, "的启动后行为");
   if (args.checkUpdates !== undefined) next.check_updates = requireBoolean(args, "checkUpdates");
@@ -321,8 +465,45 @@ function updateConfig(args: MockArgs): void {
   if (args.language !== undefined) next.language = oneOf(args.language, UI_LANGUAGES, "的界面语言");
   if (args.preferDedicatedGpu !== undefined) next.prefer_dedicated_gpu = requireBoolean(args, "preferDedicatedGpu");
   if (args.skipAccessibilityOnboarding !== undefined) next.skip_accessibility_onboarding = requireBoolean(args, "skipAccessibilityOnboarding");
+  if (args.followSystemGameLanguage !== undefined) next.follow_system_game_language = requireBoolean(args, "followSystemGameLanguage");
+  if (args.newInstanceTemplate !== undefined) next.new_instance_template = requireBoolean(args, "newInstanceTemplate");
   if (args.worldBackup !== undefined) next.world_backup = parseWorldBackup(args.worldBackup);
+  if (args.proxyMode !== undefined) next.proxy_mode = oneOf(args.proxyMode, PROXY_MODES, "代理档位");
+  if (args.proxyHost !== undefined) next.proxy_host = parseProxyHost(requireString(args, "proxyHost", "update_config"));
+  if (args.proxyPort !== undefined) next.proxy_port = parseProxyPort(args.proxyPort);
+  // 与后端一致：补丁带了代理的任何一项时按应用后的结果查，手动代理缺主机或端口就整次拒绝，不留下用户以为开着、其实连不上的代理
+  const touchesProxy = args.proxyMode !== undefined || args.proxyHost !== undefined || args.proxyPort !== undefined;
+  if (touchesProxy && (next.proxy_mode === "http" || next.proxy_mode === "socks5") && (next.proxy_host === "" || next.proxy_port === null)) {
+    throw new IpcError("invalid_argument", "指定代理时请同时填写主机与端口", { reason: "proxy_incomplete" });
+  }
   config = next;
+}
+
+/** 与后端 parse_proxy_host 一致：去掉首尾空白与方括号后存，空串合法（表示没填）；拦下的写法不分哪一条，报同一句。 */
+function parseProxyHost(raw: string): string {
+  if (checkProxyHost(raw) !== null) {
+    const host = raw.trim();
+    throw new IpcError("invalid_argument", `代理主机 ${host} 不合法：请只填写主机名或 IP，端口单独填写`, { field: "proxyHost", reason: "bad_proxy_host", host });
+  }
+  return normalizeProxyHost(raw);
+}
+
+/** 与后端一致：入参按 u32 收，放不进 u32 是 Tauri 自己的参数错误；放得进但不在端口范围里是 invalid_argument。 */
+function parseProxyPort(value: unknown): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 0xffff_ffff) throw tauriArgError("update_config", "proxyPort", "expected u32");
+  if (value < PROXY_PORT_RANGE.min || value > PROXY_PORT_RANGE.max) {
+    throw new IpcError("invalid_argument", `代理端口须在 ${PROXY_PORT_RANGE.min} 到 ${PROXY_PORT_RANGE.max} 之间，收到 ${value}`, {
+      field: "proxyPort",
+      reason: "bad_proxy_port",
+      port: value,
+    });
+  }
+  return value;
+}
+
+/** 崩溃页改用独立显卡写成功之后打开独显偏好，与 update_config 改的是同一个字段。 */
+export function enableMockDedicatedGpu(): void {
+  config = { ...config, prefer_dedicated_gpu: true };
 }
 
 function requireBoolean(args: MockArgs, key: string): boolean {
@@ -336,29 +517,36 @@ function parseDefaultJava(value: string): string {
   if (!/^([A-Za-z]:[\\/]|\\\\)/.test(value)) {
     throw new IpcError("invalid_argument", `默认 Java 须是 "${DEFAULT_JAVA_AUTO}" 或 java 可执行文件的绝对路径，收到 ${value}`);
   }
-  if (!knownJava.has(norm(value))) throw new IpcError("invalid_argument", `默认 Java 指向的文件不存在：${value}`);
+  if (!knownJava.has(norm(value))) throw new IpcError("invalid_argument", `默认 Java 指向的文件不存在：${value}`, { field: "defaultJava", reason: "java_missing", path: value });
   return value;
+}
+
+/** 与后端的目录记录一致：不可达说不上有几个版本，为 null；可达但没有 versions 文件夹是 0。 */
+function versionCount(path: string): number | null {
+  if (!disk.has(norm(path))) return null;
+  return mockDirectoryVersions(path).length;
 }
 
 function listGameDirectories(): GameDirectoryDto[] {
   const current = config.game_dir;
   const listed: GameDirectoryDto[] = [
-    { name: directoryName(current), path: current, is_current: true, available: disk.has(norm(current)) },
+    { name: directoryName(current), path: current, is_current: true, available: disk.has(norm(current)), version_count: versionCount(current) },
   ];
   for (const extra of extras) {
     if (samePath(extra.path, current)) continue;
-    listed.push({ name: extra.name, path: extra.path, is_current: false, available: disk.has(norm(extra.path)) });
+    listed.push({ name: directoryName(extra.path), path: extra.path, is_current: false, available: disk.has(norm(extra.path)), version_count: versionCount(extra.path) });
   }
   return listed;
 }
 
 function discoverGameDirectories(): NamedDirectoryDto[] {
   const known = [config.game_dir, ...extras.map((d) => d.path)];
-  return DISCOVERABLE.filter((c) => disk.has(norm(c.path)) && !known.some((k) => samePath(k, c.path)));
+  return discoverable(config.language).filter((c) => disk.has(norm(c.path)) && !known.some((k) => samePath(k, c.path)));
 }
 
 export const handlers: MockHandlers = {
   get_config: () => config,
+  get_ui_language: () => config.language,
   update_config: (args) => updateConfig(args),
   list_game_directories: () => listGameDirectories(),
   discover_game_directories: () => discoverGameDirectories(),
@@ -391,8 +579,10 @@ export function reset(): void {
   extras = [];
   disk = new Set(SEED_DISK.map(norm));
   withVersions = new Set(SEED_WITH_VERSIONS.map(norm));
+  versions = seedVersions();
   firstRunCompleted = false;
   firstRunBaseline = null;
+  usageNotice = null;
 }
 
 interface ConfigSnapshot {
@@ -400,24 +590,56 @@ interface ConfigSnapshot {
   extras: NamedDirectoryDto[];
   disk: string[];
   withVersions: string[];
+  versions: [path: string, names: string[]][];
   firstRunCompleted: boolean;
+  usageNotice: UsageNoticeAcceptanceDto | null;
 }
 
 /** 后来才加进配置、早先存下的快照里没有的字段。 */
-type LaterConfigFields = "extra_java_paths" | "prefer_dedicated_gpu" | "skip_accessibility_onboarding";
-type StoredConfigSnapshot = Omit<ConfigSnapshot, "config"> & { config: Omit<ConfigDto, LaterConfigFields> & Partial<Pick<ConfigDto, LaterConfigFields>> };
+type LaterConfigFields =
+  | "extra_java_paths"
+  | "prefer_dedicated_gpu"
+  | "skip_accessibility_onboarding"
+  | "new_instance_template"
+  | "download_restricted_curseforge_files"
+  | "watch_downloads_for_curseforge_files"
+  | "follow_system_game_language"
+  | "proxy_mode"
+  | "proxy_host"
+  | "proxy_port";
+type StoredConfigSnapshot = Omit<ConfigSnapshot, "config" | "usageNotice"> & {
+  config: Omit<ConfigDto, LaterConfigFields> & Partial<Pick<ConfigDto, LaterConfigFields>>;
+  usageNotice?: UsageNoticeAcceptanceDto | null;
+};
 
 // 快照形状一变就升版本：旧快照里的配置缺字段，读回来会在 DTO 适配处出错，不如启用时就明确报版本不符。
+// 版本 4：另存各目录的版本名（移动实例会往里加）。
 export const persist: MockPersist = {
-  version: 3,
-  snapshot: (): ConfigSnapshot => ({ config, extras, disk: [...disk], withVersions: [...withVersions], firstRunCompleted }),
+  version: 4,
+  snapshot: (): ConfigSnapshot => ({ config, extras, disk: [...disk], withVersions: [...withVersions], versions: [...versions], firstRunCompleted, usageNotice }),
   restore: (data) => {
     const saved = data as StoredConfigSnapshot;
-    // 与后端配置的 serde(default) 一致：手动 Java、独显偏好与跳过无障碍引导是后加的字段，之前存下的快照没有它们，按默认值读入
-    config = { extra_java_paths: [], prefer_dedicated_gpu: false, skip_accessibility_onboarding: true, ...saved.config };
+    // 与后端配置的 serde(default) 一致：手动 Java、独显偏好、跳过无障碍引导、沿用默认设置、自动下载受限文件、自动识别下载
+    // 文件夹、游戏语言跟随系统语言与代理是后加的字段，之前存下的快照没有它们，按默认值读入
+    config = {
+      extra_java_paths: [],
+      prefer_dedicated_gpu: false,
+      skip_accessibility_onboarding: true,
+      new_instance_template: true,
+      download_restricted_curseforge_files: false,
+      watch_downloads_for_curseforge_files: false,
+      follow_system_game_language: true,
+      proxy_mode: "system",
+      proxy_host: "",
+      proxy_port: null,
+      ...saved.config,
+    };
     extras = saved.extras;
     disk = new Set(saved.disk);
     withVersions = new Set(saved.withVersions);
+    versions = new Map(saved.versions);
     firstRunCompleted = saved.firstRunCompleted;
+    // 与后端一样，早先存下、还没有这一项的快照按没确认过读入
+    usageNotice = saved.usageNotice === undefined ? null : saved.usageNotice;
   },
 };

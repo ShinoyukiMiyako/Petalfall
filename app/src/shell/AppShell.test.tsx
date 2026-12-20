@@ -1,21 +1,27 @@
 // @vitest-environment jsdom
 // @module-tag heavy-page
-import { act } from "react";
+import { motion, useIsPresent } from "framer-motion";
+import { act, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { stubCanvas } from "../art/illustrations/test-canvas";
 import { INSTANCE_TAB_LABEL, PAGE_LABEL } from "../copy/flows";
+import { APP_NAME_EN } from "../lib/app-info";
 import { DEFAULT_APPEARANCE, AppearanceProvider } from "../state/appearance";
 import type { FlowProps } from "../state/flows";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
+import { askPackGate, resetPackGate } from "../state/pack-gate";
+import { MICROSOFT_ACCOUNT_SECURITY_URL, PACK_GATE_COPY } from "../copy/pack-follow";
 import { PAGE_IDS, type PageId, type Route } from "../state/route";
-import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../test/dom";
+import { keydown, render, stubMatchMedia, stubResizeObserver, type Rendered } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { GAME_LOG_EVENT } from "../ipc/launch";
 import { CORE_EVENT } from "../ipc/tasks";
 import { bootOverrides, callsOf, emit, instanceDto, resetRecorder, settle } from "../test/launcher";
+import { Card } from "../ui/Card";
+import { Page } from "../ui/Page";
 import { RichText } from "../ui/RichText";
 import { parseMarkdown } from "../ui/richtext-parse";
-import { AppShell, PAGE_PRELOAD_DELAY_MS, type AppShellProps, type ShellFlows } from "./AppShell";
+import { AppShell, PAGE_PRELOAD_IDLE_TIMEOUT_MS, type AppShellProps, type ShellFlows } from "./AppShell";
 import { DROP_COPY, PAGE_ERROR_COPY, SHELL_ACTION_ERROR, SHELL_DEFECT_COPY } from "../copy/shell";
 import { ErrorBoundary } from "./ErrorBoundary";
 import type { PageTable } from "./nav";
@@ -38,7 +44,14 @@ function pageTable(loads: PageId[], broken: Set<PageId>): PageTable {
       if (broken.has(page)) {
         throw new Error(`${page} 页渲染出错`);
       }
-      return <p data-page={page}>{`${page}:${JSON.stringify(route)}`}</p>;
+      return (
+        <p data-page={page}>
+          {`${page}:${JSON.stringify(route)}`}
+          {/* 入场探针：带 initial 的 motion 元素，内联透明度说明入场有没有被跳过。过渡拉得极长，用例跑完之前它都停在起点附近 */}
+          {/* sk-guard-allow T8: 探针要在整条用例期间停在入场起点，时长故意写成一小时，不是界面动效参数 */}
+          <motion.span data-entrance-probe="" initial={{ opacity: 0 }} animate={{ opacity: 1, transition: { duration: 3600, ease: "linear" } }} />
+        </p>
+      );
     }
     return [page, async () => {
       loads.push(page);
@@ -107,6 +120,26 @@ async function mount(flows: Partial<ShellFlows> = {}, startupNotices?: AppShellP
 
 const pageShown = () => document.querySelector("[data-page]")?.getAttribute("data-page");
 
+/** 接管空闲回调：登记的回调不自己跑，由用例决定空闲时段什么时候到来。 */
+function stubIdleCallbacks() {
+  const requests: { handle: number; callback: IdleRequestCallback; options: IdleRequestOptions | undefined }[] = [];
+  const cancelled: number[] = [];
+  vi.stubGlobal("requestIdleCallback", (callback: IdleRequestCallback, options?: IdleRequestOptions) => {
+    const handle = requests.length + 1;
+    requests.push({ handle, callback, options });
+    return handle;
+  });
+  vi.stubGlobal("cancelIdleCallback", (handle: number) => void cancelled.push(handle));
+  return {
+    requests,
+    cancelled,
+    /** 空闲时段到来：跑一遍登记着、没撤掉的回调。 */
+    run() {
+      for (const request of requests) if (!cancelled.includes(request.handle)) request.callback({ didTimeout: false, timeRemaining: () => 10 });
+    },
+  };
+}
+
 beforeEach(async () => {
   vi.useFakeTimers();
   resetRecorder(ipc);
@@ -128,6 +161,9 @@ beforeEach(async () => {
   warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 });
 afterEach(() => {
+  act(() => {
+    resetPackGate();
+  });
   view?.unmount();
   view = undefined;
   warn.mockRestore();
@@ -141,17 +177,110 @@ describe("外壳布局", () => {
     expect(pageShown()).toBe("home");
     expect(document.querySelector("nav")).not.toBeNull();
     expect(port.show).not.toHaveBeenCalled();
-    act(() => void vi.advanceTimersByTime(20));
+    // 显示命令应答后外壳记下窗口已显示（预载据此开始），那次重渲染也要落在 act 里
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20);
+    });
     expect(port.show).toHaveBeenCalledTimes(1);
   });
 
-  it("挂载后延时预载其余页面", async () => {
+  it("首屏画完、窗口显示之后的第一个空闲时段预载其余页面：显示命令应答之前不登记，空闲到来之前不拉，不再等 800 ms", async () => {
+    const idle = stubIdleCallbacks();
+    const answers: (() => void)[] = [];
+    port.show.mockImplementation(() => new Promise<void>((resolve) => void answers.push(resolve)));
     await mount();
+    expect(port.show).not.toHaveBeenCalled();
+    expect(idle.requests).toEqual([]);
+    expect(loads).toEqual(["home"]);
+    // 首屏那一帧请求显示窗口；命令还没应答（宿主的 UI 线程还没显示窗口），空闲回调不登记
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20);
+    });
+    expect(port.show).toHaveBeenCalledTimes(1);
+    expect(idle.requests).toEqual([]);
     expect(loads).toEqual(["home"]);
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(PAGE_PRELOAD_DELAY_MS);
+      answers.forEach((answer) => answer());
+      await settle();
+    });
+    expect(idle.requests.map((r) => r.options)).toEqual([{ timeout: PAGE_PRELOAD_IDLE_TIMEOUT_MS }]);
+    expect(loads).toEqual(["home"]);
+    // 主线程忙着、空闲迟迟不来：再走几帧也不自己开始，也不重复登记
+    const busyFrames = 1 + Math.floor(Math.random() * 4);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(busyFrames * 16);
+    });
+    expect(idle.requests).toHaveLength(1);
+    expect(loads).toEqual(["home"]);
+    await act(async () => {
+      idle.run();
+      await settle();
     });
     expect([...loads].sort()).toEqual([...PAGE_IDS].sort());
+  });
+
+  it("显示窗口失败：失败进控制台，预载照常在之后的空闲时段开始", async () => {
+    const idle = stubIdleCallbacks();
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    port.show.mockImplementation(async () => {
+      throw new Error("显示失败");
+    });
+    await mount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20);
+      await settle();
+    });
+    expect(error.mock.calls.filter((call) => call[0] === "窗口没能显示").map((call) => (call[1] as Error).message)).toEqual(["显示失败"]);
+    expect(idle.requests).toHaveLength(1);
+    await act(async () => {
+      idle.run();
+      await settle();
+    });
+    expect([...loads].sort()).toEqual([...PAGE_IDS].sort());
+    error.mockRestore();
+  });
+
+  it("首屏之前不预载：「是否首次启动」还没读回时窗口不显示，过了 800 ms 与空闲超时也不登记空闲回调", async () => {
+    const idle = stubIdleCallbacks();
+    ipc.overrides.set("is_first_run", () => new Promise(() => undefined));
+    await mount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(800 + 2 * PAGE_PRELOAD_IDLE_TIMEOUT_MS);
+    });
+    expect(port.show).not.toHaveBeenCalled();
+    expect(idle.requests).toEqual([]);
+    expect(loads).toEqual(["home"]);
+  });
+
+  it("空闲到来之前外壳就卸载：撤掉登记的空闲回调，不再预载", async () => {
+    const idle = stubIdleCallbacks();
+    await mount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20);
+      await settle();
+    });
+    expect(idle.requests.map((r) => r.handle)).toEqual([1]);
+    view?.unmount();
+    view = undefined;
+    expect(idle.cancelled).toEqual([1]);
+    await act(async () => {
+      idle.run();
+      await settle();
+    });
+    expect(loads).toEqual(["home"]);
+  });
+
+  it("主界面出来后预取一次游戏目录列表，实例库第一帧就有目录选择；首次启动向导期间不取", async () => {
+    await mount();
+    expect(callsOf(ipc, "list_game_directories")).toHaveLength(1);
+    view?.unmount();
+    view = undefined;
+    resetRecorder(ipc);
+    bootOverrides(ipc, { instances: [], firstRun: true });
+    ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
+    await mount({ onboarding: OnboardingStub });
+    expect(document.querySelector("[data-flow='onboarding']")).not.toBeNull();
+    expect(callsOf(ipc, "list_game_directories")).toEqual([]);
   });
 
   it("没加载过的页面挂起后照常出现，标题栏写页面名", async () => {
@@ -193,6 +322,38 @@ describe("外壳布局", () => {
     error.mockRestore();
   });
 
+  it("错误视图淡入；「复制错误信息」换成「已复制」时两条文案叠在同一格，按钮宽不变", async () => {
+    broken.add("tasks");
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    await mount();
+    act(() => nav.go({ page: "tasks" }));
+    await flush();
+    const alert = document.querySelector<HTMLElement>("[role='alert']");
+    if (alert === null) throw new Error("没有错误视图");
+    expect(alert.style.opacity).toBe("0");
+    const copyButton = [...alert.querySelectorAll("button")].find((b) => b.textContent?.includes(PAGE_ERROR_COPY.copy));
+    if (copyButton === undefined) throw new Error("错误页没有复制按钮");
+    const labels: string[] = [PAGE_ERROR_COPY.copy, PAGE_ERROR_COPY.copied];
+    const options = () =>
+      [...copyButton.querySelectorAll<HTMLElement>("span")]
+        .filter((el) => el.childElementCount === 0 && el.textContent !== null && labels.includes(el.textContent))
+        .map((el) => [el.textContent, el.hasAttribute("data-current")]);
+    expect(options()).toEqual([
+      [PAGE_ERROR_COPY.copy, true],
+      [PAGE_ERROR_COPY.copied, false],
+    ]);
+    act(() => copyButton.click());
+    await flush();
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(options()).toEqual([
+      [PAGE_ERROR_COPY.copy, false],
+      [PAGE_ERROR_COPY.copied, true],
+    ]);
+    error.mockRestore();
+  });
+
   it("换页之后错误边界随页面重建：别的页面不受上一页错误影响", async () => {
     broken.add("discover");
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -204,6 +365,22 @@ describe("外壳布局", () => {
     await flush();
     expect(pageShown()).toBe("settings");
     error.mockRestore();
+  });
+
+  it("Ctrl+数字的目标就是当前页：内容区平滑滚回顶部，不压历史", async () => {
+    await mount();
+    act(() => nav.go({ page: "library" }));
+    await flush();
+    const scroller = document.querySelector<HTMLElement>("[data-sk-focus-fallback]");
+    if (scroller === null) throw new Error("没有内容区滚动容器");
+    const scrollTo = vi.spyOn(scroller, "scrollTo");
+    scroller.scrollTop = 480;
+    keydown(window, "2", { ctrlKey: true, code: "Digit2" });
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+    expect(scroller.scrollTop).toBe(0);
+    expect(nav.route).toEqual({ page: "library" });
+    act(() => nav.back());
+    expect(nav.route).toEqual({ page: "home" });
   });
 
   it("首次启动：整窗换成向导，没有侧栏", async () => {
@@ -238,20 +415,71 @@ describe("外壳布局", () => {
     expect(slot?.style.opacity).toBe("1");
   });
 
-  it("向导收尾后主界面淡入：侧栏与主列从透明开始", async () => {
-    bootOverrides(ipc, { instances: [], firstRun: true });
-    ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
-    ipc.overrides.set("complete_first_run", () => null);
-    await mount({ onboarding: OnboardingStub });
-    expect(document.querySelector("[data-flow='onboarding']")).not.toBeNull();
-    await act(async () => {
-      await launcher.actions.completeFirstRun("D:\\Games\\.minecraft", []);
+  it("页面自己的入场不被外壳跳过：启动那一屏之后换到的每一页都从入场起点开始", async () => {
+    await mount();
+    const probe = () => {
+      const el = document.querySelector<HTMLElement>("[data-entrance-probe]");
+      if (el === null) throw new Error("页面里没有入场探针");
+      return el;
+    };
+    // 启动那一屏：外壳两列不淡入，页面区块的入场照播。入场被跳过时探针一挂上就是 1
+    expect(document.querySelector<HTMLElement>('[data-tauri-drag-region=""]')?.style.opacity).toBe("1");
+    expect(Number(probe().style.opacity)).toBeLessThan(0.01);
+    for (const page of ["library", "tasks", "home"] as const) {
+      act(() => nav.go({ page }));
+      await flush();
+      expect(pageShown()).toBe(page);
+      expect(Number(probe().style.opacity)).toBeLessThan(0.01);
+    }
+  });
+
+  describe("左上角品牌", () => {
+    const brandRow = () => {
+      const row = document.querySelector<HTMLElement>('[data-tauri-drag-region=""] > [data-tauri-drag-region="deep"]');
+      if (row === null) throw new Error("侧栏槽位里没有品牌行");
+      return row;
+    };
+
+    it("侧栏槽位顶上是一行徽记加字标，整条是拖动区，胶囊排在它后面", async () => {
+      await mount();
+      const row = brandRow();
+      expect(row.textContent).toBe(APP_NAME_EN);
+      expect(row.querySelectorAll("canvas")).toHaveLength(1);
+      expect(row.nextElementSibling?.tagName).toBe("NAV");
     });
-    await flush();
-    expect(document.querySelector("[data-flow='onboarding']")).toBeNull();
-    const slot = document.querySelector<HTMLElement>('[data-tauri-drag-region=""]');
-    expect(slot).not.toBeNull();
-    expect(slot?.style.opacity).toBe("0");
+
+    it("品牌行不是 header：标题栏仍是主界面唯一的页眉", async () => {
+      await mount();
+      expect(brandRow().closest("header")).toBeNull();
+      expect(document.querySelectorAll("header")).toHaveLength(1);
+    });
+
+    it("窗口失焦时打上失焦标记，回到焦点摘掉", async () => {
+      const focusHandlers: ((focused: boolean) => void)[] = [];
+      port = {
+        ...port,
+        isFocused: async () => true,
+        onFocusChanged: async (handler) => {
+          focusHandlers.push(handler);
+          return () => undefined;
+        },
+      };
+      await mount();
+      const row = brandRow();
+      expect(row.hasAttribute("data-blurred")).toBe(false);
+      act(() => focusHandlers.forEach((handler) => handler(false)));
+      expect(row.getAttribute("data-blurred")).toBe("true");
+      act(() => focusHandlers.forEach((handler) => handler(true)));
+      expect(row.hasAttribute("data-blurred")).toBe(false);
+    });
+
+    it("向导里没有这一行：向导顶条自己带徽记，不重复", async () => {
+      bootOverrides(ipc, { instances: [], firstRun: true });
+      ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
+      await mount({ onboarding: OnboardingStub });
+      expect(document.querySelector('[data-tauri-drag-region=""]')).toBeNull();
+      expect(document.querySelectorAll('[data-tauri-drag-region="deep"]')).toHaveLength(1);
+    });
   });
 
   it("文件拖过窗口时整窗显示放置提示", async () => {
@@ -267,7 +495,7 @@ describe("外壳布局", () => {
     if (fire === null) throw new Error("外壳没有订阅文件拖放");
     const send: (event: WindowDropEvent) => void = fire;
     act(() => send({ type: "enter", content: { kind: "files", paths: ["D:\\pack.mrpack"] } }));
-    expect(document.querySelector('[role="status"][data-hint="modpack"]')?.textContent).toBe(DROP_COPY.modpackHint);
+    expect(document.querySelector('[role="status"][data-hint="import"]')?.textContent).toBe(DROP_COPY.importHint);
   });
 
   it("启动提示：启动后读一次，逐条以 warning 通知显示；重渲染不再读", async () => {
@@ -307,6 +535,38 @@ describe("外壳布局", () => {
     await flush();
     expect(shell.createInstance.open).toBe(false);
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("外壳挂载了启动前门禁弹窗：收到挂起请求时弹出，点击安全设置经外壳打开外部网址，作答后结算", async () => {
+    ipc.overrides.set("plugin:opener|open_url", () => undefined);
+    await mount();
+    let pending!: Promise<string>;
+    act(() => {
+      pending = askPackGate({
+        instanceId: "生存",
+        purpose: "launch",
+        verdict: {
+          kind: "blocked",
+          cause: { kind: "revoked_project" },
+          can_roll_back: true,
+        },
+      });
+    });
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain(PACK_GATE_COPY.blocked.title);
+
+    const linkBtn = dialog?.querySelector<HTMLButtonElement>("[data-gate-security-link]");
+    if (linkBtn === null || linkBtn === undefined) throw new Error("门禁弹窗缺少安全设置按钮");
+    act(() => linkBtn.click());
+    await flush();
+    expect(callsOf(ipc, "plugin:opener|open_url")).toEqual([{ url: MICROSOFT_ACCOUNT_SECURITY_URL }]);
+
+    const detachBtn = dialog?.querySelector<HTMLButtonElement>('button[data-gate-choice="detach"]');
+    if (detachBtn === null || detachBtn === undefined) throw new Error("门禁弹窗缺少转为普通实例按钮");
+    act(() => detachBtn.click());
+    await flush();
+    expect(await pending).toBe("detach");
   });
 });
 
@@ -355,6 +615,111 @@ describe("外部链接", () => {
   });
 });
 
+describe("页面入场随到达方式", () => {
+  function EntrancePage({ route }: { route: Route }) {
+    if (broken.has(route.page)) throw new Error(`${route.page} 页渲染出错`);
+    return (
+      <Page>
+        <Card>{route.page}</Card>
+      </Page>
+    );
+  }
+
+  beforeEach(async () => {
+    const real = Object.fromEntries(PAGE_IDS.map((page) => [page, async () => ({ default: EntrancePage })]));
+    registry = createPageRegistry(real as unknown as PageTable);
+    await registry.load("home");
+    await registry.load("library");
+  });
+
+  const root = () => {
+    const el = document.querySelector<HTMLElement>("[data-width]");
+    if (el === null) throw new Error("没有页面根");
+    return el;
+  };
+  const staggered = () => document.querySelectorAll("[data-entrance]").length;
+
+  it("启动那一屏是成品；go 进来的页面错开入场；后退、前进回到的页面只有根淡入", async () => {
+    await mount();
+    expect(root().style.opacity).toBe("1");
+    expect(staggered()).toBe(0);
+
+    act(() => nav.go({ page: "library" }));
+    await flush();
+    expect(root().textContent).toBe("library");
+    expect(root().style.opacity).toBe("0");
+    expect(staggered()).toBe(1);
+
+    act(() => nav.back());
+    await flush();
+    expect(root().textContent).toBe("home");
+    expect(root().style.opacity).toBe("0");
+    expect(staggered()).toBe(0);
+
+    act(() => nav.forward());
+    await flush();
+    expect(root().textContent).toBe("library");
+    expect(staggered()).toBe(0);
+  });
+
+  it("页面槽在挂上时取定到达方式：主界面之后重渲染过（窗口失焦暂停花瓣），槽里再重挂的页面根拿到的仍是挂上时那一次", async () => {
+    const handle: { remount: (() => void) | null } = { remount: null };
+    function RemountingPage({ route }: { route: Route }) {
+      const [generation, setGeneration] = useState(0);
+      handle.remount = () => setGeneration((n) => n + 1);
+      return (
+        <Page key={generation}>
+          <Card>{`${route.page}:${generation}`}</Card>
+        </Page>
+      );
+    }
+    registry = createPageRegistry({
+      ...(Object.fromEntries(PAGE_IDS.map((page) => [page, async () => ({ default: EntrancePage })])) as unknown as PageTable),
+      home: async () => ({ default: RemountingPage }),
+    });
+    await registry.load("home");
+    const focusHandlers: ((focused: boolean) => void)[] = [];
+    port = {
+      ...port,
+      isFocused: async () => true,
+      onFocusChanged: async (handler) => {
+        focusHandlers.push(handler);
+        return () => undefined;
+      },
+    };
+    await mount();
+    expect(root().style.opacity).toBe("1");
+    // 启动那一屏用掉之后主界面重渲染：槽也跟着重渲染，取值要是按渲染时读，这里就从 still 变成了 enter
+    act(() => focusHandlers.forEach((handler) => handler(false)));
+    await flush();
+    const again = handle.remount;
+    if (again === null) throw new Error("页面没有挂上");
+    act(() => again());
+    await flush();
+    expect(root().textContent).toBe("home:1");
+    expect(root().style.opacity).toBe("1");
+    expect(staggered()).toBe(0);
+  });
+
+  it("启动那一屏只有一次：还没导航过，错误页点「重新加载」挂回来的页面照常入场，不一帧硬切", async () => {
+    broken.add("home");
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await mount();
+    expect(nav.arrival).toBe("boot");
+    expect(document.querySelector("[data-width]")).toBeNull();
+    const reload = [...document.querySelectorAll("button")].find((b) => b.textContent === PAGE_ERROR_COPY.reload);
+    if (reload === undefined) throw new Error("错误页没有重新加载");
+    broken.delete("home");
+    act(() => reload.click());
+    await flush();
+    expect(nav.arrival).toBe("boot");
+    expect(root().textContent).toBe("home");
+    expect(root().style.opacity).toBe("0");
+    expect(staggered()).toBe(1);
+    error.mockRestore();
+  });
+});
+
 describe("按片订阅", () => {
   // 下载进度每个任务约 100 ms 一次、游戏日志每 100 ms 一批：外壳根与主框架若整份订阅状态，当前页面就跟着每秒重渲染十次
   it("20 次下载进度加 20 批游戏日志：页面一次都不重渲染", async () => {
@@ -370,19 +735,57 @@ describe("按片订阅", () => {
     });
     const [task] = launcher.state.tasks;
     expect(task.status).toBe("running");
-    expect(launcher.state.session).toMatchObject({ instanceId: "创造", phase: "running" });
+    expect(launcher.state.sessions).toMatchObject([{ instanceId: "创造", phase: "running" }]);
+    const sessionId = launcher.state.sessions[0].taskId;
     const before = pageRenders.home;
     for (let i = 1; i <= 20; i++) {
       act(() => {
         emit(CORE_EVENT, { kind: "download", task_id: `${task.id}#1`, total: 20, finished: i, bytes: i * 1000, total_bytes: 20_000, speed: 1_000_000 });
       });
       act(() => {
-        emit(GAME_LOG_EVENT, { version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
+        emit(GAME_LOG_EVENT, { session_id: sessionId, version_id: "创造", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
       });
     }
     expect(launcher.state.tasks[0].progress).toBe(1);
-    expect(launcher.state.session?.logs).toHaveLength(20);
+    expect(launcher.state.sessions[0].logs).toHaveLength(20);
     expect(pageRenders.home).toBe(before);
+  });
+
+  // 外壳根整份读 useShell：命令面板开合让它重渲染。主界面里的 motion 元素都读外壳根那一层的在场上下文，
+  // 上下文每次换新对象的话，它们全跟着重渲染，带布局动画的还要再量一次布局
+  it("外壳根因无关状态重渲染（命令面板开合）：主界面里只读在场上下文的组件一次都不重渲染", async () => {
+    let presenceRenders = 0;
+    /** 页面本身不重渲染时，它再渲染只可能是外壳根那一层的在场上下文换了值。 */
+    function PresenceProbe() {
+      useIsPresent();
+      presenceRenders += 1;
+      return null;
+    }
+    function ProbePage() {
+      return (
+        <div data-page="home">
+          <PresenceProbe />
+        </div>
+      );
+    }
+    registry = createPageRegistry({ ...pageTable(loads, broken), home: async () => ({ default: ProbePage }) });
+    await registry.load("home");
+    await mount();
+    expect(pageShown()).toBe("home");
+    const before = presenceRenders;
+    expect(before).toBeGreaterThan(0);
+
+    const toggles = 3 + Math.floor(Math.random() * 5);
+    for (let i = 0; i < toggles; i++) {
+      // 面板开合换了外壳上下文的值，读它的外壳根这一次必然重渲染
+      act(() => shell.openPalette());
+      await flush();
+      expect(shell.palette.open).toBe(true);
+      act(() => shell.closePalette());
+      await flush();
+      expect(shell.palette.open).toBe(false);
+    }
+    expect(presenceRenders).toBe(before);
   });
 });
 

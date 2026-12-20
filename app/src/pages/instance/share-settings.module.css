@@ -1,0 +1,19 @@
+/* 将游戏设置应用到其他实例弹窗：几部分的勾选与目标实例行 */
+
+/* 一部分：复选框一行，说明在下一行与标签文字对齐 */
+.part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+  min-width: 0;
+}
+
+.lead {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-10);
+}
+
+.reason[data-tone="warn"] {
+  color: var(--sk-warn);
+}

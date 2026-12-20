@@ -4,22 +4,27 @@
 // 图钉、底栏按钮与菜单浮在覆盖层之上，各管各的。卡面上的标签行放在与卡面同格叠放的普通层里，
 // 不放进卡面组件内部：卡面自成层叠上下文，放进去的图钉会被标题按钮的覆盖层盖住。
 //
-// 卡片退场（删除、改名、取消安装）期间实例已不在状态里，这时底栏不再挂启动入口（它按 id 取实例，取不到会抛错），
-// 其余部分照最后一次的数据画完退场。
+// 卡片退场（删除、改名、取消安装、移到别的游戏目录）期间实例已不在状态里，这时底栏不再挂启动入口（它按 id 取实例，取不到会抛错），
+// 其余部分照最后一次的数据画完退场。「移动到其他游戏目录」的弹窗只在打开期间挂载。
 
+import { AnimatePresence, motion, useReducedMotionConfig } from "framer-motion";
+import { useState } from "react";
 import { Icon, type IconName } from "../../art/Icon";
 import { ACTION_ERROR, lockReason, modpackLabel, TOAST_COPY } from "../../copy/flows";
+import { SHORTCUT_COPY } from "../../copy/shortcut";
 import type { InstanceSummary } from "../../domain/adapt";
-import { formatPlaytimeShort, formatRelative } from "../../domain/format";
+import { formatPlaytimeShort, formatRelativeLabel } from "../../domain/format";
 import { locksOf } from "../../domain/instance-locks";
-import { instanceCover } from "../../launch/cover";
+import { useCoverBackdrop, useInstanceCover } from "../../launch/cover";
 import { InstanceAvatar } from "../../launch/InstanceAvatar";
 import { launchView } from "../../launch/launchView";
+import { popMark } from "../../lib/motion";
 import { useNav } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
-import { busyInstanceId, canPinMore, findInstance } from "../../state/selectors";
-import { Callout } from "../../ui/Callout";
+import { checksModpackUpdate, useKnownModpackUpdate } from "../../state/queries/modpack-follow";
+import { activeSession, canPinMore, findInstance } from "../../state/selectors";
+import { Appear } from "../../ui/Appear";
 import { Card, CardTitleButton } from "../../ui/Card";
 import { Cover } from "../../ui/Cover";
 import { IconButton } from "../../ui/IconButton";
@@ -30,7 +35,10 @@ import { Tag } from "../../ui/Tag";
 import { Tooltip } from "../../ui/Tooltip";
 import { LOCK_REASON } from "../instance/copy";
 import { useDeleteInstance } from "../instance/delete";
+import { MODPACK_CARD_COPY } from "../instance/modpack/copy";
 import { isCrashActive } from "../instance/model";
+import { MoveInstanceModal } from "../instance/MoveInstanceModal";
+import { moveReason, shortcutReason } from "../instance/ops";
 import { CardStatus } from "./CardStatus";
 import { LIBRARY_COPY } from "./copy";
 import styles from "./library.module.css";
@@ -50,7 +58,13 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
   // 每张卡只订阅自己用到的几样判定结果（都是布尔值或字符串）：下载进度与游戏日志不让实例库的卡片跟着重渲染
   const live = useLauncherSelector((s) => findInstance(s, id) !== undefined);
   const current = useLauncherSelector((s) => s.selectedInstanceId === id);
-  const busy = useLauncherSelector((s) => busyInstanceId(s) === id);
+  // 「当前」标签：设为当前实例时弹出（标签出现本身就是消息），旧的那张卡上淡出，与卡片描边、选中外圈的过渡同时发生。
+  // 「有新版本」标签同样进出场
+  const markMotion = useReducedMotionConfig() === true ? popMark.reduced : popMark.tag;
+  // 实例库不为它发请求、也不后台轮询：只看这次会话里打开实例页时查到的结果。与头图同一个判定，损坏或没装好的实例不标
+  const known = useKnownModpackUpdate(id);
+  const hasNewer = checksModpackUpdate(inst) && known !== undefined && known.kind === "checked" && known.newer !== null;
+  const busy = useLauncherSelector((s) => activeSession(s, id) !== null);
   const canPin = useLauncherSelector(canPinMore);
   // 崩溃报告不会被之后的正常启动清空：菜单项按「崩溃过」出现，提示只在之后没再正常玩过时给出；
   // 刚崩溃、列表还没重扫到崩溃时刻时，以会话的崩溃态为准
@@ -60,14 +74,19 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
   const run = useRunner();
   const deleteInstance = useDeleteInstance();
 
-  const deleteReason = lockReason(locksOf(inst, busy).delete, "delete");
+  const [moving, setMoving] = useState(false);
+  const locks = locksOf(inst, busy);
+  const deleteReason = lockReason(locks.delete, "delete");
+  const moveBlocked = moveReason(inst, locks);
+  const shortcutBlocked = shortcutReason(inst);
   const pinAllowed = inst.pinned || canPin;
-  const cover = instanceCover(inst);
+  const cover = useInstanceCover(inst);
+  const backdrop = useCoverBackdrop(inst);
   const justCrashed = viewKind === "crashed";
   const hasCrash = justCrashed || inst.lastCrashAt !== null || inst.lastCrashError !== null;
   const crashActive = justCrashed || (viewKind !== null && isCrashActive(inst.lastCrashAt, inst.lastPlayedAt, viewKind));
 
-  const open = (tab: "overview" | "mods" | "settings" | "logs" | "crash" = "overview") => go({ page: "instance", id, tab });
+  const open = (tab: "overview" | "mods" | "settings" | "logs" | "crash" = "overview") => go({ page: "instance", id, tab }, "instance-card");
 
   const togglePin = async () => {
     const wasPinned = inst.pinned;
@@ -108,6 +127,14 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
       disabledReason: inst.placeholder ? LOCK_REASON.placeholderFolder : undefined,
       onSelect: () => void run(() => actions.openFolder("instance", id), ACTION_ERROR.openFolder),
     },
+    { label: LIBRARY_COPY.menu.move, icon: "folder-open", disabled: moveBlocked !== undefined, disabledReason: moveBlocked, onSelect: () => setMoving(true) },
+    {
+      label: SHORTCUT_COPY.create,
+      icon: "monitor",
+      disabled: shortcutBlocked !== undefined,
+      disabledReason: shortcutBlocked,
+      onSelect: () => void run(() => actions.createDesktopShortcut(id, null, name), SHORTCUT_COPY.createError),
+    },
     { kind: "separator" },
     ...(inst.loader === "vanilla"
       ? []
@@ -134,6 +161,7 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
   ];
 
   const pinLabel = inst.pinned ? LIBRARY_COPY.unpin(name) : LIBRARY_COPY.pin(name);
+  // 侧栏满了：点了由状态层弹上限提示，所以只标 aria-disabled、提示换成上限那一句
   const pinButton = (
     <IconButton
       icon="pin"
@@ -152,20 +180,42 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
       ? modpackLabel(inst.modpack)
       : inst.description !== null && inst.description.trim() !== ""
         ? inst.description
-        : LIBRARY_COPY.noDescription;
+        : inst.signedPack === true
+          ? LIBRARY_COPY.signedNoDescription
+          : LIBRARY_COPY.noDescription;
 
   return (
     <Card padding="none" clip selected={current} className={styles.card} as="article">
       <div className={styles.coverArea}>
-        <Cover hue={cover.hue} seed={id} height={CARD_COVER_HEIGHT} className={styles.cover} />
+        {/* 只压暗下沿的版本号：顶上的标签与图钉不在压暗区里，卡面是平铺或图片时由样式给它们垫表面色 */}
+        <Cover hue={cover.hue} seed={id} height={CARD_COVER_HEIGHT} {...backdrop} shade="bottom" className={styles.cover} />
         <div className={styles.coverOverlay}>
           <div className={styles.coverTop}>
             <LoaderTag loader={inst.loader} version={inst.loaderVersion} size="sm" className={styles.chip} />
-            {current && (
-              <Tag tone="accent" size="sm" className={styles.currentTag}>
-                {LIBRARY_COPY.current}
-              </Tag>
+            {inst.signedPack === true && (
+              <span className={styles.markSlot}>
+                <Tag tone="outline" size="sm" className={styles.markTag}>
+                  {LIBRARY_COPY.signedPackTag}
+                </Tag>
+              </span>
             )}
+            {/* 标签是叶子，里面没有之后才挂载的动画元素：initial={false} 只让挂载时就在的不弹 */}
+            <AnimatePresence initial={false}>
+              {current && (
+                <motion.span key="current" className={styles.markSlot} {...markMotion}>
+                  <Tag tone="accent" size="sm" className={styles.markTag}>
+                    {LIBRARY_COPY.current}
+                  </Tag>
+                </motion.span>
+              )}
+              {hasNewer && (
+                <motion.span key="newer" className={styles.markSlot} {...markMotion}>
+                  <Tag tone="accent" size="sm" className={styles.markTag}>
+                    {MODPACK_CARD_COPY.newerTag}
+                  </Tag>
+                </motion.span>
+              )}
+            </AnimatePresence>
             <span className={styles.grow} />
             <Tooltip content={TOAST_COPY.pinLimit} disabled={pinAllowed}>
               {pinButton}
@@ -175,31 +225,57 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
         </div>
       </div>
 
-      <div className={styles.body}>
+      <div className={styles.body} data-sk-instance-block={id}>
         <InstanceAvatar instance={inst} size={44} className={styles.avatar} />
         <CardTitleButton onClick={() => open()} ariaLabel={LIBRARY_COPY.openCard(name)} className={styles.name}>
           {name}
         </CardTitleButton>
         <p className={styles.meta}>{description}</p>
-        {inst.status === "broken" ? (
-          <Callout tone="warn" className={styles.broken}>
-            {inst.brokenReason}
-          </Callout>
-        ) : (
-          <ul className={styles.stats} aria-label={LIBRARY_COPY.statsLabel}>
-            <Stat icon="history" label={LIBRARY_COPY.lastPlayed} value={inst.playError === null ? formatRelative(inst.lastPlayedAt, now) : LIBRARY_COPY.playUnknown} />
-            <Stat icon="clock" label={LIBRARY_COPY.playtime} value={inst.playtimeMin === null ? LIBRARY_COPY.playUnknown : formatPlaytimeShort(inst.playtimeMin)} />
-            {inst.modCount !== null && inst.modCount > 0 && <Stat icon="mod" label={LIBRARY_COPY.modCount} value={String(inst.modCount)} />}
-            {inst.worldCount !== null && <Stat icon="world" label={LIBRARY_COPY.worldCount} value={String(inst.worldCount)} />}
-          </ul>
-        )}
+        {/* 损坏原因与统计行互换（开始修复、修好、修复失败）时交叉淡化；两者同高，卡片不变高变矮 */}
+        <Appear>
+          {inst.status === "broken" ? (
+            <BrokenReason key="broken" reason={inst.brokenReason} />
+          ) : (
+            <ul key="stats" className={styles.stats} aria-label={LIBRARY_COPY.statsLabel}>
+              <Stat icon="history" label={LIBRARY_COPY.lastPlayed} value={inst.playError === null ? formatRelativeLabel(inst.lastPlayedAt, now) : LIBRARY_COPY.playUnknown} />
+              <Stat icon="clock" label={LIBRARY_COPY.playtime} value={inst.playtimeMin === null ? LIBRARY_COPY.playUnknown : formatPlaytimeShort(inst.playtimeMin)} />
+              {inst.modCount !== null && inst.modCount > 0 && <Stat icon="mod" label={LIBRARY_COPY.modCount} value={String(inst.modCount)} />}
+              {inst.worldCount !== null && <Stat icon="world" label={LIBRARY_COPY.worldCount} value={String(inst.worldCount)} />}
+            </ul>
+          )}
+        </Appear>
       </div>
 
       <div className={styles.foot}>
         {live ? <CardStatus inst={inst} /> : <div className={styles.status} />}
         <MoreMenu size="sm" label={LIBRARY_COPY.moreLabel(name)} items={menu} />
       </div>
+      <AnimatePresence>
+        {moving && (
+          <MoveInstanceModal
+            key="move"
+            inst={inst}
+            lockReason={moveBlocked}
+            onRename={() => {
+              setMoving(false);
+              open("settings");
+            }}
+            onClose={() => setMoving(false)}
+          />
+        )}
+      </AnimatePresence>
     </Card>
+  );
+}
+
+/** 损坏原因：统计行位置上的一行，后端原文可能很长，省略后悬停看全文。 */
+function BrokenReason({ reason }: { reason: string | null }) {
+  if (reason === null) throw new Error("损坏的实例没有原因");
+  return (
+    <div className={styles.broken} title={reason}>
+      <Icon name="alert" size={16} className={styles.brokenIcon} />
+      <span className={styles.ellipsis}>{reason}</span>
+    </div>
   );
 }
 

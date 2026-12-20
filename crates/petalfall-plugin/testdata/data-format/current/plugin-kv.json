@@ -1,0 +1,14 @@
+{
+  "kv_version": 1,
+  "values": {
+    "counts": {
+      "pinned": [
+        1,
+        2
+      ],
+      "read": 3
+    },
+    "last_seen": "2026-12-01T08:00:00Z"
+  },
+  "compacted_at": 1733000500000
+}

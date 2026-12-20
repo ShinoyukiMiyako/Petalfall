@@ -8,13 +8,13 @@ describe("探测服务器的原位提示", () => {
   it("连不上、不是认证服务器、地址无效各有说法", () => {
     expect(probeProblem(new IpcError("Http", "HTTP 请求失败"))).toEqual(AUTHLIB_COPY.unreachable);
     expect(probeProblem(new IpcError("NotYggdrasilServer", "缺少 meta", { url: "https://a" }))).toEqual(AUTHLIB_COPY.notYggdrasil);
-    expect(probeProblem(new IpcError("invalid_argument", "这不是一个有效的网址：ftp://x"))).toEqual({ title: AUTHLIB_DIALOG_COPY.invalidUrl, body: "这不是一个有效的网址：ftp://x" });
+    expect(probeProblem(new IpcError("invalid_argument", "网址无效：ftp://x"))).toEqual({ title: AUTHLIB_DIALOG_COPY.invalidUrl, body: "网址无效：ftp://x" });
   });
 
   it("服务器根地址回 5xx 或 429：写服务器暂时不可用，不说地址不对", () => {
     for (const status of [503, 429]) {
       const problem = probeProblem(new IpcError("ServiceUnavailable", `登录服务暂时不可用（读取验证服务器信息：HTTP ${status}）`, { step: "读取验证服务器信息", status }));
-      expect(problem).toEqual({ title: "这个服务器暂时不可用", body: "服务器出了故障，地址没有写错。稍后重试。" });
+      expect(problem).toEqual({ title: "此服务器暂时不可用", body: "服务器出现故障，地址填写无误。请稍后重试。" });
       expect(problem).not.toEqual(AUTHLIB_COPY.notYggdrasil);
     }
   });

@@ -1,0 +1,10 @@
+{
+  "type": "row",
+  "children": [
+    {
+      "type": "button",
+      "label": "刷新",
+      "action": "Reload"
+    }
+  ]
+}

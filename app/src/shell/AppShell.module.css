@@ -18,10 +18,31 @@
   pointer-events: none;
 }
 
+/*
+ * 槽位高度即窗口高度：侧栏按它收紧纵向间距（见 Sidebar.module.css 末尾的容器查询）。与宽度分档同理不用视口媒体查询。
+ * 尺寸包含不改变布局：槽位的宽高本来就由网格定，内容都是绝对定位的；提示与菜单挂在浮层根，没有固定定位的后代会换包含块。
+ */
 .sidebarSlot {
   position: relative;
   z-index: var(--sk-z-sidebar);
   min-height: 0;
+  container: sk-sidebar / size;
+}
+
+/*
+ * 品牌行与标题栏同高，徽记左缘对齐胶囊左缘。字标比 84px 的槽位宽，向右伸进标题栏的左内边距：
+ * 行宽跟着内容走，伸出槽位的那段照样能拖动窗口。
+ */
+.brand {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-width: 100%;
+  height: 56px;
+  padding-left: var(--sk-space-10);
 }
 
 .main {
@@ -39,15 +60,29 @@
   min-height: 0;
 }
 
-/* 内容区滚动容器：页面的内边距与最大宽由页面根自己给；容器查询按内容区宽度而不是视口 */
+/*
+ * 内容区滚动容器：页面的内边距与最大宽由页面根自己给；容器查询按内容区宽度而不是视口。
+ * 滚动条槽位常驻：滚动条占 10px 宽，不预留的话内容高度一越过视口（切分页、换筛选、数据晚到）整页就横移一下。
+ * 页面根的右内边距相应少给一个滚动条的宽度，见 ui/Page.module.css。
+ */
 .scroll {
   position: absolute;
   inset: 0;
   z-index: var(--sk-z-page);
   overflow-x: hidden;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   outline: none;
   container: sk-page / inline-size;
+}
+
+/* 与滚动区同级，避开卡片裁切，不影响页面层里的按钮和焦点。 */
+.flyingBlock {
+  position: fixed;
+  z-index: var(--sk-z-page);
+  pointer-events: none;
+  object-fit: contain;
+  image-rendering: pixelated;
 }
 
 /* ---- 首次启动向导 ---- */
@@ -74,7 +109,8 @@
   transition: color var(--sk-dur-hover) var(--sk-ease);
 }
 
-.strip[data-blurred] .stripLogo {
+.strip[data-blurred] .stripLogo,
+.brand[data-blurred] .stripLogo {
   color: var(--sk-text-2);
 }
 

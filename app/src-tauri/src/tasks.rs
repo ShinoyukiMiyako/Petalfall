@@ -2,9 +2,13 @@
 //!
 //! 前端下载队列给每次长命令调用（安装版本、装 Mod、装 Java、启动……）分配一个 `task_id`。命令开头
 //! 用 [`TaskRegistry::register`] 登记，拿到的 [`TaskHandle`] 持有取消令牌；令牌挂到门面快照上
-//! （`Aurora::with_cancel`），下载引擎在文件粒度观察它。`cancel_task` 触发令牌后，命令在
+//! （`Petalfall::with_cancel`），下载引擎在文件粒度观察它。`cancel_task` 触发令牌后，命令在
 //! [`CANCEL_DEADLINE`] 内以 `cancelled` 返回：协作取消通常几毫秒就停（Forge 处理器子进程也会被
 //! 结束并等它退出），个别不观察令牌的阶段（Java 探测）由 [`TaskHandle::run`] 在宽限期满后强行放弃。
+//!
+//! 登记时每个任务还拿到一个暂停开关（[`TaskHandle::pause`]），下载类命令把它挂到快照上（`Petalfall::with_pause`）。
+//! `pause_task` / `resume_task` 拨它；暂停只在本次运行内有效，不进任务日志。组合任务逐项调命令、共用一个 id，
+//! 两项之间没有登记，所以暂停按 id 记着，同 id 下一次登记直接拿到暂停着的开关。
 //!
 //! 任务日志是前端任务表的持久化：后端不解读任务内容，只保证整份原子写入、版本校验，以及按前端给的
 //! 序号只留下更新的那份。
@@ -12,10 +16,10 @@
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use aurora_core::{BaseError, CancellationToken};
+use petalfall_core::{BaseError, CancellationToken, PauseSwitch};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -25,8 +29,9 @@ use crate::commands::error::{code, CommandError};
 pub const CANCEL_DEADLINE: Duration = Duration::from_millis(1000);
 
 /// 取消后等任务自己停下的宽限。比 [`CANCEL_DEADLINE`] 短 200 ms，给事件转发收尾（最多一个进度节流
-/// 间隔）与 IPC 往返留出余量。
-const CANCEL_GRACE: Duration = CANCEL_DEADLINE.saturating_sub(Duration::from_millis(200));
+/// 间隔）与 IPC 往返留出余量。不经 [`TaskHandle::run`] 自己处理取消的命令也用它。
+pub(crate) const CANCEL_GRACE: Duration =
+    CANCEL_DEADLINE.saturating_sub(Duration::from_millis(200));
 
 /// 记住多少个「取消先于登记到达」的任务 id。
 ///
@@ -34,7 +39,10 @@ const CANCEL_GRACE: Duration = CANCEL_DEADLINE.saturating_sub(Duration::from_mil
 /// 命令随后登记时直接拿到已取消的令牌。只记最近这么多个，旧的挤掉，内存有界。
 const EARLY_CANCEL_MEMORY: usize = 64;
 
-/// 运行中长任务的登记表：`task_id` 到取消令牌。
+/// 记住多少个暂停着的任务 id。同时在跑的任务最多三个，留着的多是暂停着结束了的，只记最近这么多个，内存有界。
+const PAUSED_MEMORY: usize = 64;
+
+/// 运行中长任务的登记表：`task_id` 到取消令牌与暂停开关。
 #[derive(Default)]
 pub struct TaskRegistry {
     state: Mutex<RegistryState>,
@@ -42,8 +50,15 @@ pub struct TaskRegistry {
 
 #[derive(Default)]
 struct RegistryState {
-    running: HashMap<String, CancellationToken>,
+    running: HashMap<String, Running>,
     cancelled_early: VecDeque<String>,
+    /// 暂停着的 id，不管此刻在不在运行：组合任务两项之间、暂停先于登记到达时，下一次同 id 登记据此直接暂停。
+    paused: VecDeque<String>,
+}
+
+struct Running {
+    token: CancellationToken,
+    pause: Arc<PauseSwitch>,
 }
 
 impl TaskRegistry {
@@ -72,12 +87,55 @@ impl TaskRegistry {
             tracing::info!(task_id, "任务登记前已收到取消");
             token.cancel();
         }
-        state.running.insert(task_id.to_owned(), token.clone());
+        let pause = Arc::new(PauseSwitch::new());
+        if state.paused.iter().any(|id| id == task_id) {
+            tracing::info!(task_id, "任务登记时已是暂停状态");
+            pause.pause();
+        }
+        state.running.insert(
+            task_id.to_owned(),
+            Running {
+                token: token.clone(),
+                pause: pause.clone(),
+            },
+        );
         Ok(TaskHandle {
             registry: self,
             id: task_id.to_owned(),
             token,
+            pause,
         })
+    }
+
+    /// 暂停一个任务。返回该任务此刻是否在运行；不在运行时同样记下，之后同 id 的登记直接暂停。
+    pub fn pause(&self, task_id: &str) -> bool {
+        let mut state = self.state();
+        if !state.paused.iter().any(|id| id == task_id) {
+            if state.paused.len() == PAUSED_MEMORY {
+                state.paused.pop_front();
+            }
+            state.paused.push_back(task_id.to_owned());
+        }
+        let running = state
+            .running
+            .get(task_id)
+            .map(|running| running.pause.clone());
+        drop(state);
+        tracing::info!(task_id, running = running.is_some(), "任务已暂停");
+        running.inspect(|pause| pause.pause()).is_some()
+    }
+
+    /// 继续一个暂停的任务。返回该任务此刻是否在运行。
+    pub fn resume(&self, task_id: &str) -> bool {
+        let mut state = self.state();
+        state.paused.retain(|id| id != task_id);
+        let running = state
+            .running
+            .get(task_id)
+            .map(|running| running.pause.clone());
+        drop(state);
+        tracing::info!(task_id, running = running.is_some(), "任务已继续");
+        running.inspect(|pause| pause.resume()).is_some()
     }
 
     /// 取消一个任务。返回该任务此刻是否在运行。
@@ -86,8 +144,8 @@ impl TaskRegistry {
     /// 因此前端每次调用长命令都应使用新的 id（重试也换新 id）。
     pub fn cancel(&self, task_id: &str) -> bool {
         let mut state = self.state();
-        if let Some(token) = state.running.get(task_id) {
-            token.cancel();
+        if let Some(running) = state.running.get(task_id) {
+            running.token.cancel();
             tracing::info!(task_id, "已发出取消");
             return true;
         }
@@ -113,12 +171,19 @@ pub struct TaskHandle<'a> {
     registry: &'a TaskRegistry,
     id: String,
     token: CancellationToken,
+    pause: Arc<PauseSwitch>,
 }
 
 impl TaskHandle<'_> {
     /// 这个任务的取消令牌，挂到门面快照上：`facade.snapshot().await.with_cancel(task.token().clone())`。
     pub fn token(&self) -> &CancellationToken {
         &self.token
+    }
+
+    /// 这个任务的暂停开关。下载队列里的下载类任务把它挂到门面快照上：`.with_pause(task.pause().clone())`；
+    /// 玩家正等着的下载（启动前补文件）不挂，暂停对它不起作用。
+    pub fn pause(&self) -> &Arc<PauseSwitch> {
+        &self.pause
     }
 
     /// 在取消语义下执行任务主体。
@@ -223,7 +288,7 @@ impl TaskJournal {
                 Some(id) if !id.is_empty() => {
                     if !seen.insert(id) {
                         return Err(CommandError::invalid_argument(format!(
-                            "任务日志里 id {id} 出现了不止一次"
+                            "任务日志中的 id {id} 重复"
                         )));
                     }
                 }
@@ -258,7 +323,7 @@ impl TaskJournal {
             tracing::debug!(seq, committed, "任务日志晚到的旧版本，已丢弃");
             return Ok(false);
         }
-        aurora_base::fs::atomic_write(&path, &bytes).await?;
+        petalfall_base::fs::atomic_write(&path, &bytes).await?;
         Ok(true)
     }
 
@@ -309,7 +374,7 @@ async fn read_stored(path: &Path) -> Result<Stored, CommandError> {
     };
     if file.version != TASK_JOURNAL_VERSION {
         return Ok(Stored::Invalid(format!(
-            "任务日志 {} 的版本是 {}，当前只认 {TASK_JOURNAL_VERSION}",
+            "任务日志 {} 的版本为 {}，当前只支持 {TASK_JOURNAL_VERSION}",
             path.display(),
             file.version
         )));
@@ -370,6 +435,37 @@ mod tests {
         drop(handle);
         // 记忆只生效一次：再次登记同 id 是全新的任务。
         assert!(!registry.register("early").unwrap().token().is_cancelled());
+    }
+
+    #[test]
+    fn pause_and_resume_reach_only_the_named_running_task() {
+        let registry = TaskRegistry::default();
+        let a = registry.register("a").unwrap();
+        let b = registry.register("b").unwrap();
+        assert!(registry.pause("a"));
+        assert!(a.pause().is_paused());
+        assert!(!b.pause().is_paused());
+        assert!(registry.resume("a"));
+        assert!(!a.pause().is_paused());
+        assert!(!a.token().is_cancelled(), "暂停与继续不碰取消令牌");
+        assert!(!registry.resume("missing"));
+    }
+
+    /// 组合任务逐项登记同一个 id：前一项暂停着结束，下一项一登记就是暂停着的；继续之后再登记的不再暂停。
+    #[test]
+    fn a_pause_carries_over_to_the_next_registration_of_the_same_id() {
+        let registry = TaskRegistry::default();
+        let first = registry.register("combo").unwrap();
+        assert!(registry.pause("combo"));
+        drop(first);
+        let second = registry.register("combo").unwrap();
+        assert!(second.pause().is_paused());
+        drop(second);
+        assert!(!registry.resume("combo"), "两项之间不在运行");
+        assert!(!registry.register("combo").unwrap().pause().is_paused());
+        // 暂停先于登记到达同样算数。
+        assert!(!registry.pause("early"));
+        assert!(registry.register("early").unwrap().pause().is_paused());
     }
 
     #[test]
@@ -713,5 +809,130 @@ mod tests {
                 tasks: table(5)
             }
         );
+    }
+
+    mod data_format_snapshot {
+        //! 落盘类型的快照守卫：改了数据目录下 tasks.json 的形状或它自带的版本号，却忘了判断要不要加数据格式号时，
+        //! 这里的测试会挂。
+        //!
+        //! 较早的版本读到新写出的文件时，只要会报错拒读、读成别的意思，或者再保存时丢掉用户找不回来的内容，
+        //! 就必须把数据格式号加一。挂了怎么办：
+        //! - 快照比对：旧版本照样读得了的（例如只加了带默认值、不承载找不回内容的可选字段），把失败信息里打出的
+        //!   新内容更新进 `testdata/data-format/current/tasks.json`；读不了的先把数据格式号加一，把 `current/`
+        //!   复制成以旧号命名的目录冻结，再更新 `current/`。判断规则与步骤见 docs/architecture.md 的「数据格式号」。
+        //! - 版本号登记：较早的版本只认自己的任务日志版本号，改了它旧版本就拒读，按上一条加号后再改登记值。
+        //! - 冻结目录集合：冻结目录要恰好是 1 到数据格式号减一，多了少了都说明加号的步骤没做全。
+        //!
+        //! 任务的内容由前端定义（`app/src/ipc/tasks.ts` 的 `TaskRecordDto`），后端原样存取、不解读，所以样本只
+        //! 守住外层的版本号、序号与任务数组；任务内容不兼容地变化时，由改动的人递增 `TASK_JOURNAL_VERSION`，
+        //! 再按上面版本号登记那一条走。
+
+        use std::collections::BTreeSet;
+        use std::path::PathBuf;
+
+        use petalfall_core::release::data_format::DATA_FORMAT;
+
+        use super::*;
+
+        fn data_format_dir() -> PathBuf {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("testdata")
+                .join("data-format")
+        }
+
+        /// 每个字段都取非默认值：序号不为 0，任务表不为空。任务内容后端不解读，取一条带嵌套对象与数组的记录；
+        /// 键按字典序写，serde_json 无论按键排序还是保留插入顺序，写出来都一样。
+        fn full_sample() -> JournalFile {
+            let Value::Object(task) = json!({
+                "attempt": 2,
+                "id": "task-1",
+                "spec": { "args": { "ids": ["a", "b"] }, "command": "example" },
+                "status": "done"
+            }) else {
+                unreachable!()
+            };
+            JournalFile {
+                version: TASK_JOURNAL_VERSION,
+                seq: 42,
+                tasks: vec![task],
+            }
+        }
+
+        /// 与 [`TaskJournal::save`] 写盘用同一种序列化。
+        fn to_disk_text(file: &JournalFile) -> String {
+            String::from_utf8(serde_json::to_vec_pretty(file).unwrap()).unwrap()
+        }
+
+        #[test]
+        fn tasks_json_matches_current_snapshot() {
+            let path = data_format_dir().join("current").join(TASK_JOURNAL_FILE);
+            let expected = std::fs::read_to_string(&path)
+                .unwrap_or_else(|err| panic!("读不了快照样本 {}：{err}", path.display()))
+                .replace("\r\n", "\n");
+            let actual = format!("{}\n", to_disk_text(&full_sample()));
+            if actual != expected {
+                panic!(
+                    "数据目录下的任务日志 tasks.json 落盘形状变了，与快照样本 {} 不一致。\
+                     较早的版本读到新写出的文件时，只要会报错拒读、读成别的意思，或者再保存时丢掉用户找不回来的内容，\
+                     就必须把数据格式号加一。旧版本照样读得了的（例如只加了带默认值、不承载找不回内容的可选字段），\
+                     把下面的新内容更新进 current/；旧版本读不了的，先把数据格式号加一并把 current/ 冻结成以旧号命名的\
+                     目录，再更新 current/。判断规则与步骤见 docs/architecture.md 的「数据格式号」。\
+                     新序列化出的完整内容：\n{actual}",
+                    path.display()
+                );
+            }
+        }
+
+        /// 快照比对自己序列化样本，写盘的写法一变（例如换成紧凑格式）它就守不住真实落盘的形状，所以对拍一次。
+        #[tokio::test]
+        async fn sample_serialization_matches_what_save_writes() {
+            let dir = tempfile::tempdir().unwrap();
+            let sample = full_sample();
+            assert!(TaskJournal::default()
+                .save(dir.path(), sample.seq, sample.tasks.clone())
+                .await
+                .unwrap());
+            let written = std::fs::read_to_string(dir.path().join(TASK_JOURNAL_FILE)).unwrap();
+            assert_eq!(written, to_disk_text(&sample));
+        }
+
+        #[test]
+        fn task_journal_version_is_registered() {
+            assert_eq!(
+                TASK_JOURNAL_VERSION, 1,
+                "任务日志的版本号变了。较早的版本读到新版本号的 tasks.json 会当作版本不符拒读，这属于必须把数据格式号\
+                 加一的改动：按 docs/architecture.md「数据格式号」的步骤加号、冻结快照，再把这里的登记值改成新的版本号"
+            );
+        }
+
+        #[test]
+        fn frozen_snapshots_are_exactly_the_older_formats() {
+            let root = data_format_dir();
+            let mut frozen = BTreeSet::new();
+            for entry in std::fs::read_dir(&root)
+                .unwrap_or_else(|err| panic!("读不了 {}：{err}", root.display()))
+            {
+                let entry = entry.unwrap();
+                if !entry.file_type().unwrap().is_dir() {
+                    continue;
+                }
+                let name = entry
+                    .file_name()
+                    .into_string()
+                    .unwrap_or_else(|name| panic!("{name:?} 不是 UTF-8 目录名"));
+                if name != "current" {
+                    frozen.insert(name);
+                }
+            }
+            let expected: BTreeSet<String> = (1..DATA_FORMAT).map(|n| n.to_string()).collect();
+            assert_eq!(
+                frozen,
+                expected,
+                "{} 下的冻结快照目录要恰好是 1 到数据格式号减一（数据格式号现在是 {DATA_FORMAT}），\
+                 期望 {expected:?}，实际 {frozen:?}。加号时把 current/ 复制成以旧号命名的目录冻结；\
+                 号不能变小也不能跳号，见 docs/architecture.md 的「数据格式号」",
+                root.display()
+            );
+        }
     }
 }

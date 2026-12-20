@@ -2,16 +2,23 @@
 // 输入一律是状态层给出的领域模型与 DTO；页面组件只负责把这里的结论画出来。
 
 import { isForgeBuiltinProvider } from "../../copy/flows";
-import type { InstanceSummary, Settings } from "../../domain/adapt";
-import type { InheritedLock } from "../../domain/instance-locks";
+import type { InstanceSettings, InstanceSummary, Settings } from "../../domain/adapt";
+import type { BaseBusyLock, InheritedLock } from "../../domain/instance-locks";
+import { updateVersions } from "../../domain/mod-history";
 import { samePath } from "../../domain/paths";
-import { bestLocalRuntime, isHeapReserveFailure, javaMajorFromDetail, memoryLowerTarget, memoryTarget } from "../../domain/rules";
-import type { Task, TaskError, TaskStatus } from "../../domain/types";
+import { bestLocalRuntime, isHeapReserveFailure, isolationByPolicy, javaMajorFromDetail, memoryLowerTarget, memoryTarget, requiresLoaderVersion } from "../../domain/rules";
+import type { LaunchAdmission, Task, TaskError, TaskStatus } from "../../domain/types";
 import type { LaunchView, LaunchViewKind } from "../../launch/launchView";
-import type { JavaInstallationDto } from "../../state/queries/catalog";
-import type { CrashReportDto, HistoryEvent, InstalledMod, RollbackCheck, UpdateCandidate, UpdateHold, WorldDto } from "../../state/queries/instance";
-import { isActiveTask } from "../../state/tasks";
+import { compareText } from "../../lib/i18n";
+import type { FinishedItem } from "../../lib/progress-display";
+import type { GpuAdaptersDto, JavaInstallationDto } from "../../state/queries/catalog";
+import type { ModVersionInfo } from "../../state/queries/discover";
+import { sameAdmission } from "../../state/selectors";
+import type { CrashClueDto, CrashReportDto, HistoryEvent, InstalledMod, PackOriginDto, RollbackCheck, UpdateCandidate, UpdateHold, WorldDto } from "../../state/queries/instance";
+import type { ManagedModDto } from "../../state/queries/modpack";
+import { isActiveTask, isStartedTask, MODPACK_SYNC_COMMANDS, packProjectKey, SUBSCRIBE_SIGNED_COMMAND } from "../../state/tasks";
 import type { TableSort } from "../../ui/Table";
+import { gpuSummary } from "../settings/java-model";
 import { MODS_COPY, OVERVIEW_COPY } from "./copy";
 
 // ---------------------------------------------------------------- 上次崩溃
@@ -20,11 +27,24 @@ import { MODS_COPY, OVERVIEW_COPY } from "./copy";
  * 「上次崩溃」只在这次崩溃之后没有再正常玩过、且此刻不在启动或运行时提示。崩溃报告不会被后续正常启动清空，
  * 所以要拿它和上次游玩比：崩溃那一局的退出时刻同时写进两边，之后正常结束的一局会把上次游玩推到更晚。
  * 游玩记录读不出时比不了，按还没再玩过算：多提示一次，好过把崩溃藏起来。
+ * ranAfter：停在页面上时看到这份崩溃之后游戏又跑起来过（见 crashRanAfter）。正常退出后要等实例列表重读才知道新的上次游玩，
+ * 那段空档里只比游玩时刻，提示会在运行结束时先亮回来、列表回来后再撤走；同一份崩溃时刻因此不再算数。
  */
-export function isCrashActive(crashAt: number | null, lastPlayedAt: number | null, view: LaunchViewKind): boolean {
+export function isCrashActive(crashAt: number | null, lastPlayedAt: number | null, view: LaunchViewKind, ranAfter: number | null = null): boolean {
   if (crashAt === null) return false;
   if (view === "loading" || view === "running") return false;
+  if (crashAt === ranAfter) return false;
   return lastPlayedAt === null || crashAt >= lastPlayedAt;
+}
+
+/**
+ * 页面停留期间记下的「这份崩溃之后游戏又跑起来过」：看到运行中时记下此刻的崩溃时刻，交给 isCrashActive 的 ranAfter。
+ * 又崩了一次就清掉：旧的那份重新算数，直到新报告到了换成新的崩溃时刻。列表与报告里的崩溃时刻读自同一份报告文件，同一次崩溃两边相等。
+ */
+export function crashRanAfter(prev: number | null, crashAt: number | null, view: LaunchViewKind): number | null {
+  if (view === "running") return crashAt;
+  if (view === "crashed") return null;
+  return prev;
 }
 
 // ---------------------------------------------------------------- 删除
@@ -38,20 +58,37 @@ export function deletableWorldCount(inst: Pick<InstanceSummary, "isolated" | "wo
   return inst.isolated ? inst.worldCount : 0;
 }
 
+/** 改隔离设置的下一步：直接保存、先读一次预览再定、先弹窗。 */
+export type IsolationSwitchStep = "save" | "probe" | "dialog";
+
+/**
+ * 把隔离设置改成 next 之前要不要先弹窗说明存档与游戏设置的去向：实例此刻共用 .minecraft，改完会换到自己的文件夹时，
+ * 原位置的存档与键位、服务器列表都可以带过去。共用处有存档就弹窗；没有存档时那里仍可能有游戏设置文件，实例列表里看不出来，
+ * 先读一次预览（probe），存档与设置文件都没有才直接切换。反过来从隔离换回共用时，实例文件夹里没有存档才换得了
+ * （有的话后端强制隔离），没什么要说的。跟随全局时全局档位还没读到，推断不了，也按会换处理，换不换由预览说了算。
+ */
+export function isolationSwitchStep(inst: Pick<InstanceSummary, "isolated" | "worldCount" | "loader" | "extraLoaders" | "releaseType">, policy: Settings["isolationPolicy"] | null, next: InstanceSettings["isolation"]): IsolationSwitchStep {
+  if (inst.isolated !== false || inst.worldCount === null) return "save";
+  const moves = next === "enabled" || (next === "follow_global" && (policy === null || isolationByPolicy(policy, inst)));
+  if (!moves) return "save";
+  return inst.worldCount === 0 ? "probe" : "dialog";
+}
+
 // ---------------------------------------------------------------- 锁定
 
 /** 打开工作子目录与写实例设置被什么挡住。 */
-export type WorkLock = "installing" | "renaming" | "deleting";
+export type WorkLock = "installing" | "renaming" | "deleting" | "moving" | "cloning";
 
 /**
  * 打开 mods、saves、logs 这类工作子目录（缺了要先建出来）与写实例设置时，后端以「改动中」占住实例：
- * 与安装、补全、改名、删除互斥，与启动、运行和别的改动兼容。所以游戏运行中照常可用，只有这几种活动挡住它们；
+ * 与安装、补全、改名、删除、移到别的游戏目录、复制互斥，与启动、运行和别的改动兼容。所以游戏运行中照常可用，只有这几种活动挡住它们；
  * 不提前禁用的话只能等后端以 instance_busy 拒绝后再报错。
- * installing：本实例的安装或补全任务在排队或进行中（前端任务表或后端报告的活动）。
+ * installing：本实例的安装、补全或升级任务在排队或进行中（前端任务表或后端报告的活动）。排着的移动、复制任务由状态层记成
+ * moving、cloning。
  */
 export function workLock(installing: boolean, activity: InstanceSummary["activity"]): WorkLock | null {
   if (installing) return "installing";
-  return activity === "renaming" || activity === "deleting" ? activity : null;
+  return activity === "renaming" || activity === "deleting" || activity === "moving" || activity === "cloning" ? activity : null;
 }
 
 // ---------------------------------------------------------------- 整页订阅的启动视图
@@ -66,7 +103,9 @@ export function workLock(installing: boolean, activity: InstanceSummary["activit
 export function pageViewEqual(a: LaunchView, b: LaunchView): boolean {
   switch (a.kind) {
     case "ready":
-      return b.kind === "ready" && a.busyElsewhere === b.busyElsewhere;
+      return b.kind === "ready" && sameAdmission(a.admission, b.admission);
+    case "checking":
+      return b.kind === "checking" && a.since === b.since;
     case "loading":
       return b.kind === "loading" && a.phase === b.phase;
     case "running":
@@ -86,46 +125,80 @@ export function pageViewEqual(a: LaunchView, b: LaunchView): boolean {
   }
 }
 
+// ---------------------------------------------------------------- 标签切换的来向
+
+/** 换标签时新面板从导航里的哪一侧进来：新标签排在旧标签之后为 1，之前为 -1。 */
+export function tabStep<T>(order: readonly T[], from: T, to: T): 1 | -1 {
+  const a = order.indexOf(from);
+  const b = order.indexOf(to);
+  if (a < 0 || b < 0) throw new Error(`标签 ${String(from)} 或 ${String(to)} 不在标签顺序里`);
+  return b > a ? 1 : -1;
+}
+
 // ---------------------------------------------------------------- 概览横幅
 
-export type OverviewBannerKind = "failed" | "crashed" | "broken" | "installing";
+export type OverviewBannerKind = "failed" | "crashed" | "broken" | "installing" | "checking";
 
-/** 每页至多一条横幅，多个条件同时成立时取最高严重度：启动失败与上次崩溃（danger）> 损坏（warn）> 安装中（info）。 */
+/** 每页至多一条横幅，多个条件同时成立时取最高严重度：启动失败与上次崩溃（danger）> 损坏（warn）> 安装中与检查更新（info）。 */
 export function overviewBanner(view: LaunchViewKind, crashActive: boolean): OverviewBannerKind | null {
   if (view === "failed") return "failed";
   if (crashActive) return "crashed";
   if (view === "broken") return "broken";
   if (view === "installing") return "installing";
+  if (view === "checking") return "checking";
   return null;
 }
 
 // ---------------------------------------------------------------- 存档直达
 
-export type EnterWorldBlock = "installing" | "broken" | "unknownVersion" | "legacy" | "backingUp" | InheritedLock | "launching" | "running";
+export type EnterWorldBlock =
+  | "installing"
+  | "broken"
+  | "unknownVersion"
+  | "legacy"
+  | "moving"
+  | "cloning"
+  | "backingUp"
+  | InheritedLock
+  | BaseBusyLock
+  | "checking"
+  | "launching"
+  | "running"
+  | LaunchAdmission;
 
 /**
  * 存档行「进入」此刻为什么不能点；能点为 null。自上而下取第一条：实例自身的状态先于版本能力，版本能力先于进行中的
- * 备份与这一局的会话。另一个实例占着游戏进程时照常能点，由启动拦截弹替换确认。
+ * 备份、基底、启动前整合包检查与这一局的会话，最后是准入规则（admission，由 launchAdmission 算：另一局正在加载，或另一局占着同一个工作目录）。
+ * 别的实例只是在跑、又不与它共用工作目录时照常能点，两局并存。
  *
- * 备份或恢复期间、别的实例正以它为基底时后端以 instance_busy 拒绝启动，这里提前禁用。worldTask 是前端排着或进行中的
- * 存档任务：后端还没报 backing_up 时就点进入，会正好撞上马上要占实例的那个任务。
+ * 移到别的游戏目录、复制、备份或恢复期间、别的实例正以它为基底、继承链上的基底正忙时后端以 instance_busy 拒绝启动，被准入挡住时后端报 busy，
+ * 这里与启动入口一样提前禁用。worldTask 是前端排着或进行中的存档任务：后端还没报 backing_up 时就点进入，会正好撞上马上要占实例的那个任务。
  */
-export function enterWorldBlock(inst: Pick<InstanceSummary, "status" | "quickPlay" | "activity" | "usedBy">, view: LaunchViewKind, worldTask: boolean): EnterWorldBlock | null {
+export function enterWorldBlock(
+  inst: Pick<InstanceSummary, "status" | "quickPlay" | "activity" | "usedBy" | "baseBusy">,
+  view: LaunchViewKind,
+  worldTask: boolean,
+  admission: LaunchAdmission | null,
+): EnterWorldBlock | null {
   if (inst.status === "installing") return "installing";
   if (inst.status === "broken") return "broken";
   if (inst.quickPlay === null) return "unknownVersion";
   if (!inst.quickPlay.singleplayer) return "legacy";
+  if (inst.activity === "moving") return "moving";
+  if (inst.activity === "cloning") return "cloning";
   if (inst.activity === "backing_up" || worldTask) return "backingUp";
   if (inst.usedBy !== null) return { kind: "inherited", usedBy: inst.usedBy };
+  if (inst.baseBusy !== null) return { kind: "base_busy", base: inst.baseBusy.id, activity: inst.baseBusy.activity };
+  if (view === "checking") return "checking";
   if (view === "loading") return "launching";
   if (view === "running") return "running";
-  return null;
+  return admission;
 }
 
 // ---------------------------------------------------------------- 新建与导入还没装好
 
-/** 新建实例与导入整合包：它们的任务挂在一个还没装好的实例名下。补全不在其中，补全的实例原本就装好过、内容都在。 */
-export const CREATE_COMMANDS: ReadonlySet<string> = new Set(["install_version", "install_modpack"]);
+/** 新建实例、导入整合包、订阅签名整合包与从其他启动器导入：它们的任务挂在一个还没装好的实例名下。补全不在其中，补全的实例原本就装好过、内容都在。 */
+export const CREATE_COMMANDS: ReadonlySet<string> = new Set(["install_version", "install_modpack", "import_foreign_instance", SUBSCRIBE_SIGNED_COMMAND]);
 
 /**
  * 页面整份订阅时只取新建或导入任务的这几项。进度、速度每个任务约 100 ms 变一次，不在里面：
@@ -137,6 +210,8 @@ export interface CreationRef {
   title: string;
   modpack: boolean;
   error: TaskError | null;
+  /** 结束的时刻；还在排队或在跑时为 null。 */
+  finishedAt: number | null;
 }
 
 /** 挂在这个实例名下的新建或导入任务：进行中的优先（重试还是同一个任务）；都已结束时取最近建的那个。 */
@@ -151,17 +226,53 @@ export function creationRef(tasks: readonly Task[], instanceId: string): Creatio
     if (pick === null || task.createdAt >= pick.createdAt) pick = task;
   }
   if (pick === null) return null;
-  return { id: pick.id, status: pick.status, title: pick.title, modpack: pick.spec.command === "install_modpack", error: pick.error };
+  return {
+    id: pick.id,
+    status: pick.status,
+    title: pick.title,
+    modpack: pick.spec.command === "install_modpack" || pick.spec.command === SUBSCRIBE_SIGNED_COMMAND,
+    error: pick.error,
+    finishedAt: pick.finishedAt,
+  };
 }
 
 export function creationRefEqual(a: CreationRef | null, b: CreationRef | null): boolean {
   if (a === null || b === null) return a === b;
   const sameError = a.error === null || b.error === null ? a.error === b.error : a.error.code === b.error.code && a.error.message === b.error.message;
-  return a.id === b.id && a.status === b.status && a.title === b.title && a.modpack === b.modpack && sameError;
+  return a.id === b.id && a.status === b.status && a.title === b.title && a.modpack === b.modpack && sameError && a.finishedAt === b.finishedAt;
+}
+
+/** 交给 lib/progress-display 的 useFinishing：已完成的新建或导入任务，其余情形为空。 */
+export function creationFinished(creation: CreationRef | null): FinishedItem[] {
+  if (creation === null || creation.status !== "done") return [];
+  if (creation.finishedAt === null) throw new Error(`已完成的任务 ${creation.id} 没有完成时刻`);
+  return [{ id: creation.id, finishedAt: creation.finishedAt }];
 }
 
 /**
- * 实例详情的标签此刻能不能画正常内容。
+ * 新建或导入任务刚完成、还在收尾（finishing 为 useFinishing 给出的集合）时，页面照旧按在跑画：概览的安装横幅留在原处
+ * 把进度推满、停一拍，再换成落地说明或正常内容，不在完成那一刻（落地重扫回来得快时连说明卡一起）整块换掉。
+ */
+export function heldInstallStage(stage: InstallStage, creation: CreationRef | null, finishing: ReadonlySet<string>): InstallStage {
+  if (creation === null || creation.status !== "done" || !finishing.has(creation.id)) return stage;
+  return { kind: "running", title: creation.title };
+}
+
+/**
+ * 扫描里的 installing 是不是整合包的更新、回滚或收尾占着的。后端对新建、导入与这三条任务都以 installing 占住实例；任务表按入队
+ * 与重试的先后排，同一实例上它们互斥，这个实例上排在最后的那条是这三条之一，占着实例的就是它。这时实例早已装好，标签照常画，
+ * 任务由概览的横幅呈现。实例被删掉后又以同名新建、导入时，排在最后的是新建或导入，扫描里的 installing 照旧算它的。
+ */
+export function modpackSyncHolds(tasks: readonly Task[], instanceId: string): boolean {
+  let latest: Task | null = null;
+  for (const task of tasks) {
+    if (task.instanceId === instanceId && (CREATE_COMMANDS.has(task.spec.command) || MODPACK_SYNC_COMMANDS.has(task.spec.command))) latest = task;
+  }
+  return latest !== null && MODPACK_SYNC_COMMANDS.has(latest.spec.command);
+}
+
+/**
+ * 实例详情的标签此刻能不能画正常内容。modpackSync 为 modpackSyncHolds 的结果。
  *
  * - queued / running：新建或导入任务还在排队或在跑。占位项盘上没有目录；扫到了目录的，那也只是装了一半的现场。
  * - landing：任务已经结束，结束后的那次重扫还没回来。扫到的是装好的实例、留着未完成标记的实例，还是什么都没有，扫完才知道。
@@ -174,16 +285,19 @@ export type InstallStage =
   | { kind: "landing" }
   | { kind: "failed"; taskId: string; modpack: boolean; error: TaskError };
 
-export function installStage(inst: Pick<InstanceSummary, "id" | "placeholder" | "activity">, creation: CreationRef | null): InstallStage {
-  if (creation !== null && (creation.status === "queued" || creation.status === "running")) return { kind: creation.status, title: creation.title };
+export function installStage(inst: Pick<InstanceSummary, "id" | "placeholder" | "activity">, creation: CreationRef | null, modpackSync: boolean): InstallStage {
+  // 暂停着的新建与导入照样是在跑：命令没返回，实例目录还是装了一半的现场
+  if (creation !== null && creation.status === "queued") return { kind: "queued", title: creation.title };
+  if (creation !== null && isStartedTask(creation)) return { kind: "running", title: creation.title };
   if (inst.placeholder) {
     if (creation === null) throw new Error(`占位实例「${inst.id}」没有对应的新建或导入任务`);
     if (creation.status !== "failed") return { kind: "landing" };
     if (creation.error === null) throw new Error(`失败的任务 ${creation.id} 没有记下失败原因`);
     return { kind: "failed", taskId: creation.id, modpack: creation.modpack, error: creation.error };
   }
-  // 后端在新建、导入期间占着实例名，扫描结果里记着 installing；前端的任务却已经结束，说明这份扫描是任务结束前的
-  if (inst.activity === "installing") return { kind: "landing" };
+  // 后端在新建、导入期间占着实例名，扫描结果里记着 installing；前端的任务却已经结束，说明这份扫描是任务结束前的。
+  // 整合包的更新、回滚与收尾同样以 installing 占住实例，扫描里的 installing 是它们的时照常画
+  if (inst.activity === "installing" && !modpackSync) return { kind: "landing" };
   return { kind: "none" };
 }
 
@@ -390,11 +504,13 @@ export interface ModRow {
   seed: string;
   platform: "modrinth" | "curseforge" | null;
   projectId: string | null;
+  /** 卷宗里记的当前平台版本；本地文件没有来源记录，为 null。 */
+  versionId: string | null;
   /** 作为谁的前置被带进来的（那个 Mod 的显示名）；对不上已装 Mod 时为 null。 */
   dependencyOf: string | null;
   /** 带它进来的工程 id（对不上已装 Mod 时也保留，用于移除确认里的说明）。 */
   dependencyOfProject: string | null;
-  /** 已忽略更新的行恒为 null：设置刚改、可更新项还没重取时也不再给「更新」。 */
+  /** 已忽略更新与锁在当前版本上的行恒为 null：设置刚改、可更新项还没重取时也不再给「更新」。 */
   update: UpdateCandidate | null;
   size: number;
   modId: string | null;
@@ -402,7 +518,11 @@ export interface ModRow {
   addedAt: number;
   /** 检查更新时的处理；本地文件没有来源记录，恒为 null。 */
   hold: UpdateHold | null;
+  /** 在整合包记录里：managed 为整合包放入的原样，modified 为之后单独改过；不在记录里为 null。由 markPackRows 标上。 */
+  pack: PackMark | null;
 }
+
+export type PackMark = "managed" | "modified";
 
 export function modName(mod: InstalledMod): string {
   if (mod.metadata !== null && mod.metadata.name !== null && mod.metadata.name.trim() !== "") return mod.metadata.name;
@@ -420,8 +540,8 @@ export function modRows(mods: readonly InstalledMod[], updates: readonly UpdateC
     const depProject = source === null ? null : source.dependency_of;
     const depName = depProject === null ? undefined : nameByProject.get(depProject);
     const hold = source === null ? null : source.update_hold;
-    const ignored = hold !== null && hold.kind === "ignored";
-    const update = updates === null || ignored ? undefined : updates.find((u) => u.file_name === enabledFileName(m.file_name));
+    const silenced = silencesUpdates(hold, source === null ? null : source.version_id);
+    const update = updates === null || silenced ? undefined : updates.find((u) => u.file_name === enabledFileName(m.file_name));
     const version = meta !== null && meta.version !== null ? meta.version : source !== null ? source.version_number : null;
     return {
       fileName: m.file_name,
@@ -434,6 +554,7 @@ export function modRows(mods: readonly InstalledMod[], updates: readonly UpdateC
       seed: meta !== null ? meta.mod_id : enabledFileName(m.file_name),
       platform: source === null ? null : source.platform,
       projectId: source === null ? null : source.project_id,
+      versionId: source === null ? null : source.version_id,
       dependencyOf: depName === undefined ? null : depName,
       dependencyOfProject: depProject,
       update: update === undefined ? null : update,
@@ -441,9 +562,28 @@ export function modRows(mods: readonly InstalledMod[], updates: readonly UpdateC
       modId: meta === null ? null : meta.mod_id,
       addedAt: source === null ? m.modified_ms : source.installed_at * 1000,
       hold,
+      pack: null,
     };
   });
-  return rows.sort((a, b) => a.name.localeCompare(b.name, "zh-CN") || a.fileName.localeCompare(b.fileName));
+  return rows.sort((a, b) => compareText(a.name, b.name) || a.fileName.localeCompare(b.fileName));
+}
+
+/**
+ * 按整合包记录给行标上整合包归属。记录里的文件名是启用态写法，与行的启用态文件名不分大小写比：停用的 Mod 一样认得出，
+ * 玩家在资源管理器里改了大小写的也不丢。标记没变的行沿用原对象，交给页面按引用比对的重画判断。
+ */
+export function markPackRows(rows: readonly ModRow[], managed: readonly ManagedModDto[]): ModRow[] {
+  const marks = new Map<string, PackMark>(managed.map((m) => [m.file_name.toLowerCase(), m.modified ? "modified" : "managed"]));
+  return rows.map((r) => {
+    const mark = marks.get(enabledFileName(r.fileName).toLowerCase());
+    const pack = mark === undefined ? null : mark;
+    return pack === r.pack ? r : { ...r, pack };
+  });
+}
+
+/** 行里来自整合包的个数（移除确认与更新预览的补句用）。 */
+export function packModCount(rows: readonly Pick<ModRow, "pack">[]): number {
+  return rows.filter((r) => r.pack !== null).length;
 }
 
 /**
@@ -457,10 +597,15 @@ export function modTotals(inst: Pick<InstanceSummary, "modCount" | "modpack">, l
   return { total, partial: total > listed };
 }
 
-export type ModFilter = "all" | "enabled" | "disabled" | "outdated" | "ignored";
+export type ModFilter = "all" | "enabled" | "disabled" | "outdated" | "silenced";
 
-function isIgnored(row: ModRow): boolean {
-  return row.hold !== null && row.hold.kind === "ignored";
+/** 忽略更新与锁在当前版本上一样没有可报的更新，后端也不查这两种；锁在别的版本上的仍会报出不晚于上限的新版本。 */
+function silencesUpdates(hold: UpdateHold | null, versionId: string | null): boolean {
+  return hold !== null && (hold.kind === "ignored" || hold.version_id === versionId);
+}
+
+function isSilenced(row: ModRow): boolean {
+  return silencesUpdates(row.hold, row.versionId);
 }
 
 export function modCounts(rows: readonly ModRow[]): Readonly<Record<ModFilter, number>> {
@@ -470,7 +615,7 @@ export function modCounts(rows: readonly ModRow[]): Readonly<Record<ModFilter, n
     enabled,
     disabled: rows.length - enabled,
     outdated: rows.filter((r) => r.update !== null).length,
-    ignored: rows.filter(isIgnored).length,
+    silenced: rows.filter(isSilenced).length,
   };
 }
 
@@ -481,7 +626,7 @@ export function filterMods(rows: readonly ModRow[], query: string, filter: ModFi
     if (filter === "enabled" && !r.enabled) return false;
     if (filter === "disabled" && r.enabled) return false;
     if (filter === "outdated" && r.update === null) return false;
-    if (filter === "ignored" && !isIgnored(r)) return false;
+    if (filter === "silenced" && !isSilenced(r)) return false;
     if (q === "") return true;
     return [r.name, r.author, r.fileName, r.summary].some((field) => field !== null && field.toLowerCase().includes(q));
   });
@@ -529,6 +674,40 @@ export function batchAvailability(selected: readonly ModRow[], lock: string | un
   };
 }
 
+/** 能锁定版本的行：有来源、尚未设置更新检查。忽略更新的要先恢复检查，锁定与忽略各有各的撤销。 */
+export function lockableRows(rows: readonly ModRow[]): ModRow[] {
+  return rows.filter((r) => r.platform !== null && r.hold === null);
+}
+
+/** 已锁定版本的行。 */
+export function lockedRows(rows: readonly ModRow[]): ModRow[] {
+  return rows.filter((r) => r.hold !== null && r.hold.kind === "pinned");
+}
+
+/**
+ * 批量操作条「锁定版本」「取消锁定」的禁用原因；undefined 为可用。只改记录、不碰 jar，锁的是更新检查设置的那一条
+ * （holdLock），游戏运行不挡。选中项里没有能做的就带原因禁用，有就只对能做的那几个做。
+ */
+export function batchLockAvailability(selected: readonly ModRow[], holdLock: string | undefined): { lock: string | undefined; unlock: string | undefined } {
+  if (holdLock !== undefined) return { lock: holdLock, unlock: holdLock };
+  const noneLockable = selected.every((r) => r.platform === null) ? MODS_COPY.localNoUpdates : MODS_COPY.batchNoneLockable;
+  return {
+    lock: lockableRows(selected).length > 0 ? undefined : noneLockable,
+    unlock: lockedRows(selected).length > 0 ? undefined : MODS_COPY.batchNoneLocked,
+  };
+}
+
+/**
+ * 换上 target 之后，检查更新会不会又把列表里更新的版本报出来：与后端挑更新同一条通道规则，正式版只认正式版，测试版认正式版与测试版，
+ * 预览版三种都认。versions 按发布时间倒序。换到旧版本时据此提示可以锁定。
+ */
+export function offersUpdateAfter(target: ModVersionInfo, versions: readonly ModVersionInfo[]): boolean {
+  const rank: Readonly<Record<ModVersionInfo["release_channel"], number>> = { release: 0, beta: 1, alpha: 2 };
+  const at = versions.findIndex((v) => v.version_id === target.version_id);
+  if (at === -1) throw new Error(`版本 ${target.version_id} 不在列出的版本里`);
+  return versions.slice(0, at).some((v) => rank[v.release_channel] <= rank[target.release_channel] && v.date_published > target.date_published);
+}
+
 const NEW_MOD_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** 装进实例不满 7 天算新增；恰好满 7 天起不再算。时刻在将来（本机时钟被往回调过）也按刚装上算。 */
@@ -545,14 +724,14 @@ export function adjustModSort(previous: TableSort, next: TableSort): TableSort {
 /** 列表排序：名称、来源、启用状态按文本比，同值按名称；安装时间按时刻比，同一时刻按名称（再按文件名）升序。 */
 export function sortRows(rows: readonly ModRow[], sort: TableSort): ModRow[] {
   const dir = sort.direction === "asc" ? 1 : -1;
-  const byName = (a: ModRow, b: ModRow) => a.name.localeCompare(b.name, "zh-CN") || a.fileName.localeCompare(b.fileName);
+  const byName = (a: ModRow, b: ModRow) => compareText(a.name, b.name) || a.fileName.localeCompare(b.fileName);
   if (sort.key === "installed") return [...rows].sort((a, b) => dir * (a.addedAt - b.addedAt) || byName(a, b));
   const key = (r: ModRow): string => {
     if (sort.key === "source") return r.platform === null ? "~" : r.platform;
     if (sort.key === "enabled") return r.enabled ? "0" : "1";
     return r.name;
   };
-  return [...rows].sort((a, b) => dir * key(a).localeCompare(key(b), "zh-CN") || a.name.localeCompare(b.name, "zh-CN"));
+  return [...rows].sort((a, b) => dir * compareText(key(a), key(b)) || compareText(a.name, b.name));
 }
 
 // ---------------------------------------------------------------- Mod 速览
@@ -576,6 +755,15 @@ export function peekLayout(listed: number, total: number, perRow: number): { sho
   return { shown, more: Math.max(total, listed) - shown };
 }
 
+/**
+ * 速览在 Mod 列表读到之前画几格占位：按实例列表里的 Mod 数，至多两行（放不下时真实内容也正好铺满两行，末格是「+N」）。
+ * 一个 Mod 都没有时真实内容是一条提示，按一格占一行；数目读不出来时按一整行。
+ */
+export function peekPlaceholder(modCount: number | null, perRow: number): number {
+  if (modCount === null) return perRow;
+  return Math.min(Math.max(modCount, 1), perRow * PEEK_ROWS);
+}
+
 // ---------------------------------------------------------------- 存档
 
 /** 最近玩过的在前，没有记录的排最后；同一时刻按名称。 */
@@ -584,7 +772,7 @@ export function sortWorlds(worlds: readonly WorldDto[]): WorldDto[] {
     const at = a.last_played === null ? -Infinity : a.last_played;
     const bt = b.last_played === null ? -Infinity : b.last_played;
     if (at !== bt) return bt - at;
-    return worldName(a).localeCompare(worldName(b), "zh-CN");
+    return compareText(worldName(a), worldName(b));
   });
 }
 
@@ -593,6 +781,19 @@ export function worldName(world: WorldDto): string {
 }
 
 export const WORLDS_PREVIEW = 5;
+
+/** 存档数读不出来时存档卡按几行占位。 */
+export const WORLDS_PLACEHOLDER_ROWS = 3;
+
+/**
+ * 存档卡在存档列表读到之前的占位形状：按实例列表里的存档数画同样多的行，至多 WORLDS_PREVIEW 行，超出时再加展开钮那一栏；
+ * 没有存档时画空状态的轮廓。读到之后卡片高度不变，第二行的卡片不被推下去。
+ */
+export function worldsPlaceholder(count: number | null): { kind: "empty" } | { kind: "rows"; rows: number; foot: boolean } {
+  if (count === null) return { kind: "rows", rows: WORLDS_PLACEHOLDER_ROWS, foot: false };
+  if (count === 0) return { kind: "empty" };
+  return { kind: "rows", rows: Math.min(count, WORLDS_PREVIEW), foot: count > WORLDS_PREVIEW };
+}
 
 // ---------------------------------------------------------------- 变更历史
 
@@ -652,8 +853,7 @@ export function historyItems(events: readonly HistoryEvent[], checks: readonly R
           ...base,
           title: copy.updateOf(updateName(event)),
           files: [event.file_name],
-          from: event.from_version_number === null ? event.from_version : event.from_version_number,
-          to: event.to_version_number === null ? event.to_version : event.to_version_number,
+          ...updateVersions(event),
         };
       case "rollback": {
         const target = byId.get(event.reverted_event);
@@ -704,8 +904,12 @@ export type CrashFix =
   | { kind: "switch_java"; major: number; path: string }
   | { kind: "download_java"; major: number }
   | { kind: "enable_mod"; fileName: string; name: string }
-  | { kind: "search_dependency"; category: "missing_dependency" | "missing_language_provider"; detail: string }
-  | { kind: "find_dependency" }
+  /** 走 Mod 页依赖检查的补装流程，算出该装哪些、一次装好；算不出来时去发现页按 detail 查找，没有 detail 时不带关键词。 */
+  | { kind: "install_dependency"; detail: string | null }
+  /** 语言支持库不在依赖检查的口径里（缺了不算缺前置），补装算不出它，只能去搜。 */
+  | { kind: "search_provider"; detail: string }
+  /** 日志要求的是别的加载器版本：打开升级弹窗，游戏版本不动、只换加载器版本。 */
+  | { kind: "update_loader" }
   /** 要换版本的 Mod 对不上唯一一个已装 Mod：去发现页按 detail 找适配的版本，没有 detail 时不带关键词。 */
   | { kind: "find_mod_version"; category: "game_version_mismatch" | "dependency_version_mismatch"; detail: string | null }
   | { kind: "disable_mod"; category: DisableCategory; fileName: string; name: string }
@@ -713,9 +917,27 @@ export type CrashFix =
   | { kind: "view_mod"; category: DisableCategory | "dependency_version_mismatch"; fileName: string; name: string }
   | { kind: "keep_latest"; disable: { fileName: string; name: string }[] }
   | { kind: "repair"; category: "native_library_missing" | "corrupted_jar"; changeGameDir: boolean; renameInstance: boolean }
-  /** category 是这份报告里第一条显卡或本地崩溃类线索的类别，三类共用这一条。 */
-  | { kind: "driver_steps"; category: "graphics_driver" | "intel_graphics_driver" | "native_crash"; javaPath: string | null }
+  /**
+   * category 是这份报告里第一条显卡或本地崩溃类线索的类别，三类共用这一条。
+   * gpu 不为 null 时这一行的主按钮是「改用独立显卡」，条件见 {@link dedicatedGpuOffer}。
+   */
+  | { kind: "driver_steps"; category: "graphics_driver" | "intel_graphics_driver" | "native_crash"; javaPath: string | null; gpu: DedicatedGpuOffer | null }
   | { kind: "compare_log" };
+
+/** 改用独立显卡的提议：写哪个 java，以及说明里两块显卡的名字。 */
+export interface DedicatedGpuOffer {
+  javaPath: string;
+  highPerformance: string;
+  powerSaving: string;
+}
+
+/** 直接指向显卡的线索：游戏没能用上 OpenGL，或死在 Intel 核显的驱动里。本地崩溃只是没找到原因的兜底，不算。 */
+const GRAPHICS_CATEGORIES: readonly CrashClueDto["category"][] = ["graphics_driver", "intel_graphics_driver"];
+
+/** 报告里有直接指向显卡的线索：只有这时才要读本机显卡，推「改用独立显卡」。 */
+export function hasGraphicsClue(report: CrashReportDto): boolean {
+  return report.diagnoses.some((clue) => GRAPHICS_CATEGORIES.includes(clue.category));
+}
 
 export interface CrashFixContext {
   /** 实例当前生效的最大内存与是否跟随全局。 */
@@ -728,6 +950,22 @@ export interface CrashFixContext {
   runtimes: readonly JavaInstallationDto[];
   /** 游戏版本要求的主版本（detail 推不出时用）；版本读不出时为 null。 */
   requiredJava: number | null;
+  /** 本机显卡；报告里没有显卡线索时不读，为 null。 */
+  gpu: GpuAdaptersDto | null;
+  /** 全局的独显偏好是否已开。 */
+  preferDedicatedGpu: boolean;
+}
+
+/**
+ * 改用独立显卡只在真能换显卡时才提：两块能切换的显卡、独显偏好还没开、知道这次崩溃用的是哪个 java（要立即把它设成高性能）。
+ * 独显偏好已开时游戏本就该跑在独显上，再点一次什么也不会变。
+ */
+function dedicatedGpuOffer(report: CrashReportDto, ctx: CrashFixContext): DedicatedGpuOffer | null {
+  if (ctx.gpu === null) throw new Error("报告里有显卡线索，推一键尝试前必须先读到本机显卡");
+  if (ctx.preferDedicatedGpu || report.java === null) return null;
+  const summary = gpuSummary(ctx.gpu);
+  if (summary.kind !== "switchable") return null;
+  return { javaPath: report.java.path, highPerformance: summary.highPerformance.name, powerSaving: summary.powerSaving.name };
 }
 
 /** mods 目录里的 jar：命中行里出现的路径落在 mods/ 下时，对到那个文件。 */
@@ -753,18 +991,28 @@ function enabledOptifine(mods: readonly InstalledMod[]): InstalledMod[] {
 /** Fabric API 把自己拆成 fabric-xxx-v1 这样的子模块打包，Mod 常常只声明依赖子模块，声明里看不到它本身，只能按 id 认。 */
 const FABRIC_API_IDS: readonly string[] = ["fabric-api", "fabric", "quilted_fabric_api"];
 
-/** 还有别的已启用 Mod 要靠它。依赖声明读不出来的 Mod 算不上要靠谁。 */
+/**
+ * 还有别的已启用 Mod 要靠它：声明了依赖，或以它为语言加载器（不少 Kotlin Mod 只在描述文件头写 kotlinforforge，
+ * 依赖声明里没有）。依赖声明读不出来的 Mod 算不上要靠谁。
+ */
 function isPrerequisite(target: InstalledMod, mods: readonly InstalledMod[]): boolean {
   if (target.metadata === null) return false;
   const id = target.metadata.mod_id.toLowerCase();
   if (FABRIC_API_IDS.includes(id)) return true;
-  return mods.some((m) => m !== target && m.enabled && m.metadata !== null && m.metadata.depends.some((d) => d.toLowerCase() === id));
+  return mods.some(
+    (m) =>
+      m !== target &&
+      m.enabled &&
+      m.metadata !== null &&
+      (m.metadata.depends.some((d) => d.toLowerCase() === id) || m.metadata.language_loader?.toLowerCase() === id),
+  );
 }
 
 /**
  * 按线索推出的一键尝试，同一类别只出一条（取第一条线索），末尾固定「对照完整日志」。
  * 不同类别推出同一个动作（比如两条线索都指向停用同一个文件）时只留第一条，键不重复。
- * 一键尝试只改实例设置（可撤销）或建任务（可在任务里取消），不改全局设置、不删除文件。
+ * 一键尝试只改实例设置（可撤销）或建任务（可在任务里取消），不删除文件。唯一改全局设置的是改用独立显卡：显卡偏好本来就只有
+ * 全局一个开关，还会写进 Windows 图形设置，所以不给撤销，改回去走设置页的开关。
  */
 export function crashFixes(report: CrashReportDto, ctx: CrashFixContext): CrashFix[] {
   const fixes: CrashFix[] = [];
@@ -817,21 +1065,22 @@ export function crashFixes(report: CrashReportDto, ctx: CrashFixContext): CrashF
         break;
       }
       case "missing_dependency": {
-        if (clue.detail === null) {
-          push({ kind: "find_dependency" });
-          break;
-        }
-        const installed = modsByDetail(clue.detail, ctx.mods);
+        const installed = clue.detail === null ? [] : modsByDetail(clue.detail, ctx.mods);
         const disabled = installed.find((m) => !m.enabled);
         if (disabled !== undefined) push({ kind: "enable_mod", fileName: disabled.file_name, name: modName(disabled) });
-        else if (installed.length === 0) push({ kind: "search_dependency", category: "missing_dependency", detail: clue.detail });
+        else if (installed.length === 0) push({ kind: "install_dependency", detail: clue.detail });
         break;
       }
       case "missing_language_provider":
         // Forge 自带的语言支持装不上：缺它说明 Mod 不是给这个版本的 Forge 做的，没有可搜的东西
-        if (clue.detail !== null && !isForgeBuiltinProvider(clue.detail)) push({ kind: "search_dependency", category: "missing_language_provider", detail: clue.detail });
+        if (clue.detail !== null && !isForgeBuiltinProvider(clue.detail)) push({ kind: "search_provider", detail: clue.detail });
         break;
       case "game_version_mismatch": {
+        // 日志点名的是提出要求的 Mod，要换的却是加载器：点名的常是 Fabric API 这类前置，更新它照样起不来
+        if (requiresLoaderVersion(clue.matched)) {
+          push({ kind: "update_loader" });
+          break;
+        }
         const hits = clue.detail === null ? [] : modsByDetail(clue.detail, ctx.mods).filter((m) => m.enabled);
         if (hits.length === 1) pushDisable("game_version_mismatch", hits[0]);
         else push({ kind: "find_mod_version", category: "game_version_mismatch", detail: clue.detail });
@@ -869,9 +1118,11 @@ export function crashFixes(report: CrashReportDto, ctx: CrashFixContext): CrashF
         break;
       case "graphics_driver":
       case "intel_graphics_driver":
+        // 与本地崩溃的处理办法相同，键都是 driver_steps：只留第一条出现的类别
+        push({ kind: "driver_steps", category: clue.category, javaPath: report.java === null ? null : report.java.path, gpu: dedicatedGpuOffer(report, ctx) });
+        break;
       case "native_crash":
-        // 三类的处理办法相同，键都是 driver_steps：只留第一条出现的类别
-        push({ kind: "driver_steps", category: clue.category, javaPath: report.java === null ? null : report.java.path });
+        push({ kind: "driver_steps", category: clue.category, javaPath: report.java === null ? null : report.java.path, gpu: null });
         break;
       case "corrupted_jar": {
         const mod = corruptedModFile(clue.matched, ctx.mods);
@@ -879,6 +1130,9 @@ export function crashFixes(report: CrashReportDto, ctx: CrashFixContext): CrashF
         else push({ kind: "repair", category: "corrupted_jar", changeGameDir: false, renameInstance: false });
         break;
       }
+      case "manual_debug_crash":
+        // 玩家自己按出来的崩溃没有要修的东西
+        break;
       case "loopback_unavailable":
         // 卡在玩家系统的临时目录或安全软件上，实例设置与任务都够不着，线索卡的解释就是全部办法
         break;
@@ -893,6 +1147,50 @@ export function crashFixes(report: CrashReportDto, ctx: CrashFixContext): CrashF
   return fixes;
 }
 
+/**
+ * 一键尝试推出来之前大约有几行，给加载骨架定行数：同一类别只出一行，显卡驱动、Intel 显卡驱动与本地崩溃共用一行处理办法，
+ * 手动崩溃与本机连接没有可做的，末尾恒有「对照完整日志」。个别类别要看已装 Mod、本机 Java 才知道出不出行，这里按出算，
+ * 差的一两行由骨架所在容器的让位接住。与 crashFixes 的分支一一对应：新增类别时 fixRowOf 的穷尽检查编译不过，改合并规则时两处一起改。
+ */
+export function crashFixRowEstimate(report: CrashReportDto): number {
+  const rows = new Set<string>();
+  for (const clue of report.diagnoses) {
+    const row = fixRowOf(clue.category);
+    if (row !== null) rows.add(row);
+  }
+  return rows.size + 1;
+}
+
+/** 这一类线索在一键尝试里占哪一行；不出行为 null。 */
+function fixRowOf(category: CrashClueDto["category"]): string | null {
+  switch (category) {
+    case "manual_debug_crash":
+    case "loopback_unavailable":
+      return null;
+    case "graphics_driver":
+    case "intel_graphics_driver":
+    case "native_crash":
+      return "driver_steps";
+    case "out_of_memory":
+    case "jvm_args_invalid":
+    case "java_version_mismatch":
+    case "missing_dependency":
+    case "missing_language_provider":
+    case "game_version_mismatch":
+    case "dependency_version_mismatch":
+    case "optifine_incompatible":
+    case "mixin_failure":
+    case "duplicate_mod":
+    case "native_library_missing":
+    case "corrupted_jar":
+      return category;
+    default: {
+      const unknown: never = category;
+      throw new Error(`未知的崩溃诊断类别：${String(unknown)}`);
+    }
+  }
+}
+
 /** 一键尝试条目的稳定键：完成态与撤销按它记。 */
 export function crashFixKey(fix: CrashFix): string {
   switch (fix.kind) {
@@ -903,7 +1201,7 @@ export function crashFixKey(fix: CrashFix): string {
     case "disable_mod":
     case "view_mod":
       return `${fix.kind}:${fix.fileName}`;
-    case "search_dependency":
+    case "search_provider":
       return `${fix.kind}:${fix.detail.toLowerCase()}`;
     case "find_mod_version":
       return fix.detail === null ? fix.kind : `${fix.kind}:${fix.detail.toLowerCase()}`;
@@ -912,4 +1210,31 @@ export function crashFixKey(fix: CrashFix): string {
     default:
       return fix.kind;
   }
+}
+
+// ---------------------------------------------------------------- 资源包与光影
+
+/**
+ * 资源包与光影卡在内容读到之前占几行：光影恒为一行，资源包按实例列表里的数目一个一行，没有时也有一行「未添加资源包」。
+ * 列表不分页、不设上限，占位同样不设，读到之后卡片高度不变；数目读不出时按光影一行加资源包一行。
+ */
+export function packsPlaceholderRows(count: number | null): number {
+  if (count === null) return 2;
+  return 1 + Math.max(1, count);
+}
+
+/**
+ * 资源包与光影里算作更新的：有新版本、装上会换下旧文件的行，同一工程只取第一行。并排几份都启用着时几行都会被换下，点哪一行
+ * 装的都是同一个新版本、排的是同一条任务，「全部更新 · N」与标签上的「N 更新」按工程计。只能另装一份、旧文件留给共用目录别的
+ * 实例的（keeps_current）不算，要在行上单独确认。
+ */
+export function updatablePacks(origins: Iterable<PackOriginDto>): PackOriginDto[] {
+  const projects = new Set<string>();
+  return [...origins].filter((origin) => {
+    if (origin.latest === null || origin.keeps_current) return false;
+    const project = packProjectKey(origin.platform, origin.project_id);
+    if (projects.has(project)) return false;
+    projects.add(project);
+    return true;
+  });
 }

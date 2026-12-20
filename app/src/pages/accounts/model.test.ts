@@ -61,26 +61,26 @@ describe("deleteConfirm", () => {
   it("删除当前微软账户：切到下一个并提醒以后要重新登录", () => {
     expect(deleteConfirm(msA, [msA, offA], msA.uuid, false)).toEqual({
       title: "删除账户 Hanami？",
-      body: "只会移除登录信息，不影响任何存档。删除后切换到 Steve。以后再用要重新登录。",
+      body: "将只移除登录信息，不影响任何存档。删除后将切换到 Steve。再次使用时需要重新登录。",
       confirmLabel: "删除账户",
     });
   });
 
   it("删除非当前的离线账户：只有基本后果", () => {
-    expect(deleteConfirm(offA, [msA, offA], msA.uuid, false).body).toBe("只会移除登录信息，不影响任何存档。");
+    expect(deleteConfirm(offA, [msA, offA], msA.uuid, false).body).toBe("将只移除登录信息，不影响任何存档。");
   });
 
   it("删除最后一个账户", () => {
-    expect(deleteConfirm(offA, [offA], offA.uuid, false).body).toBe("只会移除登录信息，不影响任何存档。这是最后一个账户，删除后要重新添加才能启动游戏。");
+    expect(deleteConfirm(offA, [offA], offA.uuid, false).body).toBe("将只移除登录信息，不影响任何存档。这是最后一个账户，删除后需要重新添加才能启动游戏。");
   });
 
   it("删除当前离线账户、凭据账户有多个：说回到之前用的那一类", () => {
-    expect(deleteConfirm(offA, [msA, ygg, offA], offA.uuid, false).body).toBe("只会移除登录信息，不影响任何存档。删除后切换回之前用的微软或外置登录账户。");
+    expect(deleteConfirm(offA, [msA, ygg, offA], offA.uuid, false).body).toBe("将只移除登录信息，不影响任何存档。删除后将切换回之前使用的微软或外置登录账户。");
   });
 
   it("正在运行的游戏用的就是它：追加游戏不受影响", () => {
     expect(deleteConfirm(msA, [msA], msA.uuid, true).body).toBe(
-      "只会移除登录信息，不影响任何存档。这是最后一个账户，删除后要重新添加才能启动游戏。以后再用要重新登录。正在运行的游戏不受影响。",
+      "将只移除登录信息，不影响任何存档。这是最后一个账户，删除后需要重新添加才能启动游戏。再次使用时需要重新登录。正在运行的游戏不受影响。",
     );
   });
 });

@@ -1,14 +1,19 @@
-/* 7 列，格 34 × 30、间距 5，整格宽 268；这是日历自己的几何，不随页面变 */
+/* 7 列，格 34 × 30、间距 5，整格宽 268；固定 6 周，网格高 16 + 6 × 35。这是日历自己的几何，不随页面与月份变 */
 .calendar {
   --day-width: 34px;
   --day-height: 30px;
   --day-gap: 5px;
+  /* 日期数字贴左上角：11 号数字的字形顶上自带约 2px 空白，上内边距只留 1px，上、左两边看起来才一样宽 */
+  --day-pad-top: 1px;
+  --day-pad-left: 3px;
+  --day-bloom-inset: 1px;
   display: inline-flex;
   flex-direction: column;
   gap: var(--sk-space-10);
 }
 
-.grid {
+.grid,
+.weeks {
   display: flex;
   flex-direction: column;
   gap: var(--day-gap);
@@ -20,7 +25,7 @@
   gap: var(--day-gap);
 }
 
-/* 星期是中文，用 12 号；表头只有 16 高 */
+/* 星期可能是中文，用 12 号；表头只有 16 高 */
 .head {
   height: 16px;
   font-size: var(--sk-fs-caption);
@@ -37,18 +42,17 @@
 
 .day {
   --day-bg: var(--sk-bg-2);
-  --day-ink: var(--sk-text-2);
   position: relative;
   display: grid;
-  place-items: center;
+  place-items: start;
   width: 100%;
   height: 100%;
   margin: 0;
-  padding: 0;
+  padding: var(--day-pad-top) 0 0 var(--day-pad-left);
   border: 0;
   border-radius: var(--sk-r-xs);
   background: var(--day-bg);
-  color: var(--day-ink);
+  color: var(--sk-text-2);
   font-family: inherit;
   font-size: var(--sk-fs-micro);
   font-weight: var(--sk-w-medium);
@@ -59,24 +63,22 @@
   transition: scale var(--sk-spring-tap-dur) var(--sk-spring-tap);
 }
 
-.day[data-level="1"] {
-  --day-bg: var(--sk-heat-1);
-  --day-ink: var(--sk-text);
+/* 夜樱的卡面与 bg-2 几乎同色，日格改用更亮一级的 bg-3，格子才从卡面上分得出来 */
+:global(:root[data-sk-mode="night"]) .day {
+  --day-bg: var(--sk-bg-3);
 }
 
-.day[data-level="2"] {
-  --day-bg: var(--sk-heat-2);
-  --day-ink: var(--sk-text);
-}
-
-.day[data-level="3"] {
-  --day-bg: var(--sk-heat-3);
-  --day-ink: var(--sk-text);
-}
-
-.day[data-level="4"] {
-  --day-bg: var(--sk-heat-4);
-  --day-ink: var(--sk-accent-ink);
+/*
+ * 花期图形的槽位贴右下角，尺寸是第 4 档的盒子（组件按 bloomSize 写在行内，格宽 2 时四档都是 18 × 20）。
+ * 34 × 30 的日格里槽从 x = 15、y = 9 起，离右缘、下缘各 1；左上角两位数字（11 号字）的墨迹到 x = 16、y = 11，
+ * 四档精灵左上角都空着两行四列（8 × 4），正好让开数字。今天的圆点在左下角，也在槽外
+ */
+.bloom {
+  position: absolute;
+  right: var(--day-bloom-inset);
+  bottom: var(--day-bloom-inset);
+  display: grid;
+  place-items: center;
 }
 
 /* 无记录：透明底 + 内描边，最弱的字色，不可点 */
@@ -87,7 +89,7 @@
   cursor: default;
 }
 
-/* 今天：加粗 + 格底部一个 3px 圆点，颜色随格内字色 */
+/* 今天：加粗 + 格底部一个 3px 圆点，颜色随格内字色。圆点放在左下角与数字对齐：格底正中会压在花期图形上 */
 .day[data-today] {
   font-weight: 700;
 }
@@ -96,10 +98,9 @@
   content: "";
   position: absolute;
   bottom: 3px;
-  left: 50%;
+  left: var(--day-pad-left);
   width: 3px;
   height: 3px;
-  margin-left: -1.5px;
   border-radius: var(--sk-r-pill);
   background: currentColor;
 }
@@ -108,19 +109,50 @@
   scale: 1.1;
 }
 
-.day[data-selected] {
+/* 按下：在悬停的放大上收 0.94，约 1.03 */
+.day:active:not([data-level="none"]) {
+  scale: 1.03;
+}
+
+/*
+ * 选中环画在常驻的 ::before 叠层上（::after 是今天的圆点），只过渡透明度：环淡入淡出，不对 box-shadow 本身做过渡；
+ * 也不再和焦点环、无记录格的内描边争日格自己的 box-shadow。叠层外扩的阴影不占盒，格子尺寸与间距不变
+ */
+.day::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
   box-shadow: 0 0 0 2px var(--sk-surface), 0 0 0 4px var(--sk-accent-strong);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--sk-dur-hover) var(--sk-ease);
+}
+
+.day[data-selected]::before {
+  opacity: 1;
 }
 
 .day:focus-visible {
   box-shadow: var(--sk-focus);
 }
 
+/* 键盘焦点环顶替选中环 */
+.day[data-selected]:focus-visible::before {
+  opacity: 0;
+}
+
 :global([data-sk-reduced]) .day:hover:not([data-level="none"]) {
   scale: none;
 }
 
-/* 图例：少 + 五档色块 + 多 */
+/* 减少动画：按下不缩放，瞬时降到 0.85 不透明度 */
+:global([data-sk-reduced]) .day:active:not([data-level="none"]) {
+  scale: none;
+  opacity: 0.85;
+}
+
+/* 图例：少 + 1 到 4 档花期图形 + 多，图形与日格里的同一格宽 */
 .legend {
   display: flex;
   align-items: center;
@@ -128,27 +160,4 @@
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
   color: var(--sk-text-2);
-}
-
-.swatch {
-  width: 11px;
-  height: 11px;
-  border-radius: 3px;
-  background: var(--sk-bg-2);
-}
-
-.swatch[data-level="1"] {
-  background: var(--sk-heat-1);
-}
-
-.swatch[data-level="2"] {
-  background: var(--sk-heat-2);
-}
-
-.swatch[data-level="3"] {
-  background: var(--sk-heat-3);
-}
-
-.swatch[data-level="4"] {
-  background: var(--sk-heat-4);
 }

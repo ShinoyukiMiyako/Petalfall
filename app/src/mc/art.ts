@@ -1,16 +1,21 @@
-// 原版材质与远程图片的取址入口。图片字节由后端的 aurora-tex 自定义协议提供：
-//   /art/<路径>.png?v=<材质源版本>   白名单内的方块面与默认皮肤
+// 原版材质与远程图片的取址入口。图片字节由后端的 petalfall-tex 自定义协议提供：
+//   /art/<路径>.png?v=<材质源版本>   方块材质与默认皮肤（规则见 whitelist）
 //   /panorama/0.png                  樱花林全景正面
 //   /skin/<sha1(皮肤 URL)>.png       已下载的远程皮肤
+//   /cape/<sha1(披风 URL)>.png       已下载的远程披风
+//   /draft/<sha1(PNG 字节)>.png      换皮肤、换披风时还没上传的草稿与换下的上一张皮肤（只在后端内存）
 //   /thumb/<sha1(远程图 URL)>        已登记并缓存的远程缩略图
+//   /cover/<sha1(本机路径)>          实例卡面的玩家图片（列实例时由后端登记）
+//   /shot/<键>、/shot-thumb/<键>      实例截图的原图与缩略图（列截图时由后端登记）
+//   /pack/<键>                       资源包与光影包自带的 pack.png（列资源包、光影包时由后端登记）
 // 材质只从玩家本机的游戏文件读取：材质源为 null（还没装任何游戏）时 artUrl 返回 null，调用方直接画回落图形，
 // 一个请求都不发。材质源版本写进 v 参数，协议响应是 immutable 缓存，换版本时旧缓存自然失效。
 
 import { useSyncExternalStore } from "react";
 import { sha1Hex } from "./sha1";
-import { ART_PATHS } from "./whitelist";
+import { isArtPath } from "./whitelist";
 
-export const TEX_SCHEME = "aurora-tex";
+export const TEX_SCHEME = "petalfall-tex";
 
 /**
  * 自定义协议在页面里的源。Windows 与 Android 的 WebView 不认自定义 scheme，Tauri 改写成
@@ -23,15 +28,19 @@ export function texOrigin(userAgent: string = navigator.userAgent): string {
 // ---------------------------------------------------------------- 材质可用状态
 
 export interface ArtStatus {
-  /** 当前材质源（本机选中的原版客户端版本）；null 表示本机没有可用的客户端。 */
-  source: { versionId: string } | null;
+  /**
+   * 当前材质源（本机选中的原版客户端版本）；null 表示本机没有可用的客户端。degraded：本机只有 1.20 之前的版本，
+   * 推荐里较新的方块缺材质、画成徽记，下载来的最新正式版会盖过它。legacySkins：材质源早于 1.19.3，默认皮肤只有
+   * 史蒂夫与艾利克斯两款，离线账户按旧版规则选（降级源里 1.19.3、1.19.4 已是 18 款，不能由 degraded 推出）。
+   */
+  source: { versionId: string; degraded: boolean; legacySkins: boolean } | null;
   /** 樱花林全景对象在本机存在且哈希正确。 */
   panorama: boolean;
 }
 
 /** 后端 art_status 的返回形状（serde 默认 snake_case）。 */
 export interface ArtStatusDto {
-  source: { version_id: string } | null;
+  source: { version_id: string; degraded: boolean; legacy_skins: boolean } | null;
   panorama: boolean;
 }
 
@@ -41,10 +50,10 @@ export function artStatusFromDto(dto: ArtStatusDto): ArtStatus {
   if (typeof dto !== "object" || dto === null) throw new Error(`art_status 返回值不是对象：${JSON.stringify(dto)}`);
   if (typeof dto.panorama !== "boolean") throw new Error(`art_status.panorama 不是布尔值：${JSON.stringify(dto)}`);
   if (dto.source === null) return { source: null, panorama: dto.panorama };
-  if (typeof dto.source !== "object" || typeof dto.source.version_id !== "string" || dto.source.version_id === "") {
+  if (typeof dto.source !== "object" || typeof dto.source.version_id !== "string" || dto.source.version_id === "" || typeof dto.source.degraded !== "boolean" || typeof dto.source.legacy_skins !== "boolean") {
     throw new Error(`art_status.source 形状不对：${JSON.stringify(dto)}`);
   }
-  return { source: { versionId: dto.source.version_id }, panorama: dto.panorama };
+  return { source: { versionId: dto.source.version_id, degraded: dto.source.degraded, legacySkins: dto.source.legacy_skins }, panorama: dto.panorama };
 }
 
 let status: ArtStatus = NO_ART;
@@ -60,7 +69,7 @@ export function getArtStatus(): ArtStatus {
  * 首次装好游戏后要重新取），再通知订阅者重绘，全程不需要重启。
  */
 export function setArtStatus(next: ArtStatus): void {
-  const same = next.panorama === status.panorama && next.source?.versionId === status.source?.versionId;
+  const same = next.panorama === status.panorama && next.source?.versionId === status.source?.versionId && next.source?.degraded === status.source?.degraded && next.source?.legacySkins === status.source?.legacySkins;
   if (same) return;
   status = next;
   for (const invalidate of [...invalidators]) invalidate();
@@ -85,10 +94,11 @@ export function useArtStatus(): ArtStatus {
 // ---------------------------------------------------------------- 地址
 
 /**
- * 原版材质的唯一取址函数。路径不在白名单是编程错误，直接抛；本机没有材质源时返回 null。
+ * 原版材质的唯一取址函数。路径不合取址规则是编程错误，直接抛；本机没有材质源时返回 null。
+ * 合规的方块材质在当前材质源里不一定存在（目录来自旧材质源、手改设置），取不到由取图层回落。
  */
 export function artUrl(path: string): string | null {
-  if (!ART_PATHS.has(path)) throw new Error(`原版材质路径不在白名单：${path}`);
+  if (!isArtPath(path)) throw new Error(`原版材质路径不在白名单：${path}`);
   if (status.source === null) return null;
   return `${texOrigin()}/art/${path}.png?v=${encodeURIComponent(status.source.versionId)}`;
 }
@@ -104,6 +114,42 @@ const SHA1_HEX = /^[0-9a-f]{40}$/;
 export function skinUrl(sha1: string): string {
   if (!SHA1_HEX.test(sha1)) throw new Error(`皮肤缓存键不是 40 位小写十六进制：${sha1}`);
   return `${texOrigin()}/skin/${sha1}.png`;
+}
+
+/** 远程披风：sha1 由后端的皮肤信息或披风列表给出（下载缓存的文件名）。 */
+export function capeUrl(sha1: string): string {
+  if (!SHA1_HEX.test(sha1)) throw new Error(`披风缓存键不是 40 位小写十六进制：${sha1}`);
+  return `${texOrigin()}/cape/${sha1}.png`;
+}
+
+/** 换皮肤的草稿或换下的上一张：键由 prepare_skin_file 与换皮肤的结果给出。 */
+export function draftSkinUrl(key: string): string {
+  if (!SHA1_HEX.test(key)) throw new Error(`皮肤草稿键不是 40 位小写十六进制：${key}`);
+  return `${texOrigin()}/draft/${key}.png`;
+}
+
+/** 实例卡面的玩家图片：键由实例列表给出（后端登记时算好）。 */
+export function coverImageUrl(key: string): string {
+  if (!SHA1_HEX.test(key)) throw new Error(`卡面图片的取图键不是 40 位小写十六进制：${key}`);
+  return `${texOrigin()}/cover/${key}`;
+}
+
+/** 实例截图的原图：键由截图列表给出（后端登记时算好）。 */
+export function shotUrl(key: string): string {
+  if (!SHA1_HEX.test(key)) throw new Error(`截图的取图键不是 40 位小写十六进制：${key}`);
+  return `${texOrigin()}/shot/${key}`;
+}
+
+/** 实例截图的缩略图：长边不超过 480 的 JPEG，由后端第一次取时生成并缓存。 */
+export function shotThumbUrl(key: string): string {
+  if (!SHA1_HEX.test(key)) throw new Error(`截图的取图键不是 40 位小写十六进制：${key}`);
+  return `${texOrigin()}/shot-thumb/${key}`;
+}
+
+/** 资源包、光影包自带的图标（pack.png）：键由 list_packs 给出（后端登记时算好）。 */
+export function packIconUrl(key: string): string {
+  if (!SHA1_HEX.test(key)) throw new Error(`资源包图标的取图键不是 40 位小写十六进制：${key}`);
+  return `${texOrigin()}/pack/${key}`;
 }
 
 /** 远程缩略图在协议里的地址。只接受 http(s) 地址；地址要先经后端登记、下载进缓存才取得到。 */

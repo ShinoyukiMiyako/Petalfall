@@ -1,5 +1,5 @@
-//! 实例内的 Mod：列表、启停（含批量）、添加本地 jar、移除、更新检查设置、更新检查、更新日志与更新；下载页的
-//! 版本列表、落位矩阵与安装计划。
+//! 实例内的 Mod：列表、依赖体检、启停（含批量）、添加本地 jar、移除、更新检查设置、更新检查、更新日志与更新；
+//! 下载页的版本列表、落位矩阵与安装计划；缺前置的补装计划。
 //!
 //! 改动 mods 目录的命令（启停、移除、更新）在后端再守一道「游戏运行中不许改」：门面在动第一个文件前
 //! 探测占用，命中时这里报 [`MOD_FILE_BUSY`]，前端据此提示先关游戏，而不是把它当成普通 IO 故障。
@@ -10,11 +10,14 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use aurora_core::modversions::ModVersionList;
-use aurora_core::{
-    is_mod_file_busy, Aurora, BaseError, BodyFormat, CoreError, EventSink, InstallPlan,
-    InstalledSource, InstanceMatch, InstanceMod, ModInstallOutcome, ModLoader, ModVersionInfo,
-    Platform, StarterGroup, StarterMissingReason, StarterMods, UpdateCandidate, UpdateHold,
+use petalfall_core::deps::DependencyRepairPlan;
+use petalfall_core::mod_health::ModDependencyReport;
+use petalfall_core::modversions::ModVersionList;
+use petalfall_core::{
+    is_mod_file_busy, BaseError, BodyFormat, CoreError, Disposer, EventSink, InstallPlan,
+    InstalledSource, InstanceMatch, InstanceMod, ModInstallOutcome, ModLoader, ModUpdates,
+    ModVersionInfo, Petalfall, Platform, RecycleBin, SkipNote, StarterGroup, StarterMissingReason,
+    StarterMods, UpdateHold,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -24,6 +27,7 @@ use tauri::{AppHandle, State};
 use crate::commands::discover::parse_resource_type;
 use crate::commands::error::code::MOD_FILE_BUSY;
 use crate::commands::instances::{InstanceActivity, InstanceLocks};
+use crate::commands::tasks::ensure_game_dir;
 use crate::commands::CommandError;
 use crate::events::CoreEventForwarder;
 use crate::facade::Facade;
@@ -35,8 +39,8 @@ pub struct ModUpdateOutcomeDto {
     pub file_name: String,
     pub path: String,
     pub platform: Platform,
-    /// 新版本要的必需前置里没有照办的，每条一句给玩家看的说明；更新不走确认计划，只有这里说得上。
-    pub skipped: Vec<String>,
+    /// 新版本要的必需前置里没有照办的；更新不走确认计划，只有这里说得上。
+    pub skipped: Vec<SkipNote>,
 }
 
 impl From<ModInstallOutcome> for ModUpdateOutcomeDto {
@@ -56,8 +60,18 @@ pub async fn list_mods(
     version_id: String,
     facade: State<'_, Facade>,
 ) -> Result<Vec<InstanceMod>, CommandError> {
-    let aurora = facade.snapshot().await;
-    Ok(aurora.list_mods(&version_id).await?)
+    let petalfall = facade.snapshot().await;
+    Ok(petalfall.list_mods(&version_id).await?)
+}
+
+/// 实例的依赖体检（只读本地：重扫 mods 目录、读卷宗）；与 `list_mods` 一样不占实例。
+#[tauri::command]
+pub async fn mod_dependency_report(
+    version_id: String,
+    facade: State<'_, Facade>,
+) -> Result<ModDependencyReport, CommandError> {
+    let petalfall = facade.snapshot().await;
+    Ok(petalfall.mod_dependency_report(&version_id).await?)
 }
 
 /// 启用/禁用指定实例里的某个 Mod，返回切换后的磁盘路径。
@@ -81,8 +95,8 @@ pub(crate) async fn set_mod_enabled_with(
 ) -> Result<String, CommandError> {
     require_non_empty("file_name", file_name)?;
     let _guard = locks.acquire(version_id, InstanceActivity::Modifying)?;
-    let aurora = facade.snapshot().await;
-    let path = aurora
+    let petalfall = facade.snapshot().await;
+    let path = petalfall
         .set_mod_enabled(version_id, file_name, enabled)
         .await
         .map_err(mods_error)?;
@@ -125,8 +139,8 @@ pub(crate) async fn set_mods_enabled_with(
 ) -> Result<Vec<ModToggleResultDto>, CommandError> {
     validate_file_names(file_names)?;
     let _guard = locks.acquire(version_id, InstanceActivity::Modifying)?;
-    let aurora = facade.snapshot().await;
-    let outcomes = aurora
+    let petalfall = facade.snapshot().await;
+    let outcomes = petalfall
         .set_mods_enabled(version_id, file_names, enabled)
         .await
         .map_err(mods_error)?;
@@ -152,13 +166,13 @@ fn validate_file_names(file_names: &[String]) -> Result<(), CommandError> {
         return Err(CommandError::invalid_argument("file_names 不能为空"));
     }
     if file_names.iter().any(|name| name.trim().is_empty()) {
-        return Err(CommandError::invalid_argument("file_names 里有空文件名"));
+        return Err(CommandError::invalid_argument("file_names 中有空文件名"));
     }
     let mut seen: HashSet<&str> = HashSet::with_capacity(file_names.len());
     for name in file_names {
         if !seen.insert(name.as_str()) {
             return Err(CommandError::invalid_argument(format!(
-                "file_names 里有重复的 {name}"
+                "file_names 中有重复的 {name}"
             )));
         }
     }
@@ -196,12 +210,12 @@ pub(crate) async fn add_local_mods_with(
         return Err(CommandError::invalid_argument("paths 不能为空"));
     }
     if paths.iter().any(|path| path.trim().is_empty()) {
-        return Err(CommandError::invalid_argument("paths 里有空路径"));
+        return Err(CommandError::invalid_argument("paths 中有空路径"));
     }
     let _guard = locks.acquire(version_id, InstanceActivity::Modifying)?;
-    let aurora = facade.snapshot().await;
+    let petalfall = facade.snapshot().await;
     let sources: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
-    let outcomes = aurora
+    let outcomes = petalfall
         .add_local_mods(version_id, &sources)
         .await
         .map_err(mods_error)?;
@@ -248,8 +262,8 @@ pub(crate) async fn set_mod_update_hold_with(
     }
     // 只写卷宗，但卷宗按实例名定位，改名或删除进行中写进去会把实例目录按旧名重新建出来。
     let _guard = locks.acquire(version_id, InstanceActivity::Modifying)?;
-    let aurora = facade.snapshot().await;
-    aurora
+    let petalfall = facade.snapshot().await;
+    petalfall
         .set_mod_update_hold(version_id, file_name, hold)
         .await
         .map_err(mods_error)
@@ -293,8 +307,8 @@ pub(crate) async fn mod_update_changelog_with(
 ) -> Result<ModChangelogDto, CommandError> {
     require_non_empty("file_name", file_name)?;
     require_non_empty("mod_version_id", mod_version_id)?;
-    let aurora = facade.snapshot().await;
-    let changelog = aurora
+    let petalfall = facade.snapshot().await;
+    let changelog = petalfall
         .mod_update_changelog(version_id, file_name, mod_version_id)
         .await?;
     Ok(ModChangelogDto {
@@ -304,7 +318,7 @@ pub(crate) async fn mod_update_changelog_with(
     })
 }
 
-/// 从实例里移除一个 Mod 文件，并在变更历史里记一条移除事件。
+/// 把实例里的一个 Mod 文件移入回收站，并在变更历史里记一条移除事件。
 #[tauri::command]
 pub async fn remove_mod(
     version_id: String,
@@ -312,7 +326,7 @@ pub async fn remove_mod(
     facade: State<'_, Facade>,
     locks: State<'_, InstanceLocks>,
 ) -> Result<(), CommandError> {
-    remove_mod_with(&facade, &locks, &version_id, &file_name).await
+    remove_mod_with(&facade, &locks, &version_id, &file_name, RecycleBin).await
 }
 
 pub(crate) async fn remove_mod_with(
@@ -320,48 +334,63 @@ pub(crate) async fn remove_mod_with(
     locks: &InstanceLocks,
     version_id: &str,
     file_name: &str,
+    disposer: impl Disposer + 'static,
 ) -> Result<(), CommandError> {
     require_non_empty("file_name", file_name)?;
     let _guard = locks.acquire(version_id, InstanceActivity::Modifying)?;
-    let aurora = facade.snapshot().await;
-    aurora
-        .remove_mod(version_id, file_name)
+    let petalfall = facade.snapshot().await;
+    petalfall
+        .remove_mod(version_id, file_name, disposer)
         .await
         .map_err(mods_error)
 }
 
-/// 检查该实例可更新的 Mod（无身份的文件先按哈希反查补身份）。反查到的身份会回写卷宗，所以与其它
-/// Mod 改动一样占住实例：改名、删除进行中报 `instance_busy`，免得卷宗按旧路径写回、建出空目录。
+/// 检查该实例可更新的 Mod（无身份的文件先按哈希反查补身份），返回 `{ checked, candidates }`：`checked` 是这次查过的
+/// 文件（启用态文件名），`candidates` 是可更新项。反查到的身份会回写卷宗，所以与其它 Mod 改动一样占住实例：
+/// 改名、删除进行中报 `instance_busy`，免得卷宗按旧路径写回、建出空目录。
+///
+/// `game_dir`（前端传 `gameDir`）只有重试「全部更新」前的预检传，是那个任务入队时的游戏目录：当前目录已经不是它
+/// 就报 `game_dir_changed`，不去查、也不给新目录里同名实例写卷宗。Mod 页的检查更新不传，查当前目录。
 #[tauri::command]
 pub async fn check_updates(
     version_id: String,
+    game_dir: Option<String>,
     facade: State<'_, Facade>,
     locks: State<'_, InstanceLocks>,
-) -> Result<Vec<UpdateCandidate>, CommandError> {
-    check_updates_with(&facade, &locks, &version_id).await
+) -> Result<ModUpdates, CommandError> {
+    check_updates_with(&facade, &locks, &version_id, game_dir.as_deref()).await
 }
 
 pub(crate) async fn check_updates_with(
     facade: &Facade,
     locks: &InstanceLocks,
     version_id: &str,
-) -> Result<Vec<UpdateCandidate>, CommandError> {
+    game_dir: Option<&str>,
+) -> Result<ModUpdates, CommandError> {
+    let petalfall = facade.snapshot().await;
+    if let Some(expected) = game_dir {
+        ensure_game_dir(&petalfall, expected)?;
+    }
     let _guard = locks.acquire(version_id, InstanceActivity::Modifying)?;
-    let aurora = facade.snapshot().await;
-    Ok(aurora.check_updates(version_id).await?)
+    Ok(petalfall.check_updates(version_id).await?)
 }
 
 /// 把实例里的某个 Mod 换成同工程的 `mod_version_id`。长任务：进度经 core-event 推送并带 `task_id`，
 /// 可经 `cancel_task(taskId)` 取消（只能打断下载阶段，落位一旦开始就走完）。旧文件改名为 `.old`
 /// 保留，变更历史里可回滚。
 ///
-/// 作为组合任务（全部更新）的一项调用时传 `step`（第几项，从 0 计），它原样标在这次调用的每条事件上；
-/// 单独调用不传。
+/// 作为组合任务（全部更新）的一项调用时传 `step`（第几项，从 0 计），它原样标在这次调用的每条事件上，且
+/// `file_name` 已不在 mods 目录里时跳过这一项、返回 null：前面的项更新时会把它钉了版本的前置一并换掉。
+/// 单独调用不传，文件不在照常报错。
+///
+/// `game_dir`（前端传 `gameDir`）是入队那一刻的游戏目录，当前目录已经不是它（切换目录后重试）就报
+/// `game_dir_changed`，什么都不动。
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn update_mod(
     app: AppHandle,
     task_id: String,
+    game_dir: String,
     step: Option<u32>,
     version_id: String,
     file_name: String,
@@ -369,7 +398,7 @@ pub async fn update_mod(
     facade: State<'_, Facade>,
     tasks: State<'_, TaskRegistry>,
     locks: State<'_, InstanceLocks>,
-) -> Result<ModUpdateOutcomeDto, CommandError> {
+) -> Result<Option<ModUpdateOutcomeDto>, CommandError> {
     // 参数在登记任务、起事件转发之前校验：非法调用不该占用一个任务 id。
     validate_update_args(&file_name, &mod_version_id)?;
     let events = CoreEventForwarder::to_app_step(&app, Some(task_id.clone()), step);
@@ -378,9 +407,11 @@ pub async fn update_mod(
         &tasks,
         &locks,
         &task_id,
+        &game_dir,
         &version_id,
         &file_name,
         &mod_version_id,
+        step.is_some(),
         Some(events.sink()),
     )
     .await;
@@ -399,24 +430,116 @@ pub(crate) async fn update_mod_with(
     tasks: &TaskRegistry,
     locks: &InstanceLocks,
     task_id: &str,
+    game_dir: &str,
     version_id: &str,
     file_name: &str,
     mod_version_id: &str,
+    in_batch: bool,
     events: Option<&EventSink>,
-) -> Result<ModUpdateOutcomeDto, CommandError> {
+) -> Result<Option<ModUpdateOutcomeDto>, CommandError> {
     validate_update_args(file_name, mod_version_id)?;
+    let snapshot = facade.snapshot().await;
+    ensure_game_dir(&snapshot, game_dir)?;
     let _guard = locks.acquire(version_id, InstanceActivity::Modifying)?;
     let task = tasks.register(task_id)?;
-    let aurora: Aurora = facade.snapshot().await.with_cancel(task.token().clone());
+    let petalfall: Petalfall = snapshot
+        .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone());
     let outcome = task
         .run(async {
-            aurora
-                .update_mod(version_id, file_name, mod_version_id, events)
+            if in_batch {
+                petalfall
+                    .update_mod_if_present(version_id, file_name, mod_version_id, events)
+                    .await
+            } else {
+                petalfall
+                    .update_mod(version_id, file_name, mod_version_id, events)
+                    .await
+                    .map(Some)
+            }
+            .map_err(mods_error)
+        })
+        .await?;
+    Ok(outcome.map(Into::into))
+}
+
+/// 补装一个已装 Mod 缺的前置的结果 DTO。
+#[derive(Debug, Serialize)]
+pub struct MissingDependenciesOutcomeDto {
+    /// 没有照办的必需前置；这个 Mod 在补装前已被更新或移除时只有说明这件事的一条。
+    pub skipped: Vec<SkipNote>,
+}
+
+/// 「安装缺少的前置」组合任务的一项：按要求方在补装计划里的平台版本补它缺的必需前置，主项不动；这一版已不在
+/// 实例里（之后被更新或移除）时什么都不装。长任务，进度经 core-event 推送并带 `task_id`，可经
+/// `cancel_task(taskId)` 取消；`step` 是它在组合任务里的序号（从 0 计），原样标在每条事件上。
+///
+/// 与 `install_mod` 一样全程以「改动 Mod 与资源」占住实例；`game_dir`（前端传 `gameDir`）是入队那一刻的游戏目录，
+/// 当前目录已经不是它就报 `game_dir_changed`，什么都不动。
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn install_missing_dependencies(
+    app: AppHandle,
+    task_id: String,
+    game_dir: String,
+    step: Option<u32>,
+    version_id: String,
+    platform: String,
+    project_id: String,
+    mod_version_id: String,
+    facade: State<'_, Facade>,
+    tasks: State<'_, TaskRegistry>,
+    locks: State<'_, InstanceLocks>,
+) -> Result<MissingDependenciesOutcomeDto, CommandError> {
+    let platform = parse_platform(&platform)?;
+    require_non_empty("project_id", &project_id)?;
+    require_non_empty("mod_version_id", &mod_version_id)?;
+    let events = CoreEventForwarder::to_app_step(&app, Some(task_id.clone()), step);
+    let outcome = install_missing_dependencies_with(
+        &facade,
+        &tasks,
+        &locks,
+        &task_id,
+        &game_dir,
+        (&version_id, platform, &project_id, &mod_version_id),
+        events.sink(),
+    )
+    .await;
+    events.finish().await;
+    outcome
+}
+
+async fn install_missing_dependencies_with(
+    facade: &Facade,
+    tasks: &TaskRegistry,
+    locks: &InstanceLocks,
+    task_id: &str,
+    game_dir: &str,
+    (version_id, platform, project_id, mod_version_id): (&str, Platform, &str, &str),
+    events: &EventSink,
+) -> Result<MissingDependenciesOutcomeDto, CommandError> {
+    let snapshot = facade.snapshot().await;
+    ensure_game_dir(&snapshot, game_dir)?;
+    let _guard = locks.acquire(version_id, InstanceActivity::Modifying)?;
+    let task = tasks.register(task_id)?;
+    let petalfall: Petalfall = snapshot
+        .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone());
+    let skipped = task
+        .run(async {
+            petalfall
+                .install_missing_dependencies(
+                    version_id,
+                    platform,
+                    project_id,
+                    mod_version_id,
+                    Some(events),
+                )
                 .await
                 .map_err(mods_error)
         })
         .await?;
-    Ok(outcome.into())
+    Ok(MissingDependenciesOutcomeDto { skipped })
 }
 
 /// 某工程的版本列表。
@@ -438,12 +561,14 @@ impl From<ModVersionList> for ModVersionListDto {
 }
 
 /// 列出某工程的可用版本（按发布时间倒序）。`game_versions` / `loaders` 为空表示该维度不过滤。
+/// 给了 `resource_type` 时只留能当这种资源装进实例的版本（与落位矩阵挑版本同一口径）；整合包与插件报 `invalid_argument`。
 #[tauri::command]
 pub async fn list_mod_versions(
     platform: String,
     project_id: String,
     game_versions: Vec<String>,
     loaders: Vec<String>,
+    resource_type: Option<String>,
     facade: State<'_, Facade>,
 ) -> Result<ModVersionListDto, CommandError> {
     let platform = parse_platform(&platform)?;
@@ -452,11 +577,19 @@ pub async fn list_mod_versions(
         .iter()
         .map(|name| parse_loader(name))
         .collect::<Result<Vec<_>, _>>()?;
-    let aurora = facade.snapshot().await;
-    Ok(aurora
+    let resource_type = resource_type
+        .as_deref()
+        .map(parse_resource_type)
+        .transpose()?;
+    let petalfall = facade.snapshot().await;
+    let list = petalfall
         .mod_version_list(platform, &project_id, &game_versions, &loaders)
-        .await?
-        .into())
+        .await?;
+    let list = match resource_type {
+        Some(kind) => list.of_kind(kind)?,
+        None => list,
+    };
+    Ok(list.into())
 }
 
 /// 一个实例里已装 Mod 的平台来源；读不出卷宗或 mods 目录时带上与命令错误同形状的 `error`。
@@ -485,8 +618,8 @@ pub async fn installed_sources(
 pub(crate) async fn installed_sources_with(
     facade: &Facade,
 ) -> Result<Vec<InstanceSourcesDto>, CommandError> {
-    let aurora = facade.snapshot().await;
-    let all = aurora.installed_mod_sources().await?;
+    let petalfall = facade.snapshot().await;
+    let all = petalfall.installed_mod_sources().await?;
     Ok(all
         .into_iter()
         .map(|instance| match instance.sources {
@@ -518,8 +651,8 @@ pub async fn match_instances(
     if let Some(id) = &mod_version_id {
         require_non_empty("mod_version_id", id)?;
     }
-    let aurora = facade.snapshot().await;
-    Ok(aurora
+    let petalfall = facade.snapshot().await;
+    Ok(petalfall
         .match_instances(
             platform,
             &project_id,
@@ -529,22 +662,40 @@ pub async fn match_instances(
         .await?)
 }
 
-/// 安装前的计划：主 Mod + 自动带上的必需前置（已装的标为已满足、不再下载），以及跳过项的说明。
+/// 安装前的计划：主 Mod、自动带上的必需前置（已装的标为已满足、不再下载）与勾选的可选前置，可供勾选的
+/// 可选前置清单，以及跳过项的说明。`optional` 是玩家勾选的可选前置的工程标识。
 #[tauri::command]
 pub async fn plan_install(
     version_id: String,
     platform: String,
     project_id: String,
     mod_version_id: String,
+    optional: Vec<String>,
     facade: State<'_, Facade>,
 ) -> Result<InstallPlan, CommandError> {
     let platform = parse_platform(&platform)?;
     require_non_empty("project_id", &project_id)?;
     require_non_empty("mod_version_id", &mod_version_id)?;
-    let aurora = facade.snapshot().await;
-    Ok(aurora
-        .plan_install(&version_id, platform, &project_id, &mod_version_id)
+    let petalfall = facade.snapshot().await;
+    Ok(petalfall
+        .plan_install(
+            &version_id,
+            platform,
+            &project_id,
+            &mod_version_id,
+            &optional,
+        )
         .await?)
+}
+
+/// 缺前置的补装计划：对每个缺前置的要求方按它当前版本算一次安装计划。联网、只读，与 `plan_install` 一样不占实例。
+#[tauri::command]
+pub async fn plan_dependency_repair(
+    version_id: String,
+    facade: State<'_, Facade>,
+) -> Result<DependencyRepairPlan, CommandError> {
+    let petalfall = facade.snapshot().await;
+    Ok(petalfall.plan_dependency_repair(&version_id).await?)
 }
 
 /// 开局组合里一项能装的 Mod 与挑中的版本。
@@ -636,8 +787,8 @@ pub(crate) async fn starter_mods_with(
         return Err(CommandError::invalid_argument("mc_version 不能为空")
             .with_detail(json!({ "field": "mc_version", "reason": "empty" })));
     }
-    let aurora = facade.snapshot().await;
-    let mods = aurora
+    let petalfall = facade.snapshot().await;
+    let mods = petalfall
         .starter_mods(parsed, mc_version)
         .await
         .map_err(mods_error)?;
@@ -681,8 +832,10 @@ fn parse_loader(name: &str) -> Result<ModLoader, CommandError> {
 mod tests {
     use super::*;
     use crate::commands::error::code;
-    use aurora_core::{
-        AuroraConfig, HistoryEvent, IsolationPolicy, Ledger, LedgerEntry, ResourceType,
+    use crate::commands::tasks::{assert_game_dir_changed, current_game_dir, disk_state};
+    use petalfall_core::mods::Unlink;
+    use petalfall_core::{
+        HistoryEvent, IsolationPolicy, Ledger, LedgerEntry, PetalfallConfig, ResourceType,
     };
     use std::path::{Path, PathBuf};
 
@@ -699,15 +852,15 @@ mod tests {
         )
         .await
         .unwrap();
-        let mut aurora = Aurora::open(
-            AuroraConfig::default(),
+        let mut petalfall = Petalfall::open(
+            PetalfallConfig::default(),
             root.to_path_buf(),
             root.join("config.json"),
         )
         .unwrap();
-        aurora.set_game_dir(&mc);
-        aurora.set_isolation_policy(IsolationPolicy::All);
-        (Facade::new(aurora), dir.join("mods"))
+        petalfall.set_game_dir(&mc);
+        petalfall.set_isolation_policy(IsolationPolicy::All);
+        (Facade::new(petalfall), dir.join("mods"))
     }
 
     #[test]
@@ -768,7 +921,7 @@ mod tests {
         tokio::fs::write(mods_dir.join("sodium.jar"), b"jar")
             .await
             .unwrap();
-        let aurora = facade.snapshot().await;
+        let petalfall = facade.snapshot().await;
         let mut ledger = Ledger::default();
         ledger.upsert(LedgerEntry {
             file_name: "sodium.jar".to_owned(),
@@ -783,21 +936,31 @@ mod tests {
             installed_as_dependency_of: None,
             update_hold: None,
         });
-        aurora.ledger_store(VERSION_ID).save(&ledger).await.unwrap();
-
-        remove_mod_with(&facade, &InstanceLocks::default(), VERSION_ID, "sodium.jar")
+        petalfall
+            .ledger_store(VERSION_ID)
+            .save(&ledger)
             .await
             .unwrap();
 
+        remove_mod_with(
+            &facade,
+            &InstanceLocks::default(),
+            VERSION_ID,
+            "sodium.jar",
+            Unlink,
+        )
+        .await
+        .unwrap();
+
         assert!(!mods_dir.join("sodium.jar").exists());
-        assert!(aurora
+        assert!(petalfall
             .ledger_store(VERSION_ID)
             .load()
             .await
             .unwrap()
             .entries
             .is_empty());
-        let events = aurora.history(VERSION_ID).await.unwrap().events;
+        let events = petalfall.history(VERSION_ID).await.unwrap().events;
         assert_eq!(events.len(), 1);
         match &events[0] {
             HistoryEvent::Remove { files, .. } => assert_eq!(files, &vec!["sodium.jar".to_owned()]),
@@ -810,18 +973,23 @@ mod tests {
     /// 没有说明时 `skipped` 也要在：前端直接读它的长度。
     #[test]
     fn update_outcome_dto_carries_the_skipped_notes() {
-        let outcome = |skipped: Vec<String>| ModInstallOutcome {
+        let outcome = |skipped: Vec<SkipNote>| ModInstallOutcome {
             file_name: "sodium-v2.jar".to_owned(),
             path: "mods/sodium-v2.jar".into(),
             platform: Platform::Modrinth,
             skipped,
+            kept: Vec::new(),
         };
-        let note = "前置 Lib 没有适配该实例的版本，未加入计划".to_owned();
+        let note = SkipNote::NoCompatibleVersion {
+            project: "Lib".to_owned(),
+        };
 
-        let json =
-            serde_json::to_value(ModUpdateOutcomeDto::from(outcome(vec![note.clone()]))).unwrap();
+        let json = serde_json::to_value(ModUpdateOutcomeDto::from(outcome(vec![note]))).unwrap();
         assert_eq!(json["file_name"], "sodium-v2.jar");
-        assert_eq!(json["skipped"], json!([note]));
+        assert_eq!(
+            json["skipped"],
+            json!([{ "kind": "no_compatible_version", "project": "Lib" }])
+        );
 
         let json = serde_json::to_value(ModUpdateOutcomeDto::from(outcome(Vec::new()))).unwrap();
         assert_eq!(json["skipped"], json!([]));
@@ -839,9 +1007,11 @@ mod tests {
             &tasks,
             &InstanceLocks::default(),
             "t-1",
+            &current_game_dir(&facade).await,
             VERSION_ID,
             "a.jar",
             " ",
+            false,
             None,
         )
         .await
@@ -850,7 +1020,7 @@ mod tests {
         assert_eq!(err.message, "mod_version_id 不能为空");
         assert!(!tasks.is_running("t-1"));
 
-        let err = remove_mod_with(&facade, &InstanceLocks::default(), VERSION_ID, "")
+        let err = remove_mod_with(&facade, &InstanceLocks::default(), VERSION_ID, "", Unlink)
             .await
             .unwrap_err();
         assert_eq!(err.code, code::INVALID_ARGUMENT);
@@ -872,9 +1042,11 @@ mod tests {
             &tasks,
             &InstanceLocks::default(),
             "t-2",
+            &current_game_dir(&facade).await,
             VERSION_ID,
             "manual.jar",
             "v2",
+            false,
             None,
         )
         .await
@@ -908,9 +1080,15 @@ mod tests {
             .open(&jar)
             .unwrap();
 
-        let err = remove_mod_with(&facade, &InstanceLocks::default(), VERSION_ID, "sodium.jar")
-            .await
-            .unwrap_err();
+        let err = remove_mod_with(
+            &facade,
+            &InstanceLocks::default(),
+            VERSION_ID,
+            "sodium.jar",
+            Unlink,
+        )
+        .await
+        .unwrap_err();
         assert_eq!(err.code, MOD_FILE_BUSY);
         assert!(err.message.contains("sodium.jar"), "正文：{}", err.message);
         assert_eq!(
@@ -930,9 +1108,15 @@ mod tests {
         assert!(jar.exists());
 
         drop(held);
-        remove_mod_with(&facade, &InstanceLocks::default(), VERSION_ID, "sodium.jar")
-            .await
-            .unwrap();
+        remove_mod_with(
+            &facade,
+            &InstanceLocks::default(),
+            VERSION_ID,
+            "sodium.jar",
+            Unlink,
+        )
+        .await
+        .unwrap();
         assert!(!jar.exists());
     }
 
@@ -954,7 +1138,7 @@ mod tests {
                 .unwrap_err();
             assert_eq!(err.code, code::INSTANCE_BUSY);
             assert_eq!(err.detail.unwrap()["activity"], expected);
-            let err = remove_mod_with(&facade, &locks, VERSION_ID, "sodium.jar")
+            let err = remove_mod_with(&facade, &locks, VERSION_ID, "sodium.jar", Unlink)
                 .await
                 .unwrap_err();
             assert_eq!(err.code, code::INSTANCE_BUSY);
@@ -963,16 +1147,18 @@ mod tests {
                 &tasks,
                 &locks,
                 "t-busy",
+                &current_game_dir(&facade).await,
                 VERSION_ID,
                 "sodium.jar",
                 "v2",
+                false,
                 None,
             )
             .await
             .unwrap_err();
             assert_eq!(err.code, code::INSTANCE_BUSY);
             assert!(!tasks.is_running("t-busy"));
-            let err = check_updates_with(&facade, &locks, VERSION_ID)
+            let err = check_updates_with(&facade, &locks, VERSION_ID, None)
                 .await
                 .unwrap_err();
             assert_eq!(err.code, code::INSTANCE_BUSY);
@@ -981,8 +1167,13 @@ mod tests {
         }
         assert_eq!(tokio::fs::read(&jar).await.unwrap(), b"jar");
         assert!(!mods_dir.join("sodium.jar.disabled").exists());
-        let aurora = facade.snapshot().await;
-        assert!(aurora.history(VERSION_ID).await.unwrap().events.is_empty());
+        let petalfall = facade.snapshot().await;
+        assert!(petalfall
+            .history(VERSION_ID)
+            .await
+            .unwrap()
+            .events
+            .is_empty());
     }
 
     /// 游戏运行中照样能启停与移除（被游戏占着的文件另由占用探测拒绝）；命令结束后实例仍记为运行中。
@@ -1005,7 +1196,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(PathBuf::from(path), mods_dir.join("a.jar.disabled"));
-        remove_mod_with(&facade, &locks, VERSION_ID, "b.jar")
+        remove_mod_with(&facade, &locks, VERSION_ID, "b.jar", Unlink)
             .await
             .unwrap();
         assert!(!mods_dir.join("b.jar").exists());
@@ -1143,7 +1334,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (facade, mods_dir) = facade_with_instance(tmp.path()).await;
         put_jars(&mods_dir, &["a.jar", "b.jar"]).await;
-        let aurora = facade.snapshot().await;
+        let petalfall = facade.snapshot().await;
         let mut ledger = Ledger::default();
         ledger.upsert(LedgerEntry {
             file_name: "a.jar".to_owned(),
@@ -1158,7 +1349,11 @@ mod tests {
             installed_as_dependency_of: None,
             update_hold: None,
         });
-        aurora.ledger_store(VERSION_ID).save(&ledger).await.unwrap();
+        petalfall
+            .ledger_store(VERSION_ID)
+            .save(&ledger)
+            .await
+            .unwrap();
         let locks = InstanceLocks::default();
         let batch = names(&["a.jar", "b.jar"]);
 
@@ -1184,7 +1379,7 @@ mod tests {
         drop(renaming);
         assert!(mods_dir.join("a.jar").exists());
         assert_eq!(
-            aurora.ledger_store(VERSION_ID).load().await.unwrap(),
+            petalfall.ledger_store(VERSION_ID).load().await.unwrap(),
             ledger
         );
 
@@ -1209,7 +1404,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(
-            aurora
+            petalfall
                 .ledger_store(VERSION_ID)
                 .load()
                 .await
@@ -1246,7 +1441,11 @@ mod tests {
         assert_eq!(reported[0]["error"]["code"], json!(code::LOCAL_MOD_REFUSED));
         assert_eq!(
             reported[0]["error"]["message"],
-            json!("mods 目录里已有 taken.jar，先移除它再添加")
+            json!("mods 目录中已有 taken.jar。请先移除该文件再添加")
+        );
+        assert_eq!(
+            reported[0]["error"]["detail"],
+            json!({ "path": taken, "reason": "name_taken", "file_name": "taken.jar" })
         );
         assert_eq!(reported[1]["status"], json!("ok"));
         assert_eq!(reported[1]["source"], json!(fresh));
@@ -1295,7 +1494,7 @@ mod tests {
 
         for (paths, message) in [
             (names(&[]), "paths 不能为空"),
-            (names(&["D:\\a.jar", "  "]), "paths 里有空路径"),
+            (names(&["D:\\a.jar", "  "]), "paths 中有空路径"),
         ] {
             let err = add_local_mods_with(&facade, &locks, VERSION_ID, &paths)
                 .await
@@ -1320,12 +1519,12 @@ mod tests {
             (names(&[]), "file_names 不能为空".to_owned()),
             (
                 names(&["a.jar", "  "]),
-                "file_names 里有空文件名".to_owned(),
+                "file_names 中有空文件名".to_owned(),
             ),
-            (names(&["a.jar", ""]), "file_names 里有空文件名".to_owned()),
+            (names(&["a.jar", ""]), "file_names 中有空文件名".to_owned()),
             (
                 names(&["a.jar", "b.jar", "a.jar"]),
-                "file_names 里有重复的 a.jar".to_owned(),
+                "file_names 中有重复的 a.jar".to_owned(),
             ),
         ] {
             let err = set_mods_enabled_with(&facade, &locks, VERSION_ID, &batch, false)
@@ -1410,7 +1609,7 @@ mod tests {
             err.detail.as_ref().unwrap()["causes"][0]
                 .as_str()
                 .unwrap()
-                .contains("没有平台来源记录，取不到更新日志"),
+                .contains("没有平台来源记录，无法获取更新日志"),
             "{:?}",
             err.detail
         );
@@ -1427,7 +1626,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (facade, mods_dir) = facade_with_instance(tmp.path()).await;
         put_jars(&mods_dir, &["sodium.jar"]).await;
-        let aurora = facade.snapshot().await;
+        let petalfall = facade.snapshot().await;
         let mut ledger = Ledger::default();
         ledger.upsert(LedgerEntry {
             file_name: "sodium.jar".to_owned(),
@@ -1442,13 +1641,151 @@ mod tests {
             installed_as_dependency_of: None,
             update_hold: None,
         });
-        aurora.ledger_store(VERSION_ID).save(&ledger).await.unwrap();
+        petalfall
+            .ledger_store(VERSION_ID)
+            .save(&ledger)
+            .await
+            .unwrap();
 
-        let listed = serde_json::to_value(aurora.list_mods(VERSION_ID).await.unwrap()).unwrap();
+        let listed = serde_json::to_value(petalfall.list_mods(VERSION_ID).await.unwrap()).unwrap();
         let source = &listed[0]["source"];
         assert_eq!(source["installed_at"], 1_700_000_123);
         assert!(source.as_object().unwrap().contains_key("update_hold"));
         assert_eq!(source["update_hold"], Value::Null);
+    }
+
+    /// 在 mods 目录里写一个只带 fabric.mod.json 的 jar。
+    fn put_fabric_jar(mods_dir: &Path, file_name: &str, descriptor: Value) {
+        use std::io::Write;
+        let mut writer =
+            zip::ZipWriter::new(std::fs::File::create(mods_dir.join(file_name)).unwrap());
+        writer
+            .start_file("fabric.mod.json", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(descriptor.to_string().as_bytes()).unwrap();
+        writer.finish().unwrap();
+    }
+
+    /// 依赖体检的出参：节点把关系图与卷宗来源摊平成一层，问题带 kind，孤儿按卷宗判。
+    #[tokio::test]
+    async fn dependency_report_serializes_flat_nodes_issues_and_orphans() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (facade, mods_dir) = facade_with_instance(tmp.path()).await;
+        put_fabric_jar(
+            &mods_dir,
+            "rei.jar",
+            json!({
+                "schemaVersion": 1, "id": "roughlyenoughitems", "version": "12.0.0",
+                "depends": { "fabricloader": ">=0.14", "cloth-config": ">=11" }
+            }),
+        );
+        put_fabric_jar(
+            &mods_dir,
+            "indium.jar",
+            json!({ "schemaVersion": 1, "id": "indium", "version": "1.0.27" }),
+        );
+        let petalfall = facade.snapshot().await;
+        let mut ledger = Ledger::default();
+        ledger.upsert(LedgerEntry {
+            file_name: "indium.jar".to_owned(),
+            platform: Platform::Modrinth,
+            project_id: "Orvt0mRa".to_owned(),
+            version_id: "v1".to_owned(),
+            version_number: None,
+            title: None,
+            icon_url: None,
+            sha1: None,
+            installed_at: 1_700_000_000,
+            installed_as_dependency_of: Some("AANobbMI".to_owned()),
+            update_hold: None,
+        });
+        petalfall
+            .ledger_store(VERSION_ID)
+            .save(&ledger)
+            .await
+            .unwrap();
+
+        let report =
+            serde_json::to_value(petalfall.mod_dependency_report(VERSION_ID).await.unwrap())
+                .unwrap();
+
+        assert_eq!(
+            report,
+            json!({
+                "nodes": [
+                    {
+                        "file_name": "indium.jar", "enabled": true, "mod_id": "indium",
+                        "requires": [], "required_by": [], "dependency_of": "AANobbMI"
+                    },
+                    {
+                        "file_name": "rei.jar", "enabled": true, "mod_id": "roughlyenoughitems",
+                        "requires": [], "required_by": [], "dependency_of": null
+                    }
+                ],
+                "issues": [{
+                    "kind": "missing", "id": "cloth-config",
+                    "required_by": ["rei.jar"], "disabled_providers": []
+                }],
+                "orphans": ["indium.jar"]
+            })
+        );
+    }
+
+    /// 依赖体检对没装的实例报 version_not_installed，与 list_mods 同一错误码。
+    #[tokio::test]
+    async fn dependency_report_of_a_missing_instance_keeps_the_regular_code() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (facade, _) = facade_with_instance(tmp.path()).await;
+        let petalfall = facade.snapshot().await;
+
+        let err: CommandError = petalfall
+            .mod_dependency_report("ghost")
+            .await
+            .unwrap_err()
+            .into();
+
+        assert_eq!(err.code, code::VERSION_NOT_INSTALLED);
+    }
+
+    /// 补装计划的出参：本地文件缺的前置不联网就进 unresolved，原因按 serde 名下发；没装的实例照常报
+    /// version_not_installed。
+    #[tokio::test]
+    async fn dependency_repair_plan_serializes_and_keeps_the_regular_codes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (facade, mods_dir) = facade_with_instance(tmp.path()).await;
+        put_fabric_jar(
+            &mods_dir,
+            "handmade.jar",
+            json!({
+                "schemaVersion": 1, "id": "handmade", "version": "1.0.0",
+                "depends": { "fabricloader": ">=0.14", "cloth-config": ">=11" }
+            }),
+        );
+        let petalfall = facade.snapshot().await;
+
+        let plan =
+            serde_json::to_value(petalfall.plan_dependency_repair(VERSION_ID).await.unwrap())
+                .unwrap();
+        assert_eq!(
+            plan,
+            json!({
+                "targets": [],
+                "items": [],
+                "skipped": [],
+                "unresolved": [{
+                    "id": "cloth-config", "required_by": ["handmade.jar"],
+                    "reason": "local_dependent"
+                }]
+            })
+        );
+
+        let err: CommandError = petalfall
+            .plan_dependency_repair("ghost")
+            .await
+            .unwrap_err()
+            .into();
+        assert_eq!(err.code, code::VERSION_NOT_INSTALLED);
+        assert!(facade.is_unlocked());
     }
 
     #[test]
@@ -1467,7 +1804,7 @@ mod tests {
         tokio::fs::write(mods_dir.join("sodium.jar.disabled"), b"jar")
             .await
             .unwrap();
-        let aurora = facade.snapshot().await;
+        let petalfall = facade.snapshot().await;
         let mut ledger = Ledger::default();
         for (file_name, project_id) in [("sodium.jar", "AANobbMI"), ("gone.jar", "P7dR8mSH")] {
             ledger.upsert(LedgerEntry {
@@ -1484,9 +1821,13 @@ mod tests {
                 update_hold: None,
             });
         }
-        aurora.ledger_store(VERSION_ID).save(&ledger).await.unwrap();
+        petalfall
+            .ledger_store(VERSION_ID)
+            .save(&ledger)
+            .await
+            .unwrap();
 
-        let broken = aurora.game_dir().join("versions").join("broken");
+        let broken = petalfall.game_dir().join("versions").join("broken");
         tokio::fs::create_dir_all(&broken).await.unwrap();
         tokio::fs::write(
             broken.join("broken.json"),
@@ -1494,7 +1835,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let broken_ledger = aurora.ledger_store("broken");
+        let broken_ledger = petalfall.ledger_store("broken");
         tokio::fs::create_dir_all(broken_ledger.path().parent().unwrap())
             .await
             .unwrap();
@@ -1515,14 +1856,14 @@ mod tests {
     }
 
     fn starter_facade(root: &Path, modrinth: &str) -> Facade {
-        let aurora = Aurora::open(
-            AuroraConfig::default(),
+        let petalfall = Petalfall::open(
+            PetalfallConfig::default(),
             root.to_path_buf(),
             root.join("config.json"),
         )
         .unwrap()
         .with_platform_bases(modrinth, modrinth);
-        Facade::new(aurora)
+        Facade::new(petalfall)
     }
 
     /// 参数在联网之前校验：认不出的加载器、LiteLoader 与空的 MC 版本都报 invalid_argument。
@@ -1629,5 +1970,163 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.code, code::MOD_PLATFORM_FAILED);
         assert_eq!(err.detail.unwrap()["network"], json!("connect"));
+    }
+
+    /// 切换目录后重试更新 Mod：报 game_dir_changed，当前目录里同名实例的旧文件原样、没有改名出 .old、新版本也没落进
+    /// mods，盘上什么都没动，平台一次没问；实例与任务 id 随之放开。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn update_retried_after_switching_directories_is_refused() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/version/v2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "v2", "project_id": "AANobbMI", "name": "Sodium", "version_number": "0.6.0",
+                "version_type": "release", "date_published": "2026-01-01T00:00:00Z",
+                "game_versions": [VERSION_ID], "loaders": [], "dependencies": [],
+                "files": [{"hashes": {}, "url": format!("{}/sodium-v2.jar", server.uri()),
+                           "filename": "sodium-v2.jar", "primary": true, "size": 3}]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/sodium-v2.jar"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"new".to_vec()))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/projects"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                {"id": "AANobbMI", "title": "Sodium", "description": "d", "project_type": "mod", "downloads": 1}
+            ])))
+            .mount(&server)
+            .await;
+        let tmp = tempfile::tempdir().unwrap();
+        // 实例照 facade_with_instance 建；门面另开一个，平台接口指向模拟端点。
+        let (_, mods_dir) = facade_with_instance(tmp.path()).await;
+        let mut petalfall = Petalfall::open(
+            PetalfallConfig::default(),
+            tmp.path().to_path_buf(),
+            tmp.path().join("config.json"),
+        )
+        .unwrap()
+        .with_platform_bases(server.uri(), server.uri());
+        petalfall.set_game_dir(tmp.path().join(".minecraft"));
+        petalfall.set_isolation_policy(IsolationPolicy::All);
+        let facade = Facade::new(petalfall);
+        let jar = mods_dir.join("sodium.jar");
+        tokio::fs::write(&jar, b"old").await.unwrap();
+        let mut ledger = Ledger::default();
+        ledger.upsert(LedgerEntry {
+            file_name: "sodium.jar".to_owned(),
+            platform: Platform::Modrinth,
+            project_id: "AANobbMI".to_owned(),
+            version_id: "v1".to_owned(),
+            version_number: Some("0.5.3".to_owned()),
+            title: Some("Sodium".to_owned()),
+            icon_url: None,
+            sha1: None,
+            installed_at: 1_700_000_000,
+            installed_as_dependency_of: None,
+            update_hold: None,
+        });
+        facade
+            .snapshot()
+            .await
+            .ledger_store(VERSION_ID)
+            .save(&ledger)
+            .await
+            .unwrap();
+        let before = disk_state(tmp.path());
+        let elsewhere = tempfile::tempdir().unwrap();
+        let expected = elsewhere.path().join(".minecraft").display().to_string();
+        let tasks = TaskRegistry::default();
+        let locks = InstanceLocks::default();
+
+        let err = update_mod_with(
+            &facade,
+            &tasks,
+            &locks,
+            "t-up",
+            &expected,
+            VERSION_ID,
+            "sodium.jar",
+            "v2",
+            false,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_game_dir_changed(&err, &expected, &tmp.path().join(".minecraft"));
+        assert_eq!(tokio::fs::read(&jar).await.unwrap(), b"old");
+        let left: Vec<String> = std::fs::read_dir(&mods_dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            left,
+            vec!["sodium.jar".to_owned()],
+            "不该有 .old 备份或新版本"
+        );
+        assert_eq!(disk_state(tmp.path()), before);
+        assert!(server.received_requests().await.unwrap().is_empty());
+        // 同名实例此刻正被改名也先报目录换了：核对在占锁之前，不让新目录里的占用盖过它。
+        let renaming = locks
+            .acquire(VERSION_ID, InstanceActivity::Renaming)
+            .unwrap();
+        let err = update_mod_with(
+            &facade,
+            &tasks,
+            &locks,
+            "t-up",
+            &expected,
+            VERSION_ID,
+            "sodium.jar",
+            "v2",
+            false,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_game_dir_changed(&err, &expected, &tmp.path().join(".minecraft"));
+        drop(renaming);
+        drop(tasks.register("t-up").unwrap());
+        drop(
+            locks
+                .acquire(VERSION_ID, InstanceActivity::Modifying)
+                .unwrap(),
+        );
+    }
+
+    /// 「全部更新」重试前的检查更新带着发起时的目录来：当前目录已经换了就报 game_dir_changed，不按名字去查新目录里
+    /// 同名实例、不给它的文件反查身份写卷宗，实例也不占。核对在占锁之前：同名实例此刻被改名占着，也先报目录换了。
+    #[tokio::test]
+    async fn check_updates_for_a_retry_refuses_another_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (facade, mods_dir) = facade_with_instance(tmp.path()).await;
+        tokio::fs::write(mods_dir.join("sodium.jar"), b"jar")
+            .await
+            .unwrap();
+        let before = disk_state(tmp.path());
+        let elsewhere = tempfile::tempdir().unwrap();
+        let expected = elsewhere.path().join(".minecraft").display().to_string();
+        let locks = InstanceLocks::default();
+
+        let renaming = locks
+            .acquire(VERSION_ID, InstanceActivity::Renaming)
+            .unwrap();
+        let err = check_updates_with(&facade, &locks, VERSION_ID, Some(&expected))
+            .await
+            .unwrap_err();
+        assert_game_dir_changed(&err, &expected, &tmp.path().join(".minecraft"));
+        drop(renaming);
+        let err = check_updates_with(&facade, &locks, VERSION_ID, Some(&expected))
+            .await
+            .unwrap_err();
+        assert_game_dir_changed(&err, &expected, &tmp.path().join(".minecraft"));
+        assert_eq!(disk_state(tmp.path()), before);
+        assert_eq!(locks.activity(VERSION_ID), None);
     }
 }

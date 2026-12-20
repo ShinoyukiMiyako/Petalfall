@@ -1,26 +1,34 @@
-// 首次启动向导：四步交代游戏目录、Java、账户与外观。只有第一步必填，后三步都能跳过，
-// 第二、三步还能「直接开始」用默认值收尾；每步的默认值就是推荐值，一路「下一步」就能得到可用的启动器。
+// 首次启动向导：依次交代游戏目录、Java、账户、受限的 CurseForge 文件与外观（步骤表见 model.ts 的 STEPS）。只有第一步必填，
+// 之后各步都能跳过，第一步与最后一步之间的各步还能「直接开始」用默认值收尾；每步的默认值就是推荐值，一路「下一步」就能得到可用的启动器。
 //
 // 何时落盘：离开第一步时就把游戏目录、收下的文件夹与「向导已走过」一次写下（commitFirstRun），之后中途关掉窗口，
 // 下次打开直接进主界面，不会再从头走一遍；向导仍挂着，接着走后面几步。回到第一步改了目录或勾选再离开时重新提交，
-// 没改不重复提交。收尾只把向导卸载（finishFirstRun）。第二到四步的开关与外观在各步里即时写入。
+// 没改不重复提交。收尾只把向导卸载（finishFirstRun）。第一步之后各步的开关与外观在各步里即时写入。
+// 第一步页头还能换界面语言（LanguagePicker）：界面随之重新加载，向导回到第一步，这一步填过的不留。
 // 后端拒绝了游戏目录时停在（或回到）第一步，把原因写在输入框下。
 
-import { AnimatePresence, motion, useIsPresent, type Variants } from "framer-motion";
-import { useRef, useState, type ReactNode } from "react";
+import { AnimatePresence, motion, useIsPresent, useReducedMotionConfig } from "framer-motion";
+import { useRef, useState, type ReactNode, type Ref } from "react";
 import { Icon } from "../../art/Icon";
 import { BlossomBranch } from "../../art/illustrations/BlossomBranch";
-import { fade, springs } from "../../lib/motion";
+import { OFFERED_LANGUAGES } from "../../domain/ui-language";
+import { useLoadingGate } from "../../lib/loading-gate";
+import { fade, popMark, stepPane, stepPaneFade } from "../../lib/motion";
+import { useMounted } from "../../lib/useMounted";
+import { usePaintedOnce } from "../../lib/usePaintedOnce";
+import { cx } from "../../lib/util";
 import { useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
-import { describeError } from "../../state/errors";
+import { describeError, errorText, gameDirDataRejectionOf } from "../../state/errors";
 import type { FlowProps } from "../../state/flows";
 import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import { useDiscoveredGameDirectories } from "../../state/queries/catalog";
-import { Button } from "../../ui/Button";
+import { Appear } from "../../ui/Appear";
+import { Button, CONTROL_ICON_SIZE, GlyphSlot } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
-import { Skeleton } from "../../ui/Skeleton";
+import { Loadable } from "../../ui/Loadable";
 import { DIR_COPY, FOOTER_COPY, STEP_COPY, stepCounter, WIZARD_LABEL } from "./copy";
+import { LanguagePicker } from "./LanguagePicker";
 import {
   advance,
   back,
@@ -42,7 +50,8 @@ import {
 import s from "./onboarding.module.css";
 import { StepAccount } from "./StepAccount";
 import { StepAppearance } from "./StepAppearance";
-import { StepGameDir } from "./StepGameDir";
+import { StepDownload } from "./StepDownload";
+import { GameDirSkeleton, StepGameDir } from "./StepGameDir";
 import { StepJava } from "./StepJava";
 
 /** 后端拒绝游戏目录时的错误码。 */
@@ -52,12 +61,16 @@ const INVALID_GAME_DIRECTORY = "invalid_game_directory";
 const SIDE_WIDTH = { compact: 248, regular: 248, wide: 272 } as const;
 const BRANCH_HEIGHT = 200;
 
-/** 新步骤从前进方向一侧滑入，旧步骤朝反方向退出；减少动画时位移被关掉，只剩淡入淡出。 */
-const stepMotion: Variants = {
-  enter: (dir: number) => ({ opacity: 0, x: 16 * dir }),
-  center: { opacity: 1, x: 0, transition: { ...springs.soft, opacity: fade.in } },
-  exit: (dir: number) => ({ opacity: 0, x: -16 * dir, transition: fade.out }),
-};
+/**
+ * 收尾时整体淡出并轻微放大。退场一律走 fade.out，缩放也跟着它在 120ms 内走完：外壳要等这段退场播完才挂主界面，
+ * 缩放若走弹簧，透明度早已到 0 还要再等弹簧静止，窗口只剩底色与标题条。减少动画时只淡出：缩放在那里是一步到位的。
+ *
+ * 淡出在根上，放大在根里面的晕染与面板上：根在外壳的滚动容器里撑满一格，放大根会把容器的可滚动区撑大、冒出滚动条，
+ * 根随之变窄变矮，面板在退场途中一帧左移、上移半个滚动条宽。根自己裁切溢出，里面放大出去的部分不外溢。
+ * 晕染铺满根、面板在根里居中，两者各按自身中心放大，合起来与整体放大一样。
+ */
+const FINISH_FADE = { opacity: 0, transition: fade.out } as const;
+const FINISH_GROW = { scale: 1.02, transition: fade.out } as const;
 
 type FinishVia = "start_now" | "skip" | "finish";
 
@@ -67,16 +80,49 @@ function errorCode(error: unknown): string | null {
   return typeof code === "string" ? code : null;
 }
 
+/**
+ * 后端拒绝了这个游戏目录时写在输入框下的原因；别的失败为 null，只由通知说明。
+ * 游戏目录被更新的版本用过、或记数据格式的文件读不懂，同样是这个目录不能用，原因也落在输入框下；
+ * 这两种不用通知里那句带路径的正文：路径就在上面的输入框里。
+ */
+function dirRejection(error: unknown): string | null {
+  if (errorCode(error) === INVALID_GAME_DIRECTORY) return describeError(error);
+  const rejection = gameDirDataRejectionOf(error);
+  if (rejection === null) return null;
+  switch (rejection.kind) {
+    case "too_new":
+      return DIR_COPY.dataTooNew(rejection.detail);
+    case "unreadable":
+      return DIR_COPY.dataFormatUnreadable(rejection.detail.reason);
+  }
+}
+
+interface StepPaneProps {
+  /** popLayout 往直接子项上挂 ref 来量尺寸、把退场的那一步抽出布局：React 19 下它是普通 prop，要自己接住挂到根元素上。 */
+  ref?: Ref<HTMLDivElement>;
+  direction: 1 | -1;
+  /** 是否播入场：向导挂上时就在的那一步不播。只认挂载那一刻的值。 */
+  enter: boolean;
+  children: ReactNode;
+}
+
 /** 换步时新旧两步短暂并存：正在退场的那一步不可交互、不朗读，焦点与读屏只落在新的一步上。 */
-function StepPane({ direction, children }: { direction: 1 | -1; children: ReactNode }) {
+function StepPane({ ref, direction, enter, children }: StepPaneProps) {
   const present = useIsPresent();
+  const reduced = useReducedMotionConfig() === true;
+  // 冻结挂载那一刻的值：向导挂上之后每次渲染给的 enter 都为真，挂载时就在的那一步不能因此退回起点
+  const [entering] = useState(enter);
+  // 换上来的一步先停在起点，画出第一帧之后才起步：换步那次提交要挂上整片新内容，从提交就计时的话第一帧画出来时已走掉一截。
+  // 旧的一步这时正在退场，多等这一帧不会露出空白
+  const painted = usePaintedOnce("pane", entering);
   return (
     <motion.div
+      ref={ref}
       className={s.pane}
       custom={direction}
-      variants={stepMotion}
-      initial="enter"
-      animate="center"
+      variants={reduced ? stepPaneFade : stepPane}
+      initial={entering ? "enter" : false}
+      animate={painted ? "center" : "enter"}
       exit="exit"
       data-step-pane=""
       aria-hidden={present ? undefined : true}
@@ -84,6 +130,22 @@ function StepPane({ direction, children }: { direction: 1 | -1; children: ReactN
     >
       {children}
     </motion.div>
+  );
+}
+
+/**
+ * 步骤条行尾的「已跳过」：跳过那一步时弹出，回到那一步时原地淡出。它在行尾，进出都不挤别的内容，退场不必抽出布局。
+ * 按钮里只能放行内元素，所以不用 ui/Appear（它每项外面包一层 div），自己挂 popMark。
+ */
+function SkippedTag() {
+  const reduced = useReducedMotionConfig() === true;
+  const mark = reduced ? popMark.reduced : popMark.tag;
+  // 跳过与换步落在同一次提交里，那一帧要挂上整片新的一步：先停在起点，画出第一帧之后才弹出，开头一截不在提交里耗掉
+  const painted = usePaintedOnce("tag", true);
+  return (
+    <motion.span className={s.railSkipped} initial={mark.initial} animate={painted ? mark.animate : mark.initial} exit={mark.exit}>
+      {FOOTER_COPY.skippedTag}
+    </motion.span>
   );
 }
 
@@ -102,9 +164,12 @@ function StepRail({ wizard, onJump }: { wizard: WizardState; onJump: (index: num
               disabled={!canJumpTo(wizard, i)}
               onClick={() => onJump(i)}
             >
-              <span className={s.railDot}>{status === "done" ? <Icon name="check" size={14} /> : i + 1}</span>
+              <span className={s.railDot}>
+                {/* 序号换成勾号时勾号弹出、序号原地淡出，圆的尺寸不变 */}
+                <GlyphSlot glyph={status === "done" ? "check" : "index"}>{status === "done" ? <Icon name="check" size={14} /> : i + 1}</GlyphSlot>
+              </span>
               <span className={s.railName}>{STEP_COPY[id].name}</span>
-              {status === "skipped" && <span className={s.railSkipped}>{FOOTER_COPY.skippedTag}</span>}
+              <AnimatePresence>{status === "skipped" && <SkippedTag key="skipped" />}</AnimatePresence>
             </button>
           </li>
         );
@@ -119,7 +184,13 @@ export default function OnboardingFlow(_props: FlowProps<"onboarding">) {
   const actions = useLauncherActions();
   const { tier } = useShell();
   const run = useRunner();
+  const reduced = useReducedMotionConfig() === true;
+  const settingsGate = useLoadingGate(settings === null);
+  // 向导挂上时配置还没读到：语言下拉晚于页头出现，自己淡入
+  const [settingsLate] = useState(settings === null);
   const discovered = useDiscoveredGameDirectories();
+  // 文件夹探测的加载门放在这里：第一步重新挂上（配置晚到、换步回来）时接着这一轮，不从等待期重来
+  const discoveredGate = useLoadingGate(discovered.status === "loading");
   const [wizard, setWizard] = useState<WizardState>(INITIAL_WIZARD);
   const [pathOverride, setPathOverride] = useState<string | null>(null);
   const [deselected, setDeselected] = useState<ReadonlySet<string>>(new Set());
@@ -128,6 +199,9 @@ export default function OnboardingFlow(_props: FlowProps<"onboarding">) {
   const [committing, setCommitting] = useState(false);
   // 上次提交给后端的第一步内容；与此刻一样就不再提交
   const [committed, setCommitted] = useState<string | null>(null);
+  // 向导挂上时就在的那一步不播入场：窗口这时才显示出来，内容应当已经在位。
+  // 不能写成 AnimatePresence 的 initial={false}：那会让这一步里之后才挂载的元素也永远跳过入场
+  const mounted = useMounted();
 
   // 默认目录来自后端配置：配置读到之前没有目录可言，各个按钮也都不可用
   const path = settings === null ? null : pathOverride === null ? settings.defaultGameDir : pathOverride;
@@ -168,7 +242,8 @@ export default function OnboardingFlow(_props: FlowProps<"onboarding">) {
       setCommitted(key);
       return true;
     }
-    if (errorCode(result.error) === INVALID_GAME_DIRECTORY) setDirError(describeError(result.error));
+    const rejection = dirRejection(result.error);
+    if (rejection !== null) setDirError(rejection);
     setWizard(backToStart);
     return false;
   };
@@ -223,42 +298,46 @@ export default function OnboardingFlow(_props: FlowProps<"onboarding">) {
         }
       >
         <span className={s.calloutTitle}>{DIR_COPY.settingsFailed}</span>
-        <span className={s.errorText}>{settingsStatus.error.message}</span>
+        <span className={s.errorText}>{errorText(settingsStatus.error)}</span>
       </Callout>
     );
-  } else if (settings === null || path === null) {
-    body = (
-      <div className={s.stepBody} aria-busy="true">
-        <Skeleton shape="block" width="100%" height={52} radius="md" />
-        <Skeleton shape="block" width="100%" height={76} radius="md" />
-      </div>
-    );
   } else if (id === "gameDir") {
+    // 配置先于向导挂上时多半已经读到，这里一挂上就是内容；冷启动时配置晚到才经加载门占位、交叉淡入
     body = (
-      <StepGameDir
-        path={path}
-        defaultPath={settings.defaultGameDir}
-        error={dirError}
-        deselected={deselected}
-        onPathChange={(value) => {
-          setPathOverride(value);
-          setDirError(null);
+      <Loadable view={settingsGate.view} skeleton={<GameDirSkeleton />}>
+        {() => {
+          if (settings === null || path === null) throw new Error("加载门放行内容时配置一定已经读到");
+          return (
+            <StepGameDir
+              path={path}
+              defaultPath={settings.defaultGameDir}
+              error={dirError}
+              deselected={deselected}
+              othersView={discoveredGate.view}
+              onPathChange={(value) => {
+                setPathOverride(value);
+                setDirError(null);
+              }}
+              onToggleExtra={(extra, picked) =>
+                setDeselected((prev) => {
+                  const nextSet = new Set(prev);
+                  if (picked) nextSet.delete(extra);
+                  else nextSet.add(extra);
+                  return nextSet;
+                })
+              }
+              onSubmit={() => void next()}
+            />
+          );
         }}
-        onToggleExtra={(extra, picked) =>
-          setDeselected((prev) => {
-            const nextSet = new Set(prev);
-            if (picked) nextSet.delete(extra);
-            else nextSet.add(extra);
-            return nextSet;
-          })
-        }
-        onSubmit={() => void next()}
-      />
+      </Loadable>
     );
   } else if (id === "java") {
     body = <StepJava />;
   } else if (id === "account") {
     body = <StepAccount />;
+  } else if (id === "download") {
+    body = <StepDownload />;
   } else {
     body = <StepAppearance />;
   }
@@ -266,65 +345,97 @@ export default function OnboardingFlow(_props: FlowProps<"onboarding">) {
   const ready = settings !== null;
   const busy = finishing !== null || committing;
   const last = wizard.index === LAST_STEP;
+  // 主按钮在第一步是提交中、在最后一步是收尾中才转圈
+  const primaryLoading = last ? finishing === "finish" : committing;
 
   return (
-    <motion.div className={s.root} exit={{ opacity: 0, scale: 1.02, transition: { ...springs.soft, opacity: fade.out } }}>
-      <span className={s.ambience} aria-hidden="true" />
-      <div className={s.panel} role="group" aria-label={WIZARD_LABEL}>
+    <motion.div className={s.root} exit={FINISH_FADE}>
+      <motion.span className={s.ambience} aria-hidden="true" exit={reduced ? undefined : FINISH_GROW} />
+      <motion.div className={s.panel} role="group" aria-label={WIZARD_LABEL} exit={reduced ? undefined : FINISH_GROW}>
         <aside className={s.side}>
           <BlossomBranch width={SIDE_WIDTH[tier]} height={BRANCH_HEIGHT} />
           <StepRail wizard={wizard} onJump={(index) => void jump(index)} />
         </aside>
         <section className={s.main}>
           <div className={s.stage}>
-            <AnimatePresence mode="popLayout" initial={false} custom={wizard.direction}>
-              <StepPane key={id} direction={wizard.direction}>
+            <AnimatePresence mode="popLayout" custom={wizard.direction}>
+              <StepPane key={id} direction={wizard.direction} enter={mounted.current}>
                 <header className={s.head}>
                   <span className={s.counter}>{stepCounter(wizard.index + 1, STEPS.length)}</span>
                   <h1 className={s.title}>{copy.title}</h1>
                   <p className={s.desc}>{copy.desc}</p>
+                  {/*
+                   * 语言只在第一次离开第一步之前给选：换语言要重新加载界面，离开那一刻「向导已走过」已经写下，
+                   * 回来再换的话重新加载后直接进主界面，后面几步就没机会走了。之后在设置里换
+                   */}
+                  {id === "gameDir" && OFFERED_LANGUAGES.length > 1 && settings !== null && committed === null && (
+                    <LanguagePicker languages={OFFERED_LANGUAGES} disabled={busy} enter={settingsLate} />
+                  )}
                 </header>
                 <div className={s.scroll}>{body}</div>
               </StepPane>
             </AnimatePresence>
           </div>
+          {/* 随步骤出没的按钮淡入淡出、退场时立即让位；主按钮按最宽的文案定宽，换到最后一步、点下转圈时宽度都不变 */}
           <footer className={s.footer}>
             <div className={s.footerStart}>
-              {wizard.index > 0 && (
-                <Button variant="ghost" icon="arrow-left" disabled={busy} onClick={() => setWizard(back)}>
-                  {FOOTER_COPY.back}
-                </Button>
-              )}
-              {canStartNow(wizard.index) && (
-                <Button variant="ghost" loading={finishing === "start_now"} disabled={busy && finishing !== "start_now"} onClick={() => void finish("start_now")}>
-                  {FOOTER_COPY.startNow}
-                </Button>
-              )}
+              <Appear itemClassName={s.footerItem}>
+                {wizard.index > 0 && (
+                  <Button key="back" variant="ghost" icon="arrow-left" disabled={busy} onClick={() => setWizard(back)}>
+                    {FOOTER_COPY.back}
+                  </Button>
+                )}
+                {canStartNow(wizard.index) && (
+                  <Button key="start-now" variant="ghost" loading={finishing === "start_now"} disabled={busy && finishing !== "start_now"} onClick={() => void finish("start_now")}>
+                    {FOOTER_COPY.startNow}
+                  </Button>
+                )}
+              </Appear>
             </div>
             <div className={s.footerEnd}>
-              {canSkip(wizard.index) && (
-                <Button
-                  variant="ghost"
-                  loading={finishing === "skip"}
-                  disabled={busy && finishing !== "skip"}
-                  onClick={() => (last ? void finish("skip") : setWizard((w) => advance(w, "skip")))}
-                >
-                  {FOOTER_COPY.skip}
-                </Button>
-              )}
-              {last ? (
-                <Button variant="primary" iconRight="arrow-right" loading={finishing === "finish"} disabled={!ready || (busy && finishing !== "finish")} onClick={() => void finish("finish")}>
-                  {finishing === "finish" ? FOOTER_COPY.preparing : FOOTER_COPY.finish}
-                </Button>
-              ) : (
-                <Button variant="primary" loading={committing} disabled={!ready || (busy && !committing)} onClick={() => void next()}>
+              <Appear itemClassName={s.footerItem}>
+                {canSkip(wizard.index) && (
+                  <Button
+                    key="skip"
+                    variant="ghost"
+                    loading={finishing === "skip"}
+                    disabled={busy && finishing !== "skip"}
+                    onClick={() => (last ? void finish("skip") : setWizard((w) => advance(w, "skip")))}
+                  >
+                    {FOOTER_COPY.skip}
+                  </Button>
+                )}
+              </Appear>
+              {/*
+               * 主按钮从头到尾是同一颗按钮（聚焦着的按钮不丢焦点），每一步都一样宽，左边的「跳过」不被推走：
+               * - 「开始使用」与后置箭头排成一行撑出宽度。箭头常驻，最后一步之前由样式表按 data-face 隐去，到最后一步淡入，
+               *   不随按钮的 iconRight 来去一帧出没。
+               * - 两条文案各一层叠着交叉淡化；「下一步」铺满按钮居中，停在原来不带图标的按钮上的位置。
+               */}
+              <Button
+                className={s.primaryAction}
+                variant="primary"
+                data-face={last ? "finish" : "next"}
+                loading={primaryLoading}
+                disabled={!ready || (busy && !primaryLoading)}
+                // 加载中文字淡去但保留占位，换成更长的字看不见却会撑宽按钮：可见文案不换，进行中的说法只给读屏
+                aria-label={finishing === "finish" ? FOOTER_COPY.preparing : undefined}
+                onClick={() => void (last ? finish("finish") : next())}
+              >
+                <span className={cx(s.primaryFace, s.primaryNext)} data-current={!last || undefined} aria-hidden={last || undefined}>
                   {FOOTER_COPY.next}
-                </Button>
-              )}
+                </span>
+                <span className={s.primaryFinish}>
+                  <span className={s.primaryFace} data-current={last || undefined} aria-hidden={!last || undefined}>
+                    {FOOTER_COPY.finish}
+                  </span>
+                  <Icon name="arrow-right" size={CONTROL_ICON_SIZE.md} className={s.primaryArrow} />
+                </span>
+              </Button>
             </div>
           </footer>
         </section>
-      </div>
+      </motion.div>
     </motion.div>
   );
 }

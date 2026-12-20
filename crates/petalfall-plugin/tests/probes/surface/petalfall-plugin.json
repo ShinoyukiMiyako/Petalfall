@@ -1,0 +1,13 @@
+{
+  "manifest_version": 1,
+  "id": "org.example.probe.surface",
+  "name": "接口面探针",
+  "description": "列出插件可见的全部宿主接口与能力探测的结果。",
+  "version": "1.0.0",
+  "api": 1,
+  "main": "main.js",
+  "license": "MIT",
+  "contributes": {
+    "instance_panels": [{ "id": "surface", "title": "接口面", "estimated_rows": 12 }]
+  }
+}

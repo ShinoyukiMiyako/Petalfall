@@ -18,10 +18,11 @@
   height: var(--card-header-min);
 }
 
+/* 底座是中性的，与日志台头部图标的常态底座同色：强调色留给主操作、开关与进度 */
 .icon {
   border-radius: 9px;
-  background: var(--sk-accent-soft);
-  color: var(--sk-accent-strong);
+  background: var(--sk-bg-2);
+  color: var(--sk-text-2);
 }
 
 .text {
@@ -50,6 +51,11 @@
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
   color: var(--sk-text-2);
+}
+
+/* 副标题还没到：空着也占一行，文案到了头部高度不变 */
+.subtitle[data-reserve] {
+  height: var(--sk-lh-caption);
 }
 
 .actions {

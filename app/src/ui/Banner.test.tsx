@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Icon } from "../art/Icon";
 import { OverlayProvider, OverlayRoot } from "../shell/overlay";
-import { render, type Rendered } from "../test/dom";
-import { announceRole, Banner, FEEDBACK_ICON } from "./Banner";
+import { render, waitForFrames, type Rendered } from "../test/dom";
+import { announceRole, Banner, BannerSlot, FEEDBACK_ICON } from "./Banner";
 import { Button } from "./Button";
 import { Callout } from "./Callout";
+import { Page } from "./Page";
 
 let view: Rendered | undefined;
 afterEach(() => {
@@ -79,6 +82,98 @@ describe("Banner", () => {
   });
 });
 
+describe("BannerSlot", () => {
+  const banner = () => view?.container.querySelector<HTMLElement>("[data-tone]") ?? null;
+  const page = (show: boolean, title = "游戏正在运行") => (
+    <Page>
+      <BannerSlot itemClassName="slot">{show && <Banner tone="info" title={title} />}</BannerSlot>
+      <div data-next="" />
+    </Page>
+  );
+  const rerender = (ui: ReactNode) =>
+    view?.rerender(
+      <OverlayProvider>
+        {ui}
+        <OverlayRoot />
+      </OverlayProvider>,
+    );
+
+  it("挂载时就在：横幅跟着页面入场认领一级序号，槽位不另外动它", () => {
+    mount(page(true));
+    expect(banner()?.dataset.entrance).toBe("0");
+    const wrap = banner()?.parentElement;
+    expect(wrap?.className).toBe("slot");
+    expect(wrap?.style.opacity).toBe("1");
+  });
+
+  it("之后才出现：由槽位从透明、略小处入场，横幅不再认领页面序号", () => {
+    mount(page(false));
+    expect(banner()).toBeNull();
+    rerender(page(true));
+    expect(banner()?.hasAttribute("data-entrance")).toBe(false);
+    const wrap = banner()?.parentElement;
+    expect(wrap?.style.opacity).toBe("0");
+    expect(wrap?.style.transform).toBe("scale(0.98)");
+  });
+
+  it("出现之后换文案：原位更新，不重挂（挂载时就在、之后才到两种都是）", () => {
+    mount(page(true));
+    const early = banner();
+    rerender(page(true, "游戏已退出"));
+    expect(banner()).toBe(early);
+    expect(banner()?.dataset.entrance).toBe("0");
+    expect(banner()?.textContent).toBe("游戏已退出");
+
+    view?.unmount();
+    mount(page(false));
+    rerender(page(true));
+    const late = banner();
+    rerender(page(true, "游戏已退出"));
+    expect(banner()).toBe(late);
+    expect(banner()?.hasAttribute("data-entrance")).toBe(false);
+  });
+
+  it("条件变假：淡出后移除", async () => {
+    mount(page(true));
+    rerender(page(false));
+    expect(banner()).not.toBeNull();
+    await waitForFrames(() => expect(banner()).toBeNull());
+  });
+
+  it("空槽不占页面入场序号：下面的区块接着用这个号，不为它晚一拍；有横幅时只占一个号", () => {
+    const tree = (banners: readonly string[]) => (
+      <Page>
+        <BannerSlot>
+          {banners.map((title) => (
+            <Banner key={title} tone="info" title={title} />
+          ))}
+        </BannerSlot>
+        <Banner tone="warn" title="下一块" />
+      </Page>
+    );
+    const next = () => view?.container.querySelector<HTMLElement>('[data-tone="warn"]');
+    mount(tree([]));
+    expect(next()?.dataset.entrance).toBe("0");
+    view?.unmount();
+    mount(tree(["游戏正在运行"]));
+    expect(banner()?.dataset.entrance).toBe("0");
+    expect(next()?.dataset.entrance).toBe("1");
+    view?.unmount();
+    mount(tree(["游戏正在运行", "正在安装"]));
+    expect([...(view?.container.querySelectorAll<HTMLElement>('[data-tone="info"]') ?? [])].map((b) => b.dataset.entrance)).toEqual(["0", "0"]);
+    expect(next()?.dataset.entrance).toBe("1");
+  });
+
+  it("离开后再回来：按之后才出现处理", async () => {
+    mount(page(true));
+    rerender(page(false));
+    await waitForFrames(() => expect(banner()).toBeNull());
+    rerender(page(true));
+    expect(banner()?.hasAttribute("data-entrance")).toBe(false);
+    expect(banner()?.parentElement?.style.opacity).toBe("0");
+  });
+});
+
 describe("Callout", () => {
   it("16px 色调图标 + 文字 + 一个可选操作", () => {
     const container = mount(
@@ -100,5 +195,28 @@ describe("Callout", () => {
       </Callout>,
     ).firstElementChild as HTMLElement;
     expect(callout.getAttribute("role")).toBe("status");
+  });
+
+  it("默认截成两行；后端原文按实际行数显示", () => {
+    const css = readFileSync(resolve(__dirname, "Callout.module.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(/(?:^|\n)\.text\s*\{[^}]*\s-webkit-line-clamp:\s*2;/.test(css)).toBe(true);
+    const full = /(?:^|\n)\.text\[data-full\]\s*\{([^}]*)\}/.exec(css);
+    if (full === null) throw new Error("Callout.module.css 没有 .text[data-full] 规则");
+    expect(full[1]).toMatch(/\sdisplay:\s*block;/);
+    expect(full[1]).toMatch(/\s-webkit-line-clamp:\s*unset;/);
+
+    const text = (node: HTMLElement) => node.querySelector("svg + div") as HTMLElement;
+    const clamped = mount(<Callout tone="warn">前置说明</Callout>).firstElementChild as HTMLElement;
+    expect(text(clamped).dataset.full).toBeUndefined();
+    const lines = ["可选前置 Roughly Enough Items (REI) 未自动安装，需要时请手动添加", "工具类关联 Mod Menu 未自动安装"];
+    const whole = mount(
+      <Callout tone="warn" fullText>
+        {lines.map((line) => (
+          <span key={line}>{line}</span>
+        ))}
+      </Callout>,
+    ).firstElementChild as HTMLElement;
+    expect(text(whole).dataset.full).toBe("true");
+    expect(text(whole).textContent).toBe(lines.join(""));
   });
 });

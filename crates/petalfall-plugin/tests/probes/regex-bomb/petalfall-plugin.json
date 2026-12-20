@@ -1,0 +1,13 @@
+{
+  "manifest_version": 1,
+  "id": "org.example.probe.regex-bomb",
+  "name": "正则回溯探针",
+  "description": "渲染面板时执行灾难性回溯的正则表达式。",
+  "version": "1.0.0",
+  "api": 1,
+  "main": "main.js",
+  "license": "MIT",
+  "contributes": {
+    "instance_panels": [{ "id": "regex", "title": "正则回溯", "estimated_rows": 1 }]
+  }
+}

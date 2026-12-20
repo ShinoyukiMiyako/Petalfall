@@ -119,11 +119,14 @@
   position: relative;
 }
 
+/*
+ * 方块、文字列、图钉、更多钮与启动胶囊排成同一行，这一行挂着让位（宽高都由卡面定死，让位才认得出谁动了）。
+ * 行内间距按动作之间的 8 给，方块与文字列各自再补 12，凑成两侧的 20。
+ */
 .heroInner {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  display: flex;
   align-items: center;
-  gap: var(--sk-space-20);
+  gap: var(--sk-space-8);
   box-sizing: border-box;
   height: 100%;
   padding: var(--sk-space-20) var(--sk-space-24);
@@ -131,14 +134,25 @@
 
 .heroBlock {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: center;
+  margin-right: var(--sk-space-12);
 }
 
+/* 至少留出眉题与两枚标签的宽度：启动胶囊写着失败、崩溃的原因时可以很宽，由胶囊让 */
 .heroText {
   display: flex;
+  flex: 1 1 0;
   flex-direction: column;
   gap: var(--sk-space-6);
+  min-width: 220px;
+  margin-right: var(--sk-space-12);
+}
+
+/* 胶囊自己不收缩：放不下时在这一行里收窄，里面的说明行省略，按钮照常 */
+.heroInner > .heroCapsule {
+  flex: 0 1 auto;
   min-width: 0;
 }
 
@@ -168,10 +182,27 @@
   white-space: nowrap;
 }
 
-/* 改名钮平时隐藏，悬停头图或聚焦时出现；用透明度而不是 display，保留键盘可达 */
+/* 名称与眉题自己写了文字色，盖过卡面给的媒体文字色：卡面显示材质平铺或玩家图片时在这里换 */
+.heroCover:is([data-source="texture"], [data-source="remote"]) .heroName {
+  color: var(--sk-on-media);
+}
+
+.heroCover:is([data-source="texture"], [data-source="remote"]) :is(.heroEyebrow, .soft) {
+  color: var(--sk-on-media-2);
+}
+
+/*
+ * 改名钮平时隐藏，悬停头图或聚焦时出现；用透明度而不是 display，保留键盘可达。
+ * 这条 transition 与图标按钮自己的同权重、又后加载，会整条盖掉它：按压弹簧与底色、描边、字色的过渡要一并写回来
+ */
 .heroEdit {
   opacity: 0;
-  transition: opacity var(--sk-dur-hover) var(--sk-ease);
+  transition:
+    opacity var(--sk-dur-hover) var(--sk-ease),
+    transform var(--sk-spring-tap-dur) var(--sk-spring-tap),
+    background-color var(--sk-dur-hover) var(--sk-ease),
+    border-color var(--sk-dur-hover) var(--sk-ease),
+    color var(--sk-dur-hover) var(--sk-ease);
 }
 
 .heroHost:hover .heroEdit,
@@ -179,20 +210,33 @@
   opacity: 1;
 }
 
+/* 相对定位：状态标签退场时被抽出布局，以这里为基准原地淡出 */
 .heroChips {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   gap: var(--sk-space-6);
   min-width: 0;
+  transition: opacity var(--sk-dur-hover) var(--sk-ease);
 }
 
-.heroActions {
-  display: flex;
-  align-items: center;
-  gap: var(--sk-space-8);
+/* 状态标签的出入场包裹层：flex 让标签自身成为弹性项，不落在行框里多出基线下方的空隙 */
+.heroChip {
+  display: inline-flex;
+}
+
+/* 状态标签的柔色底是半透明的，压在图片上透出底图，深色处读不清：垫一层表面色，字照常用各自的色调色 */
+.heroCover:is([data-source="texture"], [data-source="remote"]) .heroChip > [data-tone] {
+  background-color: var(--sk-surface);
+}
+
+/* 改名输入校验出错或有提示时，那一句叠在标签行的位置上，标签让出来 */
+.heroText:has(> .renameRow[data-noted]) > .heroChips {
+  opacity: 0;
 }
 
 .renameRow {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -206,17 +250,35 @@
   flex: 1 1 260px;
 }
 
-.renameError {
-  display: inline-flex;
+/*
+ * 落在输入行下面一个文字列间距处、与标签行同高（标签 22）：不进流，出现、消失时什么都不挪。
+ * 接收指针：截断的长句要悬停看全文；它盖着的标签行此时已淡出，标签本身也不可交互
+ */
+.renameNote {
+  position: absolute;
+  top: calc(100% + var(--sk-space-6));
+  right: 0;
+  left: 0;
+  display: flex;
   align-items: center;
   gap: var(--sk-space-4);
+  height: 22px;
   color: var(--sk-danger);
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
 }
 
+.renameNote[data-tone="warn"] {
+  color: var(--sk-warn);
+}
+
 .tabBar {
   min-width: 0;
+}
+
+/* Mod 标签上「N 更新」的弹出包裹层：flex 让标签自身成为弹性项，不落在行框里多出基线下方的空隙 */
+.tabBadge {
+  display: inline-flex;
 }
 
 /* ---------------------------------------------------------------- 概览 */
@@ -247,6 +309,38 @@
   margin-top: var(--sk-space-14);
 }
 
+/* 实例信息里等加载的两格（Java、内存）：平时一行；Java 找不到、读取失败这些说明一行放不下，折行写全，不省略 */
+.kvLoaded {
+  overflow-wrap: anywhere;
+  text-align: end;
+  white-space: normal;
+}
+
+/* 存档一个都没有时的占位：EmptyState compact 的几何（内边距、64 插画、标题一行、正文一行），读到后高度不变 */
+.emptySkeleton {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sk-space-8);
+  padding: var(--sk-space-20) var(--sk-space-16);
+}
+
+.emptySkeletonTitle {
+  margin-top: var(--sk-space-6);
+  line-height: var(--sk-lh-section);
+}
+
+.emptySkeletonBody {
+  line-height: var(--sk-lh-small);
+}
+
+/* 资源包卡的正文：列表与底部说明是这一层的直接子项，列表变高时说明从原位置滑下去 */
+.packsBody {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .rows {
   display: flex;
   flex-direction: column;
@@ -254,6 +348,28 @@
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* 资源标签的行尾：排序按钮、开关与更多菜单横排；开关与菜单在最右，有没有排序按钮的行这两列都对齐 */
+.packActions {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-4);
+}
+
+/* 资源标签读取中的占位行：与内嵌列表的行同高、同内边距、同行距，读到后列表不长高 */
+.packSkeletons {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+}
+
+.packSkeletonRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-12);
+  min-height: 56px;
+  padding: 0 var(--sk-space-10);
 }
 
 .row {
@@ -317,6 +433,34 @@
   gap: var(--sk-space-6);
 }
 
+/* 备份列表读取中的骨架：照贴边列表的中号行画，行高 56、左右内边距 18 */
+.backupSkeleton {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* 不用 border-box：贴边列表的分隔线画在 li 上、行（56）之外，第二行起每行 57；骨架的分隔线也得加在 56 之外 */
+.backupSkeletonRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-12);
+  min-width: 0;
+  min-height: 56px;
+  padding: 0 var(--sk-space-18);
+}
+
+.backupSkeletonRow + .backupSkeletonRow {
+  border-top: 1px solid var(--sk-line);
+}
+
+.backupSkeletonTitle {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--sk-fs-body);
+  line-height: var(--sk-lh-body);
+}
+
 .modeText[data-mode="hardcore"] {
   color: var(--sk-danger);
 }
@@ -348,8 +492,38 @@
 
 .peekTile:focus-visible,
 .peekMore:focus-visible {
-  outline: 2px solid var(--sk-focus);
-  outline-offset: 2px;
+  outline: none;
+  box-shadow: var(--sk-focus);
+}
+
+/* 方格是按钮：悬停铺浅底，按下与方形图标按钮同样缩到 0.94，不等 280 ms 后的提示气泡才知道点得动 */
+.peekTile,
+.peekMore {
+  transition:
+    transform var(--sk-spring-tap-dur) var(--sk-spring-tap),
+    background-color var(--sk-dur-hover) var(--sk-ease),
+    color var(--sk-dur-hover) var(--sk-ease);
+}
+
+.peekTile:hover,
+.peekMore:hover {
+  background: var(--sk-bg-2);
+}
+
+.peekMore:hover {
+  color: var(--sk-text);
+}
+
+.peekTile:active,
+.peekMore:active {
+  transform: scale(0.94);
+}
+
+:global([data-sk-reduced]) .peekTile:active,
+:global([data-sk-reduced]) .peekMore:active {
+  transform: none;
+  opacity: 0.85;
+  transition: none;
 }
 
 /* 有更新的角标：组件的提醒点，描边取卡片底色 */
@@ -376,22 +550,31 @@
 
 /* ---------------------------------------------------------------- Mod 管理 */
 
+/* 吸顶容器常驻并持有底色；工具条与批量条是里面互换的一行，淡入的只有这一行 */
 .toolbar {
   position: sticky;
   top: var(--sk-space-8);
   z-index: var(--sk-z-page);
+  padding: var(--sk-space-8) 0;
+  background: var(--sk-bg);
+}
+
+.toolbarRow {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sk-space-10);
-  padding: var(--sk-space-8) 0;
-  background: var(--sk-bg);
 }
 
 .toolSearch {
   flex: 1 1 220px;
   min-width: 180px;
   max-width: 320px;
+}
+
+/* 默认窗口宽度下工具条排成一行：英文的筛选与按钮比中文宽，搜索框让到最窄 */
+.toolSearch:lang(en) {
+  flex-basis: 180px;
 }
 
 .toolRight {
@@ -406,7 +589,9 @@
   justify-content: flex-end;
 }
 
+/* 定位基准：更新进度淡出时脱离布局，叠在原处淡完 */
 .modSummary {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -437,6 +622,13 @@
   line-height: var(--sk-lh-small);
 }
 
+/* 出入场的包裹层：定宽的进度块不被压窄 */
+.modTaskItem {
+  display: flex;
+  flex: none;
+}
+
+/* 进度条 4 + 间距 4 + 标题一行 18 = 26，与总数那一行同高：进度块来去时摘要行不变高 */
 .modTask {
   display: flex;
   flex-direction: column;
@@ -444,6 +636,7 @@
   width: 220px;
   color: var(--sk-text-2);
   font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
 }
 
 /* 超过 100 行时表格自己虚拟化，必须有确定的可视高度；矮窗口下至少留 360 */
@@ -451,22 +644,96 @@
   max-height: max(360px, 100vh - 260px);
 }
 
-.tableSkeleton {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sk-space-8);
-  padding: var(--sk-space-16) var(--sk-space-18);
+/* 表格卡常驻；空状态与错误不贴边，在卡里补上大号卡片的内边距 */
+.modCardBody {
+  padding: var(--sk-space-22) var(--sk-space-24);
 }
 
+/*
+ * 表格骨架照真表的几何画：表头高加 1px 下边线、同一套列模板与行高、行左内边距 6、单元格左右 12、右侧常驻滚动条槽。
+ * 换成真表时缩略图、文字行与开关都落在原处。
+ */
+.tableSkeleton {
+  overflow: hidden;
+  scrollbar-gutter: stable;
+}
+
+.skeletonHead,
+.skeletonRow {
+  display: grid;
+  grid-template-columns: var(--skeleton-cols);
+  align-items: center;
+  padding-left: var(--sk-space-6);
+}
+
+/* 表头的高不含下边线：真表的下边线画在表头外层，另占 1px */
+.skeletonHead {
+  box-sizing: content-box;
+  height: var(--skeleton-head);
+  border-bottom: 1px solid var(--sk-line);
+  background: var(--sk-surface);
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  font-weight: var(--sk-w-medium);
+}
+
+.skeletonRow {
+  box-sizing: border-box;
+  height: var(--skeleton-row);
+  border-bottom: 1px solid var(--sk-line);
+}
+
+.skeletonRow:last-of-type {
+  border-bottom: 0;
+}
+
+.skeletonCell {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-12);
+  box-sizing: border-box;
+  min-width: 0;
+  height: 100%;
+  padding: 0 var(--sk-space-12);
+  overflow: hidden;
+}
+
+.skeletonCell[data-align="end"] {
+  justify-content: flex-end;
+}
+
+/* Mod 列的两行：名称一行 22，第二行按说明行 18，与真表的名称加标注同高 */
+.skeletonText {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+  min-width: 0;
+}
+
+.skeletonSub {
+  line-height: var(--sk-lh-caption);
+}
+
+/* 慢提示画在骨架层外、骨架下方的卡片里（骨架层对读屏隐藏），左缘与首列对齐 */
+.modCard .slowHint {
+  padding: var(--sk-space-12) var(--sk-space-18);
+}
+
+/* 撑满单元格：单元格是横排 flex，不撑开的话它按内容取宽，下面 .modText 的撑满就无处可撑 */
 .modCell {
   display: flex;
+  flex: 1 1 auto;
   align-items: center;
   gap: var(--sk-space-12);
   min-width: 0;
 }
 
+/* 撑满 .modCell 里缩略图以外的宽度：第二行的宽度不跟着内容走。紧凑档状态标签插拔时第二行定宽，让位才把它当作兄弟换位、滑开后面的标注 */
 .modText {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: var(--sk-space-2);
   min-width: 0;
@@ -506,6 +773,13 @@
   line-height: var(--sk-lh-caption);
 }
 
+/* 表格行悬停与按下铺叠层，叠层上 text-2 不到 4.5:1（夜樱悬停约 4.2、按下约 3.4）：铺叠层时版本号与第二行提到 text。
+   选中行铺的是 accent-soft，不提 */
+[role="row"]:not([data-selected]):hover :is(.modVersion, .modSub),
+[role="row"][data-activatable]:not([data-selected]):active :is(.modVersion, .modSub) {
+  color: var(--sk-text);
+}
+
 .modFile {
   min-width: 0;
   overflow: hidden;
@@ -513,33 +787,82 @@
   white-space: nowrap;
   color: var(--sk-text-2);
   font-family: var(--sk-mono);
-  font-size: var(--sk-fs-mono-sm);
+  font-size: var(--sk-fs-mono);
   user-select: text;
 }
 
+/*
+ * 版本号在上、更新状态标签在下，两者都压成一行。格高固定为 Mod 列文字列的高度（名称一行、间距、第二行），和它一样随单元格垂直居中：
+ * 版本号与名称首行、标签与第二行各自落在同一高度，与行高、密度、末行有没有下边线都无关。
+ * 格高不随内容变：标签随更新检查晚到、有无更新的行混排，版本号都在同一处。单行标签（Tag 的 sm 档）与第二行的行高同为 18，
+ * 版本号一行、间距、标签正好放满。
+ */
 .versionCell {
   display: flex;
   flex-direction: column;
+  align-self: center;
   align-items: flex-start;
   gap: var(--sk-space-2);
   min-width: 0;
+  height: calc(var(--sk-lh-body) + var(--sk-space-2) + var(--sk-lh-caption));
 }
 
-/* 真实版本号又长又没有断点（1.14.2+kotlin.2.4.21），单元格是 overflow: hidden，不让它换行就被静默切掉尾巴 */
+/* 行内出入场（状态标签、行内更新按钮）的包裹层：自己是 flex，标签与按钮不落进行盒，高度与不包时相同；不被压窄，最宽到所在的格，长标签在里面截断 */
+.appearInline {
+  display: flex;
+  flex: none;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* 真实版本号又长又没有断点（1.14.2+kotlin.2.4.21）：压成一行，放不下的截成省略号，全文在悬停提示里。折行的话会把标签挤出格子 */
 .versionCell .modVersion {
   flex: none;
   max-width: 100%;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
+/* 标签的基础样式不收缩（flex: none）：版本列里要能被压到格宽，省略号落在里面的文字层上 */
 .versionCell .updateTag {
-  height: auto;
-  min-height: var(--tag-height);
-  max-width: 100%;
-  padding-block: var(--sk-space-2);
-  line-height: 1.3;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* 资源行的标题里文件名与「可更新到」并排：包裹层不让位的话，长版本号会把文件名挤没。两者一起收窄，版本号截在标签里，全文在悬停提示里 */
+.rowTitle > .appearInline {
+  flex: 0 1 auto;
+}
+
+.rowTitle .updateTag {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/*
+ * 「前置」带着 Mod 名，长短不定：先由后面的文件名让位，文件名让完还放不下才压标签，省略号落在里面的文字层上。
+ * 只写收缩比例会让两者一起变窄，文件名的比例取得足够大，标签分到的那一份不到一个布局单位。
+ */
+.modSub > .dependencyTag {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.modSub > .modFile {
+  flex-shrink: 100000;
+}
+
+/*
+ * 「可更新到」与「前置」里可截断的文字层：标签里的文字是匿名的 flex 项，省略号挂不上去。行高取标签高度，裁切框与标签同高，降部不被切掉；
+ * 两者都在标签里居中，字的位置与不包这一层时相同。紧凑档的标签不收缩，这一层在那里不截。
+ */
+.tagText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: var(--tag-height);
 }
 
 .modInstalled {
@@ -593,17 +916,35 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 定位基准：被剔出的条目淡出时脱离布局，叠在原处淡完 */
 .previewList {
+  position: relative;
   display: flex;
   flex-direction: column;
 }
 
+/*
+ * 条目铺着与弹窗同色的底：展开时下方条目从原位滑下，像幕布一样揭开正在淡入的日志，而不是透明地压在它上面叠出两层字；
+ * 收起时淡出的日志块叠在原处，滑回来的条目把它盖住。条目也是日志块淡出时的定位基准。
+ */
 .previewItem {
-  border-bottom: 1px solid var(--sk-line);
+  position: relative;
+  background: var(--sk-surface);
 }
 
-.previewItem:last-child {
-  border-bottom: 0;
+/*
+ * 分隔线由每个条目画在自己顶上、叠在上一项的最后 1px 上（第一项叠在全选行的下边线上，同色重合），不占布局。
+ * 线跟着条目走：条目淡出时它的线一起淡出，让位滑上来的条目带着自己的线；不按首项、末项特判，
+ * 也就没有「末项正在退场时新末项还带着线、退场节点一移除线就瞬间消失」的 1px 闪变。
+ */
+.previewItem::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: var(--sk-line);
 }
 
 .previewRow {
@@ -687,6 +1028,11 @@
   grid-column: 1 / -1;
 }
 
+/* 设置卡里骨架下方的慢提示：与卡内各块同样隔 14。用内边距不用外边距：退场时抽出布局按边框盒定位，外边距会让它下移 */
+.settingsSlow {
+  padding-top: var(--sk-space-14);
+}
+
 .followBox {
   display: flex;
   align-items: center;
@@ -694,6 +1040,11 @@
   padding: var(--sk-space-12) var(--sk-space-14);
   border-radius: var(--sk-r);
   background: var(--sk-bg-2);
+}
+
+/* 内存卡骨架里的「跟随全局」框：外框与行高照真实的来，底色去掉，同色的骨架条才看得见 */
+.followSkeleton {
+  background: none;
 }
 
 .followText {
@@ -750,6 +1101,49 @@
   width: 220px;
 }
 
+/* 默认设置一行的第二行：读取中、没存过、存过都占一行高 */
+.templateLine {
+  min-height: var(--sk-lh-small);
+}
+
+/*
+ * 取自哪个实例的那一句：来源实例名最长 32 字，连同前后两段在窄列里会折成两行，存下、清除时这一行就变高变矮。
+ * 整句一行排开，只让实例名收窄（.ellipsis 单行截断，悬停看全名），前后两段不收窄、照常写全
+ */
+.templateSource {
+  display: flex;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+/* 默认设置一行的「清除」：常驻占位，有默认设置时淡入，没有时淡出（不可交互由 inert 管）；只动透明度 */
+.clearSlot {
+  display: inline-flex;
+  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
+}
+
+.clearSlot[data-hidden] {
+  opacity: 0;
+  transition: opacity var(--sk-dur-out) var(--sk-ease-in);
+}
+
+/*
+ * 补全、重装加载器按钮的文案槽：当前文案与伪元素里的另一条上下叠放，宽取较宽的一条；伪元素高为 0、不可见，
+ * 只撑宽。当前文案在槽里居中，与按钮原本的居中一致
+ */
+.swapLabel {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.swapLabel::after {
+  content: attr(data-reserve);
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+
 .dangerZone {
   display: flex;
   align-items: center;
@@ -788,32 +1182,128 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
-/* 720 高时首屏露出完整控制台，900 高时给 570 */
+/*
+ * 最小窗口 640 高时首屏也露出完整控制台（给 310），720 高时给 390，900 高时给 570。下限只在最大化到比最小高度还矮的
+ * 工作区时起作用，取 640 时的值：下限再高，最小窗口里控制台的下沿就压到窗口底边外
+ */
 .console {
-  height: max(340px, 100vh - 330px);
+  --log-picker-width: 176px;
+  height: max(310px, 100vh - 330px);
   min-width: 0;
 }
 
+/* 选项写「多久以前 · 钟点」，英文的「3 hours ago」比中文长 */
+.console:lang(en) {
+  --log-picker-width: 208px;
+}
+
+/* 对局选择定宽：列表晚到、换了选中的一局，后面的搜索框都不被挤动 */
+.sessionPicker {
+  flex: none;
+  width: var(--log-picker-width);
+}
+
+/* 日志区贴着卡片下沿：下角圆角取卡片内沿的半径（扣掉 1px 描边） */
 .consoleBody {
+  --log-corner: calc(var(--sk-r-lg) - 1px);
   height: 100%;
+}
+
+/* 控制台卡里加载占位与内容那两层：撑满卡片给定的高度，控制台的日志区据此分高 */
+.consoleFill {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* 控制台卡里不是日志的几种内容（读不出、没记下输出、从没启动过）：卡片恒为无内边距，内边距在这一层补上，与普通卡片相同 */
+.consolePad {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  padding: var(--sk-space-16) var(--sk-space-18);
+}
+
+/* 慢提示在占位外面、卡片底部，左右内边距与日志区的骨架行对齐 */
+.consoleSlow {
+  flex: none;
+  padding: var(--sk-space-8) var(--sk-space-16);
+}
+
+/* 控制台的加载占位照控制台自己的头部画：同样的内边距、分隔线与筛选行，换成控制台时头部不变高 */
+.consoleSkeletonHead {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--sk-space-10);
+  padding: var(--sk-space-14) var(--sk-space-16) var(--sk-space-12);
+  border-bottom: 1px solid var(--sk-line);
+}
+
+.consoleSkeletonHeader {
+  margin-bottom: 0;
+}
+
+.consoleSkeletonFilters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-8);
+}
+
+/* 查找一组的占位：伸缩与控制台工具行里的查找组相同（LogConsole.module.css 的 .find 与 .search），换行的位置一致 */
+.consoleSkeletonFind {
+  display: flex;
+  flex: 1 1 440px;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+.consoleSkeletonSearch {
+  flex: 1 1 160px;
+  min-width: 120px;
+}
+
+/* 日志区的骨架行：与日志行同高（22），左右内边距同日志行 */
+.consoleSkeletonLines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-8);
+  padding: var(--sk-space-8) var(--sk-space-16);
+  line-height: 22px;
 }
 
 .historyCard {
   min-width: 0;
-  max-height: max(340px, 100vh - 330px);
+  max-height: max(310px, 100vh - 330px);
 }
 
 :root[data-sk-tier="compact"] .historyCard {
   max-height: none;
 }
 
+/* 变更历史卡里加载占位与内容那两层：参与卡片的纵向分高，时间线超出卡片最大高度时在里面的滚动区滚动 */
+.historyBody {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/*
+ * 时间线越过卡片最大高度时才出滚动条：滚动条槽常驻，出没时条目不收窄、居中的「显示更早」不横移。
+ * 槽伸进卡片的右内边距里，条目右缘仍与卡头对齐
+ */
 .timelineScroll {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: var(--sk-space-8);
   min-height: 0;
+  margin-right: calc(-1 * var(--sk-scrollbar-size));
   overflow: auto;
+  scrollbar-gutter: stable;
 }
 
 .timeline {
@@ -917,7 +1407,8 @@
 }
 
 .tlTime:focus-visible {
-  outline: 2px solid var(--sk-focus);
+  outline: none;
+  box-shadow: var(--sk-focus);
 }
 
 .tlVersion {
@@ -945,7 +1436,7 @@
   background: var(--sk-bg-2);
   color: var(--sk-text-2);
   font-family: var(--sk-mono);
-  font-size: var(--sk-fs-mono-sm);
+  font-size: var(--sk-fs-mono);
   text-overflow: ellipsis;
   white-space: nowrap;
   user-select: text;
@@ -961,15 +1452,22 @@
 
 /* ---------------------------------------------------------------- 崩溃诊断 */
 
+/*
+ * 摘要卡里提示条与摘要的间距用 gap 而不是摘要的上外边距：提示条退场时先脱离布局（绝对定位）再淡出，
+ * 脱离的那一帧间距就随它一起让出，摘要一次滑到位；靠 :first-child 判断的外边距要等它淡完从文档拿掉才收回，会再跳一下
+ */
+.summaryBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-14);
+  min-width: 0;
+}
+
 .crashHead {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: start;
   gap: var(--sk-space-18);
-}
-
-.crashHead:not(:first-child) {
-  margin-top: var(--sk-space-14);
 }
 
 .crashText {
@@ -1085,6 +1583,31 @@
   min-width: 0;
 }
 
+/*
+ * 说明常比一行长，截断会丢掉后半句：折行写全，行上下补回单行时 52 高里留出的空。
+ * 一行有两三个按钮时会把文字挤成一竖条：文字至少留 150，放不下的按钮整组换到下一行、靠右。
+ */
+.fixRow .row {
+  box-sizing: border-box;
+  flex-wrap: wrap;
+  row-gap: var(--sk-space-6);
+  padding: var(--sk-space-4) 0;
+}
+
+.fixRow .rowMain {
+  flex-basis: 150px;
+}
+
+.fixRow .rowSub {
+  white-space: normal;
+}
+
+.fixRow .rowActions {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
 .fixIcon {
   display: inline-flex;
   flex: none;
@@ -1095,10 +1618,24 @@
   border-radius: var(--sk-r-sm);
   background: var(--sk-bg-2);
   color: var(--sk-text-2);
+  transition: color var(--sk-dur-hover) var(--sk-ease);
 }
 
 .fixIcon[data-done] {
   color: var(--sk-ok);
+}
+
+/* 「查看处理办法」的箭头：同一个朝下的图标，展开时翻转朝上（按钮里唯一的直接子级 svg 就是后置图标） */
+.stepsToggle > svg {
+  transition: rotate var(--sk-spring-settle-dur) var(--sk-spring-settle);
+}
+
+.stepsToggle[aria-expanded="true"] > svg {
+  rotate: 180deg;
+}
+
+:global([data-sk-reduced]) .stepsToggle > svg {
+  transition: none;
 }
 
 .steps {
@@ -1116,6 +1653,12 @@
   display: flex;
   align-items: center;
   gap: var(--sk-space-6);
+}
+
+/* 「日志指向的 Mod」行标题里随开关出现的「已停用」：外面这层承担弹出的缩放，不被名称挤窄 */
+.tagMark {
+  display: inline-flex;
+  flex: none;
 }
 
 /* 摘要卡里的「参与扫描的文件」与「这次启动时的提醒」：三档都纵向堆叠在文字列里 */
@@ -1158,6 +1701,11 @@
   color: var(--sk-text-2);
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
+}
+
+/* 繁体的来源名最长七个字，按它留宽，几行路径才对得齐 */
+.scanKind:lang(zh-TW) {
+  min-width: 7.5em;
 }
 
 /* 中间省略：目录部分先缩并出省略号，文件名尽量留全 */
@@ -1249,4 +1797,27 @@
 
 .confirmBody p {
   margin: 0;
+}
+
+/* ---------------------------------------------------------------- 崩溃诊断：导出诊断包 */
+
+/* 摘要卡第三列的两个按钮上下排、同宽，右缘与原来单个按钮对齐 */
+.crashActions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sk-space-6);
+}
+
+/* 数据包行的第二行：包里的说明，单行省略、悬停看全文；游戏不会加载的包写原因，用警示色 */
+.packMeta {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.packMeta[data-tone="warn"] {
+  color: var(--sk-warn);
 }

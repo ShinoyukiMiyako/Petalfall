@@ -4,25 +4,22 @@
  */
 
 .home {
-  /* 第一排（问候、继续游玩，wide 档还有洞察）的最小高度 */
+  /* 第一排（4:8 双大卡：问候与生涯、继续游玩）的最小高度 */
   --home-row-one: 300px;
-  /* 问候卡底栏右侧给角色立绘让出的宽度 */
-  --home-figure-room: 112px;
+  /* 问候卡底栏右侧给角色立绘让出的宽度：6 倍档立绘袖口与选中环之间留足余量 */
+  --home-figure-room: 132px;
+  /* 继续游玩顶行的定高（与 sm 按钮同高） */
+  --home-hero-top: 30px;
   /* 继续游玩标题区给右侧方块让出的宽度，以及方块离右边缘的距离 */
   --home-block-room: 150px;
   --home-block-right: 40px;
-  /* 最近游玩：封面条高度、头像压在封面下沿的深度、右下角小钮占的宽度 */
-  --home-recent-cover: 62px;
-  --home-recent-avatar-lift: 24px;
-  --home-recent-action-room: 52px;
-  --home-avatar-ring: 0 0 0 3px var(--sk-surface);
   /* 日历当日详情的最小宽与实例列表的最大高 */
   --home-day-detail-min: 150px;
   --home-day-list-max: 168px;
-  /* 近 7 天柱的柱槽与选中描边 */
-  --home-bar-track-width: 14px;
-  --home-bar-track-height: 58px;
-  --home-picked-ring: 0 0 0 2px var(--sk-accent-line);
+  /* 近 7 天花期（嵌在问候卡左下）：整行高 72、没玩那天的圆点、选中环（与日历选中环同一画法） */
+  --home-week-height: 72px;
+  --home-week-dot: 4px;
+  --home-picked-ring: 0 0 0 2px var(--sk-surface), 0 0 0 4px var(--sk-accent-strong);
   /* 服务器信号格：4 格依次增高 */
   --home-signal-height: 16px;
   --home-signal-bar-width: 4px;
@@ -31,6 +28,11 @@
   --home-signal-3: 13px;
   --home-signal-4: 16px;
   --home-online-dot: 6px;
+}
+
+/* 紧凑档立绘是 5 倍，外框左缘缩窄 */
+:global(:root[data-sk-tier="compact"]) .home {
+  --home-figure-room: 114px;
 }
 
 :global(:root[data-sk-tier="wide"]) .home {
@@ -43,11 +45,6 @@
 
 .rowOne {
   min-height: var(--home-row-one);
-}
-
-/* 加载开始的前 300 ms：骨架占位但不可见，请求很快回来时界面不闪 */
-.pending {
-  visibility: hidden;
 }
 
 .grow {
@@ -75,13 +72,26 @@
   color: var(--sk-text-2);
 }
 
-/* ---------------------------------------------------------------- 问候卡 */
+/* ---------------------------------------------------------------- 问候与生涯卡 */
 
 .greet {
+  position: relative;
   overflow: hidden;
 }
 
+/* 右上角伸入的半透明樱花枝：垫在文字与立绘下面，再降一档浓度，长用户名压上去也清晰 */
+.greetBranch {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 0;
+  opacity: 0.72;
+  pointer-events: none;
+}
+
 .greetBody {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -97,10 +107,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 问候是页面的 h1，名字一行在它里面加载。撑满整行：名字骨架按百分比给的宽才有参照 */
 .greetTitle {
   display: flex;
   flex-direction: column;
-  gap: var(--sk-space-2);
+  align-self: stretch;
   max-width: 100%;
   min-width: 0;
   margin: var(--sk-space-6) 0 0;
@@ -114,8 +125,13 @@
   color: var(--sk-text-2);
 }
 
+/*
+ * 名字一行，真实名字与它的骨架共用。与问候、账户行的间距写成内边距：这一行包在加载区与出没动画的层里，
+ * 外边距会穿过这些层折叠出去，退场的层被抽成绝对定位时不再折叠，正在淡出的那一行就会错开几个像素。
+ */
 .greetName {
-  margin-bottom: var(--sk-space-4);
+  display: block;
+  padding: var(--sk-space-2) 0 var(--sk-space-4);
   overflow: hidden;
   font-size: var(--sk-fs-title);
   line-height: var(--sk-lh-title);
@@ -125,11 +141,14 @@
   white-space: nowrap;
 }
 
-.greetSkeleton {
+.greetAccount {
+  align-self: stretch;
+  min-width: 0;
+}
+
+.greetLine {
   display: flex;
-  flex-direction: column;
-  gap: var(--sk-space-8);
-  width: 100%;
+  min-width: 0;
 }
 
 .greetIssue {
@@ -147,21 +166,32 @@
 }
 
 .greetFoot {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-12);
   min-width: 0;
   margin-top: auto;
-  padding: var(--sk-space-16) var(--sk-space-22) var(--sk-space-20);
+  padding: var(--sk-space-14) var(--sk-space-22) var(--sk-space-18);
 }
 
 .greetFootFigure {
   padding-right: var(--home-figure-room);
 }
 
-.greetStats {
+.greetCareer {
   display: flex;
-  gap: var(--sk-space-18);
+  flex-direction: column;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+.greetStats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sk-space-12);
+  min-width: 0;
 }
 
 .greetStat {
@@ -175,19 +205,31 @@
 }
 
 .greetStatValue {
+  overflow: hidden;
   font-size: var(--sk-fs-section);
   line-height: var(--sk-lh-section);
   font-weight: var(--sk-w-title);
   color: var(--sk-text);
   font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.greetStatSkeleton {
+  min-width: 0;
+}
+
+/* 立绘的落点：包裹层（出现时淡入）贴在问候卡右下角 */
+.figureSlot {
+  position: absolute;
+  right: var(--sk-space-16);
+  bottom: var(--sk-space-14);
+  z-index: 1;
 }
 
 /* 立绘整块是「管理账户」按钮；花瓣地面的投影中心线与立绘底边对齐（地面高 24、中心线 16） */
 .figureButton {
-  position: absolute;
-  right: var(--sk-space-16);
-  bottom: var(--sk-space-14);
+  position: relative;
   display: grid;
   justify-items: center;
   align-items: end;
@@ -199,11 +241,12 @@
   outline: none;
 }
 
-:global(:root:not([data-sk-reduced])) .figureButton {
+/* 悬停时只有人物离地上浮，脚下的花瓣地面留在原处 */
+:global(:root:not([data-sk-reduced])) .figure {
   transition: translate var(--sk-spring-settle-dur) var(--sk-spring-settle);
 }
 
-:global(:root:not([data-sk-reduced])) .figureButton:hover {
+:global(:root:not([data-sk-reduced])) .figureButton:hover .figure {
   translate: 0 calc(var(--sk-space-4) * -1);
 }
 
@@ -222,34 +265,201 @@
   position: relative;
 }
 
-/* ---------------------------------------------------------------- 继续游玩 */
+/* ---------------------------------------------------------------- 继续游玩（卡槽滑替） */
 
-.heroCentered {
-  justify-content: center;
+/* 实例卡槽：外层卡片保留端正描边并裁切，微凹底衬只在两张圆角实心卡上下交替的卡缝里露出 */
+.rowOne.slotStage {
+  background: var(--sk-bg-2);
 }
 
+/* 出错与没有实例：空状态在卡里居中，内边距与普通卡片相同 */
+.heroCentered {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  padding: var(--sk-space-16) var(--sk-space-18);
+}
+
+/*
+ * 加载占位与各面内容一律撑满卡片：标题区与胶囊靠 margin-top: auto 压在底边，
+ * 骨架也得一样高，落点才对得上。
+ */
+.heroLoadable,
+.heroLoadable > [aria-hidden="true"],
+.heroLoaded,
+.heroLayer {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/*
+ * 慢提示压在骨架顶行标签与右侧序号之间那一格上（「上次游玩」的位置）：绝对定位，不占流内高度；
+ * 上沿与左右照大卡内容区的内边距和顶行的间距，标签宽、序号宽、行高由组件按骨架尺寸给出
+ */
+.heroSlowHint {
+  position: absolute;
+  top: var(--sk-space-20);
+  right: calc(var(--sk-space-24) + var(--hero-hint-end) + var(--sk-space-10));
+  left: calc(var(--sk-space-24) + var(--hero-hint-start) + var(--sk-space-10));
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  height: var(--hero-hint-height);
+  pointer-events: none;
+}
+
+/*
+ * 骨架的外框，也是卡槽舞台：自成层叠上下文并沿卡片内圆角裁切，多实例时可聚焦接收键盘翻卡。
+ */
 .heroFrame {
   position: relative;
+  isolation: isolate;
   display: flex;
   flex: 1;
   flex-direction: column;
   min-width: 0;
   min-height: var(--home-row-one);
+  overflow: hidden;
+  border-radius: calc(var(--sk-r-lg) - 1px);
+  outline: none;
 }
 
-.heroFace {
+.heroFrame:focus-visible {
+  outline: 2px solid var(--sk-accent);
+  outline-offset: -2px;
+}
+
+/*
+ * 卡槽里的一张完整实心卡：自己的圆角、不透明底色与外描边。
+ * 静止时（y=0, scale=1）外描边落在舞台裁切线外，不与外层卡片叠出双线；滑动退远时圆角描边与阴影在微凹卡槽底衬里完整露出。
+ * 目标卡留在流内撑起卡槽自然高度（名称折两行、标签换行），其余在途卡绝对铺满同一舞台盒。
+ */
+.slotCard {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-width: 0;
+  border-radius: calc(var(--sk-r-lg) - 1px);
+  background: var(--sk-surface);
+  outline: 1px solid var(--sk-line);
+  box-shadow: var(--sk-shadow-sm);
+  will-change: transform, opacity;
+}
+
+.slotCard[data-flow="true"] {
+  position: relative;
+  inset: auto;
+  flex: 1;
+}
+
+/* 有截图或自定义背景的离屏常驻卡：垫在底层隐藏保活，已画好的高清 <canvas> 与位图不随翻卡卸载重解 */
+.slotCard[data-role="resident"] {
+  box-shadow: none;
+  pointer-events: none;
+}
+
+/* 每张实心卡自己的内裁切层：底图铺满整张卡，随整张卡一起滑动，绝不脱离卡框露出顶边缝隙 */
+.slotClip {
   position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
+  border-radius: calc(var(--sk-r-lg) - 1px);
+  overflow: hidden;
 }
 
-/* 底图铺满大卡、垫在内容下面；Cover 自身是相对定位，这里提高特异性改成绝对铺满 */
-.heroFace > .heroCover {
+/* 滑入/滑出途中由连续拨轮轴驱动的轻压暗幕布，落锁后透明度归零 */
+.slotScrim {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: var(--sk-scrim);
+  pointer-events: none;
+}
+
+/* 贴在卡槽右侧内沿的极细纵向刻度轨：当前实例伸长高亮，点击任一刻度直接沿卡槽滑过去 */
+.slotRail {
+  position: absolute;
+  top: 50%;
+  right: var(--sk-space-10);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sk-space-6);
+  padding: var(--sk-space-6) var(--sk-space-4);
+  border-radius: var(--sk-r-pill);
+  transform: translateY(-50%);
+}
+
+.slotDot {
+  display: block;
+  width: var(--sk-space-4);
+  height: var(--sk-space-4);
+  padding: 0;
+  border: 0;
+  border-radius: var(--sk-r-pill);
+  background: var(--sk-line-strong);
+  opacity: 0.45;
+  cursor: pointer;
+  transition:
+    height var(--sk-spring-settle-dur) var(--sk-spring-settle),
+    background-color var(--sk-dur-in) var(--sk-ease-out),
+    opacity var(--sk-dur-in) var(--sk-ease-out);
+}
+
+.slotDot:hover {
+  opacity: 0.8;
+}
+
+.slotDot[data-active="true"] {
+  height: var(--sk-space-14);
+  background: var(--sk-accent);
+  opacity: 1;
+}
+
+.heroFrame:has(.slotCard[data-role="front"] .heroCover:is([data-source="texture"], [data-source="remote"])) .slotDot:not([data-active="true"]) {
+  background: var(--sk-on-media);
+}
+
+/* 底图铺满卡、垫在卡面下面；Cover 自身是相对定位，这里提高特异性改成绝对铺满 */
+.slotClip > .heroCover {
   position: absolute;
   inset: 0;
   z-index: 0;
+}
+
+/* 胶囊展开会把透明的「实例详情」推到左侧暗幕渐隐的地方。只在媒体卡面右下补暗，避免白字落在亮图上。 */
+.heroCover::after {
+  content: "";
+  position: absolute;
+  inset: 40% 0 0;
+  background: var(--sk-shade-bottom);
+  mask-image: linear-gradient(to right, transparent 48%, var(--sk-media-ink) 86%);
+  opacity: 0;
+  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
+  pointer-events: none;
+}
+
+.heroCover:is([data-source="texture"], [data-source="remote"])::after {
+  opacity: 1;
+}
+
+/* 实心卡的卡面内容：叠在底图上，撑满整张卡；右侧方块以它为定位基准 */
+.heroFace {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
 }
 
 .heroInner {
@@ -263,18 +473,63 @@
   padding: var(--sk-space-20) var(--sk-space-24) var(--sk-space-22);
 }
 
+/*
+ * 卡面接不到 Cover 的媒体文字色：底图显示材质平铺或玩家图片/截图时在这里换。
+ */
+.slotClip:has(> .heroCover:is([data-source="texture"], [data-source="remote"])) {
+  --tag-ink: var(--sk-on-media-2);
+  --tag-ink-strong: var(--sk-on-media);
+  --tag-line: var(--sk-on-media-2);
+}
+
+.slotClip:has(> .heroCover:is([data-source="texture"], [data-source="remote"])) :is(.heroName, .heroWhen, .heroLine, .heroDetails) {
+  text-shadow: var(--sk-media-text-shadow);
+}
+
+/* 卡面换成平铺或图片的那一帧底图才开始淡入：字色跟着慢慢换，不先一步跳成白字 */
+.heroName,
+.heroWhen,
+.heroLine {
+  transition: color var(--sk-dur-in) var(--sk-ease-out);
+}
+
+.slotClip:has(> .heroCover:is([data-source="texture"], [data-source="remote"])) :is(.heroName, .heroActions .heroDetails) {
+  color: var(--sk-on-media);
+}
+
+.slotClip:has(> .heroCover:is([data-source="texture"], [data-source="remote"])) :is(.heroWhen, .heroLine) {
+  color: var(--sk-on-media-2);
+}
+
+/* 「继续游玩」与序号标签压在图片或平铺底图上时垫一层表面色；序号是描边标签，字色与描边要从媒体白换回表面上的二级色，否则日樱下白底配白字 */
+.slotClip:has(> .heroCover:is([data-source="texture"], [data-source="remote"])) :is(.heroTag, .deckBadge) {
+  background-color: var(--sk-surface);
+}
+
+.slotClip:has(> .heroCover:is([data-source="texture"], [data-source="remote"])) .deckBadge {
+  --tag-ink: var(--sk-text-2);
+  --tag-line: var(--sk-line-2);
+}
+
 .heroTop {
   display: flex;
   align-items: center;
   gap: var(--sk-space-10);
   min-width: 0;
+  min-height: var(--home-hero-top);
 }
 
 .heroWhen {
   font-size: var(--sk-fs-small);
   line-height: var(--sk-lh-small);
   color: var(--sk-text-2);
-  white-space: nowrap;
+}
+
+/* 卡包序号印在每张卡自己的右上角，跟着卡一起翻走；数字等宽，翻到两位数时标签不抖 */
+.deckBadge {
+  flex: none;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
 }
 
 .heroTitle {
@@ -331,6 +586,14 @@
   color: var(--sk-text-2);
 }
 
+/* 信息行末尾的存档一段（分隔点、图标、存档名）：整段一起淡入，名字放不下时截断 */
+.heroWorld {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-6);
+  min-width: 0;
+}
+
 .heroActions {
   display: flex;
   flex-wrap: wrap;
@@ -338,86 +601,28 @@
   gap: var(--sk-space-10);
 }
 
+.heroActions button.heroDetails {
+  color: var(--sk-text);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :global(:root:not([data-sk-reduced])) .heroDetails > svg {
+    transition: transform var(--sk-dur-in) var(--sk-ease-out);
+  }
+
+  :global(:root:not([data-sk-reduced])) .heroDetails:hover > svg {
+    transform: translateX(var(--sk-space-2));
+  }
+}
+
+/* 右侧方块垂直居中定位，不接动画 */
 .heroBlock {
   position: absolute;
   top: 46%;
   right: var(--home-block-right);
-  z-index: 1;
+  z-index: 0;
   transform: translateY(-50%);
   pointer-events: none;
-}
-
-/* ---------------------------------------------------------------- 最近游玩 */
-
-.recent {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sk-space-10);
-  min-width: 0;
-}
-
-.recentGrid {
-  --recent-count: 4;
-  display: grid;
-  grid-template-columns: repeat(var(--recent-count), minmax(0, 1fr));
-  gap: var(--sk-gap);
-}
-
-:global(:root[data-sk-tier="regular"]) .recentGrid {
-  --recent-count: 5;
-}
-
-:global(:root[data-sk-tier="wide"]) .recentGrid {
-  --recent-count: 6;
-}
-
-.recentCard {
-  min-width: 0;
-}
-
-/* 主体不能是定位元素：标题按钮的覆盖层要以卡片为参照铺满整张卡 */
-.recentBody {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sk-space-2);
-  min-width: 0;
-  padding: var(--sk-space-24) var(--home-recent-action-room) var(--sk-space-14) var(--sk-space-14);
-}
-
-.recentCard .recentAvatar {
-  --instance-badge-cutout: var(--sk-surface);
-  position: absolute;
-  top: calc(var(--home-recent-cover) - var(--home-recent-avatar-lift));
-  left: var(--sk-space-12);
-  box-shadow: var(--home-avatar-ring), var(--sk-shadow-sm);
-}
-
-.recentName {
-  font-size: var(--sk-fs-body);
-  line-height: var(--sk-lh-body);
-  font-weight: var(--sk-w-title);
-}
-
-.recentMeta {
-  overflow: hidden;
-  font-size: var(--sk-fs-caption);
-  line-height: var(--sk-lh-caption);
-  color: var(--sk-text-2);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.recentAction {
-  position: absolute;
-  right: var(--sk-space-12);
-  bottom: var(--sk-space-12);
-  display: grid;
-  place-items: center;
-}
-
-.recentDone {
-  display: inline-flex;
-  color: var(--sk-ok);
 }
 
 /* ---------------------------------------------------------------- 游玩日历 */
@@ -466,42 +671,59 @@
   overflow-y: auto;
 }
 
-.daySkeleton {
-  display: block;
+.dayMonthTop {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin-top: var(--sk-space-8);
+}
+
+.dayMonthTop .dayList {
   margin-top: var(--sk-space-4);
 }
 
-/* ---------------------------------------------------------------- 游玩洞察 */
+.daySubhead {
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  font-weight: var(--sk-w-medium);
+  color: var(--sk-text-2);
+}
 
-.insightsBody {
+.dayRowTime {
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  color: var(--sk-text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 当日详情的正文：时长一行，下面是说明或实例列表。骨架照同样的两行画 */
+.dayBody {
   display: flex;
-  flex: 1;
   flex-direction: column;
-  gap: var(--sk-space-16);
+  gap: var(--sk-space-2);
   min-width: 0;
-  margin-top: var(--sk-space-14);
 }
 
-.statSkeleton {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sk-space-4);
-}
+/* ---------------------------------------------------------------- 近 7 天花期 */
 
-.bars {
+/* 行高固定，七个日位按自己的内容高排在行的底部，花与星期底线对齐 */
+.weekBloom {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
+  align-content: end;
   gap: var(--sk-space-4);
-  margin-top: auto;
+  height: var(--home-week-height);
 }
 
-.bar {
+.weekDay {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: var(--sk-space-4);
   min-width: 0;
-  padding: var(--sk-space-4) 0;
+  padding: var(--sk-space-6) 0 var(--sk-space-4);
   border: 0;
   border-radius: var(--sk-r-sm);
   background: transparent;
@@ -510,74 +732,143 @@
   outline: none;
 }
 
-button.bar {
+button.weekDay {
   cursor: pointer;
-  transition: background-color var(--sk-dur-hover) var(--sk-ease);
+  transition:
+    background-color var(--sk-dur-hover) var(--sk-ease),
+    scale var(--sk-spring-tap-dur) var(--sk-spring-tap);
 }
 
-button.bar:hover {
+/* 加载期间日位不可点，没有悬停与按压 */
+button.weekDay:disabled {
+  cursor: default;
+}
+
+button.weekDay:not(:disabled):hover {
   background: var(--sk-bg-2);
 }
 
-button.bar:focus-visible {
+/* 按下缩到 0.97，像被按进卡片；减少动画时不缩，瞬时降到 0.85 不透明度 */
+button.weekDay:not(:disabled):active {
+  scale: 0.97;
+}
+
+:global([data-sk-reduced]) button.weekDay:not(:disabled):active {
+  scale: none;
+  opacity: 0.85;
+  transition: none;
+}
+
+button.weekDay:focus-visible {
   box-shadow: var(--sk-focus);
 }
 
-.barValue {
+/*
+ * 选中环画在常驻的 ::before 叠层上，只过渡透明度，不随选中增删 box-shadow，也不和焦点环争日位自己的 box-shadow。
+ * 环往外扩 4px，正好是日位之间的间距，不压到相邻日位
+ */
+.weekDay::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: var(--home-picked-ring);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--sk-dur-hover) var(--sk-ease);
+}
+
+.weekDay[data-picked]::before {
+  opacity: 1;
+}
+
+/* 键盘焦点环顶替选中环 */
+.weekDay[data-picked]:focus-visible::before {
+  opacity: 0;
+}
+
+/*
+ * 当天时长的短写。七个日位都有这一行、高固定：没玩的日子与加载期间空着、透明，下面的图形区与星期在每个日位里
+ * 落在同一高度，加载前后日位也不变高。数据到了玩过的日子淡入；选中的那天换强调色，与选中环一起标出是哪一天
+ */
+.weekValue {
+  flex: none;
+  height: var(--sk-lh-micro);
   font-size: var(--sk-fs-micro);
   line-height: var(--sk-lh-micro);
   font-weight: var(--sk-w-medium);
   color: var(--sk-text-2);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
 }
 
-.bar[data-picked] .barValue {
+.weekValue[data-empty] {
+  opacity: 0;
+}
+
+.weekDay[data-picked] .weekValue {
   font-weight: var(--sk-w-title);
   color: var(--sk-accent-strong);
 }
 
-.barTrack {
-  position: relative;
-  width: var(--home-bar-track-width);
-  height: var(--home-bar-track-height);
-  overflow: hidden;
+/* 图形区：高由组件按最高的一档给出，花与圆点都落在底边上 */
+.weekSlot {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  justify-content: center;
+  width: 100%;
+}
+
+.weekDot {
+  width: var(--home-week-dot);
+  height: var(--home-week-dot);
   border-radius: var(--sk-r-pill);
-  background: var(--sk-bg-2);
+  background: var(--sk-text-3);
 }
 
-button.bar:hover .barTrack {
-  background: var(--sk-bg-3);
+/* 包一层 flex 让花期图形贴着图形区的底边、水平居中；缩放以底边中点为原点 */
+.weekArt {
+  display: flex;
+  transform-origin: 50% 100%;
 }
 
-.bar[data-picked] .barTrack {
-  box-shadow: var(--home-picked-ring);
+/* 数据到了才换上的花从底边长出来并淡入；减少动画时只淡入 */
+.weekArt[data-late] {
+  animation:
+    weekBloomIn var(--sk-dur-in) var(--sk-ease-out),
+    weekBloomGrow var(--sk-spring-pop-dur) var(--sk-spring-pop);
 }
 
-.barFill {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: var(--sk-accent-2);
-  transform: scaleY(var(--fill));
-  transform-origin: bottom;
+:global([data-sk-reduced]) .weekArt[data-late] {
+  animation: weekBloomIn var(--sk-dur-in) var(--sk-ease-out);
 }
 
-:global(:root:not([data-sk-reduced])) .barFill {
-  transition: transform var(--sk-spring-settle-dur) var(--sk-spring-settle);
+@keyframes weekBloomIn {
+  from {
+    opacity: 0;
+  }
 }
 
-.bar[data-today] .barFill {
-  background: var(--sk-accent-grad);
+@keyframes weekBloomGrow {
+  from {
+    scale: 0.6;
+  }
 }
 
-.barLabel {
+.weekLabel {
+  max-width: 100%;
+  overflow: hidden;
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
   color: var(--sk-text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.bar[data-today] .barLabel {
+/* 今天只换字色与字重，不铺底色：底色留给悬停 */
+.weekDay[data-today] .weekLabel {
   font-weight: var(--sk-w-title);
   color: var(--sk-accent-strong);
 }
@@ -587,25 +878,41 @@ button.bar:hover .barTrack {
 .rowSkeletons {
   display: flex;
   flex-direction: column;
-  gap: var(--sk-space-14);
-  margin-top: var(--sk-space-12);
-  padding: var(--sk-space-8) var(--sk-space-10);
+  gap: var(--sk-space-2);
+  padding-top: var(--sk-space-10);
 }
 
 .rowSkeleton {
   display: flex;
   align-items: center;
   gap: var(--sk-space-12);
+  padding: var(--sk-space-8) var(--sk-space-10);
 }
 
-.rowSkeleton > :last-child {
+.rowSkeletonText {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* 骨架文字条按所在位置的行高取高：标题行取正文行高，说明行取说明行高 */
+.skeletonBody {
+  line-height: var(--sk-lh-body);
+}
+
+.skeletonCaption {
+  line-height: var(--sk-lh-caption);
+}
+
+.rowSlowHint {
+  padding-top: var(--sk-space-8);
 }
 
 /* ---------------------------------------------------------------- 资讯 */
 
 .newsList {
-  margin-top: var(--sk-space-10);
+  padding-top: var(--sk-space-10);
 }
 
 .newsNote {
@@ -644,6 +951,11 @@ button.bar:hover .barTrack {
   gap: var(--sk-space-8);
 }
 
+/* 标签的柔色底是半透明的，压在配图上读不清：垫一层表面色，字照常用各自的色调色 */
+[data-source="remote"] .newsHeroText > [data-tone] {
+  background-color: var(--sk-surface);
+}
+
 .newsHeroTitle {
   margin: 0;
   font-size: var(--sk-fs-lead);
@@ -677,6 +989,12 @@ button.bar:hover .barTrack {
 
 /* ---------------------------------------------------------------- 固定的服务器 */
 
+.serverStack {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .serverList {
   display: flex;
   flex-direction: column;
@@ -704,6 +1022,15 @@ button.bar:hover .barTrack {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: calc(var(--sk-lh-body) + 2 * var(--sk-lh-caption));
+}
+
+.serverDetail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
 }
 
 .serverName {
@@ -729,6 +1056,16 @@ button.bar:hover .barTrack {
   white-space: nowrap;
 }
 
+.serverVersion[data-late] {
+  animation: serverReveal var(--sk-dur-in) var(--sk-ease-out);
+}
+
+@keyframes serverReveal {
+  from {
+    opacity: 0;
+  }
+}
+
 .serverMotd,
 .serverOnline {
   min-width: 0;
@@ -744,6 +1081,18 @@ button.bar:hover .barTrack {
   display: flex;
   align-items: center;
   gap: var(--sk-space-6);
+  font-variant-numeric: tabular-nums;
+}
+
+.serverLastSeen {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  color: var(--sk-text-2);
   font-variant-numeric: tabular-nums;
 }
 
@@ -773,6 +1122,7 @@ button.bar:hover .barTrack {
   width: var(--home-signal-bar-width);
   border-radius: var(--sk-r-pill);
   background: var(--sk-line-2);
+  transition: background-color var(--sk-dur-hover) var(--sk-ease);
 }
 
 .signalBar[data-level="1"] {
@@ -844,7 +1194,6 @@ button.bar:hover .barTrack {
   color: var(--sk-text);
 }
 
-/* 候选多时在面板内部滚动，复选框与主按钮始终看得见 */
 .joinList {
   max-height: 240px;
   overflow-y: auto;
@@ -868,4 +1217,11 @@ button.bar:hover .barTrack {
 .joinFoot {
   display: flex;
   justify-content: flex-end;
+}
+
+.addressForm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-16);
+  min-width: 0;
 }

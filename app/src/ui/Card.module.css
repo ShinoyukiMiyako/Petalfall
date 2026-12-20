@@ -8,22 +8,73 @@
   border-radius: var(--sk-r-lg);
   background: var(--sk-card);
   box-shadow: var(--sk-shadow-sm);
+  /* 不可点的卡片也会被选中（当前账户）：描边色与 ::before 选中外圈同一时长同一曲线，两者一起到 */
+  transition: border-color var(--sk-dur-hover) var(--sk-ease);
 }
 
-.card[data-pad="sm"] {
+.card[data-pad="sm"],
+.card[data-pad="sm"] > .clip {
   padding: var(--sk-space-12);
 }
 
-.card[data-pad="md"] {
+.card[data-pad="md"],
+.card[data-pad="md"] > .clip {
   padding: var(--sk-space-16) var(--sk-space-18);
 }
 
-.card[data-pad="lg"] {
+.card[data-pad="lg"],
+.card[data-pad="lg"] > .clip {
   padding: var(--sk-space-22) var(--sk-space-24);
 }
 
+/*
+ * 裁切卡片：卡片自己不裁，裁切与内边距都交给内层 .clip。悬停阴影、选中外圈画在卡片边框之外的叠层上，
+ * 卡片一裁它们就整个看不见了。
+ * 内层用负外边距加透明边框盖住卡片的边框盒，裁切边落在自己的内边距盒上，正好是卡片边框的内沿，
+ * 圆角也随之取内沿的半径，与卡片自己裁切时一模一样；它是定位元素，绝对定位的子项照旧以卡片的内边距盒为基准。
+ */
 .card[data-clip] {
+  padding: 0;
+}
+
+.clip {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  margin: -1px;
+  border: 1px solid transparent;
+  border-radius: inherit;
   overflow: hidden;
+}
+
+/*
+ * 外框跟随（reflowEdge）：底色、描边与阴影改画在 .frame 上，卡片自己只留透明的同宽边框占位，排版不变。
+ * 卡片高度变了时 .frame 以上沿为原点纵向缩放，下沿从旧位置沿弹簧跟过来；缩放只动外框，不拉伸卡内的字。
+ * 底色半透明，所以外框只有一层，不拼上下两截（接缝处两层叠出一道深色）。
+ * .frame 垫在内容下面：卡片自成层叠上下文，.frame 取负层级，不会落到页面底色后面。
+ */
+.card[data-edge] {
+  isolation: isolate;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.frame {
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  box-sizing: border-box;
+  border: 1px solid var(--sk-line);
+  border-radius: inherit;
+  background: var(--sk-card);
+  box-shadow: var(--sk-shadow-sm);
+  transform-origin: top;
+  pointer-events: none;
 }
 
 /* 跨列与跨行按 <html data-sk-tier> 取对应档的值，组件不需要在脚本里知道当前档位 */
@@ -70,7 +121,12 @@
   outline: none;
 }
 
-/* 标题按钮的覆盖层与浮起的内部控件只在卡片内部比较层级，不与页面上的其他层抢 */
+/*
+ * 标题按钮的覆盖层、浮起的内部控件和绝对定位的角标只在卡片内部比较层级，不与页面上的其他层抢。
+ * 整卡可点的卡片同样要隔离：悬停位移会临时形成层叠上下文，静止时却没有，卡内 z-index 会漏出去，
+ * 盖到发现页吸顶工具栏这类同层级的元素上。
+ */
+.card[data-interactive],
 .card:has(.titleButton) {
   isolation: isolate;
 }
@@ -99,23 +155,63 @@
   opacity: 1;
 }
 
+/*
+ * 按下：从悬停的上浮落回原位并缩到 0.99，阴影叠层减半，像被按进页面；按下这一程走 Tap，
+ * 松开回到悬停态时用回上面的过渡，上浮走 Settle。
+ */
 .card[data-interactive]:active,
 .card:has(.titleButton:active) {
-  scale: 0.995;
+  translate: none;
+  scale: 0.99;
+  transition:
+    translate var(--sk-spring-tap-dur) var(--sk-spring-tap),
+    scale var(--sk-spring-tap-dur) var(--sk-spring-tap),
+    background-color var(--sk-dur-hover) var(--sk-ease),
+    border-color var(--sk-dur-hover) var(--sk-ease);
 }
 
-.card[data-interactive]:focus-visible {
+.card[data-interactive]:active::after,
+.card:has(.titleButton:active)::after {
+  opacity: 0.5;
+}
+
+/*
+ * 键盘焦点环画在卡片自己身上。带标题按钮的卡片是按钮拿焦点，但环不能画在按钮铺满整卡的覆盖层上：
+ * 裁切卡片的内层会把画在边框外的环整个裁掉，覆盖层落在别的定位祖先里时也框不住整卡。
+ */
+.card[data-interactive]:focus-visible,
+.card:has(.titleButton:focus-visible) {
   box-shadow: var(--sk-focus), var(--sk-shadow);
+}
+
+/*
+ * 选中外圈画在 ::before 叠层上，透明度与描边色同时过渡：不对 box-shadow 本身做过渡，外圈也不能比描边先到。
+ * 页面要更宽的外圈时设 --card-ring-width（聚光卡）。
+ */
+.card::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  box-shadow: 0 0 0 var(--card-ring-width, 3px) var(--sk-accent-soft);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--sk-dur-hover) var(--sk-ease);
 }
 
 .card[data-selected],
 .card[data-selected]:hover {
   border-color: var(--sk-accent-line);
-  box-shadow: 0 0 0 3px var(--sk-accent-soft), var(--sk-shadow-sm);
 }
 
-.card[data-selected][data-interactive]:focus-visible {
-  box-shadow: var(--sk-focus), var(--sk-shadow);
+.card[data-selected]::before {
+  opacity: 1;
+}
+
+/* 键盘焦点环顶替选中外圈 */
+.card[data-selected][data-interactive]:focus-visible::before,
+.card[data-selected]:has(.titleButton:focus-visible)::before {
+  opacity: 0;
 }
 
 /* 减少动画：只保留阴影叠层与底色变化；按下不缩放，瞬时降到 0.85 不透明度 */
@@ -154,10 +250,6 @@
   position: absolute;
   inset: -1px;
   border-radius: var(--sk-r-lg);
-}
-
-.titleButton:focus-visible::after {
-  box-shadow: var(--sk-focus), var(--sk-shadow);
 }
 
 /* 卡内其他控件浮在覆盖层之上；零特异性，控件自己的定位规则照常生效 */

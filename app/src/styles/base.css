@@ -30,6 +30,14 @@ textarea,
   background: var(--sk-selection);
 }
 
+/* 换明暗或强调色的那一刻（state/appearance 挂上、样式结算后撤掉）：颜色一帧切完，不让各控件的颜色过渡拖在底色后面 */
+:root[data-sk-instant],
+:root[data-sk-instant] *,
+:root[data-sk-instant] *::before,
+:root[data-sk-instant] *::after {
+  transition: none !important;
+}
+
 /* 组件自己画聚焦环时会 outline: none；没有单独定义的元素走这里的兜底，视觉上与 --sk-focus 等价 */
 :focus-visible {
   outline: 2px solid var(--sk-accent);
@@ -58,4 +66,48 @@ textarea,
 ::-webkit-scrollbar-thumb:hover {
   background: var(--sk-scroll-thumb-hover);
   background-clip: padding-box;
+}
+
+/* 只给读屏的文字（状态播报、读屏用的标题）：不占位、看不见，但仍在无障碍树里，所以不能用 display: none 或 visibility: hidden。
+ * 放在全局基底、不在各组件模块里各写一份：主窗口与引导程序都引入这份文件，引导程序只有 Tailwind 预检，没有它的 sr-only 工具类。
+ * 不写 margin、padding、border：预检已经归零，绝对定位也不占流内位置。 */
+.sk-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* 系统对比度主题（forced colors）：系统接管颜色时去掉 box-shadow，组件用阴影画的聚焦环与选中外圈都会消失，
+ * 这里统一补系统色的 outline。各组件的基础规则多写了 outline: none，特异性与这里相同、又排在后面，
+ * 所以各条都带 !important；只在对比度主题下生效，平时不碰组件自己的样式。
+ * 选中态写在聚焦环之前：同一个控件既选中又有键盘焦点时，后写的聚焦环胜出，焦点位置不被内描盖住。 */
+@media (forced-colors: active) {
+  [aria-checked="true"],
+  [aria-selected="true"],
+  [aria-pressed="true"],
+  [aria-current="page"] {
+    outline: 2px solid Highlight !important;
+    outline-offset: -2px !important;
+  }
+
+  /* 下拉列表与菜单的方向键高亮项：焦点留在容器上，当前项由 aria-activedescendant 指出，平时只靠半透明叠层底色标出，
+   * 系统把底色换成 Canvas 后看不出停在哪一项。按系统列表的做法铺 Highlight，项内各自上了色的字与图标一并换成 HighlightText；
+   * 系统色不受强制配色改写；组件里给高亮项与项内元素上色的规则特异性更高，同样带 !important。
+   * 高亮项同时是已选项时内描与底同色，靠项内的勾区分。 */
+  [data-highlight] {
+    background-color: Highlight !important;
+    color: HighlightText !important;
+  }
+
+  [data-highlight] * {
+    color: HighlightText !important;
+  }
+
+  :focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 2px !important;
+  }
 }

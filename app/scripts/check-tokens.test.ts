@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { checkTokens, RULES } from "./check-tokens.mjs";
+import { checkTokens, RULES, shadowTokens } from "./check-tokens.mjs";
 
 const SCRIPTS = dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = join(SCRIPTS, "..");
@@ -70,7 +70,7 @@ describe("令牌守卫", () => {
     expect(found(join(FIXTURES, rule, "good"))).toEqual([]);
   });
 
-  it("T9 查 src、scripts 与 src-tauri/src 里的 Emoji", () => {
+  it("T9 查 src、scripts、src-tauri/src 与 src-tauri-setup/src 里的 Emoji", () => {
     const root = tempRoot();
     // 用码位现造，仓库里不落任何 Emoji 字符
     const glyph = String.fromCodePoint(0x1f338);
@@ -78,7 +78,8 @@ describe("令牌守卫", () => {
     writeIn(root, "scripts/tool.mjs", `console.log("ok");\nconsole.log("${glyph}");\n`);
     writeIn(root, "src-tauri/src/main.rs", `fn main() {}\n// ${glyph}\n`);
     writeIn(root, "src-tauri/src/notes.txt", `${glyph}\n`);
-    expect(found(root)).toEqual(["scripts/tool.mjs:2:T9", "src-tauri/src/main.rs:2:T9", "src/ui/label.ts:1:T9"]);
+    writeIn(root, "src-tauri-setup/src/lib.rs", `// ${glyph}\n`);
+    expect(found(root)).toEqual(["scripts/tool.mjs:2:T9", "src-tauri-setup/src/lib.rs:1:T9", "src-tauri/src/main.rs:2:T9", "src/ui/label.ts:1:T9"]);
   });
 
   it("豁免只覆盖注释所在行与下一行", () => {
@@ -108,6 +109,27 @@ describe("令牌守卫", () => {
       [".a {", "  transition:", "    opacity var(--sk-dur-hover) var(--sk-ease),", "    color 90ms linear;", "  inset: 0 2px;", "}", ""].join("\n"),
     );
     expect(found(root)).toEqual(["src/ui/a.module.css:4:T8"]);
+  });
+
+  it("T13 按应用令牌表里的值认阴影令牌：名字不带 shadow 的聚焦环、高光、强调光晕也算，text-shadow 只放过不带扩展与内阴影的", () => {
+    const shadows = shadowTokens(readFileSync(join(APP_ROOT, "src", "styles", "tokens.css"), "utf8"));
+    expect([...shadows.keys()].sort()).toEqual([
+      "--sk-accent-glow",
+      "--sk-focus",
+      "--sk-focus-danger",
+      "--sk-gloss",
+      "--sk-media-text-shadow",
+      "--sk-shadow",
+      "--sk-shadow-lg",
+      "--sk-shadow-sm",
+    ]);
+    expect([...shadows].filter(([, text]) => text).map(([name]) => name)).toEqual(["--sk-media-text-shadow"]);
+  });
+
+  it("T13 的报错写明令牌与属性", () => {
+    expect(checkTokens({ root: join(FIXTURES, "T13", "bad") }).find((v) => v.file === "src/ui/Tile.module.css" && v.line === 2)?.snippet).toBe(
+      "--sk-focus 只允许写进 box-shadow，不允许用在 outline",
+    );
   });
 
   it("命令行逐条打印「文件:行:规则」并以非 0 退出", () => {

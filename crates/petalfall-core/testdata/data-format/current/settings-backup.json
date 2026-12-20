@@ -1,0 +1,10 @@
+{
+  "applied_at": 1767225600000,
+  "source": "1.21.1-Fabric",
+  "saved": [
+    "options"
+  ],
+  "absent": [
+    "servers"
+  ]
+}

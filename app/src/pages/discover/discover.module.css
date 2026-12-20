@@ -33,7 +33,7 @@
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
   font-weight: var(--sk-w-medium);
-  color: var(--sk-accent);
+  color: var(--sk-accent-strong);
 }
 
 .heroTitle {
@@ -55,26 +55,78 @@
   max-width: 680px;
 }
 
+/* 分类：收起时一排，展开后按组一排一排往下；排与排之间与同排折行的间距相同 */
+.categories {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-6);
+  min-width: 0;
+}
+
+/* 标题在左、胶囊在右：胶囊折行时从胶囊的起点续排，不钻到标题下面 */
+.categoryRow {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sk-space-6);
+  min-width: 0;
+}
+
 .chips {
   display: flex;
+  flex: 1;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sk-space-6);
+  min-width: 0;
 }
 
+/* 与第一行胶囊（sm 高 30）垂直居中对齐 */
 .chipsLabel {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-height: 30px;
   margin-right: var(--sk-space-4);
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
 }
 
-/* 花枝只是装饰：不接收指针，悬停摆动的支点在枝条根部（右下角） */
+/* 每枚胶囊外那层进出场的包裹：也是弹性盒，按钮不落在行盒基线上多出行高 */
+.chipItem {
+  display: flex;
+}
+
+/*
+ * 对勾位常驻（每枚都带图标位）：选中与否胶囊一样宽，同排的胶囊不被挤动。
+ * 没选中时对勾透明并缩小；选中时淡入并弹到原大，取消时淡出。
+ */
+.chip [data-glyph] {
+  opacity: 0;
+  scale: 0.6;
+  transition:
+    opacity var(--sk-dur-out) var(--sk-ease-in),
+    scale var(--sk-dur-out) var(--sk-ease-in);
+}
+
+.chip[aria-pressed="true"] [data-glyph] {
+  opacity: 1;
+  scale: 1;
+  transition:
+    opacity var(--sk-dur-in) var(--sk-ease-out),
+    scale var(--sk-spring-pop-dur) var(--sk-spring-pop);
+}
+
+/* 减少动画：不缩放，只淡入淡出 */
+:global([data-sk-reduced]) .chip [data-glyph] {
+  scale: none;
+}
+
+/* 花枝只是装饰：不接收指针 */
 .heroArt {
   flex: none;
   align-self: flex-end;
   pointer-events: none;
-  transform-origin: 100% 100%;
 }
 
 /* ---- 结果区：吸顶工具条 + 结果 ---- */
@@ -96,8 +148,13 @@
   pointer-events: none;
 }
 
-/* 吸顶后底色向两侧多铺一点，卡片从下面滚过时不露边 */
+/*
+ * 吸顶后底色向两侧多铺一点，卡片从下面滚过时不露边。吸住与松开时底色走过渡，阴影画在 ::after 叠层上只动透明度，
+ * 在吸顶的临界位置来回滚时不一帧一闪。
+ * 筛选按钮角上的条件数角标有一半伸到工具条底色上：它的描边取工具条此刻的底色，否则未吸顶时多出一圈偏亮的环。
+ */
 .toolbarWrap {
+  --badge-ring: var(--sk-bg);
   position: sticky;
   top: 0;
   z-index: var(--sk-z-main);
@@ -105,12 +162,28 @@
   padding: var(--sk-space-8);
   border-radius: var(--sk-r-lg);
   background: var(--sk-bg);
+  transition: background-color var(--sk-dur-hover) var(--sk-ease);
+}
+
+.toolbarWrap::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: var(--sk-shadow-sm);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--sk-dur-hover) var(--sk-ease);
 }
 
 .toolbarWrap[data-stuck] {
+  --badge-ring: var(--sk-surface);
   border-radius: 0 0 var(--sk-r-lg) var(--sk-r-lg);
   background: var(--sk-surface);
-  box-shadow: var(--sk-shadow-sm);
+}
+
+.toolbarWrap[data-stuck]::after {
+  opacity: 1;
 }
 
 .toolbar {
@@ -129,25 +202,39 @@
   gap: var(--sk-space-8);
 }
 
+/*
+ * 适配下拉定宽，宽度与实例列表无关：实例晚到、装好变就绪都不改它，同排不会因此折行。
+ * 184px 在 sm 号下放得下「1.20.1-NeoForge」这类版本加加载器的名字与七个汉字的名字，「适配：不限」也不显得空；
+ * 更长的名字由触发器的省略号截断，下拉里的选项照常显示全名：弹出列表不受浮层默认 360px 的上限（listMaxWidth="window"），
+ * 「适配：」加 32 个汉字的实例名在 14px 下约 490px，留在 360 里的话列表也会截断
+ */
 .fitSelect {
-  min-width: 168px;
-  max-width: 260px;
+  width: 184px;
 }
 
-.filterLabel {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sk-space-6);
+/* 条件数角标叠在筛选按钮右上角，不占按钮宽度：计数出没时按钮不变宽，同组靠右对齐的适配下拉不被挤动 */
+.filterBadge {
+  position: absolute;
+  top: calc(var(--sk-space-6) * -1);
+  right: calc(var(--sk-space-6) * -1);
 }
 
+/*
+ * 面板按内容取宽，不定宽：加载器一行是五项分段（不限、Fabric、Forge、NeoForge、Quilt），sm 号下约 341px，
+ * 加上两侧内边距超过原先定的 320，也超过浮层默认 360 的上限，最后一项 Quilt 被面板裁掉。分段控件不折行，
+ * 宽度又随字体度量变，定一个数总有放不下的时候；面板里的选项都有长度上限，上限放到窗口内（maxWidth="window"）。
+ * 下限放在主体上：没有加载器一行的资源类型，面板仍是原来的 320（主体加两侧 1px 描边）
+ */
 .filterPanel {
-  width: 320px;
+  width: max-content;
 }
 
 .filterBody {
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-14);
+  box-sizing: border-box;
+  min-width: 318px;
   padding: var(--sk-space-14) var(--sk-space-16);
 }
 
@@ -179,6 +266,22 @@
   min-width: 0;
 }
 
+/* 面板里的说明行、提示条、结果区互相让位：提示条出没、说明行折行时下面的结果滑到新位置 */
+.panelBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-gap);
+  min-width: 0;
+}
+
+/* 一组结果（网格与列表尾，或空状态）：换一组时整块淡入 */
+.outcome {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-gap);
+  min-width: 0;
+}
+
 /* ---- 结果说明行 ---- */
 .infoLine {
   display: flex;
@@ -191,10 +294,20 @@
   color: var(--sk-text-2);
 }
 
+/*
+ * 计数是定宽槽：「搜索中…」、慢提示与「约 1.2 万 个结果」来回换时，后面的条件片段不左右跳。
+ * 宽度由里面的 LabelSlot 按候选里最宽的那条（慢提示）撑出，比它还长的总数才撑宽。
+ */
 .infoCount {
+  display: inline-block;
   font-weight: var(--sk-w-medium);
   color: var(--sk-text);
   font-variant-numeric: tabular-nums;
+}
+
+/* 「清除筛选」固定在行尾：计数、条件、跳过平台的说明怎么变，它都停在原处 */
+.infoClear {
+  margin-left: auto;
 }
 
 .infoPart:not(:first-child)::before {
@@ -243,6 +356,11 @@
   z-index: 2;
 }
 
+/* 强调与成功两种标签的底是半透明的，整合包的预览图深浅不一，压在上面读不清：有图时垫一层表面色 */
+.band:has(> [data-source="remote"]) :is(.kindTag, .installedTag) > [data-tone] {
+  background-color: var(--sk-surface);
+}
+
 /* 图标压在色带下沿，一半落进正文 */
 .cardIcon {
   position: absolute;
@@ -271,11 +389,23 @@
   white-space: nowrap;
 }
 
+/*
+ * 中文名后面的原名：与中文名排在同一行，卡片仍是一行标题的高度。行高取小一号字的行高，比标题行矮，
+ * 混排时不把这一行撑高
+ */
+.cardNameEn {
+  margin-left: var(--sk-space-6);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  font-weight: var(--sk-w-body);
+  color: var(--sk-text-2);
+}
+
 .cardAuthor {
   overflow: hidden;
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -301,7 +431,7 @@
   padding-top: var(--sk-space-10);
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
 }
 
 .metric {
@@ -318,11 +448,54 @@
   margin-left: auto;
 }
 
-.skeletonBody {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sk-space-8);
-  padding: var(--sk-space-16) var(--sk-space-14);
+/*
+ * 翻页接上来的卡：淡入并从略小处落到位。首页的卡随结果区整块出现，不逐张动。
+ * 缩放用独立的 scale 属性，与卡片悬停的 translate、按下的 scale 过渡各写各的。
+ */
+.fresh {
+  animation:
+    cardIn var(--sk-dur-in) var(--sk-ease-out),
+    cardSettle var(--sk-spring-settle-dur) var(--sk-spring-settle);
+}
+
+/* 减少动画：只淡入 */
+:global([data-sk-reduced]) .fresh {
+  animation: cardIn var(--sk-dur-in) var(--sk-ease-out);
+}
+
+@keyframes cardIn {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes cardSettle {
+  from {
+    scale: 0.98;
+  }
+}
+
+/* ---- 骨架：与结果卡逐行同高 ---- */
+
+/* 行按 1fr 等高：没画骨架卡的空格子所在的行也与骨架卡一样高，整页结果的高度照样占住 */
+.skeletonGrid {
+  grid-auto-rows: 1fr;
+}
+
+.skeletonSlot {
+  visibility: hidden;
+}
+
+/* 图标方块与色带骨架同色，描一圈卡片底色把两者分开 */
+.skeletonIcon {
+  box-shadow: 0 0 0 var(--sk-space-2) var(--sk-card);
+}
+
+/* 摘要两行：与 .cardSummary 的上边距、行高一致 */
+.skeletonSummary {
+  display: block;
+  margin: var(--sk-space-4) 0 0;
+  line-height: var(--sk-lh-small);
 }
 
 /* ---- 列表尾：加载下一页、到底、出错 ---- */
@@ -334,6 +507,12 @@
   min-height: 1px;
 }
 
+/* 列表尾每条状态外那层进出场的包裹：撑满整行，居中的说明照旧居中 */
+.footItem {
+  display: flex;
+  flex-direction: column;
+}
+
 .listNote {
   display: inline-flex;
   align-items: center;
@@ -343,7 +522,7 @@
   padding-block: var(--sk-space-8);
   font-size: var(--sk-fs-small);
   line-height: var(--sk-lh-small);
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
 }
 
 /* 后端给的错误原文：可选中复制，多平台的原因逐行列出 */

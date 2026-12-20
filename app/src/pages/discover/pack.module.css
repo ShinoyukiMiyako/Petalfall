@@ -1,6 +1,20 @@
-/* 弹窗页脚的挂载点：自身不成盒，挂进来的说明与按钮直接排在页脚的弹性布局里 */
+/* 弹窗页脚的挂载点：撑满页脚，挂进来的说明与按钮照页脚的排法排开，一行放不下时按钮换到下一行靠右。页脚随确认步出现时，
+   里面的说明与按钮跟着确认步的内容淡入一次，不在一帧里冒出来 */
 .footerHost {
-  display: contents;
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sk-space-10);
+  min-width: 0;
+  animation: footer-in var(--sk-dur-in) var(--sk-ease-out) backwards;
+}
+
+@keyframes footer-in {
+  from {
+    opacity: 0;
+  }
 }
 
 .footNote {
@@ -24,7 +38,9 @@
   min-width: 0;
 }
 
+/* 定位容器：转成只读时「换封面」抽出布局，以这里为基准在原处淡出 */
 .stageColumn {
+  position: relative;
   display: flex;
   flex: none;
   flex-direction: column;
@@ -32,11 +48,25 @@
   gap: var(--sk-space-6);
 }
 
+/* 换封面时弹回原大的那一层：自己不成行盒，方块下面不多出行高的空隙 */
+.stageBlock {
+  display: flex;
+}
+
+/* 定位容器：名称框换成名称文字、版本行撤掉时，旧的一块抽出布局后以这里为基准在原处淡出 */
 .packFields {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
   gap: var(--sk-space-10);
+  min-width: 0;
+}
+
+/* 名称与版本外面那层进出的包裹：里面的名称文字照旧是弹性子项，长名称才截得出省略号 */
+.packField {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
 }
 
@@ -109,8 +139,10 @@
   outline: none;
 }
 
+/* 叠层上 text-2 不到 4.5:1（夜樱 4.22），封面名跟着提到 text */
 .coverCell:hover {
   background: var(--sk-fill-hover);
+  color: var(--sk-text);
 }
 
 .coverCell:focus-visible {
@@ -124,10 +156,15 @@
 .coverName {
   max-width: 100%;
   overflow: hidden;
-  font-size: var(--sk-fs-micro);
-  line-height: var(--sk-lh-micro);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
   text-overflow: ellipsis;
-  white-space: nowrap;
+  text-wrap: balance;
+}
+
+/* 英文里最长的单词（Cobblestone）比一格的内宽还宽一点，格子的左右内边距让给它 */
+.coverCell:lang(en) {
+  padding-inline: 0;
 }
 
 .coverCheck {
@@ -145,19 +182,19 @@
 }
 
 /* ---- 本地整合包导入 ---- */
+/* 定位容器：错误与受限说明淡出时抽出布局，以这里为基准叠在原处 */
 .choose,
 .confirm {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-14);
 }
 
+/* 拖进拖出时描边、底色与字色过渡一次：拖着文件在窗口边缘进出时不频闪 */
 .dropZone {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--sk-space-6);
+  display: grid;
+  place-items: center;
   min-height: 180px;
   padding: var(--sk-space-24) var(--sk-space-20);
   border: 1.5px dashed var(--sk-line-2);
@@ -165,6 +202,19 @@
   background: var(--sk-bg-2);
   color: var(--sk-text-3);
   text-align: center;
+  transition:
+    border-color var(--sk-dur-hover) var(--sk-ease),
+    background-color var(--sk-dur-hover) var(--sk-ease),
+    color var(--sk-dur-hover) var(--sk-ease);
+}
+
+/* 选文件面与读取面叠在同一格：读取开始时投放区不变高 */
+.dropFace {
+  grid-area: 1 / 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sk-space-6);
 }
 
 /* 文件正拖在窗口上方：投放区接住它的提示。
@@ -239,6 +289,13 @@
   gap: var(--sk-space-8);
 }
 
+.leftOut {
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text-2);
+}
+
 /* 最多露出 8 行（紧凑行高 44、行距 2），多出来的在列表里滚动，弹窗本身不滚 */
 .modList {
   --mod-row: 44px;
@@ -275,7 +332,9 @@
 }
 
 /* ---- 需要手动下载的文件清单 ---- */
+/* 定位容器：说明块换内容时，旧的一块抽出布局后以这里为基准叠在原处淡出 */
 .blocked {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-12);
@@ -307,13 +366,18 @@
   color: var(--sk-text-2);
 }
 
-/* 叠在共用的 footNote 上：清单底栏的说明是 12 号字 */
+/* 叠在共用的 footNote 上：清单底栏的说明是 12 号字。底栏多出「重新安装」时一行放不下，折成两行而不截断：
+   它说的是主按钮接下来要你做什么，截掉后半句就读不出来了 */
 .blockedFootNote {
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
+  white-space: normal;
+  text-wrap: balance;
 }
 
-/* 淡入淡出的标签外层：不成块、不占额外间距 */
+/* 淡入淡出的标签外层：不成块；里面是「还没找到」与「打开网页」一组时，间距与行尾区一致 */
 .fadeInline {
   display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-4);
 }

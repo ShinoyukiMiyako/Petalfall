@@ -35,7 +35,7 @@ export function toIpcError(raw: unknown): Error {
   if (typeof raw === "string") return new IpcError(UNKNOWN_ERROR_CODE, raw);
   if (isErrorShape(raw)) return new IpcError(raw.code, raw.message, raw.detail);
   // 形状不符说明后端违反了错误契约：照样往上抛，正文给出原始值，便于定位是哪个命令。
-  return new IpcError(UNKNOWN_ERROR_CODE, `后端返回了无法识别的错误：${JSON.stringify(raw)}`, raw);
+  return new IpcError(UNKNOWN_ERROR_CODE, `后端返回无法识别的错误：${JSON.stringify(raw)}`, raw);
 }
 
 export function isIpcError(error: unknown): error is IpcError {

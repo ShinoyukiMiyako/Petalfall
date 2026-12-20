@@ -7,12 +7,13 @@
 // 禁用原因不显而易见的项（「游戏运行中不能修改」）给出 disabledReason：指针停在该项上、或键盘高亮到它时，以提示气泡写明原因。
 // 这类项与带原因禁用的按钮一样保持可达：跳过它们的话，键盘与读屏用户只知道少了一项，看不到原因；Enter / Space 与点击对它们无效。
 
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useIsPresent } from "framer-motion";
+import { useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Icon, type IconName } from "../art/Icon";
 import { isImeComposing } from "../lib/util";
 import type { Placement } from "../shell/overlay";
 import styles from "./Menu.module.css";
-import { Popover, type PopoverAnchor } from "./Popover";
+import { Popover, usePopoverInitialFocus, type PopoverAnchor } from "./Popover";
 import { Tooltip } from "./Tooltip";
 import { isTypeaheadKey, matchTypeahead, useTypeahead } from "./typeahead";
 
@@ -35,7 +36,7 @@ export interface MenuItem {
 export type MenuEntry = MenuItem | { kind: "separator" } | { kind: "group"; label: string };
 
 /** 一个菜单里可操作项的上限：再多就该拆成弹窗或分区。 */
-export const MENU_MAX_ACTIONS = 10;
+export const MENU_MAX_ACTIONS = 14;
 
 export type MenuOpenedBy = "keyboard" | "keyboard-last" | "pointer";
 
@@ -97,10 +98,15 @@ function MenuList({ items, onClose, openedBy, id, aria }: MenuListProps) {
   const last = reachable.lastIndexOf(true);
   const [highlight, setHighlight] = useState(() => (openedBy === "keyboard" ? first : openedBy === "keyboard-last" ? last : -1));
   const pushTypeahead = useTypeahead();
+  // 菜单开始退场时先收起禁用原因的气泡：它在浮层根里自成一层，不跟着面板淡出，
+  // 留到面板卸载才会连同退场动画一起被直接拿掉
+  const present = useIsPresent();
 
-  useLayoutEffect(() => {
-    listRef.current?.focus();
-  }, []);
+  usePopoverInitialFocus(() => {
+    const list = listRef.current;
+    if (list === null) throw new Error("菜单列表没有挂上");
+    list.focus();
+  });
 
   const move = (delta: 1 | -1) => {
     const n = items.length;
@@ -199,7 +205,7 @@ function MenuList({ items, onClose, openedBy, id, aria }: MenuListProps) {
         );
         if (entry.disabled !== true || entry.disabledReason === undefined) return item;
         return (
-          <Tooltip key={i} content={entry.disabledReason} side="right" wrap open={highlight === i}>
+          <Tooltip key={i} content={entry.disabledReason} side="right" wrap open={highlight === i} disabled={!present}>
             {item}
           </Tooltip>
         );

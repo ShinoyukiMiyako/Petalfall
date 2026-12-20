@@ -14,6 +14,19 @@
   min-width: 0;
 }
 
+/*
+ * 换参数重取期间沿用上一份的块（切换来源时的统计与正文、换版本时的目标列表与预览）：等得久了淡下去表示「这是旧的、马上换」，
+ * 新的一到淡回来。只动透明度，减少动画时照样淡
+ */
+.dimmable {
+  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
+}
+
+.dimmable[data-stale] {
+  opacity: var(--sk-disabled);
+  transition: opacity var(--sk-dur-out) var(--sk-ease-in);
+}
+
 .footNote {
   flex: 1;
   min-width: 0;
@@ -21,7 +34,7 @@
   overflow: hidden;
   font-size: var(--sk-fs-small);
   line-height: var(--sk-lh-small);
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -42,6 +55,14 @@
   position: relative;
   flex: none;
   height: 56px;
+}
+
+/*
+ * 关闭与返回常驻在骨架、正文、出错三态之外，以这一层为定位基准：三态的头图都从这一层的顶边画起，按钮落在头图的左上、右上角。
+ * 它们排在三态之前（Tab 顺序先到），靠 z-index 叠在头图之上
+ */
+.layer {
+  position: relative;
 }
 
 .heroBack {
@@ -98,6 +119,38 @@
   white-space: nowrap;
 }
 
+/* 中文名作标题时标题下的一行：原名占剩下的宽度、超长截断，分隔号与出处链接不收缩 */
+.heroOrigin {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sk-space-6);
+  min-width: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: inherit;
+  white-space: nowrap;
+}
+
+.heroOriginName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 头图的文字色随封面形态换（浅底深字、图片底白字），链接跟着取同一个色，只靠下划线认出是链接 */
+.heroSource {
+  flex: none;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.heroSource:focus-visible {
+  border-radius: var(--sk-r-xs);
+  outline: none;
+  box-shadow: var(--sk-focus);
+}
+
 .heroBy {
   display: -webkit-box;
   overflow: hidden;
@@ -134,7 +187,7 @@
   gap: var(--sk-space-4);
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
 }
 
 .statValue {
@@ -195,7 +248,39 @@
 .sourceLabel {
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
+}
+
+/* 来源切换的加载指示常驻这一格：指示出没时分段控件不横移；进出的两份叠在格里 */
+.switchSlot {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.switchSpinner {
+  position: absolute;
+  inset: 0;
+  display: flex;
+}
+
+/* 骨架的标签行：与下划线标签条同高同线 */
+.tabsSkeleton {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-20);
+  height: 40px;
+  padding: 0 var(--sk-space-2);
+  border-bottom: 1px solid var(--sk-line);
+}
+
+/* 骨架的正文：文字骨架每行按正文行高占位 */
+.bodySkeleton {
+  font-size: var(--sk-fs-body);
+  line-height: var(--sk-lh-body);
 }
 
 /* ---- 介绍 ---- */
@@ -248,7 +333,7 @@
 .moreVersions {
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
 }
 
 .pageLink {
@@ -271,7 +356,8 @@
   gap: var(--sk-space-10);
 }
 
-.versions > [data-tooltip-host]:last-child > button {
+/* 按类名认「加载更多」，不靠它排在最后：列表被截断时它后面还跟着截断说明，两种情况都居中、不被拉成整行宽 */
+.loadMore {
   align-self: center;
 }
 
@@ -288,6 +374,30 @@
   gap: var(--sk-space-4);
 }
 
+/* 列表骨架：勾选行与复选框同高，列表行与内嵌列表的行同高同间距 */
+.checkSkeleton {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  height: 24px;
+}
+
+.rowSkeletons {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+}
+
+.rowSkeleton {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--sk-space-6);
+  height: 56px;
+  padding: 0 var(--sk-space-10);
+}
+
 /* ---- 右栏面板 ---- */
 .panel {
   display: flex;
@@ -302,6 +412,19 @@
   gap: var(--sk-space-2);
 }
 
+/* 版本选择与「另存为…」同一行：按钮按文字宽，下拉占满余下的宽度 */
+.versionRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+.versionSelect {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
 .panelTitle {
   margin: 0;
   font-size: var(--sk-fs-section);
@@ -314,7 +437,29 @@
   margin: 0;
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
+}
+
+/* 面板里的勾选项与下面那行说明是一体的，比面板里块与块之间靠得近：安装面板的「经 Sinytra Connector 安装」、整合包面板的「启动前自动更新」 */
+.optionBlock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  min-width: 0;
+}
+
+/* 提醒的三个子元素依次是图标、正文、按钮。按钮长（英文，或「新建可安装此 Mod 的实例」）时正文只剩一行三四个字词：
+   栏宽不够就把按钮换到正文下面靠右 */
+.notice {
+  flex-wrap: wrap;
+}
+
+.notice > :nth-child(2) {
+  flex-basis: 180px;
+}
+
+.notice > :nth-child(3) {
+  margin-inline-start: auto;
 }
 
 .errorTitle {
@@ -351,6 +496,20 @@
   color: var(--sk-warn);
 }
 
+/* 英文的原因一行只放得下开头两三个词：折到三行，更长的照旧悬停看全文。行随文字变高时上下留出边距 */
+.targetReason:lang(en) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.target:lang(en) > * {
+  padding-block: var(--sk-space-6);
+}
+
 .worldRow {
   display: flex;
   flex-direction: column;
@@ -362,7 +521,27 @@
   overflow: hidden;
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 存档名在左，装着的版本或挡住的原因靠右；栏窄时原因先截断，存档名留着 */
+.worldChoice {
+  display: flex;
+  gap: var(--sk-space-8);
+  align-items: center;
+  min-width: 0;
+}
+
+.worldNote {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  color: var(--sk-text-2);
+  text-align: end;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -389,24 +568,48 @@
   gap: var(--sk-space-4);
 }
 
+/* 一组计划的各行：包在加载占位的内容层里，行距与组内一致 */
+.planRows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+}
+
 .previewFor {
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
 }
 
+/* 版本号与右端说明长短不定，全排在一行会把名称挤没：名称按自己的宽度占位，放不下的换到下一行靠右 */
 .previewRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--sk-space-8);
+  justify-content: flex-end;
+  gap: var(--sk-space-2) var(--sk-space-8);
   min-width: 0;
   font-size: var(--sk-fs-small);
   line-height: var(--sk-lh-small);
   color: var(--sk-text);
 }
 
+/* 已满足的行仍是要读到的信息（哪个前置被跳过），只退到次要文字；与待下载行的区分另由圆点与右端说明承担 */
 .previewRow[data-satisfied] {
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
+}
+
+/*
+ * 行首一格：圆点与可选前置的复选框同占这一格，宽取复选框方框的边长，各行的名称左缘对齐。
+ * 格高取行高：复选框的命中区比行高略高，居中后上下各探进行距一点，不把这一行撑高
+ */
+.previewLead {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: var(--sk-lh-small);
 }
 
 .previewDot {
@@ -421,9 +624,11 @@
   background: var(--sk-line-2);
 }
 
+/* 最宽让出行首那一格（18）与它后面的间距（8），再长的名称才截断，不会自己换到下一行 */
 .previewName {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
+  max-width: calc(100% - 26px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -433,7 +638,7 @@
   flex: none;
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
   font-variant-numeric: tabular-nums;
 }
 
@@ -441,4 +646,11 @@
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-8);
+}
+
+/* 装好之后的说明与启动胶囊是一块，与面板里的块同间距 */
+.result {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-12);
 }

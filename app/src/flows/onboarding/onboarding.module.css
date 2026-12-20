@@ -10,6 +10,7 @@
   width: 100%;
   height: 100%;
   min-height: 0;
+  /* 收尾时放大的晕染与面板在这里裁掉，不撑大外壳的滚动容器、不让它冒出滚动条 */
   overflow: hidden;
   background: var(--sk-bg);
 }
@@ -79,15 +80,22 @@
   text-align: left;
   outline: none;
   cursor: pointer;
-  transition: background-color var(--sk-dur-hover) var(--sk-ease);
+  transition:
+    background-color var(--sk-dur-hover) var(--sk-ease),
+    color var(--sk-dur-hover) var(--sk-ease);
 }
 
 .railItem:disabled {
   cursor: default;
 }
 
+/*
+ * 叠层落在左栏 bg-2 上，text-2 只剩日樱 4.17:1、夜樱 4.39:1。可点回而步名是 text-2 的步（已跳过的、退回后还没再走到的）
+ * 悬停时步名连同「已跳过」提到 text
+ */
 .railItem:hover:not(:disabled) {
   background: var(--sk-fill-hover);
+  color: var(--sk-text);
 }
 
 .railItem:focus-visible {
@@ -95,6 +103,8 @@
 }
 
 .railDot {
+  position: relative;
+  isolation: isolate;
   display: grid;
   flex: none;
   place-items: center;
@@ -106,6 +116,21 @@
   font-size: var(--sk-fs-caption);
   font-weight: var(--sk-w-medium);
   font-variant-numeric: tabular-nums;
+  transition:
+    border-color var(--sk-dur-hover) var(--sk-ease),
+    color var(--sk-dur-hover) var(--sk-ease);
+}
+
+/* 当前步的渐变底放在叠层上淡入淡出：渐变本身不能过渡，直接换底色会一帧跳变。盖住描边，与原来去掉描边的样子一致 */
+.railDot::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--sk-accent-grad);
+  opacity: 0;
+  transition: opacity var(--sk-dur-out) var(--sk-ease-in);
 }
 
 .railItem[data-status="current"] {
@@ -114,8 +139,12 @@
 
 .railItem[data-status="current"] .railDot {
   border-color: transparent;
-  background: var(--sk-accent-grad);
   color: var(--sk-accent-ink);
+}
+
+.railItem[data-status="current"] .railDot::before {
+  opacity: 1;
+  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
 }
 
 .railItem[data-status="done"] {
@@ -132,10 +161,17 @@
   font-weight: var(--sk-w-medium);
 }
 
+/* 跳过那一步时才挂上；进出由组件上的 popMark 驱动，这里不再另挂关键帧 */
 .railSkipped {
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
   color: var(--sk-text-2);
+  /* 字色写在自己身上，不跟整行的字色过渡走：悬停变色时另配同一段过渡，与步名同拍 */
+  transition: color var(--sk-dur-hover) var(--sk-ease);
+}
+
+.railItem:hover:not(:disabled) .railSkipped {
+  color: var(--sk-text);
 }
 
 /* ---------------------------------------------------------------- 右栏：标题、步骤内容、底栏 */
@@ -171,7 +207,9 @@
   min-height: 0;
 }
 
+/* 定位基准：第一步的语言下拉摆在页头右上角 */
 .head {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-6);
@@ -201,13 +239,48 @@
   color: var(--sk-text-2);
 }
 
+/* 语言下拉脱离布局摆在计数那一行的右端：它比计数行高，占布局的话第一步的标题会比别的步低一截 */
+.language {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+.languageField {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  color: var(--sk-text-2);
+}
+
+.languagePending {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sk-space-12);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  color: var(--sk-text-2);
+}
+
+/*
+ * 步骤内容在停留期间会从不溢出变成溢出（提示晚到、文件夹列表变长、登录后多出账户区）：滚动条槽常驻，
+ * 出现滚动条时内容不收窄。槽伸进右栏的右内边距里，内容右缘仍与标题、底栏对齐。
+ */
 .scroll {
   flex: 1;
   min-height: 0;
+  margin-right: calc(-1 * var(--sk-scrollbar-size));
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
+/*
+ * 定位基准：退场中的按钮脱离布局后按这里定位，原地淡出。不能放在两侧按钮组上：右侧那组被推到右端、
+ * 宽度随内容变，「跳过」离开时组从左侧收窄，退场层还按旧的左偏移摆，会落到主按钮上被盖住。底栏的左缘与上缘都不动
+ */
 .footer {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -223,9 +296,68 @@
   gap: var(--sk-space-8);
 }
 
+/* 按钮外的出没包裹层：弹性盒让按钮不落在行框里，包裹层与按钮同高 */
+.footerItem {
+  display: flex;
+}
+
+/* 主按钮按「开始使用」加后置箭头定宽，每一步都是这个宽度：换到最后一步、点下后转圈时，左边的「跳过」都不被推走 */
+.primaryAction {
+  flex: none;
+}
+
+/* 「开始使用」与后置箭头排成一行，撑出按钮的宽度；间距取按钮 md 档文字与图标的同一个令牌，停在原来用按钮后置图标时的位置 */
+.primaryFinish {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--sk-space-8) - 1px);
+}
+
+/* 「下一步」铺满按钮（定位基准是按钮自己）并居中，停在原来不带图标的按钮上的位置 */
+.primaryNext {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 两条文案各一层：只有当前那层不透明，换文案时旧的原地淡出、新的原地淡入 */
+.primaryFace {
+  opacity: 0;
+  transition: opacity var(--sk-dur-out) var(--sk-ease-in);
+}
+
+.primaryFace[data-current] {
+  opacity: 1;
+  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
+}
+
+/* 后置箭头常驻：「下一步」时透明并缩小，到最后一步淡入并弹到原大，与按钮图标位换图标的 pop 同一口径 */
+.primaryArrow {
+  transition:
+    opacity var(--sk-dur-in) var(--sk-ease-out),
+    scale var(--sk-spring-pop-dur) var(--sk-spring-pop);
+}
+
+.primaryAction[data-face="next"] .primaryArrow {
+  opacity: 0;
+  scale: 0.6;
+  transition:
+    opacity var(--sk-dur-out) var(--sk-ease-in),
+    scale var(--sk-dur-out) var(--sk-ease-in);
+}
+
+/* 减少动画：不缩放，只淡入淡出。与上一条同等特异度、写在它后面才盖得住 */
+:global([data-sk-reduced]) .primaryAction .primaryArrow {
+  scale: none;
+}
+
 /* ---------------------------------------------------------------- 步骤内容 */
 
+/* 定位基准：退场中的块脱离布局后按这里定位，跟着内容滚动、被内容区裁切，不受换步横移的影响 */
 .stepBody {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-14);
@@ -255,8 +387,8 @@
   display: block;
   color: var(--sk-text-2);
   font-family: var(--sk-mono);
-  font-size: var(--sk-fs-mono-sm);
-  line-height: var(--sk-lh-mono-sm);
+  font-size: var(--sk-fs-mono);
+  line-height: var(--sk-lh-mono);
   overflow-wrap: anywhere;
   user-select: text;
 }
@@ -274,6 +406,12 @@
 
 .monoInput input {
   font-family: var(--sk-mono);
+}
+
+/* 「用回默认位置」的出没包裹层：与按钮同宽同高，入场的缩放以按钮为中心，不从整行的中点缩 */
+.useDefault {
+  display: flex;
+  align-self: flex-start;
 }
 
 .others {
@@ -297,7 +435,9 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 定位基准：删掉的那一行脱离布局后按列表定位，原地淡出 */
 .extraList {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-6);
@@ -313,26 +453,46 @@
   border-radius: var(--sk-r);
 }
 
-.extraText {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.extraName {
-  font-size: var(--sk-fs-small);
-  line-height: var(--sk-lh-small);
-  font-weight: var(--sk-w-medium);
-}
-
+/* 复选框说明里的路径：单行，放不下时截断；块级才截得出省略号 */
 .extraPath {
+  display: block;
   overflow: hidden;
   font-family: var(--sk-mono);
-  font-size: var(--sk-fs-mono-sm);
-  line-height: var(--sk-lh-mono-sm);
-  color: var(--sk-text-2);
+  font-size: var(--sk-fs-mono);
+  line-height: var(--sk-lh-mono);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/*
+ * 文件夹卡的骨架：照带说明的复选框画，卡高与真实的一致。方框与名称那一行各自在 24 高的命中区里居中（方框下移 3px、
+ * 文字列上留 1px），名称一行正文行高、隔 2px、路径一行等宽行高
+ */
+.extraSkeleton {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sk-space-8);
+}
+
+.extraSkeletonBox {
+  margin-top: calc((var(--sk-space-24) - var(--sk-space-18)) / 2);
+}
+
+.extraSkeletonText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+  min-width: 0;
+  padding-top: calc((var(--sk-space-24) - var(--sk-lh-body)) / 2);
+}
+
+.extraSkeletonName {
+  line-height: var(--sk-lh-body);
+}
+
+.extraSkeletonPath {
+  line-height: var(--sk-lh-mono);
 }
 
 .noneBlock {
@@ -395,6 +555,20 @@
   gap: var(--sk-space-8);
 }
 
+/*
+ * 「继续添加」的常驻槽：弹性盒让按钮不落在行框里，槽与按钮同高。点掉后按钮留在原处淡出，
+ * 标题行的高度仍由它撑着，不从按钮高落到文字高。
+ */
+.addMore {
+  display: flex;
+  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
+}
+
+.addMore[data-spent] {
+  opacity: 0;
+  transition: opacity var(--sk-dur-out) var(--sk-ease-in);
+}
+
 .accountChips {
   display: flex;
   flex-wrap: wrap;
@@ -450,11 +624,25 @@
   text-align: left;
   outline: none;
   cursor: pointer;
-  transition: border-color var(--sk-dur-hover) var(--sk-ease);
+  transition:
+    border-color var(--sk-dur-hover) var(--sk-ease),
+    scale var(--sk-spring-tap-dur) var(--sk-spring-tap);
 }
 
 .loginOption:hover:not(:disabled) {
   border-color: var(--sk-accent-line);
+}
+
+/* 按压与其他可点卡片一致：按下缩到 0.99，松开回弹，都走 tap 弹簧 */
+.loginOption:active:not(:disabled) {
+  scale: 0.99;
+}
+
+/* 减少动画：不缩放，按下时瞬时降到 0.85 不透明度 */
+:global([data-sk-reduced]) .loginOption:active:not(:disabled) {
+  scale: none;
+  opacity: 0.85;
+  transition: none;
 }
 
 .loginOption:focus-visible {

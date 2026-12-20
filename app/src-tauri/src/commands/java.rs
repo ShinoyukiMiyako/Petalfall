@@ -2,7 +2,10 @@
 
 use std::path::Path;
 
-use aurora_core::{CoreError, DetectSource, JavaInstallation, JavaVersion, RemovedJavaPath};
+use petalfall_core::{
+    CoreError, DetectSource, JavaInstallation, JavaUpdate, JavaUpdateOutcome, JavaVersion,
+    RemovedJavaPath,
+};
 use serde::Serialize;
 use serde_json::json;
 use tauri::{AppHandle, State};
@@ -19,6 +22,8 @@ pub struct JavaVersionDto {
     pub major: u32,
     pub minor: u32,
     pub security: u32,
+    /// 紧急修复号，`21.0.13.1` 的第四段；没有为 0。
+    pub patch: u32,
     pub build: u32,
     pub raw: String,
 }
@@ -51,6 +56,28 @@ pub struct InstalledRuntimeDto {
     pub component: String,
     pub version: JavaVersionDto,
     pub java_executable: String,
+}
+
+/// 托管运行时有新版本的 DTO。两个版本都是给人看的写法：`21.0.13.1`、`8u51`，不带清单的打包修订号。
+#[derive(Debug, Serialize)]
+pub struct JavaUpdateDto {
+    pub major: u32,
+    /// 托管目录里此刻那一份。
+    pub installed: String,
+    /// Mojang 清单上的版本，更新时下载的那一份。
+    pub latest: String,
+}
+
+/// 一次更新托管运行时的结果 DTO，按 `status` 区分；版本写法同 [`JavaUpdateDto`]。
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum JavaUpdateOutcomeDto {
+    /// 已换上新版本；原先没有托管运行时或识别不出时 `from` 为 null。
+    Updated { from: Option<String>, to: String },
+    /// 新版本已下载，旧版本正被使用，这次没有替换。
+    Deferred { to: String },
+    /// 已是清单上的版本。
+    Current { version: String },
 }
 
 /// 一块硬件显卡的 DTO。
@@ -94,7 +121,7 @@ fn gpu_adapters_dto(summary: crate::gpu::GpuAdapters) -> GpuAdaptersDto {
 fn gpu_query_failed(err: &crate::gpu::GpuQueryError) -> CommandError {
     let error = CommandError::new(
         code::GPU_QUERY_FAILED,
-        format!("读不到显卡信息：{}", err.message),
+        format!("无法读取显卡信息：{}", err.message),
     )
     .with_detail(json!({
         "hresult": format!("0x{:08X}", err.hresult as u32),
@@ -109,6 +136,7 @@ fn java_version_dto(version: &JavaVersion) -> JavaVersionDto {
         major: version.major,
         minor: version.minor,
         security: version.security,
+        patch: version.patch,
         build: version.build,
         raw: version.raw.clone(),
     }
@@ -131,8 +159,8 @@ fn java_installation_dto(java: &JavaInstallation) -> JavaInstallationDto {
 pub async fn detect_java(
     facade: State<'_, Facade>,
 ) -> Result<Vec<JavaInstallationDto>, CommandError> {
-    let aurora = facade.snapshot().await;
-    let installations = aurora.detect_java().await?;
+    let petalfall = facade.snapshot().await;
+    let installations = petalfall.detect_java().await?;
     Ok(installations.iter().map(java_installation_dto).collect())
 }
 
@@ -149,9 +177,13 @@ pub async fn install_java(
     let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
     let outcome = async {
         let task = tasks.register(&task_id)?;
-        let aurora = facade.snapshot().await.with_cancel(task.token().clone());
+        let petalfall = facade
+            .snapshot()
+            .await
+            .with_cancel(task.token().clone())
+            .with_pause(task.pause().clone());
         task.run(async {
-            Ok(aurora
+            Ok(petalfall
                 .install_java(required_major, Some(events.sink()))
                 .await?)
         })
@@ -165,6 +197,67 @@ pub async fn install_java(
         version: java_version_dto(&runtime.version),
         java_executable: runtime.java_executable.display().to_string(),
     })
+}
+
+/// 比较托管目录里的各个运行时与 Mojang 清单，列出有新版本的。没有托管运行时时不联网；在快照上进行。
+#[tauri::command]
+pub async fn check_java_updates(
+    facade: State<'_, Facade>,
+) -> Result<Vec<JavaUpdateDto>, CommandError> {
+    let petalfall = facade.snapshot().await;
+    let updates = petalfall.check_java_updates().await?;
+    Ok(updates.iter().map(java_update_dto).collect())
+}
+
+fn java_update_dto(update: &JavaUpdate) -> JavaUpdateDto {
+    JavaUpdateDto {
+        major: update.major,
+        installed: update.installed.short(),
+        latest: update.latest.short(),
+    }
+}
+
+/// 把托管运行时换成 Mojang 清单上的版本：新版本下载齐、能运行后才替换，失败时保留旧版本；旧版本正被进程使用时
+/// 不替换，返回 deferred。长任务：进度经 core-event 推送并带 `task_id`，可经 `cancel_task(taskId)` 取消。
+#[tauri::command]
+pub async fn update_java(
+    app: AppHandle,
+    task_id: String,
+    required_major: u32,
+    facade: State<'_, Facade>,
+    tasks: State<'_, TaskRegistry>,
+) -> Result<JavaUpdateOutcomeDto, CommandError> {
+    let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
+    let outcome = async {
+        let task = tasks.register(&task_id)?;
+        let petalfall = facade
+            .snapshot()
+            .await
+            .with_cancel(task.token().clone())
+            .with_pause(task.pause().clone());
+        task.run(async {
+            Ok(petalfall
+                .update_java(required_major, Some(events.sink()))
+                .await?)
+        })
+        .await
+    }
+    .await;
+    events.finish().await;
+    Ok(java_update_outcome_dto(outcome?))
+}
+
+fn java_update_outcome_dto(outcome: JavaUpdateOutcome) -> JavaUpdateOutcomeDto {
+    match outcome {
+        JavaUpdateOutcome::Updated { from, to } => JavaUpdateOutcomeDto::Updated {
+            from: from.map(|version| version.short()),
+            to: to.short(),
+        },
+        JavaUpdateOutcome::Deferred { to } => JavaUpdateOutcomeDto::Deferred { to: to.short() },
+        JavaUpdateOutcome::Current { version } => JavaUpdateOutcomeDto::Current {
+            version: version.short(),
+        },
+    }
 }
 
 /// 手动添加一个 Java：识别用户选的 java.exe 或 javaw.exe（javaw 按同目录的 java.exe 记），通过后记进配置。
@@ -183,8 +276,10 @@ pub(crate) async fn add_java_path_with(
     facade: &Facade,
     path: &str,
 ) -> Result<JavaInstallationDto, CommandError> {
-    let aurora = facade.snapshot().await;
-    let java = aurora.inspect_manual_java(Path::new(path.trim())).await?;
+    let petalfall = facade.snapshot().await;
+    let java = petalfall
+        .inspect_manual_java(Path::new(path.trim()))
+        .await?;
     remember_java_path(facade, &java).await?;
     Ok(java_installation_dto(&java))
 }
@@ -192,7 +287,7 @@ pub(crate) async fn add_java_path_with(
 /// 已在列表里时不落盘。
 async fn remember_java_path(facade: &Facade, java: &JavaInstallation) -> Result<bool, CoreError> {
     facade
-        .update_if_changed(|aurora| aurora.add_extra_java_path(java.path.clone()))
+        .update_if_changed(|petalfall| petalfall.add_extra_java_path(java.path.clone()))
         .await
 }
 
@@ -212,9 +307,9 @@ pub(crate) async fn remove_java_path_with(
 ) -> Result<RemoveJavaPathDto, CommandError> {
     let exe = Path::new(path.trim());
     let listed = {
-        let aurora = facade.read().await;
+        let petalfall = facade.read().await;
         let wanted = exe.to_string_lossy().to_lowercase();
-        aurora
+        petalfall
             .config()
             .extra_java_paths
             .iter()
@@ -230,7 +325,7 @@ pub(crate) async fn remove_java_path_with(
         removed,
         default_reset,
     } = facade
-        .update(|aurora| Ok::<_, CommandError>(aurora.remove_extra_java_path(exe)))
+        .update(|petalfall| Ok::<_, CommandError>(petalfall.remove_extra_java_path(exe)))
         .await?;
     Ok(RemoveJavaPathDto {
         removed,
@@ -246,6 +341,43 @@ pub async fn gpu_adapters() -> Result<GpuAdaptersDto, CommandError> {
         .map_err(CoreError::from)?
         .map_err(|err| gpu_query_failed(&err))?;
     Ok(gpu_adapters_dto(summary))
+}
+
+/// 崩溃页「改用独立显卡」：把这次崩溃用的 java 立即设为 Windows 图形设置里的高性能，再打开独显偏好并落盘，
+/// 之后每次启动按选中的 java 补写。
+///
+/// 先写系统偏好再改开关：写不进去时开关原样关着，界面不会显示成已改用。开关落盘失败同样报错，
+/// 这时那个 java 已是高性能，正是玩家要的，不回退。
+#[tauri::command]
+pub async fn switch_to_dedicated_gpu(
+    java_path: String,
+    facade: State<'_, Facade>,
+) -> Result<(), CommandError> {
+    switch_to_dedicated_gpu_with(&facade, &java_path).await
+}
+
+pub(crate) async fn switch_to_dedicated_gpu_with(
+    facade: &Facade,
+    java_path: &str,
+) -> Result<(), CommandError> {
+    let exe = Path::new(java_path.trim());
+    if exe.as_os_str().is_empty() {
+        return Err(CommandError::new(
+            code::INVALID_ARGUMENT,
+            "改用独立显卡需要提供 java 可执行文件的路径",
+        ));
+    }
+    facade
+        .snapshot()
+        .await
+        .prefer_high_performance_gpu(exe)
+        .await?;
+    facade
+        .update(|petalfall| {
+            petalfall.set_prefer_dedicated_gpu(true);
+            Ok::<_, CommandError>(())
+        })
+        .await
 }
 
 #[cfg(test)]
@@ -267,17 +399,58 @@ mod tests {
         }
     }
 
-    fn facade_with(config: aurora_core::AuroraConfig, dir: &Path) -> Facade {
+    fn facade_with(config: petalfall_core::PetalfallConfig, dir: &Path) -> Facade {
         Facade::new(
-            aurora_core::Aurora::open(config, dir.to_path_buf(), dir.join("config.json")).unwrap(),
+            petalfall_core::Petalfall::open(config, dir.to_path_buf(), dir.join("config.json"))
+                .unwrap(),
         )
+    }
+
+    /// 前端按 status 分支、按 short 写法显示：清单的打包修订号不出现在界面上。
+    #[test]
+    fn update_outcomes_serialize_with_a_status_tag() {
+        let version = |raw| JavaVersion::parse(raw).unwrap();
+        let cases = [
+            (
+                JavaUpdateOutcome::Updated {
+                    from: Some(version("21.0.13")),
+                    to: version("21.0.13.1-1"),
+                },
+                json!({ "status": "updated", "from": "21.0.13", "to": "21.0.13.1" }),
+            ),
+            (
+                JavaUpdateOutcome::Updated {
+                    from: None,
+                    to: version("8u51-cacert462b08"),
+                },
+                json!({ "status": "updated", "from": null, "to": "8u51" }),
+            ),
+            (
+                JavaUpdateOutcome::Deferred {
+                    to: version("17.0.21.1"),
+                },
+                json!({ "status": "deferred", "to": "17.0.21.1" }),
+            ),
+            (
+                JavaUpdateOutcome::Current {
+                    version: version("25.0.5.1"),
+                },
+                json!({ "status": "current", "version": "25.0.5.1" }),
+            ),
+        ];
+        for (outcome, expected) in cases {
+            assert_eq!(
+                serde_json::to_value(java_update_outcome_dto(outcome)).unwrap(),
+                expected
+            );
+        }
     }
 
     /// 选的不是 java.exe / javaw.exe：报 java_path_invalid，detail.reason 为 not_java_executable，配置不动。
     #[tokio::test]
     async fn add_java_path_rejects_a_text_file() {
         let dir = tempfile::tempdir().unwrap();
-        let facade = facade_with(aurora_core::AuroraConfig::default(), dir.path());
+        let facade = facade_with(petalfall_core::PetalfallConfig::default(), dir.path());
         let notes = dir.path().join("notes.txt");
         std::fs::write(&notes, b"not java").unwrap();
 
@@ -311,7 +484,7 @@ mod tests {
     #[tokio::test]
     async fn remembering_the_same_java_twice_saves_once() {
         let dir = tempfile::tempdir().unwrap();
-        let facade = facade_with(aurora_core::AuroraConfig::default(), dir.path());
+        let facade = facade_with(petalfall_core::PetalfallConfig::default(), dir.path());
         let java = |path: &str| JavaInstallation {
             path: path.into(),
             version: JavaVersion::parse("21.0.3").unwrap(),
@@ -326,7 +499,7 @@ mod tests {
                 .unwrap()
         );
         let config_file = dir.path().join("config.json");
-        let saved = aurora_core::ConfigStore::at(&config_file)
+        let saved = petalfall_core::ConfigStore::at(&config_file)
             .load()
             .await
             .unwrap();
@@ -350,10 +523,10 @@ mod tests {
     async fn removing_the_default_java_resets_it_and_persists() {
         let dir = tempfile::tempdir().unwrap();
         let exe = std::path::PathBuf::from(r"D:\Java\jdk-21\bin\java.exe");
-        let config = aurora_core::AuroraConfig {
+        let config = petalfall_core::PetalfallConfig {
             extra_java_paths: vec![exe.clone()],
             default_java: Some(exe.clone()),
-            ..aurora_core::AuroraConfig::default()
+            ..petalfall_core::PetalfallConfig::default()
         };
         let facade = facade_with(config, dir.path());
 
@@ -368,7 +541,7 @@ mod tests {
         assert_eq!(dto.default_java, crate::commands::config::DEFAULT_JAVA_AUTO);
         assert!(dto.extra_java_paths.is_empty());
         let config_file = dir.path().join("config.json");
-        let saved = aurora_core::ConfigStore::at(&config_file)
+        let saved = petalfall_core::ConfigStore::at(&config_file)
             .load()
             .await
             .unwrap();
@@ -394,7 +567,7 @@ mod tests {
             message: "调用无效".into(),
         });
         assert_eq!(err.code, code::GPU_QUERY_FAILED);
-        assert_eq!(err.message, "读不到显卡信息：调用无效");
+        assert_eq!(err.message, "无法读取显卡信息：调用无效");
         assert_eq!(
             err.detail,
             Some(json!({ "hresult": "0x887A0001", "causes": ["调用无效（0x887A0001）"] }))
@@ -426,5 +599,21 @@ mod tests {
                 "switchable": true
             })
         );
+    }
+
+    /// 没给 java 路径：报 invalid_argument，不碰系统显卡偏好，独显偏好不开、不落盘。
+    /// 给了路径的分支要写真实注册表，测试门面换不了写入器，在 petalfall-core 里用替身测。
+    #[tokio::test]
+    async fn switch_to_dedicated_gpu_rejects_an_empty_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_with(petalfall_core::PetalfallConfig::default(), dir.path());
+
+        let err = switch_to_dedicated_gpu_with(&facade, "  ")
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.code, code::INVALID_ARGUMENT);
+        assert!(!facade.read().await.config().prefer_dedicated_gpu);
+        assert!(!dir.path().join("config.json").exists(), "报错时不该落盘");
     }
 }

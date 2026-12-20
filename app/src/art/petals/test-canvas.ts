@@ -2,11 +2,12 @@
 // 只被 *.test.ts(x) 引用。
 
 import { vi } from "vitest";
+import { stubCanvas as stubBitmapCanvas } from "../illustrations/test-canvas";
 
 export type CanvasOp =
   | { kind: "clear"; width: number; height: number }
   | { kind: "alpha"; value: number }
-  | { kind: "draw"; transform: number[]; width: number; height: number; x: number; y: number };
+  | { kind: "draw"; transform: number[]; width: number; height: number; x: number; y: number; alpha: number };
 
 /** 记录绘制调用的 2D 上下文。 */
 export class FakeContext {
@@ -35,7 +36,7 @@ export class FakeContext {
   }
 
   drawImage(image: HTMLCanvasElement, x: number, y: number): void {
-    this.ops.push({ kind: "draw", transform: [...this.transform], width: image.width, height: image.height, x, y });
+    this.ops.push({ kind: "draw", transform: [...this.transform], width: image.width, height: image.height, x, y, alpha: this.alpha });
   }
 
   createImageData(width: number, height: number): { width: number; height: number; data: Uint8ClampedArray } {
@@ -58,6 +59,8 @@ export class FakeContext {
 
 /** 替换 getContext：每块画布一个 FakeContext；返回画布到上下文的表与精灵画布计数。 */
 export function stubCanvas(): { contextOf(canvas: HTMLCanvasElement): FakeContext; created(): number } {
+  // 花瓣和徽记同框：徽记的位图走 OffscreenCanvas，这里只接管页面上的画布
+  stubBitmapCanvas();
   const contexts = new Map<HTMLCanvasElement, FakeContext>();
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
     let ctx = contexts.get(this);
