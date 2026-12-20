@@ -77,7 +77,7 @@ export const ResultCard = memo(function ResultCard({ entry, installed, now, onOp
   return (
     <Card padding="none" clip onClick={() => onOpen(entry)} ariaLabel={CARD_COPY.open(zh === null ? entry.title : ZH_COPY.nameWithEn(zh.zh, entry.title))} className={cx(styles.card, fresh && styles.fresh)}>
       <div className={styles.band}>
-        <Cover hue={hue} seed={entry.project_id} height={BAND_HEIGHT} remoteUrl={kind === "modpack" ? entry.gallery_url : null} shade="bottom" />
+        <Cover hue={hue} seed={entry.project_id} height={BAND_HEIGHT} remoteUrl={entry.gallery_url} iconUrl={entry.icon_url} shade="bottom" />
         <span className={styles.kindTag}>
           <Tag size="sm" tone={kind === "modpack" ? "accent" : "neutral"}>
             {KIND_LABEL[kind]}

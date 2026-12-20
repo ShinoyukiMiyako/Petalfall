@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
+import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import type { SearchEntry, ZhName } from "../../state/queries/discover";
-import { render, stubMatchMedia, stubResizeObserver } from "../../test/dom";
+import { render, stubMatchMedia, stubResizeObserver, type ResizeObserverStub } from "../../test/dom";
+import { clearIconPaletteCache } from "../../ui/icon-backdrop";
+import { RemoteImageProvider } from "../../ui/remote-image";
 import styles from "./discover.module.css";
 import { entry } from "./fixtures";
 import { ResultCard } from "./ResultCard";
@@ -39,20 +42,36 @@ function bodyRows(card: HTMLElement): string[] {
 
 const ROWS = [styles.cardName, styles.cardAuthor, styles.cardSummary, styles.cardFoot];
 
+let resize: ResizeObserverStub;
+let observers: { callback: IntersectionObserverCallback; targets: Element[] }[];
+
 beforeEach(() => {
   stubMatchMedia(false);
   stubCanvas();
-  stubResizeObserver();
+  resize = stubResizeObserver();
+  observers = [];
   vi.stubGlobal(
     "IntersectionObserver",
     class {
-      observe() {}
-      disconnect() {}
+      private item: (typeof observers)[number];
+      constructor(callback: IntersectionObserverCallback) {
+        this.item = { callback, targets: [] };
+        observers.push(this.item);
+      }
+      observe(el: Element) {
+        this.item.targets.push(el);
+      }
+      disconnect() {
+        this.item.targets = [];
+      }
     },
   );
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => ({ ok: true, status: 200, blob: async () => new Blob([url]) })));
+  vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ width: 64, height: 64, close: vi.fn() })));
 });
 
 afterEach(() => {
+  clearIconPaletteCache();
   vi.unstubAllGlobals();
 });
 
@@ -86,5 +105,77 @@ describe("结果卡：中文名", () => {
     expect(titleParts(card)).toEqual(["Create"]);
     expect(card.querySelector(`.${styles.cardNameEn}`)).toBeNull();
     expect(card.getAttribute("aria-label")).toBe("Create，查看详情");
+  });
+});
+
+describe("结果卡：顶栏画廊图与图标派生底纹", () => {
+  const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+
+  function intersectAll() {
+    act(() => {
+      for (const o of observers) {
+        for (const target of o.targets) {
+          o.callback([{ isIntersecting: true, target } as IntersectionObserverEntry], {} as IntersectionObserver);
+        }
+      }
+    });
+  }
+
+  it.each(["mod", "shader", "resource_pack", "data_pack", "modpack"] as const)(
+    "%s 有精选画廊图时放开加载 remote 形态",
+    async (resourceType) => {
+      const resolve = vi.fn(async (url: string) => url);
+      const hit = entry(`proj-${resourceType}`, {
+        resource_type: resourceType,
+        gallery_url: `https://cdn.modrinth.com/data/${resourceType}/gallery.png`,
+        icon_url: `https://cdn.modrinth.com/data/${resourceType}/icon.png`,
+      });
+      const view = render(
+        <RemoteImageProvider resolve={resolve}>
+          <ResultCard entry={hit} installed={1} now={Date.parse("2026-12-01T00:00:00Z")} onOpen={() => undefined} />
+        </RemoteImageProvider>,
+      );
+      const cover = view.container.querySelector<HTMLElement>("[data-source]") as HTMLElement;
+      intersectAll();
+      resize.resize(cover, 280);
+      await settle();
+      expect(cover.dataset.source).toBe("remote");
+      expect(cover.dataset.shade).toBe("bottom");
+      view.unmount();
+    },
+  );
+
+  it("无画廊图但有资源图标时派生 icon 底纹，不加媒体压暗；两者都缺省时显示 art", async () => {
+    const resolve = vi.fn(async (url: string) => url);
+    const withIcon = entry("sodium", {
+      resource_type: "mod",
+      gallery_url: null,
+      icon_url: "https://cdn.modrinth.com/data/sodium/icon.png",
+    });
+    const view = render(
+      <RemoteImageProvider resolve={resolve}>
+        <ResultCard entry={withIcon} installed={1} now={Date.parse("2026-12-01T00:00:00Z")} onOpen={() => undefined} />
+      </RemoteImageProvider>,
+    );
+    const cover = view.container.querySelector<HTMLElement>("[data-source]") as HTMLElement;
+    intersectAll();
+    resize.resize(cover, 280);
+    await settle();
+    expect(cover.dataset.source).toBe("icon");
+    expect(cover.dataset.shade).toBeUndefined();
+    view.unmount();
+
+    const plain = entry("plain", { resource_type: "mod", gallery_url: null, icon_url: null });
+    const view2 = render(
+      <RemoteImageProvider resolve={resolve}>
+        <ResultCard entry={plain} installed={0} now={Date.parse("2026-12-01T00:00:00Z")} onOpen={() => undefined} />
+      </RemoteImageProvider>,
+    );
+    const cover2 = view2.container.querySelector<HTMLElement>("[data-source]") as HTMLElement;
+    intersectAll();
+    resize.resize(cover2, 280);
+    await settle();
+    expect(cover2.dataset.source).toBe("art");
+    view2.unmount();
   });
 });

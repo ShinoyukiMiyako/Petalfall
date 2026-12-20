@@ -10,6 +10,7 @@ import { useBlockSource } from "../art/iso/useBlockSource";
 import { render, setRect, stubMatchMedia, stubResizeObserver, type ResizeObserverStub, type Rendered } from "../test/dom";
 import { Cover, coverIdentityWidth } from "./Cover";
 import styles from "./Cover.module.css";
+import { clearIconPaletteCache } from "./icon-backdrop";
 import { clearRetainedRemoteImages, RETAINED_IMAGE_LIMIT, RemoteImageProvider } from "./remote-image";
 
 vi.mock("../art/iso/useBlockSource", () => ({ useBlockSource: vi.fn() }));
@@ -56,6 +57,8 @@ afterEach(() => {
   view?.unmount();
   view = undefined;
   clearRetainedRemoteImages();
+  clearIconPaletteCache();
+  document.documentElement.removeAttribute("data-sk-mode");
   vi.unstubAllGlobals();
 });
 
@@ -427,6 +430,90 @@ describe("Cover", () => {
     expect(cover().dataset.source).toBe("texture");
     expect(cover().dataset.shade).toBe("left");
   });
+
+  it("icon 形态：无远程图时按 128 上限解码图标并派生底纹，不加媒体压暗，明暗切换时自动重绘", async () => {
+    const resolve = vi.fn(async (url: string) => url);
+    vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ width: 64, height: 64, close: vi.fn() })));
+    view = render(
+      <RemoteImageProvider resolve={resolve}>
+        <Cover hue={340} seed="mod-1" height={78} iconUrl="https://cdn.modrinth.com/data/mod1/icon.png" shade="bottom" />
+      </RemoteImageProvider>,
+    );
+    intersect();
+    resize.resize(cover(), 280);
+    await settle();
+    expect(resolve).toHaveBeenCalledWith("https://cdn.modrinth.com/data/mod1/icon.png", "thumb");
+    expect(cover().dataset.source).toBe("icon");
+    // icon 形态沿用日浅夜暗体系，不切深色媒体压暗
+    expect(cover().dataset.shade).toBeUndefined();
+    const drawnBefore = canvas.draws.length;
+    expect(drawnBefore).toBeGreaterThan(0);
+
+    // 切换夜樱主题时通过 MutationObserver 触发画布重绘
+    await act(async () => {
+      document.documentElement.setAttribute("data-sk-mode", "night");
+      await Promise.resolve();
+    });
+    expect(canvas.draws.length).toBeGreaterThan(drawnBefore);
+  });
+
+  it("层级优先级 art < icon < texture < remote：图标先到先淡入 icon，远程画廊图后到再升到 remote；画廊图失败则留在 icon", async () => {
+    let finishGallery: (url: string) => void = () => {
+      throw new Error("画廊图解析尚未调用");
+    };
+    const resolve = vi.fn((url: string) =>
+      url.includes("gallery") ? new Promise<string>((done) => (finishGallery = done)) : Promise.resolve(url),
+    );
+    view = render(
+      <RemoteImageProvider resolve={resolve}>
+        <Cover
+          hue={195}
+          seed="mod-2"
+          height={78}
+          remoteUrl="https://cdn.modrinth.com/data/mod2/gallery.png"
+          iconUrl="https://cdn.modrinth.com/data/mod2/icon.png"
+          shade="bottom"
+        />
+      </RemoteImageProvider>,
+    );
+    intersect();
+    resize.resize(cover(), 280);
+    await settle();
+    // 图标先到位：显示 icon，不加媒体压暗
+    expect(cover().dataset.source).toBe("icon");
+    expect(cover().dataset.shade).toBeUndefined();
+
+    // 画廊图到位：升到 remote 并挂上底部压暗
+    finishGallery("https://cdn.modrinth.com/data/mod2/gallery.png");
+    await settle();
+    expect(cover().dataset.source).toBe("remote");
+    expect(cover().dataset.shade).toBe("bottom");
+  });
+
+  it("画廊图加载失败但有图标：回落到 icon 形态而非 art，且不加压暗", async () => {
+    const resolve = vi.fn(async (url: string) => {
+      if (url.includes("gallery")) throw new Error("画廊图 404");
+      return url;
+    });
+    view = render(
+      <RemoteImageProvider resolve={resolve}>
+        <Cover
+          hue={45}
+          seed="mod-3"
+          height={78}
+          remoteUrl="https://cdn.modrinth.com/data/mod3/gallery.png"
+          iconUrl="https://cdn.modrinth.com/data/mod3/icon.png"
+          shade="bottom"
+        />
+      </RemoteImageProvider>,
+    );
+    intersect();
+    resize.resize(cover(), 280);
+    await settle();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(cover().dataset.source).toBe("icon");
+    expect(cover().dataset.shade).toBeUndefined();
+  });
 });
 
 describe("Cover 换形态", () => {
@@ -690,6 +777,8 @@ describe("Cover 换形态", () => {
     expect(body(".tile")).not.toContain("animation");
     expect(body(".art")).toContain("linear-gradient(");
     expect(css).not.toContain('.cover[data-source="art"]');
+    expect(css).not.toContain('.cover[data-source="icon"]');
+    expect(css).toMatch(/\.icon\[data-reveal\],\s*\.art\[data-reveal\],\s*\.media\[data-reveal\] \{/);
     expect(body(".cover")).toContain("transition: color var(--sk-dur-in) var(--sk-ease-out);");
   });
 });
