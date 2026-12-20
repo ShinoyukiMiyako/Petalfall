@@ -29,6 +29,91 @@ export type RemoteImageState =
 /** 进入视口前这么远就开始加载。 */
 export const PRELOAD_MARGIN_PX = 200;
 
+/** 常驻位图缓存的容量上限：超出时按最久未用淘汰当前无人引用的位图并关闭。 */
+export const RETAINED_IMAGE_LIMIT = 16;
+
+interface RetainedEntry {
+  key: string;
+  url: string;
+  maxEdge: number;
+  bitmap: ImageBitmap;
+  naturalWidth: number;
+  naturalHeight: number;
+  refs: number;
+}
+
+const retainedImages = new Map<string, RetainedEntry>();
+
+function retainedKey(url: string, maxEdge: number): string {
+  return `${url}\n${maxEdge}`;
+}
+
+function touchRetained(entry: RetainedEntry): void {
+  if (!retainedImages.has(entry.key)) return;
+  retainedImages.delete(entry.key);
+  retainedImages.set(entry.key, entry);
+}
+
+function peekRetained(url: string, maxEdge: number, exactOnly: boolean): RetainedEntry | undefined {
+  if (maxEdge > 0) {
+    const exact = retainedImages.get(retainedKey(url, maxEdge));
+    if (exact !== undefined) return exact;
+  }
+  if (exactOnly) return undefined;
+  // 挂载首帧（layoutEffect 量出宽度之前）若同一地址已有常驻位图，先直接给出，免得卡面先落回渐变底再闪入
+  for (const entry of retainedImages.values()) {
+    if (entry.url === url) return entry;
+  }
+  return undefined;
+}
+
+function evictRetained(): void {
+  if (retainedImages.size <= RETAINED_IMAGE_LIMIT) return;
+  for (const [key, entry] of retainedImages) {
+    if (retainedImages.size <= RETAINED_IMAGE_LIMIT) break;
+    if (entry.refs === 0) {
+      retainedImages.delete(key);
+      entry.bitmap.close();
+    }
+  }
+}
+
+function storeRetained(
+  url: string,
+  maxEdge: number,
+  decoded: { bitmap: ImageBitmap; naturalWidth: number; naturalHeight: number },
+): RetainedEntry {
+  const key = retainedKey(url, maxEdge);
+  const existing = retainedImages.get(key);
+  if (existing !== undefined) {
+    if (existing.bitmap !== decoded.bitmap) decoded.bitmap.close();
+    touchRetained(existing);
+    return existing;
+  }
+  const entry: RetainedEntry = {
+    key,
+    url,
+    maxEdge,
+    bitmap: decoded.bitmap,
+    naturalWidth: decoded.naturalWidth,
+    naturalHeight: decoded.naturalHeight,
+    refs: 0,
+  };
+  retainedImages.set(key, entry);
+  evictRetained();
+  return entry;
+}
+
+/** 清空当前无人引用的常驻位图缓存（测试收尾或显式释放用）。 */
+export function clearRetainedRemoteImages(): void {
+  for (const [key, entry] of retainedImages) {
+    if (entry.refs === 0) {
+      retainedImages.delete(key);
+      entry.bitmap.close();
+    }
+  }
+}
+
 /**
  * 元素进入（视口外扩 200 px 的）范围后为 true，之后保持 true。dwellMs 大于 0 时要在范围里连续停够这么久才算，
  * 中途离开就重新计时：快速滚过的元素不算进入。
@@ -147,18 +232,50 @@ async function decode(src: string, maxEdge: number, signal: AbortSignal) {
   return { bitmap, naturalWidth, naturalHeight };
 }
 
+interface HeldImageState {
+  url: string;
+  retained: RetainedEntry | null;
+  owned: boolean;
+  value: RemoteImageState;
+}
+
+function readyFromRetained(url: string, entry: RetainedEntry): HeldImageState {
+  return {
+    url,
+    retained: entry,
+    owned: false,
+    value: {
+      status: "ready",
+      bitmap: entry.bitmap,
+      naturalWidth: entry.naturalWidth,
+      naturalHeight: entry.naturalHeight,
+    },
+  };
+}
+
 /**
  * 加载一张远程图。url 为 null 或 enabled 为 false 时不加载（idle）。maxEdge 为解码后保留的最长边（设备像素）。
  * scope 决定后端认哪些主机，介绍与更新日志里的配图（body）还要排名额，见 BODY_IMAGE_SLOTS。
+ * retain 为 true 时解码后的位图放入带引用计数的常驻 LRU 缓存，组件卸载时不关闭位图，再次挂载同步命中、不重解不闪回。
  * 失败（解析、网络、解码任一步）记一条 warn 并返回 failed，调用方显示回落图形，不显示裂图。
  * 同一张图已经就绪后 maxEdge 变了（窗口缩放跨档、换到 dpr 不同的屏幕）：照旧给出旧位图，按新上限解好再换上，
  * 不回到 loading，卡面不闪回占位；这次重解失败也留着旧位图。
  * 有地址却不在 RemoteImageProvider 里是装配错误，直接抛。
  */
-export function useRemoteImage(url: string | null, enabled: boolean, maxEdge: number, scope: RemoteImageScope = "thumb"): RemoteImageState {
+export function useRemoteImage(
+  url: string | null,
+  enabled: boolean,
+  maxEdge: number,
+  scope: RemoteImageScope = "thumb",
+  retain = false,
+): RemoteImageState {
   const resolve = useContext(RemoteImageContext);
   if (url !== null && resolve === null) throw new Error("远程图片需要在 RemoteImageProvider 内使用：应用根缺少地址解析函数");
-  const [state, setState] = useState<{ url: string; value: RemoteImageState } | null>(null);
+  const [state, setState] = useState<HeldImageState | null>(() => {
+    if (!retain || url === null) return null;
+    const hit = peekRetained(url, maxEdge, enabled);
+    return hit === undefined ? null : readyFromRetained(url, hit);
+  });
 
   useEffect(() => {
     if (url === null) {
@@ -167,10 +284,18 @@ export function useRemoteImage(url: string | null, enabled: boolean, maxEdge: nu
       return;
     }
     if (!enabled || resolve === null) return;
+    if (retain) {
+      const exact = retainedImages.get(retainedKey(url, maxEdge));
+      if (exact !== undefined) {
+        touchRetained(exact);
+        setState((prev) => (prev !== null && prev.retained === exact ? prev : readyFromRetained(url, exact)));
+        return;
+      }
+    }
     const controller = new AbortController();
     const started = performance.now();
-    const keeps = (prev: typeof state) => prev !== null && prev.url === url && prev.value.status === "ready";
-    setState((prev) => (keeps(prev) ? prev : { url, value: { status: "loading" } }));
+    const keeps = (prev: HeldImageState | null) => prev !== null && prev.url === url && prev.value.status === "ready";
+    setState((prev) => (keeps(prev) ? prev : { url, retained: null, owned: false, value: { status: "loading" } }));
     register(resolve, url, scope, controller.signal)
       .then((src) => decode(src, maxEdge, controller.signal))
       .then(
@@ -179,27 +304,50 @@ export function useRemoteImage(url: string | null, enabled: boolean, maxEdge: nu
             result.bitmap.close();
             return;
           }
-          setState({ url, value: { status: "ready", ...result } });
+          if (retain) {
+            const entry = storeRetained(url, maxEdge, result);
+            setState(readyFromRetained(url, entry));
+            return;
+          }
+          setState({ url, retained: null, owned: true, value: { status: "ready", ...result } });
         },
         (error: unknown) => {
           // 卸载或换了参数：排队中撤下的、取到一半中止的、取完没人要的都不算失败
           if (controller.signal.aborted) return;
           console.warn(`[thumb] 远程图片加载失败，改用回落图形：${url}`, error);
           const waitedMs = performance.now() - started;
-          setState((prev) => (keeps(prev) ? prev : { url, value: { status: "failed", waitedMs } }));
+          setState((prev) => (keeps(prev) ? prev : { url, retained: null, owned: false, value: { status: "failed", waitedMs } }));
         },
       );
     return () => controller.abort();
-  }, [url, enabled, resolve, maxEdge, scope]);
+  }, [url, enabled, resolve, maxEdge, scope, retain]);
 
-  // 位图的寿命跟着状态走：被新位图顶替、换了地址或卸载时才关。不能跟着取图的副作用关：
-  // 那样一换解码上限旧位图就关了，新位图解好之前调用方还在拿它重画
-  const bitmap = state !== null && state.value.status === "ready" ? state.value.bitmap : null;
+  const heldEntry = state !== null ? state.retained : null;
   useEffect(() => {
-    if (bitmap === null) return;
-    return () => bitmap.close();
-  }, [bitmap]);
+    if (heldEntry === null) return;
+    heldEntry.refs += 1;
+    touchRetained(heldEntry);
+    return () => {
+      heldEntry.refs = Math.max(0, heldEntry.refs - 1);
+      evictRetained();
+    };
+  }, [heldEntry]);
 
-  if (url === null || state === null || state.url !== url) return { status: "idle" };
+  // 非缓存独占位图的寿命跟着状态走：被新位图顶替、换了地址或卸载时才关。不能跟着取图的副作用关：
+  // 那样一换解码上限旧位图就关了，新位图解好之前调用方还在拿它重画
+  const ownedBitmap = state !== null && state.owned && state.value.status === "ready" ? state.value.bitmap : null;
+  useEffect(() => {
+    if (ownedBitmap === null) return;
+    return () => ownedBitmap.close();
+  }, [ownedBitmap]);
+
+  if (url === null) return { status: "idle" };
+  if (state === null || state.url !== url) {
+    if (retain) {
+      const hit = peekRetained(url, maxEdge, enabled);
+      if (hit !== undefined) return readyFromRetained(url, hit).value;
+    }
+    return { status: "idle" };
+  }
   return state.value;
 }

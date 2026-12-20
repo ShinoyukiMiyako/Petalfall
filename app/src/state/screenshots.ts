@@ -3,7 +3,7 @@
 
 import { screenshotFromDto, type Screenshot } from "../domain/screenshots";
 import { copyScreenshot as copyCommand, listScreenshots, revealScreenshot as revealCommand, trashScreenshots as trashCommand } from "../ipc/screenshots";
-import { invalidate, useResource, type ResourceResult } from "./resource";
+import { invalidate, resources, useResource, type ResourceResult } from "./resource";
 
 export type { Screenshot, ShotDay } from "../domain/screenshots";
 
@@ -21,6 +21,11 @@ export function useScreenshots(id: string | null): ResourceResult<Screenshot[]> 
     if (id === null) throw new Error("截图查询没有实例 id");
     return (await listScreenshots(id)).map(screenshotFromDto);
   });
+}
+
+/** 命令式读取实例截图列表：命中缓存直接返回，否则与 useScreenshots 共享同一次请求。 */
+export function readScreenshots(id: string): Promise<Screenshot[]> {
+  return resources.read(screenshotsKey(id), async () => (await listScreenshots(id)).map(screenshotFromDto));
 }
 
 export function copyScreenshot(id: string, fileName: string): Promise<void> {

@@ -85,6 +85,12 @@ describe("样式表里的动效约定", () => {
     expect(declaration(flow, "position")).toBe("relative");
     expect(declaration(flow, "flex")).toBe("1");
 
+    const resident = block(home, '.slotCard[data-role="resident"]');
+    expect(declaration(resident, "pointer-events")).toBe("none");
+    expect(declaration(resident, "box-shadow")).toBe("none");
+    expect(home).toContain('.heroFrame:has(.slotCard[data-role="front"] .heroCover:is([data-source="texture"], [data-source="remote"])) .slotDot:not([data-active="true"])');
+    expect(home).not.toContain(".heroFrame:has(.heroCover:");
+
     const clip = block(home, ".slotClip");
     expect(declaration(clip, "overflow")).toBe("hidden");
     expect(declaration(clip, "border-radius")).toBe("calc(var(--sk-r-lg) - 1px)");

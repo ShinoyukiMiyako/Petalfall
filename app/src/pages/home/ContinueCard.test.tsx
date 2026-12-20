@@ -20,7 +20,8 @@ import { DEFAULT_UI_SHAPE, UiShapeProvider } from "../../state/ui-shape";
 import { fakeAnimate, render, setRect, stepFrames, stubMatchMedia, stubResizeObserver, type ResizeObserverStub, type StubAnimation } from "../../test/dom";
 import type { IpcArgs, IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, instanceDto, resetRecorder, settle } from "../../test/launcher";
-import { RemoteImageProvider } from "../../ui/remote-image";
+import { clearRetainedRemoteImages, RemoteImageProvider } from "../../ui/remote-image";
+import { HERO_PREWARM_DELAY_MS } from "./ContinueCard";
 import { HOME_COPY } from "./copy";
 import HomePage from "./index";
 import s from "./home.module.css";
@@ -116,6 +117,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  clearRetainedRemoteImages();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -358,7 +360,7 @@ describe("继续游玩卡槽：实心卡隔缝滑替、纵向刻度轨与滚轮�
     expect(dispatchWheel(stage, 100)).toBe(false);
   });
 
-  it("跟随默认背景时：有截图优先铺最新截图，无截图回落渐变花瓣（art）而不拉大材质贴图；切到对应实例才按需查截图", async () => {
+  it("跟随默认背景时：首屏先查当前实例，闲时后台自动预热有截图的实例并常驻保活；滚入滚出复用同一卡片节点与位图，无截图实例离屏仍按需卸载", async () => {
     const shot: ScreenshotDto = {
       file_name: "2026-10-30_14.55.00.png",
       size_bytes: 2_000_000,
@@ -368,30 +370,75 @@ describe("继续游玩卡槽：实心卡隔缝滑替、纵向刻度轨与滚轮�
       height: 1080,
     };
     ipc.overrides.set("list_screenshots", (args: IpcArgs) => (args.id === "较早" ? [shot] : []));
-    vi.stubGlobal(
-      "IntersectionObserver",
-      class {
-        constructor(private cb: IntersectionObserverCallback) {}
-        observe(target: Element) {
-          this.cb([{ isIntersecting: true, target } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
-        }
-        disconnect() {}
-      },
-    );
-    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, blob: async () => new Blob(["png"]) })));
-    vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ width: 1920, height: 1080, close() {} })));
+    const fetchSpy = vi.fn(async () => ({ ok: true, status: 200, blob: async () => new Blob(["png"]) }));
+    const decodedBitmaps: { width: number; height: number; close: ReturnType<typeof vi.fn> }[] = [];
+    const decodeSpy = vi.fn(async (_src: unknown, options?: ImageBitmapOptions) => {
+      const bmp = { width: options?.resizeWidth ?? 1920, height: options?.resizeHeight ?? 1080, close: vi.fn() };
+      decodedBitmaps.push(bmp);
+      return bmp;
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+    vi.stubGlobal("createImageBitmap", decodeSpy);
+
     await mount();
     const card = continueCard();
+    const stage = stageOf(card);
     const coverFirst = frontOf(card).querySelector<HTMLElement>(`.${s.heroCover}`) as HTMLElement;
     expect(coverFirst.dataset.source).toBe("art");
+    // 首屏挂载当帧不抢占读取其余实例的截图
     expect(callsOf(ipc, "list_screenshots").map((args) => args.id)).toEqual(["最新"]);
 
-    dispatchWheel(stageOf(card), 100);
+    // 推进到后台闲时预热：查出「较早」有截图即提前挂上 data-role="resident" 离屏常驻层并完成解码，「最早」无截图不常驻
+    await advance(HERO_PREWARM_DELAY_MS);
     await flush();
-    const coverSecond = frontOf(card).querySelector<HTMLElement>(`.${s.heroCover}`) as HTMLElement;
-    sizes.resize(coverSecond, 720);
+    expect(callsOf(ipc, "list_screenshots").map((args) => args.id)).toEqual(["最新", "较早", "最早"]);
+    const residentBefore = card.querySelector<HTMLElement>(`.${s.slotCard}[data-role="resident"]`);
+    if (residentBefore === null) throw new Error("有截图的实例应在后台预热为常驻卡片");
+    expect(residentBefore.querySelector("h2")?.textContent).toBe("较早");
+    expect(residentBefore.hasAttribute("inert")).toBe(true);
+    expect(residentBefore.style.opacity).toBe("0");
+    expect(slotCards(card)).toHaveLength(2);
+
+    const coverResident = residentBefore.querySelector<HTMLElement>(`.${s.heroCover}`) as HTMLElement;
+    sizes.resize(coverResident, 720);
     await flush();
-    expect(coverSecond.dataset.source).toBe("remote");
+    expect(coverResident.dataset.source).toBe("remote");
+    const fetchesAfterPrewarm = fetchSpy.mock.calls.length;
+    const decodesAfterPrewarm = decodeSpy.mock.calls.length;
+    const retainedBitmap = decodedBitmaps.at(-1);
+    expect(fetchesAfterPrewarm).toBe(1);
+    expect(retainedBitmap?.close).not.toHaveBeenCalled();
+
+    // 滚入「较早」：直接将同一常驻 DOM 节点原地升为 front，不再发请求、不再重解码
+    dispatchWheel(stage, 100);
+    expect(frontOf(card)).toBe(residentBefore);
+    expect(residentBefore.dataset.role).toBe("front");
+    expect(residentBefore.hasAttribute("inert")).toBe(false);
+    await stepFrames(60);
+    await flush();
+    // 「最新」无截图，滑出落定后照常卸载，场上只剩当前显示中的「较早」1 张卡
+    expect(slotCards(card)).toHaveLength(1);
+    expect(fetchSpy).toHaveBeenCalledTimes(fetchesAfterPrewarm);
+    expect(decodeSpy).toHaveBeenCalledTimes(decodesAfterPrewarm);
+
+    // 再滚出「较早」去「最早」：落定后「较早」不卸载、不关闭常驻位图，退回 resident 保活；再次滚回「较早」依然零重取零重解
+    dispatchWheel(stage, 100);
+    await stepFrames(60);
+    await flush();
+    expect(titleOf(card)).toBe("最早");
+    expect(slotCards(card)).toHaveLength(2);
+    expect(residentBefore.isConnected).toBe(true);
+    expect(residentBefore.dataset.role).toBe("resident");
+    expect(residentBefore.style.opacity).toBe("0");
+    expect(retainedBitmap?.close).not.toHaveBeenCalled();
+
+    dispatchWheel(stage, -100);
+    expect(frontOf(card)).toBe(residentBefore);
+    await stepFrames(60);
+    await flush();
+    expect(fetchSpy).toHaveBeenCalledTimes(fetchesAfterPrewarm);
+    expect(decodeSpy).toHaveBeenCalledTimes(decodesAfterPrewarm);
+    expect(retainedBitmap?.close).not.toHaveBeenCalled();
   });
 });
 

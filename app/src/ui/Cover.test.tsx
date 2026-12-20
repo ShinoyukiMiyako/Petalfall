@@ -10,7 +10,7 @@ import { useBlockSource } from "../art/iso/useBlockSource";
 import { render, setRect, stubMatchMedia, stubResizeObserver, type ResizeObserverStub, type Rendered } from "../test/dom";
 import { Cover, coverIdentityWidth } from "./Cover";
 import styles from "./Cover.module.css";
-import { RemoteImageProvider } from "./remote-image";
+import { clearRetainedRemoteImages, RETAINED_IMAGE_LIMIT, RemoteImageProvider } from "./remote-image";
 
 vi.mock("../art/iso/useBlockSource", () => ({ useBlockSource: vi.fn() }));
 
@@ -55,6 +55,7 @@ beforeEach(() => {
 afterEach(() => {
   view?.unmount();
   view = undefined;
+  clearRetainedRemoteImages();
   vi.unstubAllGlobals();
 });
 
@@ -277,6 +278,67 @@ describe("Cover", () => {
     expect(warn).toHaveBeenCalledTimes(1);
     expect(cover().dataset.source).toBe("art");
     expect(cover().dataset.shade).toBeUndefined();
+  });
+
+  it("retainBitmap：不等视口观察即解码常驻，卸载不关位图；再次挂载首帧直接以静止态呈现远程图，超出容量上限淘汰最久未用项", async () => {
+    const bitmaps: { url: string; close: ReturnType<typeof vi.fn> }[] = [];
+    let currentUrl = "";
+    const resolve = vi.fn(async (url: string) => {
+      currentUrl = url;
+      return url;
+    });
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(async (_src: unknown, options?: ImageBitmapOptions) => {
+        const bmp = { url: currentUrl, width: options?.resizeWidth ?? 640, height: options?.resizeHeight ?? 360, close: vi.fn() };
+        bitmaps.push(bmp);
+        return bmp;
+      }),
+    );
+
+    const url0 = "http://petalfall-tex.localhost/shot/0";
+    view = render(
+      <RemoteImageProvider resolve={resolve}>
+        <Cover hue={20} seed="p" height={180} remoteUrl={url0} retainBitmap />
+      </RemoteImageProvider>,
+    );
+    // 不触发 IntersectionObserver，量出宽度后即直接解码
+    resize.resize(cover(), 320);
+    await settle();
+    expect(resolve).toHaveBeenCalledTimes(1);
+    expect(cover().dataset.source).toBe("remote");
+    const held0 = bitmaps[0];
+    expect(held0.close).not.toHaveBeenCalled();
+
+    // 卸载后位图留在常驻缓存，重新挂载时首帧就是静止态 remote（不播 data-reveal 淡入，也不再发 fetch）
+    view.unmount();
+    expect(held0.close).not.toHaveBeenCalled();
+    view = render(
+      <RemoteImageProvider resolve={resolve}>
+        <Cover hue={20} seed="p" height={180} remoteUrl={url0} retainBitmap />
+      </RemoteImageProvider>,
+    );
+    expect(cover().dataset.source).toBe("remote");
+    expect(cover().querySelector("[data-reveal]")).toBeNull();
+    resize.resize(cover(), 320);
+    await settle();
+    expect(resolve).toHaveBeenCalledTimes(1);
+    view.unmount();
+    view = undefined;
+
+    // 塞入 RETAINED_IMAGE_LIMIT 张新常驻图后，最早且当前无人引用的 url0 被淘汰并 close
+    for (let i = 1; i <= RETAINED_IMAGE_LIMIT; i++) {
+      const nextUrl = `http://petalfall-tex.localhost/shot/${i}`;
+      const temp = render(
+        <RemoteImageProvider resolve={resolve}>
+          <Cover hue={20} seed={`p-${i}`} height={180} remoteUrl={nextUrl} retainBitmap />
+        </RemoteImageProvider>,
+      );
+      resize.resize(temp.container.querySelector("[data-source]") as HTMLElement, 320);
+      await settle();
+      temp.unmount();
+    }
+    expect(held0.close).toHaveBeenCalledTimes(1);
   });
 
   it("texture 形态：侧面材质每像素 8 css px 平铺满四周各大出 12 px 的画布，按媒体加压暗，身份方块照画", () => {
