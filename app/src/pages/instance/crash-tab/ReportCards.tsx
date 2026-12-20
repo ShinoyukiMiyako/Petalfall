@@ -1,0 +1,295 @@
+import { useState } from "react";
+import { Icon } from "../../../art/Icon";
+import { EmptyArt } from "../../../art/illustrations/EmptyArt";
+import {
+  CRASH_CATEGORY,
+  CRASH_COPY,
+  CRASH_SOURCE_LABEL,
+  crashCategoryLabel,
+  DIAG_BUNDLE_COPY,
+  EXIT_CODE_COPY,
+  launchWarningCopy,
+  lockReason,
+  type CrashCategoryName,
+  type LaunchWarningActionKind,
+} from "../../../copy/flows";
+import { PACK_CHECK_COPY } from "../../../copy/pack-follow";
+import type { InstanceSummary } from "../../../domain/adapt";
+import { clock, formatDate, formatRelative } from "../../../domain/format";
+import { COPY_FEEDBACK_MS } from "../../../domain/limits";
+import { javaMajorFromDetail } from "../../../domain/rules";
+import type { LaunchView } from "../../../launch/launchView";
+import { useReflow } from "../../../lib/reflow";
+import { useNav, useShell } from "../../../shell/shell";
+import { useNow } from "../../../state/launcher";
+import type { CrashClueDto, CrashReportDto } from "../../../state/queries/instance";
+import type { InstanceTab } from "../../../state/route";
+import { Appear } from "../../../ui/Appear";
+import { Button, type ButtonVariant, type ControlSize } from "../../../ui/Button";
+import { Callout } from "../../../ui/Callout";
+import { Card } from "../../../ui/Card";
+import { CopyButton } from "../../../ui/KV";
+import { Tag } from "../../../ui/Tag";
+import { Tooltip } from "../../../ui/Tooltip";
+import { useExportDiagnosticBundle } from "../../shared/useExportDiagnosticBundle";
+import { CRASH_PAGE_COPY, matchedLineLabel, SETTINGS_COPY } from "../copy";
+import styles from "../instance.module.css";
+import type { InstanceOps } from "../ops";
+import { FolderButton } from "../parts";
+
+export function isManualCrash(report: CrashReportDto): boolean {
+  return report.diagnoses.some((d) => d.category === "manual_debug_crash");
+}
+
+// ---------------------------------------------------------------- 摘要
+
+export function SummaryCard({ inst, ops, view, report, crashActive, onTab, onRename }: { inst: InstanceSummary; ops: InstanceOps; view: LaunchView; report: CrashReportDto; crashActive: boolean; onTab(tab: InstanceTab): void; onRename(): void }) {
+  const now = useNow(30_000);
+  const { tier, copyText } = useShell();
+  const reflow = useReflow<HTMLDivElement>();
+  const [ranAfter, setRanAfter] = useState<number | null>(null);
+  if (report.at === null) throw new Error(`实例 ${inst.id} 的崩溃报告缺少崩溃时刻`);
+  const labels = report.diagnoses.map((d) => crashCategoryLabel(d.category));
+  const unique = labels.filter((l, i) => labels.indexOf(l) === i);
+  const relative = formatRelative(report.at, now);
+  const checking = view.kind === "checking";
+  const rerunning = view.kind === "loading" || view.kind === "running";
+  const manual = isManualCrash(report);
+  // 停在本页时游戏又跑起来过：这份报告之后已经正常启动过一次。正常退出后要等实例列表重读才知道上次游玩，
+  // 那段空档里 crashActive 还是旧值，提示会先撤走、再以过期态出现，来回跳两次。又崩了一次不算：新报告随后就到
+  if (view.kind === "running" && ranAfter !== report.at) setRanAfter(report.at);
+  else if (view.kind === "crashed" && ranAfter !== null) setRanAfter(null);
+  const stale = !crashActive || ranAfter === report.at;
+
+  return (
+    <Card padding="lg">
+      <div ref={reflow} className={styles.summaryBody}>
+        {/* 三种说明各自一个键：换说明时旧的原位淡出、新的淡入；出现或撤走时下面的摘要滑过去 */}
+        <Appear>
+          {checking ? (
+            <Callout key="checking" tone="info">
+              {PACK_CHECK_COPY.checking}
+            </Callout>
+          ) : rerunning ? (
+            <Callout key="running" tone="info">
+              {CRASH_PAGE_COPY.runningAgain}
+            </Callout>
+          ) : (
+            stale && (
+              <Callout key="stale" tone="info">
+                {CRASH_PAGE_COPY.stale(relative)}
+              </Callout>
+            )
+          )}
+        </Appear>
+        <div className={styles.crashHead}>
+          <EmptyArt scene={manual ? "charm" : "error"} size={tier === "compact" ? 72 : 88} />
+          <div className={styles.crashText}>
+            <span className={styles.crashEyebrow}>
+              <span className={styles.dangerDot} aria-hidden="true" />
+              {report.exit_code_note === null ? (
+                CRASH_COPY.exitLine(relative, report.exit_code, null)
+              ) : (
+                <Tooltip content={EXIT_CODE_COPY[report.exit_code_note.kind].explain} wrap>
+                  <span tabIndex={0}>{CRASH_COPY.exitLine(relative, report.exit_code, report.exit_code_note)}</span>
+                </Tooltip>
+              )}
+            </span>
+            {manual ? (
+              <h2 className={styles.crashTitle}>
+                {CRASH_CATEGORY.manual_debug_crash.title}
+                <span className={styles.soft}>{` ${CRASH_COPY.manualNote}`}</span>
+              </h2>
+            ) : (
+              <h2 className={styles.crashTitle}>
+                {unique.length > 0 ? CRASH_PAGE_COPY.clueCount(report.diagnoses.length) : CRASH_COPY.noClueTitle}
+                <span className={styles.soft}>{unique.length > 0 ? CRASH_PAGE_COPY.clueTail(unique) : CRASH_PAGE_COPY.noClueTail(CRASH_COPY.noClueExplain)}</span>
+              </h2>
+            )}
+            {report.log_path !== null && (
+              <span className={styles.crashPath}>
+                <Icon name="file" size={14} />
+                <code className={styles.path}>{report.log_path}</code>
+                <CopyButton text={report.log_path} label={CRASH_PAGE_COPY.copyPath} onCopy={copyText} feedbackMs={COPY_FEEDBACK_MS} />
+                <FolderButton ops={ops} target="session_logs" label={SETTINGS_COPY.open} size="sm" />
+              </span>
+            )}
+            <span className={styles.soft}>{`${formatDate(report.at)} ${clock(report.at)}`}</span>
+            {report.scanned_files.length > 0 && <ScannedFiles files={report.scanned_files} />}
+            {report.warnings.length > 0 && <LaunchWarnings warnings={report.warnings} ops={ops} onTab={onTab} onRename={onRename} />}
+          </div>
+          <div className={styles.crashActions}>
+            <Button variant="ghost" size="sm" icon="terminal" onClick={() => onTab("logs")}>
+              {CRASH_PAGE_COPY.fullLog}
+            </Button>
+            <ExportBundleButton instanceId={inst.id} variant="ghost" size="sm" />
+          </div>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+/**
+ * 导出诊断包：收此实例与落樱自身的日志和环境，脱敏后写成一个 zip。实例尚未装好（queryId 为 null）时崩溃报告不读，
+ * 摘要卡与空状态都不出现，按钮随之不画，所以这里不另判。
+ */
+export function ExportBundleButton({ instanceId, variant, size }: { instanceId: string; variant?: ButtonVariant; size?: ControlSize }) {
+  const bundle = useExportDiagnosticBundle();
+  return (
+    <Tooltip content={DIAG_BUNDLE_COPY.instanceHint} wrap>
+      <Button variant={variant} size={size} icon="archive" loading={bundle.busy} onClick={() => void bundle.start(instanceId)}>
+        {DIAG_BUNDLE_COPY.action}
+      </Button>
+    </Tooltip>
+  );
+}
+
+type ScannedFile = CrashReportDto["scanned_files"][number];
+
+/** 路径过长时从中间省略：目录部分可以缩，文件名留全。 */
+function splitPath(path: string): { dir: string; file: string } {
+  const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  return { dir: path.slice(0, cut + 1), file: path.slice(cut + 1) };
+}
+
+function ScannedFiles({ files }: { files: readonly ScannedFile[] }) {
+  const { copyText } = useShell();
+  return (
+    <section className={styles.crashBlock} aria-label={CRASH_PAGE_COPY.scannedTitle}>
+      <span className={styles.crashBlockTitle}>{CRASH_PAGE_COPY.scannedTitle}</span>
+      <ul className={styles.scanList}>
+        {files.map((file) => {
+          const { dir, file: name } = splitPath(file.path);
+          return (
+            <li key={`${file.kind}:${file.path}`} className={styles.scanRow}>
+              <span className={styles.scanKind}>{CRASH_SOURCE_LABEL[file.kind]}</span>
+              <Tooltip content={<span className={styles.tipPath}>{file.path}</span>} wrap>
+                <code tabIndex={0} className={styles.scanPath}>
+                  <span className={styles.scanDir}>{dir}</span>
+                  <span className={styles.scanFile}>{name}</span>
+                </code>
+              </Tooltip>
+              <CopyButton text={file.path} label={CRASH_PAGE_COPY.copyScannedPath} onCopy={copyText} feedbackMs={COPY_FEEDBACK_MS} />
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+function LaunchWarnings({ warnings, ops, onTab, onRename }: { warnings: CrashReportDto["warnings"]; ops: InstanceOps; onTab(tab: InstanceTab): void; onRename(): void }) {
+  const { go } = useNav();
+  const renameLock = lockReason(ops.locks.rename, "rename");
+  const act = (kind: LaunchWarningActionKind) => {
+    switch (kind) {
+      case "change_game_dir":
+        go({ page: "settings", section: "game" });
+        return;
+      case "rename_instance":
+        onRename();
+        return;
+      case "manage_accounts":
+        go({ page: "accounts" });
+        return;
+      case "instance_settings":
+        onTab("settings");
+        return;
+      case "open_mods":
+        onTab("mods");
+        return;
+      case "repair_instance":
+        ops.repair();
+        return;
+    }
+  };
+  const blocked: Partial<Record<LaunchWarningActionKind, string>> = { rename_instance: renameLock, repair_instance: ops.repairReason };
+  // 后端每种提醒至多记一次，按启动阶段的先后排；这里只防重复的键
+  const unique = warnings.filter((w, i) => warnings.indexOf(w) === i);
+  return (
+    <section className={styles.crashBlock} aria-label={CRASH_PAGE_COPY.warningsTitle}>
+      <span className={styles.crashBlockTitle}>{CRASH_PAGE_COPY.warningsTitle}</span>
+      {/* 一张卡片至多一条局部提示，那一条留给过期与再次运行的说明；提醒可能有多条，逐行列出 */}
+      <ul className={styles.warnList}>
+        {unique.map((code) => {
+          const copy = launchWarningCopy(code);
+          return (
+            <li key={code} className={styles.warnRow}>
+              <Icon name="alert" size={16} className={styles.warnIcon} />
+              <span className={styles.warnText}>
+                <span className={styles.warningTitle}>{copy.title}</span>
+                {copy.body}
+              </span>
+              <Button size="sm" disabledReason={blocked[copy.action.kind]} onClick={() => act(copy.action.kind)}>
+                {copy.action.label}
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------- 线索
+
+export function ClueCard({ index, clue, report, required }: { index: number; clue: CrashClueDto; report: CrashReportDto; required: number | null }) {
+  const label = crashCategoryLabel(clue.category);
+  const copy = CRASH_CATEGORY[clue.category as CrashCategoryName];
+  const fromDetail = javaMajorFromDetail(clue.detail);
+  const explain = copy.explain({
+    detail: clue.detail,
+    currentJava: report.java === null ? null : report.java.major,
+    requiredJava: fromDetail === null ? required : fromDetail,
+    maxMemoryMb: report.max_memory_mb,
+    exitCode: report.exit_code,
+    exitNote: report.exit_code_note,
+  });
+  return (
+    <Card padding="lg">
+      <div className={styles.clueHead}>
+        <span className={styles.clueIndex}>{CRASH_COPY.clueIndex(index + 1)}</span>
+        <Tag tone="danger" size="sm">
+          {label}
+        </Tag>
+        {clue.detail !== null && (
+          <Tag tone="outline" size="sm">
+            {clue.detail}
+          </Tag>
+        )}
+      </div>
+      <h3 className={styles.clueTitle}>{copy.title}</h3>
+      <p className={styles.clueExplain}>
+        <Icon name="sparkle" size={16} />
+        <span>{explain}</span>
+      </p>
+      {clue.source === "exit_code" ? <ExitCodeLine report={report} /> : <MatchedLines clue={clue} source={clue.source} />}
+    </Card>
+  );
+}
+
+function MatchedLines({ clue, source }: { clue: CrashClueDto; source: Exclude<CrashClueDto["source"], "exit_code"> }) {
+  return (
+    <div className={styles.matched}>
+      <span className={styles.soft}>{matchedLineLabel(clue.line, source)}</span>
+      <div className={styles.matchedBox}>
+        {clue.context.map((line, i) => (
+          <div key={i} className={styles.matchedLine}>
+            {line}
+          </div>
+        ))}
+        <div className={styles.matchedLine} data-hit="">
+          {clue.matched}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 只有退出码的线索没有可画的日志行，改写一行退出码。后端只对认得的退出码给这种线索，说明必然在。 */
+function ExitCodeLine({ report }: { report: CrashReportDto }) {
+  const note = report.exit_code_note;
+  if (note === null) throw new Error(`退出码 ${String(report.exit_code)} 给出了退出码线索，却没有退出码说明`);
+  return <code className={styles.exitCodeLine}>{CRASH_PAGE_COPY.exitCodeLine(note.code, note.hex)}</code>;
+}
