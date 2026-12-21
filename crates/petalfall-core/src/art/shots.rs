@@ -22,6 +22,8 @@ const THUMB_SIDE: u32 = 480;
 const THUMB_QUALITY: u8 = 82;
 /// 第一次列出时同时读几个文件头。
 const HEADER_READERS: usize = 8;
+/// 缩略图缓存命中时，距离上次刷新超过这么久才在后台改写一次修改时间，避免滚动浏览时每次读图都阻塞写磁盘元数据。
+const SHOT_THUMB_TOUCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3600);
 
 /// 登记表里的一张截图。
 #[derive(Debug, Clone)]
@@ -131,16 +133,17 @@ impl TextureService {
         let cached = self.shot_thumbs_dir().join(format!("{key}.jpg"));
         match tokio::fs::read(&cached).await {
             Ok(bytes) => {
-                let touched = cached.clone();
-                match tokio::task::spawn_blocking(move || remote::touch(&touched)).await {
-                    Ok(Ok(())) => {}
-                    Ok(Err(err)) => {
-                        tracing::warn!(path = %cached.display(), error = %err, "刷新截图缩略图的使用时间失败");
+                let touched = cached;
+                tokio::task::spawn_blocking(move || {
+                    let fresh = std::fs::metadata(&touched)
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|t| std::time::SystemTime::now().duration_since(t).ok())
+                        .is_some_and(|age| age < SHOT_THUMB_TOUCH_INTERVAL);
+                    if !fresh && let Err(err) = remote::touch(&touched) {
+                        tracing::warn!(path = %touched.display(), error = %err, "刷新截图缩略图的使用时间失败");
                     }
-                    Err(err) => {
-                        tracing::warn!(path = %cached.display(), error = %err, "刷新截图缩略图使用时间的后台任务异常结束");
-                    }
-                }
+                });
                 return jpeg(bytes);
             }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}

@@ -1,7 +1,15 @@
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { AnimatePresence } from "framer-motion";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { clock, formatBytes, formatDate } from "../../domain/format";
-import { groupGlobalShotsByDay, shotTileHeight, type GlobalScreenshot } from "../../domain/screenshots";
+import {
+  globalShotGridRows,
+  groupGlobalShotsByDay,
+  SHOT_GAP,
+  shotTileHeight,
+  type GlobalScreenshot,
+  type GlobalShotGridRow,
+} from "../../domain/screenshots";
 import { useLoadingGate } from "../../lib/loading-gate";
 import { useReflow } from "../../lib/reflow";
 import { useNav, useShell } from "../../shell/shell";
@@ -422,6 +430,9 @@ export function ScreenshotsTab() {
   );
 }
 
+const DAY_FIRST_ROW_HEIGHT = 32;
+const DAY_NEXT_ROW_HEIGHT = 44;
+
 function ShotGallery({
   days,
   selectMode,
@@ -443,61 +454,136 @@ function ShotGallery({
 }) {
   const [containerRef, { columns, tileWidth }] = useShotColumns(230, 4);
   const tileHeight = shotTileHeight(tileWidth);
+  const rows = useMemo(() => globalShotGridRows(days, columns), [days, columns]);
 
-  return (
-    <div ref={containerRef} className={styles.timeline}>
-      {days.map((day) => (
-        <section key={day.day} className={styles.dayGroup}>
-          <div className={styles.dayHeader}>
-            <h3 className={styles.dayTitle}>{formatDate(day.day)}</h3>
-            <span className={styles.dayCount}>{GLOBAL_SHOTS_COPY.dayCount(day.shots.length)}</span>
-          </div>
-          <div className={styles.shotGrid} style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
-            {day.shots.map((shot) => {
-              const selected = selectedKeys.has(shot.key);
-              const owner = shotOwnerLabel(shot);
-              return (
-                <div key={shot.key} className={styles.shotCard} data-selected={(selectMode && selected) || undefined}>
-                  <button
-                    type="button"
-                    className={styles.shotHit}
-                    aria-label={GLOBAL_SHOTS_COPY.cardLabel(shot.fileName, owner)}
-                    onClick={() => (selectMode ? onToggleSelect(shot.key) : onOpen(shot))}
-                  >
-                    <ShotThumb url={shot.thumbUrl} width={tileWidth} height={tileHeight} />
-                    <div className={styles.shotOverlay}>
-                      <div className={styles.shotMeta}>
-                        <span className={styles.shotOwner}>{owner}</span>
-                        <span className={styles.shotName}>{shot.fileName}</span>
-                      </div>
-                      {shot.shared && (
-                        <Tag size="sm" tone="accent">
-                          {GLOBAL_SHOTS_COPY.sharedBadge}
-                        </Tag>
-                      )}
-                    </div>
-                  </button>
-                  {selectMode ? (
-                    <span className={styles.shotCheckWrap}>
-                      <Checkbox
-                        checked={selected}
-                        ariaLabel={GLOBAL_SHOTS_COPY.selectShotLabel(shot.fileName)}
-                        onChange={() => onToggleSelect(shot.key)}
-                      />
-                    </span>
-                  ) : (
-                    <div className={styles.shotQuickActions}>
-                      <IconButton icon="copy" size="sm" label={GLOBAL_SHOTS_COPY.copy} onClick={() => onCopy(shot)} />
-                      <IconButton icon="folder" size="sm" label={GLOBAL_SHOTS_COPY.reveal} onClick={() => onReveal(shot)} />
-                      <IconButton icon="trash" size="sm" label={GLOBAL_SHOTS_COPY.trash} onClick={() => onTrash(shot)} />
-                    </div>
+  const [scroller, setScroller] = useState<HTMLElement | null>(null);
+  const [scrollMargin, setScrollMargin] = useState(0);
+
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (el === null) return;
+    const host = el.closest<HTMLElement>("[data-sk-focus-fallback]");
+    setScroller(host);
+    if (host === null) return;
+    const syncMargin = () => {
+      const next = el.getBoundingClientRect().top - host.getBoundingClientRect().top + host.scrollTop;
+      setScrollMargin((prev) => (Math.abs(prev - next) < 1 ? prev : next));
+    };
+    syncMargin();
+    const observer = new ResizeObserver(syncMargin);
+    observer.observe(host);
+    if (el.parentElement !== null) observer.observe(el.parentElement);
+    return () => observer.disconnect();
+  }, [containerRef]);
+
+  const rowHeight = (row: GlobalShotGridRow) =>
+    row.kind === "day" ? (row.firstDay ? DAY_FIRST_ROW_HEIGHT : DAY_NEXT_ROW_HEIGHT) : tileHeight + SHOT_GAP;
+
+  const virtualEnabled = scroller !== null && scroller.clientHeight > 0 && tileWidth > 1;
+
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scroller,
+    estimateSize: (i) => rowHeight(rows[i]),
+    getItemKey: (i) => rows[i].key,
+    scrollMargin,
+    overscan: 5,
+    enabled: virtualEnabled,
+  });
+
+  useLayoutEffect(() => {
+    if (virtualEnabled) virtualizer.measure();
+  }, [virtualizer, virtualEnabled, tileHeight, columns, scrollMargin]);
+
+  const renderRowBody = (row: GlobalShotGridRow) => {
+    if (row.kind === "day") {
+      return (
+        <div className={styles.dayHeader} data-next-day={!row.firstDay || undefined}>
+          <h3 className={styles.dayTitle}>{formatDate(row.day)}</h3>
+          <span className={styles.dayCount}>{GLOBAL_SHOTS_COPY.dayCount(row.count)}</span>
+        </div>
+      );
+    }
+    return (
+      <div className={styles.shotRow}>
+        {row.shots.map((shot) => {
+          const selected = selectedKeys.has(shot.key);
+          const owner = shotOwnerLabel(shot);
+          return (
+            <div
+              key={shot.key}
+              className={styles.shotCard}
+              data-selected={(selectMode && selected) || undefined}
+              style={tileWidth > 1 ? { width: tileWidth, height: tileHeight } : undefined}
+            >
+              <button
+                type="button"
+                className={styles.shotHit}
+                aria-label={GLOBAL_SHOTS_COPY.cardLabel(shot.fileName, owner)}
+                onClick={() => (selectMode ? onToggleSelect(shot.key) : onOpen(shot))}
+              >
+                <ShotThumb url={shot.thumbUrl} width={tileWidth} height={tileHeight} />
+                <div className={styles.shotOverlay}>
+                  <div className={styles.shotMeta}>
+                    <span className={styles.shotOwner}>{owner}</span>
+                    <span className={styles.shotName}>{shot.fileName}</span>
+                  </div>
+                  {shot.shared && (
+                    <Tag size="sm" tone="accent">
+                      {GLOBAL_SHOTS_COPY.sharedBadge}
+                    </Tag>
                   )}
                 </div>
-              );
-            })}
+              </button>
+              {selectMode ? (
+                <span className={styles.shotCheckWrap}>
+                  <Checkbox
+                    checked={selected}
+                    ariaLabel={GLOBAL_SHOTS_COPY.selectShotLabel(shot.fileName)}
+                    onChange={() => onToggleSelect(shot.key)}
+                  />
+                </span>
+              ) : (
+                <div className={styles.shotQuickActions}>
+                  <IconButton icon="copy" size="sm" label={GLOBAL_SHOTS_COPY.copy} onClick={() => onCopy(shot)} />
+                  <IconButton icon="folder" size="sm" label={GLOBAL_SHOTS_COPY.reveal} onClick={() => onReveal(shot)} />
+                  <IconButton icon="trash" size="sm" label={GLOBAL_SHOTS_COPY.trash} onClick={() => onTrash(shot)} />
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
+  if (!virtualEnabled) {
+    return (
+      <div ref={containerRef} className={styles.timeline}>
+        {rows.map((row) => (
+          <div key={row.key}>{renderRowBody(row)}</div>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div ref={containerRef} className={styles.virtualTimeline} style={{ height: virtualizer.getTotalSize() }}>
+      {virtualizer.getVirtualItems().map((item) => {
+        const row = rows[item.index];
+        return (
+          <div
+            key={item.key}
+            className={styles.virtualRow}
+            style={{
+              height: item.size,
+              transform: `translateY(${item.start - virtualizer.options.scrollMargin}px)`,
+            }}
+          >
+            {renderRowBody(row)}
           </div>
-        </section>
-      ))}
+        );
+      })}
     </div>
   );
 }

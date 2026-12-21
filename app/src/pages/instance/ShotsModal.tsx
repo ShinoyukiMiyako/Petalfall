@@ -316,7 +316,7 @@ function ShotsGrid({
       const row = rows[i];
       return row.kind === "day" ? `day:${row.day}` : `tiles:${row.first}`;
     },
-    overscan: 3,
+    overscan: 5,
   });
 
   // 列宽一变（窗口缩放、列数跨档）每行的高度跟着变：丢掉按旧高度记下的尺寸

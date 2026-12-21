@@ -120,3 +120,26 @@ export function groupGlobalShotsByDay(shots: readonly GlobalScreenshot[]): Globa
   }
   return days;
 }
+
+export type GlobalShotGridRow =
+  | { kind: "day"; key: string; day: number; count: number; firstDay: boolean }
+  | { kind: "tiles"; key: string; shots: GlobalScreenshot[]; lastInDay: boolean };
+
+/** 将跨实例日期分组摊平为可虚拟滚动的行（日期标题行 + 固定列数的缩略图行）。 */
+export function globalShotGridRows(days: readonly GlobalShotDay[], columns: number): GlobalShotGridRow[] {
+  const rows: GlobalShotGridRow[] = [];
+  for (let d = 0; d < days.length; d++) {
+    const { day, shots } = days[d];
+    rows.push({ kind: "day", key: `day:${day}`, day, count: shots.length, firstDay: d === 0 });
+    for (let i = 0; i < shots.length; i += columns) {
+      const slice = shots.slice(i, i + columns);
+      rows.push({
+        kind: "tiles",
+        key: `tiles:${day}:${slice[0].key}`,
+        shots: slice,
+        lastInDay: i + columns >= shots.length && d < days.length - 1,
+      });
+    }
+  }
+  return rows;
+}

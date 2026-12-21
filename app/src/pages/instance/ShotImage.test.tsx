@@ -129,4 +129,30 @@ describe("截图缩略图", () => {
     view = undefined;
     expect(signal.aborted).toBe(true);
   });
+
+  it("已缓存的快图不闪扫光骨架、直接以静止画布呈现；滚出重挂时首帧同步命中常驻位图且不再请求", async () => {
+    await startFrameClock();
+    const fetchMock = vi.fn(async (url: string) => ({ ok: true, status: 200, blob: async () => new Blob([url]) }));
+    vi.stubGlobal("fetch", fetchMock);
+    renderThumb();
+    intersect(true);
+    await advance(130);
+    await advance(0);
+
+    const first = view!.container.querySelector<HTMLElement>("[data-shot-thumb-url]");
+    expect(first?.dataset.view).toBe("image");
+    expect(first?.querySelector('[class*="shimmer"]')).toBeNull();
+    expect(first?.querySelector("canvas")?.className).toContain("canvasStill");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    act(() => view?.unmount());
+    view = undefined;
+
+    renderThumb();
+    const remounted = view!.container.querySelector<HTMLElement>("[data-shot-thumb-url]");
+    expect(remounted?.dataset.view).toBe("image");
+    expect(remounted?.querySelector('[class*="shimmer"]')).toBeNull();
+    expect(remounted?.querySelector("canvas")?.className).toContain("canvasStill");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

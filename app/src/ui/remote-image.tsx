@@ -29,8 +29,8 @@ export type RemoteImageState =
 /** 进入视口前这么远就开始加载。 */
 export const PRELOAD_MARGIN_PX = 200;
 
-/** 常驻位图缓存的容量上限：超出时按最久未用淘汰当前无人引用的位图并关闭。 */
-export const RETAINED_IMAGE_LIMIT = 16;
+/** 常驻位图缓存的容量上限：超出时按最久未用淘汰当前无人引用的位图并关闭（足够容纳主页大卡与多屏截图缩略图，往返滚动无需重解）。 */
+export const RETAINED_IMAGE_LIMIT = 96;
 
 interface RetainedEntry {
   key: string;
@@ -115,10 +115,10 @@ export function clearRetainedRemoteImages(): void {
 }
 
 /**
- * 元素进入（视口外扩 200 px 的）范围后为 true，之后保持 true。dwellMs 大于 0 时要在范围里连续停够这么久才算，
+ * 元素进入（视口外扩 marginPx 的）范围后为 true，之后保持 true。dwellMs 大于 0 时要在范围里连续停够这么久才算，
  * 中途离开就重新计时：快速滚过的元素不算进入。
  */
-export function useNearViewport(ref: RefObject<Element | null>, dwellMs = 0): boolean {
+export function useNearViewport(ref: RefObject<Element | null>, dwellMs = 0, marginPx = PRELOAD_MARGIN_PX): boolean {
   const [near, setNear] = useState(false);
   useEffect(() => {
     const el = ref.current;
@@ -137,14 +137,14 @@ export function useNearViewport(ref: RefObject<Element | null>, dwellMs = 0): bo
           timer = undefined;
         }
       },
-      { rootMargin: `${PRELOAD_MARGIN_PX}px` },
+      { rootMargin: `${marginPx}px` },
     );
     observer.observe(el);
     return () => {
       observer.disconnect();
       clearTimeout(timer);
     };
-  }, [ref, near, dwellMs]);
+  }, [ref, near, dwellMs, marginPx]);
   return near;
 }
 
