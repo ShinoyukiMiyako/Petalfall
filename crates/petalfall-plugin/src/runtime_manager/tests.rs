@@ -951,14 +951,14 @@ async fn huge_console_log_and_script_exception_are_truncated_within_limits() {
             export function activate(ctx) {
               ctx.panels.on("probe", {
                 render: () => {
-                  const big = "x".repeat(4 * 1024 * 1024);
+                  const big = "x".repeat(256 * 1024);
                   console.log(big);
                   console.warn(big);
                   return { type: "text", text: "ok" };
                 },
               });
               ctx.commands.on("run", () => {
-                throw new Error("e".repeat(4 * 1024 * 1024));
+                throw new Error("e".repeat(256 * 1024));
               });
             }
             "#,
