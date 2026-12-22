@@ -65,7 +65,7 @@ export function getArtStatus(): ArtStatus {
 }
 
 /**
- * 换成新的材质状态。材质源或全景可用性有变化时先清掉所有取图缓存（失败结果也缓存着，
+ * 换成新的材质状态。材质源或全景可用性有变化时先让取图缓存失效（失败结果也缓存着，
  * 首次装好游戏后要重新取），再通知订阅者重绘，全程不需要重启。
  */
 export function setArtStatus(next: ArtStatus): void {
@@ -81,7 +81,7 @@ export function subscribeArtStatus(listener: () => void): () => void {
   return () => statusListeners.delete(listener);
 }
 
-/** 材质状态变化时要清空的缓存在这里登记。 */
+/** 材质状态变化时要失效的缓存在这里登记。 */
 export function onArtInvalidated(invalidate: () => void): () => void {
   invalidators.add(invalidate);
   return () => invalidators.delete(invalidate);
@@ -106,6 +106,11 @@ export function artUrl(path: string): string | null {
 /** 樱花林全景；本机没有该对象时返回 null。 */
 export function panoramaUrl(): string | null {
   return status.panorama ? `${texOrigin()}/panorama/0.png` : null;
+}
+
+/** 这个地址的图是不是从材质源读的。皮肤、披风与草稿的地址按来源或内容的哈希取名，换了材质源图也不变。 */
+export function fromArtSource(url: string): boolean {
+  return url.startsWith(`${texOrigin()}/art/`) || url.startsWith(`${texOrigin()}/panorama/`);
 }
 
 const SHA1_HEX = /^[0-9a-f]{40}$/;
