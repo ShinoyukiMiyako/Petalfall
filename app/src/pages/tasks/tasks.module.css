@@ -15,11 +15,6 @@
   gap: var(--sk-space-8);
 }
 
-/* 清除按钮里的计数：数字等宽，同位数的计数换字时宽度不变 */
-.countLabel {
-  font-variant-numeric: tabular-nums;
-}
-
 /* 有任务时的内容区：总览、筛选、列表竖排，间距与页面一级区块相同 */
 .content {
   display: flex;
