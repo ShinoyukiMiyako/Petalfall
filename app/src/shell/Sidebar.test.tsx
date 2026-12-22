@@ -23,7 +23,7 @@ import type { LauncherState } from "../state/store";
 import { keydown, render, stubMatchMedia, stubResizeObserver, type Rendered } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { IpcError } from "../ipc/errors";
-import { bootOverrides, callsOf, cancelledError, instanceDto, resetRecorder, settle, unreadableJson } from "../test/launcher";
+import { bootOverrides, callsOf, cancelledError, instanceDto, resetRecorder, runningGameInfo, settle, unreadableJson } from "../test/launcher";
 import { ChromeProvider, type ChromeApi } from "./chrome";
 import { SIDEBAR_COPY } from "../copy/shell";
 import { OverlayRoot } from "./overlay";
@@ -1366,6 +1366,32 @@ describe("侧栏", () => {
     if (tip === null) throw new Error("悬停后没有出现名称提示");
     const line = tip.querySelector("[class*='pinLine']");
     expect(line?.textContent).toBe(AVATAR_LINE.ready(null, Date.now()));
+  });
+
+  it("名称提示第二行的时长按起点满整秒时跳，不从提示出现的时刻起跳：运行中从进入运行算，就绪时从上次游玩算", async () => {
+    const since = Date.now() - 65_300;
+    const played = Date.now() - 20_700;
+    ipc.overrides.set("list_instances", () => [instanceDto("生存"), instanceDto("创造", { last_played_at: played }), instanceDto("空岛")]);
+    ipc.overrides.set("running_game", () => ({ games: [runningGameInfo({ running_since: since })], broken_records: [] }));
+    await mount();
+    const follow = async (name: string, expected: () => string) => {
+      act(() => {
+        item(`pin:${name}`).dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+      });
+      act(() => {
+        vi.advanceTimersByTime(TOOLTIP_TIMING.sidebarDelay);
+      });
+      const tip = [...document.querySelectorAll("[role='tooltip']")].find((el) => el.textContent?.startsWith(name));
+      if (tip === undefined) throw new Error(`悬停「${name}」后没有出现名称提示`);
+      for (let i = 0; i < 20; i++) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(100);
+        });
+        expect(tip.querySelector("[class*='pinLine']")?.textContent).toBe(expected());
+      }
+    };
+    await follow("生存", () => AVATAR_LINE.running(Date.now() - since));
+    await follow("创造", () => AVATAR_LINE.ready(played, Date.now()));
   });
 
   it.each<[string, Partial<InstanceDto>, string]>([
