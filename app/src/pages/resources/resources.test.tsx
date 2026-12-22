@@ -471,6 +471,22 @@ describe("挂载弹窗里共用包文件夹的实例", () => {
     expect(rowNames()).toEqual(["丙", "甲", "乙", "丁"]);
     expect(document.body.textContent).toContain("已选 3 个，共 4 个");
   });
+
+  it.each([
+    { name: "第一个实例在运行，改取没在运行的", running: "甲", folders: [], source: "乙" },
+    { name: "与运行中的实例共用包文件夹的也跳过", running: "甲", folders: [["甲", "乙"]], source: "丙" },
+    { name: "来源都没在运行时取第一个", running: "丁", folders: [["甲", "乙"]], source: "甲" },
+    { name: "全都占用时仍取第一个，由后端报原因", running: "丙", folders: [["甲", "乙", "丙"]], source: "甲" },
+  ])("加入共享池的来源：$name，并按它自己的文件名提交", async ({ running, folders, source }) => {
+    const mounts = ["甲", "乙", "丙"].map((id) => ({ ...mount(id, false), file_name: id === "甲" ? PACK : `${id}-${PACK}` }));
+    await openDialog(fourInstances(running), mounts, folders, false);
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(`来自实例「${source}」`);
+    await submitted("加入共享池", "promote_pack_to_shared");
+    expect(callsOf(ipc, "promote_pack_to_shared")[0]).toMatchObject({
+      sourceInstance: source,
+      fileName: source === "甲" ? PACK : `${source}-${PACK}`,
+    });
+  });
 });
 
 describe("模拟后端的 set_shared_pack_instances", () => {

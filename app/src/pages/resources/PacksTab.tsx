@@ -13,6 +13,7 @@ import {
   deduplicatePacksToShared,
   useGlobalPacks,
   type GlobalPackItemDto,
+  type GlobalPackMountDto,
   type PackKindDto,
 } from "../../state/queries/resource-hub";
 import { findInstance } from "../../state/selectors";
@@ -32,6 +33,7 @@ import { Tag } from "../../ui/Tag";
 import { Thumb } from "../../ui/Thumb";
 import { GLOBAL_PACKS_COPY, RESOURCES_PAGE_COPY } from "./copy";
 import { PackMountModal, PackRemoveModal, type MountDialogMode } from "./MountModal";
+import { inGameInstances, promoteSource, type FolderGroups } from "./mount-selection";
 import styles from "./resources.module.css";
 import { UnreadableNotice } from "./UnreadableNotice";
 
@@ -81,6 +83,7 @@ export function PacksTab({ kind }: { kind: PackKindDto }) {
 
   const catalog = catalogQuery.status === "ready" ? catalogQuery.data : null;
   const items = catalog === null ? [] : catalog.items;
+  const sharedFolders = catalog === null ? [] : catalog.shared_folders;
 
   const scopeOptions = useMemo((): SegmentOption<PackScope>[] => {
     const total = catalog === null ? null : catalog.total_items;
@@ -255,8 +258,11 @@ export function PacksTab({ kind }: { kind: PackKindDto }) {
                     key={item.key}
                     item={item}
                     thumbKind={thumbKind}
+                    sharedFolders={sharedFolders}
                     onManage={() => setMountDialog({ mode: "manage", item })}
-                    onPromote={(sourceInstance) => setMountDialog({ mode: "promote", item, sourceInstance })}
+                    onPromote={(source) =>
+                      setMountDialog({ mode: "promote", item, sourceInstance: source.instance_id, sourceFile: source.file_name })
+                    }
                     onRemove={() => setRemovingItem(item)}
                     onJumpInstance={(id) => go({ page: "instance", id, tab: "resources" })}
                   />
@@ -274,7 +280,7 @@ export function PacksTab({ kind }: { kind: PackKindDto }) {
             kind={kind}
             dialog={mountDialog}
             // 目录没读出来时只能打开导入，导入只增不减，不联动也不会误移除
-            sharedFolders={catalog === null ? [] : catalog.shared_folders}
+            sharedFolders={sharedFolders}
             onClose={() => setMountDialog(null)}
           />
         )}
@@ -291,6 +297,7 @@ export function PacksTab({ kind }: { kind: PackKindDto }) {
 function PackItemRow({
   item,
   thumbKind,
+  sharedFolders,
   onManage,
   onPromote,
   onRemove,
@@ -298,14 +305,15 @@ function PackItemRow({
 }: {
   item: GlobalPackItemDto;
   thumbKind: "resourcepack" | "shader";
+  sharedFolders: FolderGroups;
   onManage: () => void;
-  onPromote: (sourceInstance: string) => void;
+  onPromote: (source: GlobalPackMountDto) => void;
   onRemove: () => void;
   onJumpInstance: (id: string) => void;
 }) {
   const state = useLauncherSelector((s) => s);
   const desc = cleanPackText(item.description);
-  const sourceInstance = item.instances[0]?.instance_id ?? null;
+  const source = promoteSource(item.instances, inGameInstances(state), sharedFolders);
 
   return (
     <ListRow
@@ -381,8 +389,8 @@ function PackItemRow({
               variant="secondary"
               icon="link"
               disabledReason={item.is_dir ? GLOBAL_PACKS_COPY.folderCannotShare : undefined}
-              disabled={sourceInstance === null && !item.is_dir}
-              onClick={() => sourceInstance !== null && onPromote(sourceInstance)}
+              disabled={source === null && !item.is_dir}
+              onClick={() => source !== null && onPromote(source)}
             >
               {GLOBAL_PACKS_COPY.promoteToPool}
             </Button>
