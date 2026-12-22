@@ -31,7 +31,7 @@ pub enum Error {
     Corrupt {
         path: PathBuf,
         #[source]
-        source: zip::result::ZipError,
+        source: Box<zip::result::ZipError>,
     },
 
     /// 要解的条目用了没有内置解压实现的压缩方式（如 Zstandard 的 93，或不认识的方法编号）。包本身

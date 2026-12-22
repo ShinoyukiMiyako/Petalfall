@@ -902,7 +902,10 @@ fn read_entry(pack: &Path, name: &str) -> Vec<u8> {
 
 fn entry_names(pack: &Path) -> Vec<String> {
     let archive = zip::ZipArchive::new(std::fs::File::open(pack).unwrap()).unwrap();
-    let mut names: Vec<String> = archive.file_names().map(str::to_owned).collect();
+    let mut names: Vec<String> = archive
+        .file_names()
+        .map(|name| name.unwrap().into_owned())
+        .collect();
     names.sort();
     names
 }
@@ -2150,7 +2153,7 @@ fn entry_sizes(pack: &Path, prefix: &str) -> BTreeMap<String, u64> {
     (0..archive.len())
         .map(|at| {
             let entry = archive.by_index(at).unwrap();
-            (entry.name().to_owned(), entry.size())
+            (entry.name().unwrap().into_owned(), entry.size())
         })
         .filter(|(name, _)| name.starts_with(&format!("overrides/{prefix}")))
         .collect()

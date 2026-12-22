@@ -1435,7 +1435,7 @@ fn only_os_level_read_failures_count_as_transient() {
     };
     let zip_io = |kind| Error::Zip {
         path: PathBuf::from("a.jar"),
-        source: zip::result::ZipError::Io(io(kind)),
+        source: Box::new(zip::result::ZipError::Io(io(kind))),
     };
     // 打不开、读到一半被拒：换个时机可能就好。
     assert!(is_transient_read_failure(&open(
@@ -1462,7 +1462,7 @@ fn only_os_level_read_failures_count_as_transient() {
     )));
     assert!(!is_transient_read_failure(&Error::Zip {
         path: PathBuf::from("a.jar"),
-        source: zip::result::ZipError::UnsupportedArchive("x"),
+        source: Box::new(zip::result::ZipError::UnsupportedArchive("x")),
     }));
     let json = serde_json::from_str::<serde_json::Value>("{").unwrap_err();
     assert!(!is_transient_read_failure(&Error::Json {

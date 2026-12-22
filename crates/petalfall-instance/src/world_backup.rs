@@ -603,7 +603,10 @@ fn plan_extraction(
         let file = archive
             .by_index(index)
             .map_err(|err| archive_error(zip, err))?;
-        let name = file.name().to_owned();
+        let name = file
+            .name()
+            .map_err(|err| archive_error(zip, err))?
+            .into_owned();
         let refuse = |reason: &'static str| Error::BackupEntryUnsafe {
             path: zip.to_path_buf(),
             entry: name.clone(),
@@ -1275,7 +1278,7 @@ mod tests {
     fn zip_names(zip: &Path) -> Vec<String> {
         let mut archive = ZipArchive::new(File::open(zip).unwrap()).unwrap();
         let mut names: Vec<String> = (0..archive.len())
-            .map(|i| archive.by_index(i).unwrap().name().to_owned())
+            .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
             .collect();
         names.sort();
         names
@@ -1529,7 +1532,10 @@ mod tests {
             Error::Io { path, source } => {
                 assert_eq!(*path, part);
                 assert_eq!(source.kind(), std::io::ErrorKind::InvalidData);
-                assert!(source.to_string().contains("w/r.mca"), "{source}");
+                assert!(
+                    source.to_string().contains("Duplicate filename"),
+                    "{source}"
+                );
             }
             other => panic!("应报写包失败，实际：{other:?}"),
         }

@@ -47,7 +47,7 @@ fn build_native_jar() -> Vec<u8> {
     let mut buf = Vec::new();
     {
         let mut writer = zip::ZipWriter::new(Cursor::new(&mut buf));
-        let opts: zip::write::FileOptions<'_, ()> =
+        let opts: zip::write::SimpleFileOptions =
             zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
         writer.start_file("petalfall_test.dll", opts).unwrap();
         writer.write_all(b"native-dll-payload").unwrap();

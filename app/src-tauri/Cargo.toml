@@ -98,7 +98,7 @@ tempfile = "3"
 # 命令层集成测试用本地 mock 端点（设备码登录、版本清单）。
 wiremock = "0.6"
 # 整合包导入的命令层测试要现场打一个 .mrpack；特性与 petalfall-modpack 一致，不引入 C 依赖的压缩后端。
-zip = { version = "8", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2"] }
 # 窗口摆放的随机化用例：固定种子，挂了能复现。
 fastrand = "2"
 # 卡面图片导入的命令层测试要现场编码一张 PNG；与 petalfall-core 同一版本，不多拉格式。

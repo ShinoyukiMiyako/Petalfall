@@ -24,7 +24,7 @@ petalfall-modpack = { path = "../petalfall-modpack" }
 # 插件包与索引的 sha256。
 sha2 = "0.11"
 # 插件包是 zip；只留纯 Rust 的 deflate 后端，与 core 同一选择。
-zip = { version = "8", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2"] }
 # 图标解码后重新编码成规范 PNG，原始字节不交前端。
 image = { version = "0.25", default-features = false, features = ["png"] }
 # 插件联网与索引下载的客户端由 petalfall-base 的工厂构建，这里只用类型与核心方法。

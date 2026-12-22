@@ -356,7 +356,13 @@ impl WorldArchive {
             let file = archive
                 .by_index_raw(index)
                 .map_err(|err| archive_error(path, err))?;
-            let name = decode(file.name_raw()).unwrap_or_else(|| file.name().to_owned());
+            let name = match decode(file.name_raw()) {
+                Some(name) => name,
+                None => file
+                    .name()
+                    .map_err(|err| archive_error(path, err))?
+                    .into_owned(),
+            };
             // 老的 .NET 打包工具用反斜杠分隔。文件名里本来就不能有反斜杠，换掉不会有歧义，后面照常逐段校验。
             names.push(name.replace('\\', "/"));
         }

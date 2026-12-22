@@ -260,10 +260,11 @@ fn extract_into(
         let Some(name) = archive.name_for_index(index) else {
             continue;
         };
-        if !ModelFiles::wants(name) {
+        let name = name.map_err(|e| format!("读取第 {index} 个条目的名字失败：{e}"))?;
+        if !ModelFiles::wants(&name) {
             continue;
         }
-        let name = name.to_owned();
+        let name = name.into_owned();
         let mut zipped = archive
             .by_index(index)
             .map_err(|e| format!("读取 {name} 失败：{e}"))?;

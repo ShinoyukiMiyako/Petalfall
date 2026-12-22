@@ -174,7 +174,7 @@ fn index_jar_blocking(path: &Path) -> Result<ClassIndex> {
         Err(source) => {
             let error = Error::Zip {
                 path: path.to_owned(),
-                source,
+                source: Box::new(source),
             };
             if is_transient_read_failure(&error) {
                 return Err(error);
@@ -215,7 +215,7 @@ fn index_archive<R: Read + Seek>(
             if entry.is_dir() {
                 return Ok(None);
             }
-            let name = entry.name().to_owned();
+            let name = entry.name()?.into_owned();
             if let Some(class) = name.strip_suffix(".class") {
                 buf.clear();
                 entry
@@ -234,7 +234,7 @@ fn index_archive<R: Read + Seek>(
             Err(source) => {
                 let error = Error::Zip {
                     path: path.to_owned(),
-                    source,
+                    source: Box::new(source),
                 };
                 if is_transient_read_failure(&error) {
                     return Err(error);
