@@ -355,6 +355,17 @@ export const MOVE_TASK_COMMAND = "move_instance";
  */
 export const CLONE_TASK_COMMAND = "clone_instance";
 
+/** 标题本身就写着实例名的任务：补全与重装加载器、移动、复制、升级。 */
+const INSTANCE_IN_TITLE_COMMANDS: ReadonlySet<string> = new Set(["repair_instance", MOVE_TASK_COMMAND, CLONE_TASK_COMMAND, UPGRADE_TASK_COMMAND]);
+
+/**
+ * 只有一行标题、旁边没有详情交代实例的地方（并行通道、下载快览）写的任务名：前面带上实例名，几个实例装同一个版本时才分得清。
+ * 实例名在前，放不下时先省略任务标题。任务自己的 title 不动，通知与任务行另有写实例名的位置。
+ */
+export function titleWithInstance(task: Pick<Task, "title" | "instanceId" | "spec">): string {
+  return task.instanceId === null || INSTANCE_IN_TITLE_COMMANDS.has(task.spec.command) ? task.title : `${task.instanceId} · ${task.title}`;
+}
+
 /**
  * 发现页「另存为…」的任务命令，带着 folder（玩家选的文件夹）、platform、projectId 与 fileVersionId 四个参数。
  * 不挂在实例上，也与游戏目录无关。

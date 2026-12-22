@@ -11,7 +11,7 @@ import type { Task } from "../../domain/types";
 import { lineSwap, lineSwapFade } from "../../lib/motion";
 import { useMounted } from "../../lib/useMounted";
 import { useLauncherSelector } from "../../state/launcher";
-import { progressTrack } from "../../state/tasks";
+import { progressTrack, titleWithInstance } from "../../state/tasks";
 import { Card } from "../../ui/Card";
 import { CardHeader } from "../../ui/CardHeader";
 import { ProgressBar } from "../../ui/ProgressBar";
@@ -55,11 +55,12 @@ function LaneTask({ task: placed }: { task: Task }) {
   const progress = landed ? 1 : task.progress;
   const track = progressTrack(task);
   const paused = task.status === "paused";
+  const name = titleWithInstance(task);
   return (
     <div className={styles.laneBody}>
       <div className={styles.laneTitle}>
-        <span className={styles.laneName} title={task.title}>
-          {task.title}
+        <span className={styles.laneName} title={name}>
+          {name}
         </span>
         {/* 与任务行一样写出「已暂停」，不只靠色调区分；读屏从进度条的名称里听到，这里不再重复念 */}
         {paused && (
@@ -75,7 +76,7 @@ function LaneTask({ task: placed }: { task: Task }) {
         tone={paused ? "warn" : "accent"}
         size="sm"
         track={track}
-        label={paused ? TASKS_COPY.lanes.pausedProgressLabel(task.title) : TASKS_COPY.lanes.progressLabel(task.title)}
+        label={paused ? TASKS_COPY.lanes.pausedProgressLabel(name) : TASKS_COPY.lanes.progressLabel(name)}
       />
     </div>
   );

@@ -835,7 +835,8 @@ describe("下载任务页：进行中", () => {
     act(() => buttonIn(row("备份「旧世界」"), "重试").click());
     await flush();
     const labels = [...page().querySelectorAll('[role="progressbar"]')].map((bar) => bar.getAttribute("aria-label"));
-    expect(labels.filter((label) => label === "备份「旧世界」的进度")).toHaveLength(2);
+    // 通道里没有详情，任务名带上实例名
+    expect(labels.filter((label) => label !== null && label.includes("旧世界"))).toEqual(["生存 · 备份「旧世界」的进度", "备份「旧世界」的进度"]);
     expect(labels.filter((label) => label !== null && label.includes("下载进度"))).toEqual([]);
   });
 

@@ -45,6 +45,7 @@ import {
   strandedByMove,
   trimHistory,
   tasksToStart,
+  titleWithInstance,
   type CompositeProgress,
   type DownloadSnapshot,
 } from "./tasks";
@@ -87,6 +88,18 @@ function record(id: string, status: TaskRecordDto["status"], overrides: Partial<
 }
 
 describe("下载队列：纯函数", () => {
+  it("单行任务名：关联实例的带上实例名；没有实例的、标题里已写着实例名的照原样", () => {
+    const named = (command: string, title: string, instanceId: string | null) => titleWithInstance(task("t1", { title, instanceId, spec: { command, args: {} } }));
+    expect(named("install_version", "安装 1.21.1", "建筑创造")).toBe("建筑创造 · 安装 1.21.1");
+    // 存档与实例同名时看不出引号里是哪一个，照样带上
+    expect(named("backup_world", "备份「生存」", "生存")).toBe("生存 · 备份「生存」");
+    expect(named("install_java", "下载 Java 21", null)).toBe("下载 Java 21");
+    expect(named("repair_instance", "补全「生存」的游戏文件", "生存")).toBe("补全「生存」的游戏文件");
+    expect(named("move_instance", "移动「生存」", "生存")).toBe("移动「生存」");
+    expect(named("clone_instance", "复制「生存」", "生存")).toBe("复制「生存」");
+    expect(named("upgrade_instance", "升级「生存」", "生存")).toBe("升级「生存」");
+  });
+
   it("进度条标识：同批次不变，换批次或换尝试即变", () => {
     const a = task("t", { status: "running", totalBytes: 1000 });
     expect(progressTrack(a)).toBe(progressTrack({ ...a, bytes: 500, progress: 0.5 }));
