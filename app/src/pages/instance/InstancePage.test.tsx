@@ -401,6 +401,17 @@ describe("实例详情：头图与标签", () => {
     expect(text()).toContain("1 个有更新");
   });
 
+  it("头图底纹的花瓣全部落在让开左侧文字区的区间里：viewBox 宽 320 里的 [176, 232)", async () => {
+    await open("overview");
+    const scope = document.querySelector("h1")?.closest("section");
+    if (!scope) throw new Error("没有头图");
+    const petals = [...scope.querySelectorAll<SVGElement>("[data-lane] svg[data-glyph]")].map((p) => Number(p.style.getPropertyValue("--px")));
+    expect(petals).toHaveLength(4);
+    expect(Math.min(...petals)).toBeGreaterThanOrEqual(176);
+    // 这个实例不让开时有一片落在 298
+    expect(Math.max(...petals)).toBeLessThan(232);
+  });
+
   it("更新数晚到：Mod 标签原先没有徽标时只由标签条的徽标外壳弹出，里层不再叠一层缩放；原先挂着计数时换上来的「N 更新」由里层弹出", async () => {
     const sodiumUpdate = (): UpdateCandidate => ({
       file_name: "sodium.jar",

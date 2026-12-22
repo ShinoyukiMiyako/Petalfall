@@ -250,6 +250,13 @@ describe("资源详情：头图标签行", () => {
     expect(heroTitle()).toBe("Sodium（CurseForge）");
     expect(heroTags()[0]).toBe("Mod");
   });
+
+  it("没有预览图时，底纹的花瓣全部落在左侧文字区（卡面左 55%，viewBox 宽 320 里的 176）以外", async () => {
+    await mount();
+    const petals = [...dialog().querySelectorAll<SVGElement>("[data-lane] svg[data-glyph]")].map((p) => Number(p.style.getPropertyValue("--px")));
+    expect(petals).toHaveLength(4);
+    expect(Math.min(...petals)).toBeGreaterThanOrEqual(176);
+  });
 });
 
 describe("资源详情：默认勾选", () => {
