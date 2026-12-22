@@ -8,7 +8,8 @@
 // - 页面可以另外登记 .jar 接收方（registerJarDrop，实例的 Mod 页这么做；实例收不了 Mod 时停在哪个标签都登记，只用来说明原因）：
 //   它不独占，只拿走拖进来的 .jar，整合包、别的文件与链接仍按这里的规则走，也和外壳一样受下面第二条限制。.jar 和 .mrpack、.zip
 //   一起拖进来时 .jar 交给页面（页面此刻收不了就说明原因），.mrpack 与 .zip 照样交给外壳按内容分流。
-//   没有页面收 .jar 时交给外壳选实例；未接入选择器的外壳仍提示前往 Mod 页。
+//   没有页面收 .jar 时交给外壳选实例；未接入选择器的外壳仍提示前往 Mod 页。这时 .jar 和 .mrpack、.zip 一起拖进来，只分流后两种
+//   （问放进哪里的弹窗一次只处理一类），并说明有几个 .jar 没有添加。
 // - 页面同样可以登记资源包与光影的接收方（registerPackDrop，只有实例的资源页这么做）：拖进来的 .mrpack 与 .zip 照样按内容分流，
 //   分流的结果是资源包与光影时直接交给它，添加到这一页的实例，不再问放进哪个实例；它此刻收不了时只说明原因。存档、数据包、
 //   整合包与种类混在一起的，和别的页面一样处理。种类要松开后才认得出，拖动经过时有 .zip 就按这一页最常见的情形提示添加资源包或光影；
@@ -136,6 +137,8 @@ export interface FileDropRouting {
   rejectJars(): void;
   /** 松开了 .jar，收它的页面此刻收不了；reason 是这个原因。 */
   rejectLockedJars(reason: string): void;
+  /** 没有页面收 .jar 时它和 .mrpack、.zip 一起松开：只分流后两种，count 是没有添加的 .jar 个数。 */
+  skipJars(count: number): void;
   /** 松开的是外置登录服务器链接：打开外置登录弹窗，填好这个地址并自动执行「下一步」。 */
   openAuthServer(url: string): void;
   /** 订阅失败交给外层统一处理。 */
@@ -230,8 +233,10 @@ export function useFileDrop(port: WindowPort, routing: FileDropRouting): FileDro
             if (files.length > 0) now.openFiles(files, packTarget);
             return;
           }
-          if (files.length > 0) now.openFiles(files, packTarget);
-          else if (jars.length > 0 && now.placeJars !== undefined) now.placeJars(jars);
+          if (files.length > 0) {
+            now.openFiles(files, packTarget);
+            if (jars.length > 0) now.skipJars(jars.length);
+          } else if (jars.length > 0 && now.placeJars !== undefined) now.placeJars(jars);
           else if (jars.length === 0) now.rejectUnsupported();
           else now.rejectJars();
           return;

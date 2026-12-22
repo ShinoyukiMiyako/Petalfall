@@ -169,13 +169,21 @@ describe("窗口级拖放：外壳自己处理", () => {
     expect(launcher.state.toasts).toEqual([]);
   });
 
-  it("没有页面收 .jar 时 .jar 和整合包一起拖进来：照常导入整合包", async () => {
+  it("没有页面收 .jar 时 .jar 和整合包一起拖进来：照常导入整合包，写明有几个 .jar 没有添加", async () => {
     await mount();
     fire({ type: "enter", content: { kind: "files", paths: [JAR, PACK] } });
     expect(shell.fileDropHint).toBe("import");
-    await drop([JAR, PACK]);
+    await drop([JAR, PACK, JAR_B]);
     expect(nav.route).toEqual({ page: "discover", importFile: PACK });
-    expect(launcher.state.toasts).toEqual([]);
+    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toEqual([["warning", DROP_COPY.jarsSkipped(2), DROP_COPY.jarsSkippedBody]]);
+  });
+
+  it("没有页面收 .jar 时 .jar 和资源包一起拖进来：资源包照常问放进哪个实例，写明 .jar 没有添加", async () => {
+    ipc.overrides.set("identify_local_file", () => ({ kind: "resource_pack", folder: null }));
+    await mount();
+    await drop([JAR, "D:\\Downloads\\Faithful.zip"]);
+    expect(nav.route).toMatchObject({ page: "instance", tab: "resources", place: { kind: "packs", files: [{ path: "D:\\Downloads\\Faithful.zip", kind: "resource_pack" }] } });
+    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toEqual([["warning", DROP_COPY.jarsSkipped(1), DROP_COPY.jarsSkippedBody]]);
   });
 
   it("有浮层打开时外壳不处理：不提示、不导航、不提醒", async () => {

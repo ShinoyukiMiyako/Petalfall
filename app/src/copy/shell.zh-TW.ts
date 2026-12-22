@@ -147,6 +147,8 @@ export const DROP_COPY = {
   notImportable: { title: "無法匯入拖入的檔案", body: "只支援 .mrpack 與 .zip 檔案" },
   jarElsewhere: { title: "模組需要拖入實例的模組頁", body: "請開啟實例，切換至模組分頁後再拖入" },
   modsLocked: "目前無法新增模組",
+  jarsSkipped: (count) => `${count} 個 .jar 檔案未新增`,
+  jarsSkippedBody: "請單獨拖入 .jar 檔案",
   packsHint: "放開以新增資源包或光影",
   packsLocked: "目前無法新增資源包或光影",
   mixedTitle: "無法同時匯入不同種類的檔案",

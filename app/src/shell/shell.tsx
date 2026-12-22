@@ -815,6 +815,7 @@ function ShellCore({ children }: { children: ReactNode }) {
     rejectUnsupported: () => void actions.toast("warning", DROP_COPY.notImportable.title, DROP_COPY.notImportable.body),
     rejectJars: () => void actions.toast("warning", DROP_COPY.jarElsewhere.title, DROP_COPY.jarElsewhere.body),
     rejectLockedJars: (reason) => void actions.toast("warning", DROP_COPY.modsLocked, reason),
+    skipJars: (count) => void actions.toast("warning", DROP_COPY.jarsSkipped(count), DROP_COPY.jarsSkippedBody),
     openAuthServer: (url) => void run(() => actions.openAuthlibServer(url), ACTION_ERROR.authlib),
     reportError: (error) => void run(() => Promise.reject(error), SHELL_ACTION_ERROR.fileDrop),
   });
