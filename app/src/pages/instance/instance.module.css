@@ -1052,10 +1052,6 @@
   display: block;
 }
 
-.jvm {
-  min-height: 74px;
-}
-
 .resolutionNote {
   display: flex;
   flex-direction: column;
