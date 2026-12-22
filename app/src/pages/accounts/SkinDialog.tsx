@@ -15,7 +15,7 @@
 import { useIsPresent } from "framer-motion";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AccountFigure } from "../../art/skin/AccountFigure";
-import type { SkinModel, SkinSource } from "../../art/skin/layout";
+import type { FigureScale, SkinModel, SkinSource } from "../../art/skin/layout";
 import { ACTION_ERROR, APP_NOT_APPROVED, MSA_CLIENT_ID_MISSING } from "../../copy/flows";
 import type { Account } from "../../domain/adapt";
 import { useShell } from "../../shell/shell";
@@ -210,7 +210,7 @@ function routeProblem(ctx: ChangeContext, problem: AccountProblem): void {
 }
 
 export function SkinDialog({ account, online, onClose }: SkinDialogProps) {
-  const { pickFile, confirm, copyText, registerFileDrop } = useShell();
+  const { pickFile, confirm, copyText, registerFileDrop, tier } = useShell();
   const actions = useLauncherActions();
   const run = useRunner();
   const changing = useSkinChanging().has(account.uuid);
@@ -252,6 +252,8 @@ export function SkinDialog({ account, online, onClose }: SkinDialogProps) {
   const currentModel: SkinModel = current === null || current === "loading" ? "wide" : current.model;
   const nextSkin: SkinSource = draft === null ? current : { kind: "draft", key: draft.key, model, hat: draft.hat };
   const hint = fileProblem === null ? SKIN_COPY.pickHint : fileProblem;
+  // 窄档窗口矮：新皮肤的立绘降一档，「选择图片」与体型留在首屏里
+  const nextScale: FigureScale = tier === "compact" ? 5 : 6;
 
   const offlineReason = online ? undefined : SKIN_COPY.needsNetwork;
   const blockedReason = blocked && server !== null ? SKIN_COPY.notAllowedReason(server) : undefined;
@@ -449,7 +451,7 @@ export function SkinDialog({ account, online, onClose }: SkinDialogProps) {
           </figure>
           <figure className={styles.stage} data-slot="next" data-over={(over && pickReason === undefined) || undefined}>
             <figcaption className={styles.caption}>{SKIN_COPY.next}</figcaption>
-            <AccountFigure uuid={account.uuid} skin={nextSkin} scale={6} interactive />
+            <AccountFigure uuid={account.uuid} skin={nextSkin} scale={nextScale} interactive />
           </figure>
         </div>
         <div className={styles.controls} data-blocked={blocked || undefined}>

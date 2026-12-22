@@ -6,16 +6,11 @@
   gap: var(--sk-space-16);
 }
 
-/* 当前皮肤窄、新皮肤宽：新皮肤立绘大一档，还能拖动转身 */
+/* 当前皮肤窄、新皮肤宽：新皮肤立绘大一档，还能拖动转身。弹窗宽度各档相同，窄档照样并排，只是新皮肤的立绘小一档 */
 .stages {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   gap: var(--sk-space-12);
-}
-
-/* 窄档弹窗宽不够两格并排放下大立绘：上下排，各占整行 */
-:global(:root[data-sk-tier="compact"]) .stages {
-  grid-template-columns: minmax(0, 1fr);
 }
 
 /* 两格同高（网格同一行），立绘脚底贴着各自的底边：大小两个立绘站在同一条地面上 */
