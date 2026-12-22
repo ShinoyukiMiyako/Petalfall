@@ -1025,6 +1025,11 @@ button.weekDay:focus-visible {
   min-height: calc(var(--sk-lh-body) + 2 * var(--sk-lh-caption));
 }
 
+/* 窄档连不上的行不画信号格，文字列把那一格也占上，后面的按钮仍与别的行对齐 */
+.serverText[data-spread] {
+  grid-column: span 2;
+}
+
 .serverDetail {
   display: flex;
   flex-direction: column;
@@ -1104,6 +1109,13 @@ button.weekDay:focus-visible {
   overflow-wrap: anywhere;
 }
 
+/* 上面已经有一行「无法连接」时只留一行，整行仍是三行高 */
+.ping + .serverLastSeen {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .onlineDot {
   flex: none;
   width: var(--home-online-dot);
@@ -1171,12 +1183,6 @@ button.weekDay:focus-visible {
 
 .ping[data-state="unreachable"] {
   color: var(--sk-danger);
-}
-
-/* 这张卡在 compact（span 5）与 wide（span 3）两档最窄：「加入」保留文字按钮，延迟文字先让位，只留信号格 */
-:root[data-sk-tier="compact"] .ping,
-:root[data-sk-tier="wide"] .ping {
-  display: none;
 }
 
 .serverJoin {

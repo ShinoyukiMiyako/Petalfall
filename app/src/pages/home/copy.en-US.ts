@@ -156,6 +156,7 @@ export const HOME_COPY = {
   online: (online: number, max: number) => `${formatCount(online)}/${formatCount(max)} online`,
   lastOnline: (relative: string, online: number) => `${formatCount(online)}\u00a0online ${relative}`,
   latency: (ms: number) => `${ms} ms`,
+  latencyLabel: (ms: number) => `Latency: ${ms} ms`,
   unreachable: "Unreachable",
   pinging: "Pinging…",
   copyAddress: "Copy address",

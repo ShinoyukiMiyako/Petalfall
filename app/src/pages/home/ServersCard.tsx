@@ -48,6 +48,7 @@ import { Select } from "../../ui/Select";
 import { Skeleton } from "../../ui/Skeleton";
 import { TextInput } from "../../ui/TextInput";
 import { Thumb } from "../../ui/Thumb";
+import { Tooltip } from "../../ui/Tooltip";
 import { HOME_COPY } from "./copy";
 import { SKELETON_SIZE } from "./layout";
 import { PinAddressDialog } from "./PinAddressDialog";
@@ -593,7 +594,7 @@ function blockReason(instanceId: string, block: JoinBlock): string {
 }
 
 function ServerRowView({ row, join, instanceGone, candidates, selectedInstanceId, busy, savesBusy, admissions, onEdit, orderItems, onUnpin }: ServerRowViewProps) {
-  const { copyText } = useShell();
+  const { copyText, tier } = useShell();
   const actions = useLauncherActions();
   const run = useRunner();
   const now = useNow(30_000);
@@ -682,11 +683,17 @@ function ServerRowView({ row, join, instanceGone, candidates, selectedInstanceId
 
   const signal = row.signal;
   const lit = signal.kind === "online" ? signal.bars : 0;
+  // 这张卡在 compact（span 5）与 wide（span 3）两档最窄：在线时的延迟数字让位给名称，由信号格的名称与提示说出来；
+  // 「无法连接」是结论，不能省，改写进文字列的第二行，那几格不亮的信号也不再画
+  const narrow = tier !== "regular";
+  const latencyLabel = narrow && signal.kind === "online" ? HOME_COPY.latencyLabel(signal.latencyMs) : undefined;
+  const unreachableInText = narrow && signal.kind === "unreachable";
+  const lastSeen = row.population.kind === "last-seen" ? HOME_COPY.lastOnline(formatRelative(row.population.at, now), row.population.online) : null;
 
   return (
     <>
       <Thumb url={row.favicon} kind="server" hue={serverHue(row.address)} size={40} />
-      <div className={s.serverText}>
+      <div className={s.serverText} data-spread={unreachableInText || undefined}>
         <span className={s.serverName} title={detailsShown && row.versionName !== null ? `${row.name} · ${row.versionName}` : row.name}>
           <span className={s.ellipsis}>{row.name}</span>
           {detailsShown && row.versionName !== null && (
@@ -714,26 +721,44 @@ function ServerRowView({ row, join, instanceGone, candidates, selectedInstanceId
                   <span className={s.ellipsis}>{HOME_COPY.online(row.population.online, row.population.max)}</span>
                 </span>
               )}
-              {row.population.kind === "last-seen" && (
-                <span className={s.serverLastSeen}>{HOME_COPY.lastOnline(formatRelative(row.population.at, now), row.population.online)}</span>
+              {unreachableInText && (
+                <span className={s.ping} data-state="unreachable">
+                  {HOME_COPY.unreachable}
+                </span>
+              )}
+              {lastSeen !== null && (
+                <span className={s.serverLastSeen} title={lastSeen}>
+                  {lastSeen}
+                </span>
               )}
             </>
           )}
         </Loadable>
       </div>
-      <span className={s.serverSide}>
-        <span className={s.signal} data-state={signal.kind} data-quality={signal.kind === "online" ? signal.quality : undefined} aria-hidden="true">
-          {Array.from({ length: SIGNAL_BARS }, (_, i) => (
-            <span key={i} className={s.signalBar} data-level={i + 1} data-on={i < lit || undefined} />
-          ))}
+      {!unreachableInText && (
+        <span className={s.serverSide}>
+          <Tooltip content={latencyLabel} disabled={latencyLabel === undefined}>
+            <span
+              className={s.signal}
+              data-state={signal.kind}
+              data-quality={signal.kind === "online" ? signal.quality : undefined}
+              role={latencyLabel === undefined ? undefined : "img"}
+              aria-label={latencyLabel}
+              aria-hidden={latencyLabel === undefined || undefined}
+            >
+              {Array.from({ length: SIGNAL_BARS }, (_, i) => (
+                <span key={i} className={s.signalBar} data-level={i + 1} data-on={i < lit || undefined} />
+              ))}
+            </span>
+          </Tooltip>
+          {/* 暂停测速时不逐台写字：副标题已经整体说明本机离线 */}
+          {signal.kind !== "paused" && latencyLabel === undefined && (
+            <span className={s.ping} data-state={signal.kind}>
+              {signal.kind === "online" ? HOME_COPY.latency(signal.latencyMs) : signal.kind === "unreachable" ? HOME_COPY.unreachable : HOME_COPY.pinging}
+            </span>
+          )}
         </span>
-        {/* 暂停测速时不逐台写字：副标题已经整体说明本机离线 */}
-        {signal.kind !== "paused" && (
-          <span className={s.ping} data-state={signal.kind}>
-            {signal.kind === "online" ? HOME_COPY.latency(signal.latencyMs) : signal.kind === "unreachable" ? HOME_COPY.unreachable : HOME_COPY.pinging}
-          </span>
-        )}
-      </span>
+      )}
       <span ref={joinRef} className={s.serverJoin}>
         <Button
           variant="secondary"

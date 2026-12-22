@@ -146,6 +146,7 @@ export const HOME_COPY = {
   online: (online: number, max: number) => `線上 ${formatCount(online)}/${formatCount(max)}`,
   lastOnline: (relative: string, online: number) => `${relative} ${`${formatCount(online)} 人在線上`.replaceAll(" ", "\u00a0")}`,
   latency: (ms: number) => `${ms} ms`,
+  latencyLabel: (ms: number) => `延遲 ${ms} ms`,
   unreachable: "無法連線",
   pinging: "測速中",
   copyAddress: "複製位址",
