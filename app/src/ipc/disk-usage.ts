@@ -67,6 +67,8 @@ export interface SkippedCacheDto {
 export interface CleanCacheResultDto {
   files: number;
   bytes: number;
+  /** 删不掉而跳过的文件数。 */
+  failed_files: number;
   /** 没有清理的文件夹。 */
   skipped: SkippedCacheDto[];
 }

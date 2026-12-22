@@ -82,6 +82,8 @@ pub(crate) async fn disk_usage_with(facade: &Facade) -> Result<DiskUsageDto, Com
 pub struct CleanCacheResultDto {
     pub files: u64,
     pub bytes: u64,
+    /// 删不掉而跳过的文件数。
+    pub failed_files: u64,
     /// 没有清理的目录。
     pub skipped: Vec<SkippedCacheDto>,
 }
@@ -122,6 +124,7 @@ fn clean_cache_dto(outcome: CleanCacheOutcome) -> CleanCacheResultDto {
     CleanCacheResultDto {
         files: outcome.files,
         bytes: outcome.bytes,
+        failed_files: outcome.failed_files,
         skipped: outcome
             .skipped
             .into_iter()
@@ -306,7 +309,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             serde_json::to_value(done).unwrap(),
-            json!({"files": 1, "bytes": 3, "skipped": []})
+            json!({"files": 1, "bytes": 3, "failed_files": 0, "skipped": []})
         );
         assert!(!exists(&retry));
     }
@@ -347,13 +350,16 @@ mod tests {
         let dto = clean_cache_dto(CleanCacheOutcome {
             files: 0,
             bytes: 0,
+            failed_files: 3,
             skipped: vec![
                 skipped("modpacks", CacheSkipReason::Linked),
                 skipped("meta", CacheSkipReason::Protected),
             ],
         });
+        let dto = serde_json::to_value(dto).unwrap();
+        assert_eq!(dto["failed_files"], json!(3));
         assert_eq!(
-            serde_json::to_value(dto).unwrap()["skipped"],
+            dto["skipped"],
             json!([
                 {"path": "modpacks", "reason": "linked"},
                 {"path": "meta", "reason": "protected"},
