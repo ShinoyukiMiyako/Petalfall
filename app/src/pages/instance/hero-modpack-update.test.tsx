@@ -40,6 +40,7 @@ const SETTINGS: InstanceSettingsDto = {
   jvm_args: "",
   resolution: { width: 854, height: 480 },
   fullscreen: false,
+  window_follows_global: null,
 };
 const MODRINTH_PACK: InstanceModpackDto = { platform: "modrinth", project_id: "1KVo5zza", version_id: "fo-620", name: "Fabulously Optimized", version: "6.2.0" };
 /** 检查要先读到跟随级别；用例默认「提示」。 */

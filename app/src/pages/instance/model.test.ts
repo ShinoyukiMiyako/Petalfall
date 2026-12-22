@@ -28,6 +28,8 @@ import {
   effectiveMemoryMb,
   enabledFileName,
   filterMods,
+  followsGlobalWindow,
+  globalWindow,
   hasFlags,
   hasGraphicsClue,
   heldInstallStage,
@@ -659,6 +661,20 @@ describe("窗口分辨率", () => {
     expect(parseDimension(" 1080 ", RESOLUTION_LIMITS.height)).toBe(1080);
     expect(parseDimension("10.5", RESOLUTION_LIMITS.height)).toBeNull();
     expect(parseDimension("", RESOLUTION_LIMITS.height)).toBeNull();
+  });
+
+  it("窗口跟不跟随全局：记过选择以选择为准；没记过的旧设置只在未全屏且为 1280×720 时算跟随", () => {
+    const size = (width: number, height: number) => ({ width, height });
+    expect(followsGlobalWindow({ windowFollowsGlobal: null, resolution: size(1280, 720), fullscreen: false })).toBe(true);
+    expect(followsGlobalWindow({ windowFollowsGlobal: null, resolution: size(1280, 720), fullscreen: true })).toBe(false);
+    expect(followsGlobalWindow({ windowFollowsGlobal: null, resolution: size(1280, 800), fullscreen: false })).toBe(false);
+    expect(followsGlobalWindow({ windowFollowsGlobal: false, resolution: size(1280, 720), fullscreen: false })).toBe(false);
+    expect(followsGlobalWindow({ windowFollowsGlobal: true, resolution: size(1920, 1080), fullscreen: true })).toBe(true);
+  });
+
+  it("全局没指定尺寸时按 1280×720", () => {
+    expect(globalWindow({ defaultResolution: null, defaultFullscreen: true })).toEqual({ resolution: { width: 1280, height: 720 }, fullscreen: true });
+    expect(globalWindow({ defaultResolution: { width: 1920, height: 1080 }, defaultFullscreen: false })).toEqual({ resolution: { width: 1920, height: 1080 }, fullscreen: false });
   });
 });
 

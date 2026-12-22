@@ -1340,6 +1340,7 @@ describe("下载任务页：分步任务的两条进度条", () => {
       jvm_args: "",
       resolution: { width: 854, height: 480 },
       fullscreen: false,
+      window_follows_global: null,
     };
     ipc.overrides.set("get_instance_settings", () => settings);
     ipc.overrides.set("set_instance_settings", (args) => args.settings);

@@ -241,6 +241,7 @@ const settings: InstanceSettingsDto = {
   jvm_args: "",
   resolution: { width: 854, height: 480 },
   fullscreen: false,
+  window_follows_global: null,
 };
 
 const crash: CrashReportDto = {

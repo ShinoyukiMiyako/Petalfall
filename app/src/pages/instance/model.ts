@@ -445,6 +445,20 @@ export const RESOLUTION_PRESETS: readonly { width: number; height: number }[] = 
   { width: 1920, height: 1080 },
 ];
 
+/** 哪里都没指定时的窗口尺寸，与后端 Resolution::default() 一致。 */
+export const DEFAULT_RESOLUTION = { width: 1280, height: 720 } as const;
+
+/** 窗口尺寸与全屏是否跟随全局。没记过选择的旧设置与后端同一个推断：未全屏且仍是默认尺寸，视为没改过、跟随全局。 */
+export function followsGlobalWindow({ windowFollowsGlobal, resolution, fullscreen }: Pick<InstanceSettings, "windowFollowsGlobal" | "resolution" | "fullscreen">): boolean {
+  if (windowFollowsGlobal !== null) return windowFollowsGlobal;
+  return !fullscreen && resolution.width === DEFAULT_RESOLUTION.width && resolution.height === DEFAULT_RESOLUTION.height;
+}
+
+/** 跟随全局的实例启动时用的窗口尺寸与全屏。 */
+export function globalWindow({ defaultResolution, defaultFullscreen }: Pick<Settings, "defaultResolution" | "defaultFullscreen">): Pick<InstanceSettings, "resolution" | "fullscreen"> {
+  return { resolution: defaultResolution === null ? DEFAULT_RESOLUTION : defaultResolution, fullscreen: defaultFullscreen };
+}
+
 /** 输入框里的像素值：只认十进制整数且在范围内，否则为 null（提交时恢复原值）。 */
 export function parseDimension(text: string, limit: { min: number; max: number }): number | null {
   const trimmed = text.trim();

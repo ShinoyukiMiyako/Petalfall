@@ -223,6 +223,8 @@ export interface InstanceSettingsDto {
   /** 宽 320-7680、高 240-4320。 */
   resolution: { width: number; height: number };
   fullscreen: boolean;
+  /** 窗口尺寸与全屏是否跟随全局；null 是没记过选择的旧设置，未全屏且为 1280×720 时视为跟随。 */
+  window_follows_global: boolean | null;
 }
 
 export type GameModeDto = "survival" | "creative" | "adventure" | "spectator" | "hardcore";

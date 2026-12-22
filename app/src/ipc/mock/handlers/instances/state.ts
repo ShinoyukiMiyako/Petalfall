@@ -113,6 +113,7 @@ export function defaultSettings(): InstanceSettingsDto {
     jvm_args: "",
     resolution: { width: 1280, height: 720 },
     fullscreen: false,
+    window_follows_global: null,
   };
 }
 

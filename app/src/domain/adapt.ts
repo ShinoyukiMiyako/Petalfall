@@ -425,6 +425,8 @@ export interface InstanceSettings {
   jvmArgs: string;
   resolution: { width: number; height: number };
   fullscreen: boolean;
+  /** 窗口尺寸与全屏是否跟随全局；null 是没记过选择的旧设置，是否跟随由 followsGlobalWindow 推断。 */
+  windowFollowsGlobal: boolean | null;
 }
 
 export function instanceSettingsFromDto(dto: InstanceSettingsDto): InstanceSettings {
@@ -440,6 +442,7 @@ export function instanceSettingsFromDto(dto: InstanceSettingsDto): InstanceSetti
     jvmArgs: dto.jvm_args,
     resolution: { width: dto.resolution.width, height: dto.resolution.height },
     fullscreen: dto.fullscreen,
+    windowFollowsGlobal: dto.window_follows_global,
   };
 }
 
@@ -456,6 +459,7 @@ export function instanceSettingsToDto(settings: InstanceSettings): InstanceSetti
     jvm_args: settings.jvmArgs,
     resolution: { width: settings.resolution.width, height: settings.resolution.height },
     fullscreen: settings.fullscreen,
+    window_follows_global: settings.windowFollowsGlobal,
   };
 }
 

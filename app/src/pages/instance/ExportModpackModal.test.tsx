@@ -281,6 +281,7 @@ beforeEach(() => {
     jvm_args: "",
     resolution: { width: 854, height: 480 },
     fullscreen: false,
+    window_follows_global: null,
   }));
   ipc.overrides.set("list_mods", () => []);
   ipc.overrides.set("check_updates", () => ({ checked: [], candidates: [] }));

@@ -24,7 +24,7 @@ const B = "E:\\HMCL\\.minecraft";
 const ELSEWHERE = `此任务发起于游戏目录 ${A}，请切换回该目录后重试`;
 const UNKNOWN = "此任务记录来自旧版本，缺少发起时的游戏目录，因此不能重试。如有需要，请重新发起";
 const JDK_21: InstalledRuntimeDto = { component: "java-runtime-delta", version: { major: 21, minor: 0, security: 5, patch: 0, build: 11, raw: "21.0.5" }, java_executable: "C:/jdk21/bin/java.exe" };
-const SETTINGS = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
+const SETTINGS = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false, window_follows_global: null };
 
 let store: LauncherStore;
 let instances: InstanceDto[];
