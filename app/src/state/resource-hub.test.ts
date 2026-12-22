@@ -294,6 +294,25 @@ it("游戏退出：这一局截的图与在游戏里改的包都要出现；正�
   for (const stop of stops) stop();
 });
 
+describe("共用截图", () => {
+  const shared = [screenshotsKey("生存"), screenshotsKey("创造")];
+
+  it("切换开关：各实例与资源库的截图重读，资源包不动", async () => {
+    ipc.overrides.set("update_config", () => null);
+    const refetched = await watching([...shared, "content:生存:packs", ...HUB]);
+    await store.actions.updateSettings({ sharedScreenshots: true });
+    await settle();
+    expect(refetched()).toEqual([...shared, SHOTS]);
+  });
+
+  it("游戏退出：接到共用文件夹的别的实例也看得到这一局的截图，一起重读", async () => {
+    const refetched = await watching(shared);
+    emit(GAME_EXIT_EVENT, { session_id: "launch-生存", version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 1_800_000 });
+    await settle();
+    expect(refetched()).toEqual(shared);
+  });
+});
+
 describe("截图移至回收站", () => {
   const shared = [screenshotsKey("生存"), screenshotsKey("创造")];
 
@@ -313,11 +332,20 @@ describe("截图移至回收站", () => {
     expect(stale([SHOTS, ...shared])).toEqual([SHOTS, ...shared]);
   });
 
-  it("实例页里移走截图：资源库的截图重读，包不动", async () => {
-    await visited(HUB);
+  it("实例页里移走截图：各实例与资源库的截图重读，包不动", async () => {
     ipc.overrides.set("trash_screenshots", () => 1);
-    expect(await trashScreenshots("生存", ["a.png"])).toBe(1);
-    expect(stale(HUB)).toEqual([SHOTS]);
+    const refetched = await watching([...shared, ...HUB]);
+    expect(await trashScreenshots("生存", ["a.png"], ["生存", "创造"])).toBe(1);
+    await settle();
+    expect(refetched()).toEqual([...shared, SHOTS]);
+  });
+
+  it("实例页里移到一半失败：错误照常抛出，各实例的列表同样重读", async () => {
+    ipc.overrides.set("trash_screenshots", () => Promise.reject(new IpcError("io", "文件正被占用")));
+    const refetched = await watching(shared);
+    await expect(trashScreenshots("生存", ["a.png", "b.png"], ["生存", "创造"])).rejects.toMatchObject({ code: "io" });
+    await settle();
+    expect(refetched()).toEqual(shared);
   });
 });
 

@@ -36,13 +36,21 @@ export function revealScreenshot(id: string, fileName: string): Promise<void> {
   return revealCommand(id, fileName);
 }
 
-/** 移至回收站，返回实际移走的张数；列表与资源库汇总的截图随之重读。 */
-export async function trashScreenshots(id: string, fileNames: readonly string[]): Promise<number> {
+/** 这些实例的截图列表与资源库汇总的截图一起重读。 */
+export function screenshotsChanged(instanceIds: Iterable<string>): void {
+  for (const id of new Set(instanceIds)) invalidate(screenshotsKey(id));
+  invalidate("resource-hub:screenshots");
+}
+
+/**
+ * 移至回收站，返回实际移走的张数。instanceIds 是列表里的全部实例，它们的截图列表都重读：不隔离的实例共用一个截图目录，开着
+ * 共用截图时隔离的实例也接到那里，而这条接线在启动时才建、才拆，界面从设置推断不出此刻哪几个实例看得到这些截图。
+ */
+export async function trashScreenshots(id: string, fileNames: readonly string[], instanceIds: readonly string[]): Promise<number> {
   try {
     return await trashCommand(id, fileNames);
   } finally {
     // 失败时也可能已经移走了前面几张
-    invalidate(screenshotsKey(id));
-    invalidate("resource-hub:screenshots");
+    screenshotsChanged([id, ...instanceIds]);
   }
 }
