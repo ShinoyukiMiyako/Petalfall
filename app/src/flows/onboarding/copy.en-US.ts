@@ -100,7 +100,7 @@ export const JAVA_STEP_COPY = {
 
 export const ACCOUNT_STEP_COPY = {
   added: "Added",
-  addMore: "Add another",
+  addOther: "Add another account",
   offlineReason: "Connect to the internet to sign in",
   loginFailed: "Couldn't open the sign-in dialog",
 } satisfies Copy<typeof zh.ACCOUNT_STEP_COPY>;

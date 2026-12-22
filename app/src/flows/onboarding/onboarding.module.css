@@ -263,6 +263,36 @@
 }
 
 /*
+ * 下面还有内容时，底栏上沿渐隐一截，提示可以往下滚；滚到底时淡掉。贴在可视区下沿、不占高度，也不盖住滚动条。
+ * 深浅由滚动位置驱动：内容不溢出时滚动时间轴不生效，停在 opacity: 0
+ */
+.scroll::after {
+  content: "";
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: block;
+  height: var(--sk-space-24);
+  margin-top: calc(-1 * var(--sk-space-24));
+  background: var(--sk-surface);
+  mask-image: linear-gradient(to bottom, transparent, black);
+  opacity: 0;
+  pointer-events: none;
+  animation: moreBelow linear both;
+  animation-timeline: scroll();
+  animation-range: calc(100% - var(--sk-space-24)) 100%;
+}
+
+@keyframes moreBelow {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/*
  * 定位基准：退场中的按钮脱离布局后按这里定位，原地淡出。不能放在两侧按钮组上：右侧那组被推到右端、
  * 宽度随内容变，「跳过其余设置」离开时组从左侧收窄，退场层还按旧的左偏移摆，会落到主按钮上被盖住。底栏的左缘与上缘都不动
  */
@@ -540,20 +570,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-8);
-}
-
-/*
- * 「继续添加」的常驻槽：弹性盒让按钮不落在行框里，槽与按钮同高。点掉后按钮留在原处淡出，
- * 标题行的高度仍由它撑着，不从按钮高落到文字高。
- */
-.addMore {
-  display: flex;
-  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
-}
-
-.addMore[data-spent] {
-  opacity: 0;
-  transition: opacity var(--sk-dur-out) var(--sk-ease-in);
 }
 
 .accountChips {

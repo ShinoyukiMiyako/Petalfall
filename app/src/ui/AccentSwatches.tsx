@@ -21,15 +21,17 @@ export interface AccentSwatchesProps {
   onChange: (accent: PreviewAccent) => void;
   /** 单选组的名称，即所在卡片的标题（「强调色」）。 */
   ariaLabel: string;
+  /** 紧凑档：色块缩小，名称排到它右边，整组只占一行的高度。给首次启动向导这类高度有限的地方用。 */
+  compact?: boolean;
 }
 
-export function AccentSwatches({ value, options, onChange, ariaLabel }: AccentSwatchesProps) {
+export function AccentSwatches({ value, options, onChange, ariaLabel, compact = false }: AccentSwatchesProps) {
   if (new Set(options.map((o) => o.value)).size !== options.length) throw new Error("AccentSwatches 的选项里有重复的强调色");
   const roving = useRovingGroup(options, value, onChange, false);
   // 减少动画时缩放是一步到位的，对勾只淡入淡出
   const swap = useReducedMotionConfig() === true ? faceSwap.reduced : faceSwap.pop;
   return (
-    <div role="radiogroup" aria-label={ariaLabel} className={styles.swatches} onKeyDown={roving.onKeyDown}>
+    <div role="radiogroup" aria-label={ariaLabel} className={styles.swatches} data-compact={compact || undefined} onKeyDown={roving.onKeyDown}>
       {options.map((option, i) => {
         const checked = option.value === value;
         return (

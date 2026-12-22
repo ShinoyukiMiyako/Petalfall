@@ -400,13 +400,14 @@ describe("首次启动向导：推进与收尾", () => {
     expect(title()).toBe("游戏文件的存放位置");
   });
 
-  it("第三步加上第一个账户：「已添加」区淡入，三张选项卡原地淡出、换成一行按钮；「继续添加」再交叉换回选项卡", async () => {
+  it("第三步加上第一个账户：「已添加」区淡入，三张选项卡原地淡出，换成标着「添加其他账户」的一行按钮", async () => {
     ipc.overrides.set("list_accounts", () => []);
     ipc.overrides.set("current_account", () => null);
     await mount();
     await click(button("下一步"));
     await click(button("下一步"));
     expect(all("button[data-kind]").every((b) => b.closest("[inert]") === null)).toBe(true);
+    expect(text()).not.toContain("添加其他账户");
 
     // 登录弹窗里添加成功后账户切片重读
     ipc.overrides.delete("list_accounts");
@@ -421,13 +422,11 @@ describe("首次启动向导：推进与收尾", () => {
     expect(all("button[data-kind]").every((b) => b.closest("[inert]") !== null)).toBe(true);
     expect(button("离线账户").closest("div[style]")?.getAttribute("style")).toContain("opacity: 0");
 
-    const addMore = button("继续添加");
-    await click(addMore);
-    expect(all("button").filter((b) => b.textContent?.trim() === "继续添加").every((b) => b.closest("[inert]") !== null)).toBe(true);
-    // 点掉的按钮不离开布局：还是同一颗、留在标题行的常驻槽里淡出，行高由它撑着
-    expect(addMore.isConnected).toBe(true);
-    expect(addMore.closest("[data-spent]")?.hasAttribute("inert")).toBe(true);
-    expect(all("button[data-kind]").some((b) => b.closest("[inert]") === null)).toBe(true);
+    // 按钮上只有登录方式的名称，「添加」由小标题说，分组以它命名；「已添加」区里不再另放一颗添加按钮
+    const group = button("离线账户").closest('[role="group"][aria-labelledby]');
+    expect(document.getElementById(group?.getAttribute("aria-labelledby") ?? "")?.textContent).toBe("添加其他账户");
+    expect([...(group?.querySelectorAll("button") ?? [])].map(visibleText)).toEqual(["微软账户", "离线账户", "外置登录"]);
+    expect(added.querySelectorAll("button")).toHaveLength(0);
   });
 
   it("第三步已添加的账户在本机没有原版材质：头像画这个账户的人偶，不是空白", async () => {
@@ -492,7 +491,7 @@ describe("首次启动向导：推进与收尾", () => {
     const MODERN: ArtStatusDto = { source: { version_id: "1.21.4", degraded: false, legacy_skins: false }, panorama: false };
     const NOTE = "本机暂无原版材质，无法显示默认皮肤。";
     let drawn: string[];
-    /** 「已添加」区下面那一行的说明；退场中（inert）的不算。 */
+    /** 添加按钮下面那一行的说明；退场中（inert）的不算。 */
     const note = () => all("p").find((p) => p.textContent === NOTE && p.closest("[inert]") === null);
     const addedSection = () => all("section").find((section) => section.textContent?.startsWith("已添加") && section.closest("[inert]") === null);
     const avatars = () => [...(addedSection()?.querySelectorAll<HTMLElement>('[data-sk-art="skin"]') ?? [])];
@@ -518,7 +517,7 @@ describe("首次启动向导：推进与收尾", () => {
       expect(getArtDownloadState()).toEqual({ phase: "idle" });
     });
 
-    it("本机没有材质源：「已添加」区下面一行说明加幽灵按钮，排在登录选项之前", async () => {
+    it("本机没有材质源：最下面一行说明加幽灵按钮，已添加的账户与添加按钮挨在一起，它排在两者之后", async () => {
       await mount();
       await click(button("下一步"));
       await click(button("下一步"));
@@ -528,7 +527,7 @@ describe("首次启动向导：推进与收尾", () => {
       expect([download.dataset.variant, download.dataset.size]).toEqual(["ghost", "sm"]);
       const added = addedSection() as HTMLElement;
       const options = button("离线账户");
-      expect([added.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING, line.compareDocumentPosition(options) & Node.DOCUMENT_POSITION_FOLLOWING]).toEqual([
+      expect([added.compareDocumentPosition(options) & Node.DOCUMENT_POSITION_FOLLOWING, options.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING]).toEqual([
         Node.DOCUMENT_POSITION_FOLLOWING,
         Node.DOCUMENT_POSITION_FOLLOWING,
       ]);
@@ -627,7 +626,7 @@ describe("首次启动向导：推进与收尾", () => {
       expect(launcher.state.login).toMatchObject({ kind: "offline" });
     });
 
-    it("已有账户：收起后的按钮行里微软账户同样不可用，点了不发起登录", async () => {
+    it("已有账户：按钮行里微软账户同样不可用，点了不发起登录", async () => {
       await mount();
       await click(button("下一步"));
       await click(button("下一步"));
@@ -771,11 +770,9 @@ describe("首次启动向导：推进与收尾", () => {
       ["day", "sakura"],
       ["night", "sakura"],
     ]);
-    expect(all('[role="radiogroup"][aria-label="明暗"] [role="radio"]').map((r) => r.textContent)).toEqual([
-      "日樱浅粉白底，适合白天",
-      "夜樱深紫灰底与紫水晶点缀",
-      "跟随系统随 Windows 的明暗切换",
-    ]);
+    // 紧凑档不带说明，三项选项才能在默认窗口里一屏看全
+    expect(all('[role="radiogroup"][aria-label="明暗"] [role="radio"]').map((r) => r.textContent)).toEqual(["日樱", "夜樱", "跟随系统"]);
+    expect(all('[role="radiogroup"]').map((g) => g.hasAttribute("data-compact"))).toEqual([true, true]);
     expect(all('[role="radiogroup"][aria-label="强调色"] [data-tint]').map((p) => p.getAttribute("data-tint"))).toEqual(["sakura", "amethyst", "moss"]);
     const night = all<HTMLButtonElement>('[role="radio"]').find((b) => b.textContent?.startsWith("夜樱"));
     if (night === undefined) throw new Error("没有夜樱选项");
