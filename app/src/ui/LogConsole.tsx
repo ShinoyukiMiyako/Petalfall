@@ -799,7 +799,7 @@ export function LogConsole({
               {onOpenFolder !== undefined && (
                 <IconButton icon="folder" label={LOG_COPY.openFolder} size="sm" disabledReason={openFolderDisabledReason} onClick={onOpenFolder} />
               )}
-              <IconButton icon="list" label={LOG_COPY.wrap} size="sm" pressed={wrap} onClick={() => setWrap((w) => !w)} />
+              <IconButton icon="text-wrap" label={LOG_COPY.wrap} size="sm" pressed={wrap} onClick={() => setWrap((w) => !w)} />
             </>
           }
         />

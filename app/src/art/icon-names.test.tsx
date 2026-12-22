@@ -13,7 +13,7 @@ const REGISTERED = [
   "win-min", "win-max", "win-restore", "win-close",
   // 通用操作
   "play", "stop", "pause", "x", "check", "minus", "edit", "copy", "trash", "refresh", "rollback", "upload", "external", "link",
-  "pin", "pin-off", "filter", "sort", "grid", "list", "sliders", "switch", "wrench", "sparkle", "zap", "eye", "help",
+  "pin", "pin-off", "filter", "sort", "grid", "list", "text-wrap", "sliders", "switch", "wrench", "sparkle", "zap", "eye", "help",
   // 状态与反馈
   "check-circle", "x-circle", "alert", "info", "clock", "history", "bug", "cloud-off", "signal", "activity",
   // 数据与元信息
@@ -44,8 +44,8 @@ function svgOf(name: IconName, size?: IconSize): SVGSVGElement {
 const usableSizes = (def: IconDef) => ICON_SIZES.filter((s) => (def.only === undefined || s === def.only) && (def.min === undefined || s >= def.min));
 
 describe("图标清单", () => {
-  it("路径表与清单逐项一致（101 个，顺序相同）", () => {
-    expect(REGISTERED).toHaveLength(101);
+  it("路径表与清单逐项一致（102 个，顺序相同）", () => {
+    expect(REGISTERED).toHaveLength(102);
     expect(ICON_NAMES).toEqual(REGISTERED);
   });
 
