@@ -3,7 +3,7 @@
 import { globalScreenshotFromDto, type GlobalScreenshot } from "../../domain/screenshots";
 import * as hubIpc from "../../ipc/resource-hub";
 import { DISK_USAGE_RESOURCE } from "../disk-usage";
-import { invalidate, useResource, type ResourceResult } from "../resource";
+import { invalidate, usePeekResource, useResource, type ResourceResult } from "../resource";
 
 export type {
   DeduplicatePacksResultDto,
@@ -17,12 +17,24 @@ export type {
 
 export const RESOURCE_HUB_RESOURCE = "resource-hub";
 
+export const GLOBAL_SCREENSHOTS_RESOURCE = `${RESOURCE_HUB_RESOURCE}:screenshots`;
+
 export function useGlobalScreenshots(): ResourceResult<GlobalScreenshot[]> {
-  return useResource(`${RESOURCE_HUB_RESOURCE}:screenshots`, async () => (await hubIpc.listAllScreenshots()).map(globalScreenshotFromDto));
+  return useResource(GLOBAL_SCREENSHOTS_RESOURCE, async () => (await hubIpc.listAllScreenshots()).map(globalScreenshotFromDto));
 }
 
 export function useGlobalPacks(kind: hubIpc.PackKindDto): ResourceResult<hubIpc.GlobalPackCatalogDto> {
   return useResource(`${RESOURCE_HUB_RESOURCE}:packs:${kind}`, () => hubIpc.listGlobalPacks(kind));
+}
+
+/** 此刻已经取到的截图，只看不取：页签角标用。列一次要读遍全部实例的文件，不为显示一个数字发请求。 */
+export function useKnownGlobalScreenshots(): GlobalScreenshot[] | undefined {
+  return usePeekResource<GlobalScreenshot[]>(GLOBAL_SCREENSHOTS_RESOURCE);
+}
+
+/** 此刻已经取到的资源包或光影目录，只看不取，用途同上。 */
+export function useKnownGlobalPacks(kind: hubIpc.PackKindDto): hubIpc.GlobalPackCatalogDto | undefined {
+  return usePeekResource<hubIpc.GlobalPackCatalogDto>(`${RESOURCE_HUB_RESOURCE}:packs:${kind}`);
 }
 
 function invalidatePackState(kind: hubIpc.PackKindDto): void {
@@ -40,7 +52,7 @@ export const copyGlobalScreenshot = (instanceId: string | null, fileName: string
 
 export async function trashGlobalScreenshots(items: readonly hubIpc.GlobalScreenshotTargetInput[]): Promise<number> {
   const count = await hubIpc.trashGlobalScreenshots(items);
-  invalidate(`${RESOURCE_HUB_RESOURCE}:screenshots`);
+  invalidate(GLOBAL_SCREENSHOTS_RESOURCE);
   invalidate("screenshots");
   invalidate(DISK_USAGE_RESOURCE);
   return count;

@@ -92,6 +92,41 @@ describe("资源库主页面", () => {
     expect(ipc.calls.some((c) => c.cmd === "update_config")).toBe(true);
   });
 
+  it("没打开过的页签不请求数据也不显示角标，打开之后角标留着；切换共用截图不丢资源包的角标", async () => {
+    const tabText = () => [...document.querySelectorAll('[role="tab"]')].map((el) => el.textContent?.trim());
+    const switchTab = (name: string) => {
+      const target = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((el) => el.textContent?.startsWith(name));
+      if (target === undefined) throw new Error(`找不到页签：${name}`);
+      act(() => target.click());
+    };
+    const shots = (await mockInvoke<unknown[]>("list_all_screenshots")).length;
+    const packs = (await mockInvoke<GlobalPackCatalogDto>("list_global_packs", { kind: "resource_pack" })).total_items;
+
+    mountPage();
+    await waitForFrames(() => {
+      expect(tabText()).toEqual([`截图${shots}`, "资源包", "光影"]);
+    });
+    expect(callsOf(ipc, "list_global_packs")).toEqual([]);
+
+    switchTab("资源包");
+    await waitForFrames(() => {
+      expect(tabText()).toEqual([`截图${shots}`, `资源包${packs}`, "光影"]);
+    });
+    expect(callsOf(ipc, "list_global_packs")).toEqual([{ kind: "resource_pack" }]);
+
+    switchTab("截图");
+    await waitForFrames(() => {
+      expect(document.querySelector('[role="switch"]')).not.toBeNull();
+    });
+    act(() => document.querySelector<HTMLElement>('[role="switch"]')!.click());
+    await waitForFrames(() => {
+      expect(document.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("true");
+      expect(callsOf(ipc, "list_all_screenshots")).toHaveLength(2);
+    });
+    expect(tabText()[1]).toBe(`资源包${packs}`);
+    expect(callsOf(ipc, "list_global_packs")).toHaveLength(1);
+  });
+
   it("切换到资源包页签，列出共享池与各实例条目并支持管理挂载实例弹窗", async () => {
     mountPage("resourcepacks");
     await waitForFrames(() => {

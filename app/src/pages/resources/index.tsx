@@ -2,7 +2,7 @@
 
 import { useId, useState } from "react";
 import { useNav } from "../../shell/shell";
-import { useGlobalPacks, useGlobalScreenshots } from "../../state/queries/resource-hub";
+import { useKnownGlobalPacks, useKnownGlobalScreenshots } from "../../state/queries/resource-hub";
 import { RESOURCE_HUB_TABS, type PageProps, type ResourceHubTab } from "../../state/route";
 import { Badge } from "../../ui/Badge";
 import { EntranceBlock, NAV_ANCHOR_ATTR, Page } from "../../ui/Page";
@@ -13,14 +13,20 @@ import { PacksTab } from "./PacksTab";
 import styles from "./resources.module.css";
 import { ScreenshotsTab } from "./ScreenshotsTab";
 
+/** 还没取到数据、或一项都没有时不显示角标。 */
+function countBadge(count: number | undefined) {
+  return count === undefined || count === 0 ? undefined : <Badge count={count} />;
+}
+
 export default function ResourcesPage({ route }: PageProps<"resources">) {
   const { replace } = useNav();
   const tabsId = useId();
   const tab: ResourceHubTab = route.tab ?? "screenshots";
 
-  const shots = useGlobalScreenshots();
-  const resourcePacks = useGlobalPacks("resource_pack");
-  const shaderPacks = useGlobalPacks("shader");
+  // 数据由打开的页签自己请求，没打开过的不请求
+  const shots = useKnownGlobalScreenshots();
+  const resourcePacks = useKnownGlobalPacks("resource_pack");
+  const shaderPacks = useKnownGlobalPacks("shader");
 
   const [shownTab, setShownTab] = useState<ResourceHubTab>(tab);
   const [panelDir, setPanelDir] = useState<1 | -1>(1);
@@ -36,25 +42,19 @@ export default function ResourcesPage({ route }: PageProps<"resources">) {
       value: "screenshots",
       label: RESOURCES_PAGE_COPY.tabs.screenshots,
       icon: "camera",
-      badge: shots.status === "ready" && shots.data.length > 0 ? <Badge count={shots.data.length} /> : undefined,
+      badge: countBadge(shots?.length),
     },
     {
       value: "resourcepacks",
       label: RESOURCES_PAGE_COPY.tabs.resourcepacks,
       icon: "resource-pack",
-      badge:
-        resourcePacks.status === "ready" && resourcePacks.data.total_items > 0 ? (
-          <Badge count={resourcePacks.data.total_items} />
-        ) : undefined,
+      badge: countBadge(resourcePacks?.total_items),
     },
     {
       value: "shaders",
       label: RESOURCES_PAGE_COPY.tabs.shaders,
       icon: "shader",
-      badge:
-        shaderPacks.status === "ready" && shaderPacks.data.total_items > 0 ? (
-          <Badge count={shaderPacks.data.total_items} />
-        ) : undefined,
+      badge: countBadge(shaderPacks?.total_items),
     },
   ];
 
