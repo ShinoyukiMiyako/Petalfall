@@ -4,9 +4,10 @@
 //! （[`crate::commands::instances::ScopedLocks::sweep`]）：目录里有安装、补全、启动、运行中的游戏等在做时报
 //! `instance_busy`，清理期间这些事报 `game_dir_cleaning`；门面在占住之后按此刻的盘面重算哪些文件没人用。
 
+use petalfall_core::disk_usage::{CacheSkipReason, CleanCacheOutcome, SkippedCacheDir};
 use petalfall_core::{
-    CleanupOutcome, DiskUsage, InstanceUsage, UnresolvedKind, UnresolvedReason, UnresolvedVersion,
-    UnusedFiles,
+    CleanupOutcome, DiskUsage, InstanceUsage, TextureService, UnresolvedKind, UnresolvedReason,
+    UnresolvedVersion, UnusedFiles,
 };
 use serde::Serialize;
 use tauri::State;
@@ -75,6 +76,67 @@ pub async fn disk_usage(facade: State<'_, Facade>) -> Result<DiskUsageDto, Comma
 pub(crate) async fn disk_usage_with(facade: &Facade) -> Result<DiskUsageDto, CommandError> {
     let usage = facade.snapshot().await.disk_usage().await?;
     Ok(disk_usage_dto(usage))
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CleanCacheResultDto {
+    pub files: u64,
+    pub bytes: u64,
+    /// 删不掉而跳过的文件数。
+    pub failed_files: u64,
+    /// 没有清理的目录。
+    pub skipped: Vec<SkippedCacheDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SkippedCacheDto {
+    pub path: String,
+    /// `linked`：是目录联接或符号链接；`protected`：与实例、存档、备份、账户等目录互相包含。
+    pub reason: &'static str,
+}
+
+/// 清理后忘掉登记过的远程图片、重选材质源，避免继续引用已经移除的图片与下载材质。
+#[tauri::command]
+pub async fn clean_launcher_cache(
+    app: tauri::AppHandle,
+    facade: State<'_, Facade>,
+    locks: State<'_, InstanceLocks>,
+    textures: State<'_, TextureService>,
+) -> Result<CleanCacheResultDto, CommandError> {
+    let outcome = clean_launcher_cache_with(&facade, &locks, &textures).await;
+    crate::textures::refresh_on_success(&app, &outcome).await;
+    outcome
+}
+
+async fn clean_launcher_cache_with(
+    facade: &Facade,
+    locks: &InstanceLocks,
+    textures: &TextureService,
+) -> Result<CleanCacheResultDto, CommandError> {
+    let snapshot = facade.snapshot().await;
+    let _sweep = locks.in_dir(snapshot.game_dir()).sweep()?;
+    let outcome = snapshot.clean_launcher_cache().await?;
+    textures.forget_remote_images();
+    Ok(clean_cache_dto(outcome))
+}
+
+fn clean_cache_dto(outcome: CleanCacheOutcome) -> CleanCacheResultDto {
+    CleanCacheResultDto {
+        files: outcome.files,
+        bytes: outcome.bytes,
+        failed_files: outcome.failed_files,
+        skipped: outcome
+            .skipped
+            .into_iter()
+            .map(|SkippedCacheDir { path, reason }| SkippedCacheDto {
+                path: path.display().to_string(),
+                reason: match reason {
+                    CacheSkipReason::Linked => "linked",
+                    CacheSkipReason::Protected => "protected",
+                },
+            })
+            .collect(),
+    }
 }
 
 /// 删除当前游戏目录里没有任何版本在用的库文件与资源文件。
@@ -219,6 +281,90 @@ mod tests {
 
     fn exists(path: &Path) -> bool {
         path.try_exists().unwrap()
+    }
+
+    #[tokio::test]
+    async fn cache_cleanup_waits_for_games_installs_and_moves() {
+        let env = Env::new();
+        let locks = InstanceLocks::default();
+        let textures = env.facade.snapshot().await.texture_service();
+        let retry = env.put(".petalfall/modpacks/retry/file", b"zip");
+        for activity in [
+            InstanceActivity::Running,
+            InstanceActivity::Installing,
+            InstanceActivity::Moving,
+        ] {
+            let _busy = locks
+                .in_dir(&env.game_dir())
+                .acquire("生存", activity)
+                .unwrap();
+            let err = clean_launcher_cache_with(&env.facade, &locks, &textures)
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, code::INSTANCE_BUSY);
+            assert!(exists(&retry));
+        }
+        let done = clean_launcher_cache_with(&env.facade, &locks, &textures)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(done).unwrap(),
+            json!({"files": 1, "bytes": 3, "failed_files": 0, "skipped": []})
+        );
+        assert!(!exists(&retry));
+    }
+
+    /// 清理连同登记过的图标文件一起删掉，登记也要忘掉：旧键答「没有登记过」，不再指着已删的文件。
+    #[tokio::test]
+    async fn cache_cleanup_forgets_registered_icons() {
+        let env = Env::new();
+        let textures = env.facade.snapshot().await.texture_service();
+        let url = "https://cdn.modrinth.com/data/AANobbMI/icon.png";
+        let thumbs = env.dir.path().join("cache").join("thumbs");
+        std::fs::create_dir_all(&thumbs).unwrap();
+        // 文件名是上面这个地址的 SHA-1：缓存里已有这张图，登记不联网
+        let icon = thumbs.join("1d1788f7602c5c6bb1a7c064876c66731b2a0246");
+        std::fs::write(&icon, b"\x89PNG\r\n\x1a\n").unwrap();
+        let key = textures.thumb_register(url).await.unwrap();
+        assert!(exists(&icon));
+
+        clean_launcher_cache_with(&env.facade, &InstanceLocks::default(), &textures)
+            .await
+            .unwrap();
+
+        assert!(!exists(&icon));
+        match textures.respond(&format!("/thumb/{key}"), None).await {
+            petalfall_core::TexResponse::NotFound(reason) => {
+                assert!(reason.contains("没有登记过"), "{reason}")
+            }
+            other => panic!("期望 404，得到 {other:?}"),
+        }
+    }
+
+    #[test]
+    fn skipped_cache_directories_carry_their_reason() {
+        let skipped = |path: &str, reason| SkippedCacheDir {
+            path: PathBuf::from(path),
+            reason,
+        };
+        let dto = clean_cache_dto(CleanCacheOutcome {
+            files: 0,
+            bytes: 0,
+            failed_files: 3,
+            skipped: vec![
+                skipped("modpacks", CacheSkipReason::Linked),
+                skipped("meta", CacheSkipReason::Protected),
+            ],
+        });
+        let dto = serde_json::to_value(dto).unwrap();
+        assert_eq!(dto["failed_files"], json!(3));
+        assert_eq!(
+            dto["skipped"],
+            json!([
+                {"path": "modpacks", "reason": "linked"},
+                {"path": "meta", "reason": "protected"},
+            ])
+        );
     }
 
     /// 界面拿到的形状：实例、各项字节数与可清理的文件；有版本推不出用到的文件时可清理为 null、列出这些版本。

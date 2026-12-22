@@ -18,7 +18,7 @@ serde_json = "1.0.150"
 toml = { version = "1", features = ["parse", "serde"] }
 # 读取 jar（zip）内的模组描述文件。default-features=false 关掉 bzip2/zstd/lzma 等 C 依赖后端，
 # 只留纯 Rust 的 deflate（flate2/miniz_oxide），规避 Windows 无 C 编译器时的构建失败。
-zip = { version = "8", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2"] }
 thiserror = "2.0.18"
 tracing = "0.1"
 # 已装 Mod 的身份反查要同时算 SHA-1 与 CurseForge 指纹，两者在同一次流式读取里完成，

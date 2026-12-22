@@ -65,7 +65,7 @@ pub enum Error {
     Zip {
         path: PathBuf,
         #[source]
-        source: zip::result::ZipError,
+        source: Box<zip::result::ZipError>,
     },
 
     /// 本地文件读写失败，附带具体路径。
@@ -206,15 +206,16 @@ pub enum Error {
     #[error("未找到适用于 Minecraft {mc_version} 的 OptiFine {edition}")]
     OptiFineBuildNotFound { mc_version: String, edition: String },
 
-    /// OptiFine 只能单独安装，或作为 Mod 与 Forge 一起安装。
-    #[error("OptiFine 无法与 {loader} 一起安装，只能单独安装或与 Forge 一起安装")]
+    /// OptiFine 只能单独安装，或作为 Mod 与 Forge、NeoForge 一起安装。
+    #[error("OptiFine 无法与 {loader} 一起安装，只能单独安装或与 Forge、NeoForge 一起安装")]
     OptiFineLoaderUnsupported { loader: &'static str },
 
-    /// 这一版 OptiFine 声明的 Forge 要求，所选的 Forge 版本达不到（或这一版不支持 Forge）。
-    #[error("OptiFine {edition} 不支持 Forge {forge_version}")]
-    OptiFineForgeIncompatible {
+    /// 这一版 OptiFine 声明的加载器要求，所选的加载器版本达不到（或这一版不支持这种加载器）。
+    #[error("OptiFine {edition} 不支持 {loader} {loader_version}")]
+    OptiFineLoaderIncompatible {
         edition: String,
-        forge_version: String,
+        loader: &'static str,
+        loader_version: String,
     },
 
     /// OptiFine 文件里读出的版本与要装的不一致，或读不出版本：多半是下载源给错了文件。
@@ -395,7 +396,7 @@ impl RetryableError for Error {
             // 列表里没有、组合不支持、文件不符与补丁程序失败，同样的输入再来一遍结果不变。
             Error::OptiFineBuildNotFound { .. }
             | Error::OptiFineLoaderUnsupported { .. }
-            | Error::OptiFineForgeIncompatible { .. }
+            | Error::OptiFineLoaderIncompatible { .. }
             | Error::OptiFineJarMismatch { .. }
             | Error::OptiFinePatchFailed { .. } => false,
         }
@@ -472,7 +473,7 @@ pub(crate) fn io_err(path: impl Into<PathBuf>, source: std::io::Error) -> Error 
 pub(crate) fn zip_err(path: impl Into<PathBuf>, source: zip::result::ZipError) -> Error {
     Error::Zip {
         path: path.into(),
-        source,
+        source: Box::new(source),
     }
 }
 

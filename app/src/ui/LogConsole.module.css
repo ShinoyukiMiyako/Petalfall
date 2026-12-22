@@ -17,12 +17,13 @@
   --log-col-source: 66px;
 }
 
+/* 上与左右的内边距同普通卡片：与别的卡片并排时标题落在同一条线上。日志行、说明条的左右内边距与它对齐 */
 .header {
   display: flex;
   flex: none;
   flex-direction: column;
   gap: var(--sk-space-10);
-  padding: var(--sk-space-14) var(--sk-space-16) var(--sk-space-12);
+  padding: var(--sk-space-16) var(--sk-space-18) var(--sk-space-12);
   border-bottom: 1px solid var(--sk-line);
 }
 
@@ -144,7 +145,7 @@
   align-items: center;
   gap: var(--sk-space-8);
   min-height: 30px;
-  padding: var(--sk-space-4) var(--sk-space-16);
+  padding: var(--sk-space-4) var(--sk-space-18);
   border-bottom: 1px solid var(--sk-line);
   background: var(--sk-surface);
   font-family: var(--sk-font);
@@ -186,8 +187,10 @@
   isolation: isolate;
   flex: 1;
   min-height: 0;
+  overflow: clip;
   border-bottom-left-radius: var(--log-corner, 0);
   border-bottom-right-radius: var(--log-corner, 0);
+  timeline-scope: --log-x, --log-y;
 }
 
 /*
@@ -206,6 +209,44 @@
 }
 
 /*
+ * 不换行、右边还有没露出来的正文时，右缘渐隐进日志区的底色；横向滚到末尾或开着自动换行时没有。露不露由滚动区的横向滚动进度带着走：
+ * 窗口变宽变窄、筛掉最长的一行都不经过组件；横向滚不动时进度不存在，停在平时的透明。
+ * 日志不满一屏时，竖向滚动条的槽空着，正文会一直画进槽里，渐隐连槽一起盖到底；竖向滚得动时（同样看滚动进度在不在）槽里有滚动条，裁掉那一截让它露出来。
+ * 叠在行之上、说明条之下（同一层里说明条排在后面），底下让出横向滚动条；底色是滚动区的底色叠在卡面上的样子，不透明才盖得住字。
+ * 往右多出 1px、由日志区裁齐：右边界落在小数像素上时，齐着边画的最后一列只盖得住一半，会漏出一线字
+ */
+.area::before {
+  content: "";
+  position: absolute;
+  inset: 0 -1px var(--sk-scrollbar-size) auto;
+  z-index: 1;
+  width: calc(var(--sk-space-32) + var(--sk-scrollbar-size));
+  background: linear-gradient(to right, transparent, color-mix(in srgb, var(--sk-bg-2) 55%, var(--sk-surface)) var(--sk-space-32));
+  opacity: 0;
+  pointer-events: none;
+  animation:
+    moreToRight linear both,
+    clearScrollbar linear both;
+  animation-timeline: --log-x, --log-y;
+  animation-range:
+    calc(100% - var(--sk-space-32)) 100%,
+    normal;
+}
+
+@keyframes moreToRight {
+  from {
+    opacity: 1;
+  }
+}
+
+@keyframes clearScrollbar {
+  from,
+  to {
+    clip-path: inset(0 var(--sk-scrollbar-size) 0 0);
+  }
+}
+
+/*
  * 滚动条槽常驻：日志从不满一屏长到溢出（或筛选后只剩几行）时，自动换行的行宽不再跟着滚动条变 10px、重新折行。
  * 关掉浏览器的滚动锚定：行靠 transform 定位，锚定看不准；头部截行与说明条出现的找补由组件按行高自己做。
  */
@@ -214,6 +255,9 @@
   min-width: 0;
   overflow: auto;
   overflow-anchor: none;
+  scroll-timeline:
+    --log-x inline,
+    --log-y block;
   scrollbar-gutter: stable;
   border-bottom-left-radius: inherit;
   border-bottom-right-radius: inherit;
@@ -236,7 +280,7 @@
   position: relative;
   min-width: max(
     100%,
-    calc(var(--log-col-time) + var(--log-col-level) + var(--log-col-source) + 3 * var(--sk-space-10) + 2 * var(--sk-space-16) - var(--sk-scrollbar-size) + 2.5px + var(--log-text-cols) * 1ch)
+    calc(var(--log-col-time) + var(--log-col-level) + var(--log-col-source) + 3 * var(--sk-space-10) + 2 * var(--sk-space-18) - var(--sk-scrollbar-size) + 2.5px + var(--log-text-cols) * 1ch)
   );
 }
 
@@ -246,7 +290,7 @@
  * 它沿落定弹簧滑开、滑回（data-glide 由组件给，和条同一次出没的不给），不一帧跳过去
  */
 .filteredEmpty {
-  padding: var(--sk-space-8) calc(var(--sk-space-16) - var(--sk-scrollbar-size)) 0 var(--sk-space-16);
+  padding: var(--sk-space-8) calc(var(--sk-space-18) - var(--sk-scrollbar-size)) 0 var(--sk-space-18);
   color: var(--sk-text-2);
   font-family: var(--sk-font);
   font-size: var(--sk-fs-caption);
@@ -274,7 +318,7 @@
   width: max-content;
   min-width: 100%;
   height: 22px;
-  padding: var(--sk-space-2) calc(var(--sk-space-16) - var(--sk-scrollbar-size)) var(--sk-space-2) var(--sk-space-16);
+  padding: var(--sk-space-2) calc(var(--sk-space-18) - var(--sk-scrollbar-size)) var(--sk-space-2) var(--sk-space-18);
   border-left: 2.5px solid var(--log-tone);
   color: var(--sk-text);
   white-space: pre;

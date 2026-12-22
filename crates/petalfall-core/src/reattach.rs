@@ -313,6 +313,7 @@ impl Petalfall {
                 max_memory_mb: record.max_memory_mb,
                 warnings: record.warnings.clone(),
                 asset_effects: Vec::new(),
+                screenshots_not_shared: false,
                 pid: Some(pid),
                 offline: record.offline,
                 session_log: record.session_log.clone(),

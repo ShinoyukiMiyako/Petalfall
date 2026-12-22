@@ -16,7 +16,7 @@ import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../..
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, instanceDto, resetRecorder, settle } from "../../test/launcher";
 import { RemoteImageProvider } from "../../ui/remote-image";
-import { bundledTotals, defaultExportFileName, effectiveExtras, skippedCount } from "./ExportModpackModal";
+import { bundledTotals, defaultExportFileName, effectiveExtras, extraRowOrder, skippedCount } from "./ExportModpackModal";
 import InstancePage from "./index";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -188,7 +188,7 @@ function input(label: string): HTMLInputElement | HTMLTextAreaElement {
 
 async function openExport() {
   act(() => button("更多操作").click());
-  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "导出整合包");
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "导出整合包…");
   if (item === undefined) throw new Error("菜单里没有「导出整合包」");
   click(item);
   await flush();
@@ -244,12 +244,14 @@ async function expectClosed() {
   expect(document.querySelector('[role="dialog"]')).toBeNull();
 }
 
-/** 统计块里「打包进文件」那一行的值。 */
-function bundledValue(): string {
-  const key = [...dialog().querySelectorAll("dt")].find((dt) => textOf(dt) === "打包进文件");
-  if (key === undefined || key.nextElementSibling === null) throw new Error("没有「打包进文件」一行");
+/** 底栏统计里某一行的值。 */
+function statValue(label: string): string {
+  const key = [...dialog().querySelectorAll("dt")].find((dt) => textOf(dt) === label);
+  if (key === undefined || key.nextElementSibling === null) throw new Error(`没有「${label}」一行`);
   return textOf(key.nextElementSibling);
 }
+
+const bundledValue = () => statValue("打包进文件");
 
 beforeEach(() => {
   // 每个用例都把假时钟拨回同一时刻，动画的帧时间会倒退、退场播不完；这里只关心弹窗何时卸载，不关心动画本身
@@ -281,6 +283,7 @@ beforeEach(() => {
     jvm_args: "",
     resolution: { width: 854, height: 480 },
     fullscreen: false,
+    window_follows_global: null,
   }));
   ipc.overrides.set("list_mods", () => []);
   ipc.overrides.set("check_updates", () => ({ checked: [], candidates: [] }));
@@ -310,6 +313,13 @@ describe("导出整合包弹窗：纯函数", () => {
     const dto = previewDto();
     expect(bundledTotals(dto, { extras: new Set(), includeDisabled: false })).toEqual({ files: 1, bytes: 4096 });
     expect(bundledTotals(dto, { extras: new Set(["config", "saves"]), includeDisabled: true })).toEqual({ files: 37 + 2 + 1 + 1, bytes: 412 * 1024 + 80 * MB + 4096 + 2 * MB });
+  });
+
+  it("「一起打包」的行序：有文件的在前、没有的在后，两段各自保持界面顺序", () => {
+    const dto = previewDto();
+    expect(extraRowOrder(dto)).toEqual(["config", "resourcepacks", "shaderpacks", "options", "saves", "defaultconfigs", "kubejs", "scripts", "datapacks", "tacz"]);
+    // 后端给的顺序不影响行序
+    expect(extraRowOrder({ ...dto, extras: [...dto.extras].reverse() })).toEqual(extraRowOrder(dto));
   });
 
   it("实际打包的额外项：存档被占着时不算存档，草稿不变；别的项与没占着时原样", () => {
@@ -343,16 +353,18 @@ describe("导出整合包弹窗", () => {
     ipc.overrides.set("preview_modpack_export", () => new Promise<ModpackExportPreviewDto>((resolve) => (release = () => resolve(preview()))));
     await openPage();
     await openExport();
-    expect(dialog().textContent).toContain("「樱花生存」· 1.21.1 · Fabric 0.16.10");
+    expect(dialog().querySelector("h2 + p")?.textContent).toBe("樱花生存 · 1.21.1 · Fabric 0.16.10");
     // 等待期里读取块照常占位、标成不可见：读取很快回来时不闪一下转圈
     expect(readingBlock().closest("[data-pending]")).not.toBeNull();
     // 读取块对读屏隐藏，「正在读取」另由骨架外的播报区念：等待期先空着，与转圈同一时机写字
     const status = readingStatus();
     expect(status.textContent).toBe("");
+    // 没读到时没有统计可写
+    expect(dialog().querySelector("dl")).toBeNull();
     // 主按钮一开始就在底栏里，读到时不插进来把「取消」挤开
     const submit = button("导出整合包", dialog());
     expect(submit.getAttribute("aria-disabled")).toBe("true");
-    expect(await reasonOf(submit)).toBe("正在读取 Mod 与配置…");
+    expect(await reasonOf(submit)).toBe("正在读取 Mod 与配置");
     expect(readingBlock().closest("[data-pending]")).toBeNull();
     expect(readingStatus()).toBe(status);
     expect(status.textContent).toBe("正在读取 Mod 与配置…");
@@ -370,7 +382,7 @@ describe("导出整合包弹窗", () => {
     // 不存在的项带原因禁用，右侧写「无」
     expect(checkbox("默认配置（defaultconfigs）").getAttribute("aria-disabled")).toBe("true");
     expect(dialog().textContent).toContain("37 个文件 · 412 KB");
-    expect(dialog().textContent).toContain("2 个 Mod");
+    expect(statValue("导入时从 Modrinth 下载")).toBe("2 个 Mod");
     // 默认：resourcepacks 2 + shaderpacks 1 + options 1 + config 37 + 不在 Modrinth 上的 1
     expect(bundledValue()).toMatch(/^42 个文件 · /);
     expect(dialog().textContent).toContain("1 个 Mod 不在 Modrinth 上，文件将直接打包到整合包中。分享前请确认作者允许转载。");
@@ -380,6 +392,35 @@ describe("导出整合包弹窗", () => {
     await expectClosed();
     await openExport();
     expect(callsOf(ipc, "preview_modpack_export")).toHaveLength(2);
+  });
+
+  it("转载提醒排在「一起打包」之前，统计与主按钮同在底栏、不随正文滚动；空目录行排在有文件的后面", async () => {
+    await openPage();
+    await openExport();
+    const reminder = [...dialog().querySelectorAll<HTMLElement>("*")].find((el) => el.children.length === 0 && textOf(el).startsWith("1 个 Mod 不在 Modrinth 上"));
+    const heading = [...dialog().querySelectorAll<HTMLElement>("h3")].find((el) => textOf(el) === "一起打包");
+    if (reminder === undefined || heading === undefined) throw new Error("没有转载提醒或「一起打包」标题");
+    expect(reminder.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+    const stats = dialog().querySelector("dl");
+    const footer = dialog().lastElementChild;
+    if (stats === null || footer === null) throw new Error("没有统计或底栏");
+    expect(footer.contains(stats)).toBe(true);
+    expect(footer.contains(button("导出整合包", dialog()))).toBe(true);
+    expect(footer.contains(heading)).toBe(false);
+
+    expect([...dialog().querySelectorAll('li [role="checkbox"]')].map(textOf)).toEqual([
+      "配置文件（config）",
+      "资源包（resourcepacks）",
+      "光影（shaderpacks）",
+      "游戏选项（options.txt）",
+      "存档（saves）",
+      "默认配置（defaultconfigs）",
+      "KubeJS 脚本（kubejs）",
+      "CraftTweaker 脚本（scripts）",
+      "全局数据包（datapacks）",
+      "TaCZ 枪包（tacz）",
+    ]);
   });
 
   it("取消勾选 config、勾选存档与停用的 Mod：选好位置后关闭弹窗、入队，extras 按界面顺序、带上停用 Mod", async () => {

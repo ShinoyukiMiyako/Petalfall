@@ -29,7 +29,7 @@ pub mod writer;
 
 pub use archive::{
     EntryMeta, OverrideEntry, PackArchive, PackZip, check_extension, decode_entry_name,
-    decompress_entry, decompress_entry_head, extract_entries_to, extract_overrides,
+    decompress_entry, decompress_entry_head, entry_name, extract_entries_to, extract_overrides,
     overrides_from_entries, read_pack,
 };
 pub use error::{Error, Result};

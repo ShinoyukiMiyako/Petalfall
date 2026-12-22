@@ -132,11 +132,35 @@ export const ISOLATION_LEVEL = {
   all: { label: "全部隔离", desc: "每个实例使用独立的 .minecraft，互不影响，占用空间最多" },
 } as const;
 
-/** 新实例的默认设置在实例设置里保存，这里只管新建与导入整合包时沿不沿用。 */
-export const NEW_INSTANCE_COPY = {
+/** 新实例默认设置的沿用开关，以及在全局设置中直接查看、从实例提取保存与清除。 */
+export const NEW_INSTANCE_TEXT = {
   title: "新实例",
   template: "沿用默认设置",
-  templateDesc: "新建实例与导入整合包时，将实例设置中保存的默认设置（键位、视距、服务器列表）补充到新实例，实例中已有的文件保持不变。关闭后一律不沿用，已保存的默认设置仍保留。",
+  templateDesc:
+    "新建实例与导入整合包时，自动补充已保存的默认设置（options.txt 键位与视距、servers.dat 服务器列表，以及 OptiFine 设置文件），实例中已有的文件保持不变。关闭后一律不沿用，已保存的默认设置仍保留。",
+  manageTitle: "当前默认设置",
+  sourceSaved: (relative: string) => ({ before: "取自「", after: `」，${relative}保存` }),
+  sourceUnsaved: { before: "取自「", after: "」" },
+  unknownSource: "已保存默认设置文件（来自数据目录）",
+  files: (names: readonly string[]) => `包含文件：${names.join("、")}`,
+  absent: "暂无默认设置",
+  noInstancesHint: "当前游戏目录中暂无实例，新建或导入并启动一次游戏后即可提取。",
+  noReadyInstancesHint: "现有实例正在安装，完成后即可提取。",
+  readFailed: "无法读取默认设置",
+  sourceTitle: "来源实例",
+  sourceDesc: "从所选实例提取游戏设置，保存为默认设置或应用到其他实例。",
+  noInstancesPlaceholder: "暂无可用实例",
+  noInstancesReason: "当前游戏目录中暂无实例",
+  noReadyInstancesReason: "现有实例正在安装，完成后才能提取",
+  save: "保存为默认",
+  clear: "清除",
+  busy: {
+    installing: "安装任务正在写入该实例的文件夹，完成后才能保存",
+    renaming: "正在重命名该实例，完成后才能保存",
+    deleting: "正在删除该实例",
+    moving: "该实例正在移动到其他游戏目录，完成后才能保存",
+    cloning: "正在复制该实例，完成后才能保存",
+  },
 } as const;
 
 export const GAME_DIR_COPY = {
@@ -232,6 +256,19 @@ export const DISK_USAGE_TEXT = {
   java: "Java",
   worldBackups: "存档备份",
   cache: "缓存",
+  cleanCache: `清理${APP_NAME}缓存`,
+  cacheDesc: "清理后，需要的文件将在下次使用时重新下载。",
+  cacheEmpty: "暂无可清理的缓存",
+  cacheTitle: `清理${APP_NAME}缓存？`,
+  cacheConfirm: "清理缓存",
+  cacheDone: `已清理${APP_NAME}缓存`,
+  cacheSkipped: (count: number) => `${count} 处缓存未清理`,
+  cacheSkippedLine: {
+    linked: (path: string) => `${path}：是目录联接或符号链接`,
+    protected: (path: string) => `${path}：与实例、存档等文件夹重叠`,
+  },
+  cacheFailed: `无法清理${APP_NAME}缓存`,
+  cacheBody: (bytes: number) => `将直接删除约 ${formatBytes(bytes)} 的缓存文件，不移至回收站。之后使用时将按需重新下载。`,
   unusedTitle: "不再使用的文件",
   unusedDesc: "没有任何版本使用的库文件与资源文件，包括其他启动器安装的版本",
   unusedSome: (files: number, bytes: number) => `${files} 个文件，共 ${formatBytes(bytes)}`,
@@ -283,4 +320,55 @@ export const PLUGINS_COPY = {
   emptyTitle: "暂无已安装的插件",
   readFailed: "无法读取插件列表",
   version: (version: string) => `版本 ${version}`,
+} as const;
+
+export const LAUNCH_DEFAULTS_COPY = {
+  share: "应用到其他实例…",
+  restore: "恢复上次覆盖前的设置…",
+  window: "默认窗口与全屏",
+  priority: "实例单独设置了窗口大小或全屏时，以实例设置为准。",
+  fullscreen: "全屏启动",
+  size: "默认窗口尺寸",
+  unspecified: "不指定（游戏默认 1280 × 720）",
+  custom: "自定义",
+  width: "窗口宽度",
+  height: "窗口高度",
+  invalidSize: "尺寸须为整数：宽 320 到 7680、高 240 到 4320",
+  saveSize: "保存尺寸",
+  launch: "全局默认启动参数",
+  jvm: "全局追加 JVM 参数",
+  argsDesc: "在实例的 JVM 参数之前加入。请用空格或换行分隔参数，含空格的参数用双引号括起。",
+  heapOverride: "此处的 -Xmx 将覆盖上方与全部实例的内存设置",
+  invalidArgs: "请检查双引号是否成对，单个参数不能包含换行或空字符",
+  saveArgs: "保存参数",
+  reset: "重置",
+  env: "全局环境变量",
+  envDesc: "实例设置了同名变量时，以实例的值为准。",
+  name: "变量名",
+  value: "变量值",
+  invalidName: "请输入不含等号的变量名",
+  reserved: `此变量名由${APP_NAME}保留`,
+  duplicate: "已有同名环境变量",
+  add: "添加变量",
+  remove: "删除变量",
+} as const;
+
+export const GLOBAL_BACKUPS_COPY = {
+  deleted: "实例已删除",
+  title: "全部存档备份",
+  desc: "包括共用存档和已删除实例留下的备份。",
+  openFolder: "打开备份文件夹",
+  manage: "管理全部备份…",
+  empty: "当前游戏目录中暂无存档备份",
+  export: "导出压缩包…",
+  target: "恢复到实例",
+  /** 没有明确选实例时的选项：每个存档恢复到它自己的来源实例。 */
+  targetSource: "来源实例",
+  restore: "恢复…",
+  /** 按来源恢复、但备份来自共用存档或来源实例已不可用时，恢复按钮的禁用原因。 */
+  noSource: "没有可用的来源实例，请先在上方选择实例",
+  noTarget: "暂无可用实例，请先新建实例或等待安装完成。仍可导出压缩包。",
+  remove: "移至回收站",
+  removeTitle: "将这份备份移至回收站？",
+  removeBody: (world: string, time: string) => `将移除「${world}」在 ${time} 的备份。现有存档不受影响。`,
 } as const;

@@ -6,7 +6,7 @@
 // 确认键的文案与可按、取消键改叫「关闭」，都等正文真的换成结果的那一刻才换（骨架出现过的要停够最短时长）。
 
 import { motion, type Transition } from "framer-motion";
-import { useLayoutEffect } from "react";
+import { Fragment, useLayoutEffect } from "react";
 import { ACTION_ERROR, DELETE_INSTANCE_COPY } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { useLoadingGate } from "../../lib/loading-gate";
@@ -23,19 +23,8 @@ import styles from "./delete.module.css";
 import instanceStyles from "./instance.module.css";
 import { worldName } from "./model";
 
-/** 备份目录这一行的路径超过这么多字时从中间省略，首尾（盘符与实例名）都留着；悬停显示全文。 */
-const PATH_INLINE_MAX = 56;
-
 /** 正文换外形时与弹窗面板的形变同一条弹簧。 */
 const MORPH: Transition = { layout: springs.morph };
-
-function middleEllipsis(text: string, max: number): string {
-  const chars = [...text];
-  if (chars.length <= max) return text;
-  const keep = max - 1;
-  const head = Math.ceil(keep / 2);
-  return `${chars.slice(0, head).join("")}…${chars.slice(chars.length - (keep - head)).join("")}`;
-}
 
 /** 删除预览里这个实例已有的存档备份：份数与目录。备份不随实例删除，确认框据此说明它们还在哪里。 */
 interface KeptBackups {
@@ -97,12 +86,18 @@ export function useDeleteInstance(): (inst: InstanceSummary) => Promise<void> {
   };
 }
 
+/** 路径写全文：删除前要照着它找得到备份。反斜杠之后本不能换行，在每一级目录之前补一个换行点，折行才落在目录之间。 */
 function KeptBackupsLine({ lead, dir }: { lead: string; dir: string }) {
   return (
     <p>
       {lead}
-      <span className={instanceStyles.path} title={dir}>
-        {middleEllipsis(dir, PATH_INLINE_MAX)}
+      <span className={instanceStyles.path}>
+        {dir.split(/(?<=[\\/])(?=[^\\/])/).map((level, i) => (
+          <Fragment key={i}>
+            {i > 0 && <wbr />}
+            {level}
+          </Fragment>
+        ))}
       </span>
       {DELETE_INSTANCE_COPY.backupsKeptTail}
     </p>

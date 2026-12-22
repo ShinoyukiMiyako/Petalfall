@@ -12,6 +12,7 @@ import { setBlockCatalog } from "../../mc/catalog";
 import { clearArtCache } from "../../mc/useArt";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider } from "../../shell/shell";
+import { consumeOpenSkinDialog, requestOpenSkinDialog } from "../../state/account-intent";
 import { getArtDownloadState } from "../../state/art-download";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import { useSkinInfo } from "../../state/queries/home";
@@ -19,6 +20,7 @@ import { sessionOf } from "../../state/selectors";
 import { render, stepFrames, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { accountDto, bootOverrides, callsOf, configDto, deferred, emit, instanceDto, resetRecorder, runningGameInfo, settle } from "../../test/launcher";
+import { CAPE_COPY, SKIN_COPY } from "./copy";
 import AccountsPage from "./index";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -197,8 +199,10 @@ describe("账户页：当前账户与列表", () => {
     const kind = spot.querySelector("p[data-tone]") as HTMLElement;
     expect([kind.textContent, kind.dataset.tone]).toEqual(["微软账户 · 正版已验证", "ok"]);
     expect(spot.querySelector("code")?.textContent).toBe("6a1f0c0e-4b5d-4c3e-9f2a-7b8c9d0e1f20");
-    expect([...spot.querySelectorAll("dd")].map((d) => d.textContent)).toEqual(["微软账户登录", "1 小时前", "2026年10月28日"]);
-    expect(spot.textContent).toContain("添加于 3 天前");
+    expect([...spot.querySelectorAll("dl > div")].map((d) => [d.querySelector("dt")?.textContent, d.querySelector("dd")?.textContent])).toEqual([
+      ["上次验证", "1 小时前"],
+      ["添加日期", "2026年10月28日"],
+    ]);
     expect(cardNames()).toEqual(["Hanami", "Steve"]);
     expect(cardOf("Hanami").textContent).toContain("使用中");
     expect(cardOf("Hanami").hasAttribute("data-selected")).toBe(true);
@@ -210,7 +214,8 @@ describe("账户页：当前账户与列表", () => {
     useAccounts([steve], steve.uuid);
     await mount();
     const spot = page().querySelector("section") as HTMLElement;
-    expect([...spot.querySelectorAll("dt")].map((d) => d.textContent)).toEqual(["验证方式", "添加日期"]);
+    expect(spot.querySelector("p[data-tone]")?.textContent).toBe("离线账户 · 不经过验证，只用于单人与离线服务器");
+    expect([...spot.querySelectorAll("dt")].map((d) => d.textContent)).toEqual(["添加日期"]);
     expect([...spot.querySelectorAll("button")].map((b) => b.textContent)).not.toContain("刷新账户信息");
   });
 
@@ -241,7 +246,7 @@ describe("账户页：当前账户与列表", () => {
   it("切换账户：聚光卡与信息列都还是原来的节点，信息列原地换人、从下方 6px 淡入；进页时的信息列不另播", async () => {
     await mount();
     const spot = page().querySelector("section") as HTMLElement;
-    const info = () => spot.querySelector("h2")?.parentElement as HTMLElement;
+    const info = () => spot.querySelector("h2")?.closest('[class*="spotInfo"]') as HTMLElement;
     const before = info();
     await stepFrames(2);
     expect([before.style.opacity, before.style.transform]).toEqual(["", ""]);
@@ -283,7 +288,7 @@ describe("账户页：当前账户与列表", () => {
   it("当前账户卡的菜单没有「设为当前账户」，其余账户卡的这一项与切换按钮等效", async () => {
     await mount();
     await openMenu("Hanami 的更多操作", cardOf("Hanami"));
-    expect(menuLabels()).toEqual(["刷新账户信息", "更换皮肤", "复制 UUID", "删除账户"]);
+    expect(menuLabels()).toEqual(["刷新账户信息", SKIN_COPY.entry, "复制 UUID", "删除账户"]);
     await chooseMenuItem("复制 UUID");
     await openMenu("Steve 的更多操作");
     expect(menuLabels()).toEqual(["设为当前账户", "复制 UUID", "删除账户"]);
@@ -457,7 +462,7 @@ describe("账户页：下载原版材质", () => {
   let drawn: string[];
   // 有材质源时页面上别的点缀（封面方块）也会取图，只看皮肤的
   const skins = () => drawn.filter((url) => url.includes("/art/entity/"));
-  /** 聚光卡与「全部账户」之间的那张卡（页面上只有它是中号内边距）；退场中（inert）的不算。 */
+  /** 「全部账户」之后的那张卡（页面上只有它是中号内边距）；退场中（inert）的不算。 */
   const entry = () => live(page().querySelectorAll<HTMLElement>('[data-pad="md"]')).at(0);
   const spotFigure = () => (page().querySelector("section") as HTMLElement).querySelector<HTMLElement>('[data-sk-art="skin"]');
 
@@ -482,7 +487,7 @@ describe("账户页：下载原版材质", () => {
     expect(getArtDownloadState()).toEqual({ phase: "idle" });
   });
 
-  it("本机没有材质源：聚光卡与「全部账户」之间一行说明加次按钮，立绘是人偶", async () => {
+  it("本机没有材质源：「全部账户」之后一行说明加次按钮，立绘是人偶", async () => {
     await mount();
     await flush();
     const card = entry();
@@ -490,11 +495,11 @@ describe("账户页：下载原版材质", () => {
     expect([...card.querySelectorAll("p")].map((p) => p.textContent)).toEqual([NOTE]);
     const download = buttonIn(card, "下载原版材质");
     expect([download.dataset.variant, download.dataset.size, download.getAttribute("aria-disabled")]).toEqual(["secondary", "sm", null]);
-    // 排在聚光卡后面、「全部账户」分区前面
+    // 聚光卡、「全部账户」分区、这一行，依次往下排
     const [spot, all] = [...page().querySelectorAll("section")].filter((s) => s.querySelector("h2") !== null || s.textContent?.startsWith("全部账户") === true);
     expect(spot.querySelector("h2")?.textContent).toBe("Hanami");
     expect(all.textContent?.startsWith("全部账户")).toBe(true);
-    expect([spot.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING, card.compareDocumentPosition(all) & Node.DOCUMENT_POSITION_FOLLOWING]).toEqual([
+    expect([spot.compareDocumentPosition(all) & Node.DOCUMENT_POSITION_FOLLOWING, all.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING]).toEqual([
       Node.DOCUMENT_POSITION_FOLLOWING,
       Node.DOCUMENT_POSITION_FOLLOWING,
     ]);
@@ -833,9 +838,9 @@ describe("账户页：添加", () => {
     const add = [...page().querySelectorAll("h3")].find((h) => h.textContent === "添加账户")?.parentElement as HTMLElement;
     const rows = [...add.querySelectorAll<HTMLButtonElement>("li > button")];
     expect(rows.map((r) => r.textContent)).toEqual([
-      "微软账户正版验证，可进入所有在线服务器",
-      "离线账户无需联网，适用于单人游戏与离线服务器",
-      "外置登录LittleSkin 等第三方认证服务器",
+      "微软账户可进入正版服务器",
+      "离线账户单人与离线服务器",
+      "外置登录LittleSkin 等皮肤站",
     ]);
     await click(rows[1]);
     expect(launcher.state.login).toEqual({ kind: "offline", intent: { kind: "manual" } });
@@ -925,7 +930,7 @@ describe("账户页：断网、加载与读取失败", () => {
     const rows = [...add.querySelectorAll<HTMLButtonElement>("li > button")];
     expect(rows.map((r) => [r.textContent, r.disabled])).toEqual([
       ["微软账户联网后才能登录", true],
-      ["离线账户无需联网，适用于单人游戏与离线服务器", false],
+      ["离线账户单人与离线服务器", false],
       ["外置登录联网后才能登录", true],
     ]);
     await click(rows[1]);
@@ -977,8 +982,8 @@ describe("账户页：断网、加载与读取失败", () => {
     const rows = [...add.querySelectorAll<HTMLButtonElement>("li > button")];
     expect(rows.map((r) => [r.textContent, r.disabled])).toEqual([
       ["微软账户此版本未内置微软登录，在设置中填入 client_id 后可用", true],
-      ["离线账户无需联网，适用于单人游戏与离线服务器", false],
-      ["外置登录LittleSkin 等第三方认证服务器", false],
+      ["离线账户单人与离线服务器", false],
+      ["外置登录LittleSkin 等皮肤站", false],
     ]);
     await click(rows[0]);
     expect(callsOf(ipc, "microsoft_login")).toEqual([]);
@@ -1003,7 +1008,7 @@ describe("账户页：断网、加载与读取失败", () => {
     };
 
     await openMenu("Hanami 的更多操作", cardOf("Hanami"));
-    expect(menuLabels()).toEqual(["刷新账户信息", "更换皮肤", "复制 UUID", "删除账户"]);
+    expect(menuLabels()).toEqual(["刷新账户信息", SKIN_COPY.entry, "复制 UUID", "删除账户"]);
     const refresh = menuItems()[0];
     expect(refresh.getAttribute("aria-disabled")).toBe("true");
     expect(await reasonOf(refresh)).toBe("联网后才能登录");
@@ -1056,12 +1061,12 @@ describe("账户页：断网、加载与读取失败", () => {
     expect(line?.textContent).toBe("2 个账户 · 启动游戏时使用「Hanami」");
   });
 
-  it("骨架照真实结构画：聚光卡的舞台、键值三行与动作，分区标题一行，两张账户卡加添加卡", async () => {
+  it("骨架照真实结构画：聚光卡的舞台、名称行、验证与添加日期一行和动作，分区标题一行，两张账户卡加添加卡", async () => {
     ipc.overrides.set("list_accounts", () => new Promise(() => undefined));
     await mount();
     const bones = page().querySelector('div[aria-busy="true"] > [aria-hidden="true"]') as HTMLElement;
     expect(bones.querySelectorAll('[data-variant="spot"]')).toHaveLength(1);
-    expect(bones.querySelectorAll("dt")).toHaveLength(3);
+    expect(["nameRow", "facts", "spotActions"].map((name) => bones.querySelectorAll(`[class*="${name}"]`).length)).toEqual([1, 1, 1]);
     expect(bones.querySelectorAll('[class*="sectionBone"]')).toHaveLength(1);
     expect(bones.querySelectorAll('[data-variant="card"]')).toHaveLength(2);
     expect(bones.querySelectorAll('[class*="cardFoot"]')).toHaveLength(2);
@@ -1147,12 +1152,12 @@ describe("账户页：断网、加载与读取失败", () => {
 
   it("进页时账户早已读到：空的横幅槽不占序号，聚光卡与分区紧接着页头往下编号，错开入场", async () => {
     await enterWithAccountsRead();
-    // 聚光卡与分区之间那一行下载原版材质（div）也领一个号
+    // 分区之后那一行下载原版材质（div）也领一个号
     expect(entrances()).toEqual([
       ["header", "0"],
       ["section", "1"],
-      ["div", "2"],
-      ["section", "3"],
+      ["section", "2"],
+      ["div", "3"],
     ]);
     expect(spotlightName()).toBe("Hanami");
   });
@@ -1166,8 +1171,8 @@ describe("账户页：断网、加载与读取失败", () => {
       ["header", "0"],
       ["div", "1"],
       ["section", "2"],
-      ["div", "3"],
-      ["section", "4"],
+      ["section", "3"],
+      ["div", "4"],
     ]);
     expect(spotlightName()).toBe("Hanami");
   });
@@ -1235,7 +1240,7 @@ describe("账户页：断网、加载与读取失败", () => {
   });
 });
 
-describe("账户页：更换皮肤入口", () => {
+describe(SKIN_COPY.entry, () => {
   const kumo = accountDto({
     uuid: "c4d5e6f7a8b94c0d8e1f2a3b4c5d6e7f",
     name: "Kumo",
@@ -1259,15 +1264,33 @@ describe("账户页：更换皮肤入口", () => {
     ipc.overrides.set("skin_upload_options", () => ({ skin: true, cape: true }));
   });
 
+  // 跨页时先请求再挂载，同页时先挂载再请求，两条路径都只能打开一次。
+  it.each([true, false])(`${SKIN_COPY.title} · mounted = %s`, async (mounted) => {
+    useAccounts([hanami, kumo], kumo.uuid);
+    if (!mounted) requestOpenSkinDialog(kumo.uuid);
+    await mount();
+    if (mounted) {
+      act(() => requestOpenSkinDialog(kumo.uuid));
+      await flush();
+    }
+    const dialogs = liveDialogs();
+    expect(SKIN_COPY.entry).toContain(CAPE_COPY.title);
+    expect(SKIN_COPY.title).toBe(SKIN_COPY.entry);
+    expect(dialogs.map((box) => box.querySelector("h2")?.textContent)).toEqual([SKIN_COPY.title]);
+    expect(dialogs[0].textContent).toContain(kumo.name);
+    expect(callsOf(ipc, "skin_upload_options")).toEqual([{ accountUuid: kumo.uuid }]);
+    expect(consumeOpenSkinDialog()).toBeNull();
+  });
+
   it("登录有效的微软与外置登录账户：聚光卡动作区有次按钮，聚光卡与账户卡的更多菜单在「复制 UUID」前各一项", async () => {
     useAccounts([hanami, kumo, steve, yozakura], hanami.uuid);
     await mount();
-    expect(spotButtons().filter((t) => t === "刷新账户信息" || t === "更换皮肤")).toEqual(["刷新账户信息", "更换皮肤"]);
+    expect(spotButtons().filter((t) => t === "刷新账户信息" || t === SKIN_COPY.entry)).toEqual(["刷新账户信息", SKIN_COPY.entry]);
     await openMenu("Hanami 的更多操作", spot());
-    expect(menuLabels()).toEqual(["更换皮肤", "复制 UUID", "删除账户"]);
+    expect(menuLabels()).toEqual([SKIN_COPY.entry, "复制 UUID", "删除账户"]);
     await closeMenu();
     await openMenu("Kumo 的更多操作", cardOf("Kumo"));
-    expect(menuLabels()).toEqual(["设为当前账户", "刷新账户信息", "更换皮肤", "复制 UUID", "删除账户"]);
+    expect(menuLabels()).toEqual(["设为当前账户", "刷新账户信息", SKIN_COPY.entry, "复制 UUID", "删除账户"]);
     await closeMenu();
     await openMenu("Steve 的更多操作", cardOf("Steve"));
     expect(menuLabels()).toEqual(["设为当前账户", "复制 UUID", "删除账户"]);
@@ -1282,15 +1305,15 @@ describe("账户页：更换皮肤入口", () => {
   ])("当前账户是%s时聚光卡没有入口，更多菜单里也没有", async (_kind, account) => {
     useAccounts([account, hanami], account.uuid);
     await mount();
-    expect(spotButtons()).not.toContain("更换皮肤");
+    expect(spotButtons()).not.toContain(SKIN_COPY.entry);
     await openMenu(`${account.name} 的更多操作`, spot());
-    expect(menuLabels()).not.toContain("更换皮肤");
+    expect(menuLabels()).not.toContain(SKIN_COPY.entry);
   });
 
   it("断网：聚光卡的按钮置灰，悬停写明联网后才能更换皮肤，点了不打开弹窗", async () => {
     net.onLine = false;
     await mount();
-    const entry = buttonIn(spot(), "更换皮肤");
+    const entry = buttonIn(spot(), SKIN_COPY.entry);
     expect(entry.getAttribute("aria-disabled")).toBe("true");
     act(() => {
       entry.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
@@ -1309,9 +1332,9 @@ describe("账户页：更换皮肤入口", () => {
     useAccounts([hanami, kumo], hanami.uuid);
     await mount();
     await openMenu("Kumo 的更多操作", cardOf("Kumo"));
-    await chooseMenuItem("更换皮肤");
+    await chooseMenuItem(SKIN_COPY.entry);
     const [box] = liveDialogs();
-    expect([box.querySelector("h2")?.textContent, box.textContent?.includes("Kumo")]).toEqual(["更换皮肤", true]);
+    expect([box.querySelector("h2")?.textContent, box.textContent?.includes("Kumo")]).toEqual([SKIN_COPY.title, true]);
     expect(callsOf(ipc, "skin_upload_options")).toEqual([{ accountUuid: kumo.uuid }]);
     expect(callsOf(ipc, "set_current_account")).toEqual([]);
     expect(spotlightName()).toBe("Hanami");

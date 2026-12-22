@@ -178,13 +178,40 @@
   border-bottom-left-radius: 0;
 }
 
-/* ---- 标签行：图标 + 名称与说明 + 单选圆 ---- */
+/*
+ * 紧凑档：花枝框尺寸不变（位图仍只有一张），多往上挪一截，文字线只留一条，两者才不在矮了的预览里叠上。
+ * 上面的规则各是一到两个类名，这里多一个属性，压得过它们
+ */
+.modes[data-compact] .card {
+  gap: var(--sk-space-8);
+}
+
+.modes[data-compact] .mini {
+  height: 68px;
+}
+
+.modes[data-compact] .branch {
+  top: -36px;
+}
+
+.modes[data-compact] .copy > i + i {
+  display: none;
+}
+
+/*
+ * ---- 标签行：图标 + 名称与说明 + 单选圆 ----
+ * 图标与单选圆对齐名称那一行，不对齐整块文字的中线：某一张的说明折成两行时，三张卡的图标与单选圆仍在一条线上
+ */
 .label {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--sk-space-8);
   min-width: 0;
   color: var(--sk-text-2);
+}
+
+.label > svg {
+  margin-top: calc((var(--sk-lh-small) - 16px) / 2);
 }
 
 .text {
@@ -212,6 +239,7 @@
   box-sizing: border-box;
   width: 18px;
   height: 18px;
+  margin-top: calc((var(--sk-lh-small) - 18px) / 2);
   border: 1.5px solid var(--sk-line-strong);
   border-radius: var(--sk-r-pill);
   background: var(--sk-surface);

@@ -15,6 +15,7 @@ import { SHORTCUT_COPY } from "../../copy/shortcut";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatPlaytimeShort, formatRelativeLabel } from "../../domain/format";
 import { locksOf } from "../../domain/instance-locks";
+import { recognizedLoader } from "../../domain/rules";
 import { useCoverBackdrop, useInstanceCover } from "../../launch/cover";
 import { InstanceAvatar } from "../../launch/InstanceAvatar";
 import { launchView } from "../../launch/launchView";
@@ -29,16 +30,18 @@ import { Card, CardTitleButton } from "../../ui/Card";
 import { Cover } from "../../ui/Cover";
 import { IconButton } from "../../ui/IconButton";
 import { LoaderTag } from "../../ui/LoaderTag";
-import type { MenuEntry } from "../../ui/Menu";
+import { Menu, type MenuEntry } from "../../ui/Menu";
 import { MoreMenu } from "../../ui/MoreMenu";
 import { Tag } from "../../ui/Tag";
 import { Tooltip } from "../../ui/Tooltip";
-import { LOCK_REASON } from "../instance/copy";
+import { CloneInstanceModal } from "../instance/CloneInstanceModal";
+import { HERO_COPY, LOCK_REASON } from "../instance/copy";
 import { useDeleteInstance } from "../instance/delete";
 import { MODPACK_CARD_COPY } from "../instance/modpack/copy";
-import { isCrashActive } from "../instance/model";
+import { ExportModpackModal } from "../instance/ExportModpackModal";
+import { isCrashActive, workLock } from "../instance/model";
 import { MoveInstanceModal } from "../instance/MoveInstanceModal";
-import { moveReason, shortcutReason } from "../instance/ops";
+import { cloneReason, exportReason, exportSavesReason, moveReason, shortcutReason } from "../instance/ops";
 import { CardStatus } from "./CardStatus";
 import { LIBRARY_COPY } from "./copy";
 import styles from "./library.module.css";
@@ -74,9 +77,13 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
   const run = useRunner();
   const deleteInstance = useDeleteInstance();
 
-  const [moving, setMoving] = useState(false);
+  const [point, setPoint] = useState<{ clientX: number; clientY: number } | null>(null);
+  const [modal, setModal] = useState<"move" | "clone" | "export" | null>(null);
+  const closeModal = () => setModal(null);
   const locks = locksOf(inst, busy);
   const deleteReason = lockReason(locks.delete, "delete");
+  const cloneBlocked = cloneReason(inst, locks);
+  const exportBlocked = exportReason(inst, workLock(inst.status === "installing", inst.activity));
   const moveBlocked = moveReason(inst, locks);
   const shortcutBlocked = shortcutReason(inst);
   const pinAllowed = inst.pinned || canPin;
@@ -127,7 +134,9 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
       disabledReason: inst.placeholder ? LOCK_REASON.placeholderFolder : undefined,
       onSelect: () => void run(() => actions.openFolder("instance", id), ACTION_ERROR.openFolder),
     },
-    { label: LIBRARY_COPY.menu.move, icon: "folder-open", disabled: moveBlocked !== undefined, disabledReason: moveBlocked, onSelect: () => setMoving(true) },
+    { label: HERO_COPY.cloneInstance, icon: "copy", disabled: cloneBlocked !== undefined, disabledReason: cloneBlocked, onSelect: () => setModal("clone") },
+    { label: LIBRARY_COPY.menu.exportModpack, icon: "modpack", disabled: exportBlocked !== undefined, disabledReason: exportBlocked, onSelect: () => setModal("export") },
+    { label: LIBRARY_COPY.menu.move, icon: "folder-open", disabled: moveBlocked !== undefined, disabledReason: moveBlocked, onSelect: () => setModal("move") },
     {
       label: SHORTCUT_COPY.create,
       icon: "monitor",
@@ -184,14 +193,14 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
           ? LIBRARY_COPY.signedNoDescription
           : LIBRARY_COPY.noDescription;
 
-  return (
-    <Card padding="none" clip selected={current} className={styles.card} as="article">
+  const card = (
+    <Card padding="none" clip selected={current} className={styles.card}>
       <div className={styles.coverArea}>
-        {/* 只压暗下沿的版本号：顶上的标签与图钉不在压暗区里，卡面是平铺或图片时由样式给它们垫表面色 */}
+        {/* 只压暗下沿的版本号：顶上的标签与图钉不在压暗区里，由样式垫表面色（标签一直垫，图钉只在平铺或图片上垫） */}
         <Cover hue={cover.hue} seed={id} height={CARD_COVER_HEIGHT} {...backdrop} shade="bottom" className={styles.cover} />
         <div className={styles.coverOverlay}>
           <div className={styles.coverTop}>
-            <LoaderTag loader={inst.loader} version={inst.loaderVersion} size="sm" className={styles.chip} />
+            <LoaderTag loader={recognizedLoader(inst)} version={inst.loaderVersion} size="sm" className={styles.chip} />
             {inst.signedPack === true && (
               <span className={styles.markSlot}>
                 <Tag tone="outline" size="sm" className={styles.markTag}>
@@ -250,21 +259,40 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
         {live ? <CardStatus inst={inst} /> : <div className={styles.status} />}
         <MoreMenu size="sm" label={LIBRARY_COPY.moreLabel(name)} items={menu} />
       </div>
+    </Card>
+  );
+
+  return (
+    <>
+      <article
+        className={styles.cardHost}
+        onContextMenu={(event) => {
+          // 「更多」浮层经 Portal 挂载，事件仍会沿组件树冒泡。
+          if (!live || !event.currentTarget.contains(event.target as Node)) return;
+          event.preventDefault();
+          setPoint({ clientX: event.clientX, clientY: event.clientY });
+        }}
+      >
+        {card}
+      </article>
+      <Menu open={live && point !== null} anchor={point} onClose={() => setPoint(null)} items={menu} openedBy="pointer" aria-label={LIBRARY_COPY.moreLabel(name)} />
       <AnimatePresence>
-        {moving && (
+        {modal === "clone" && <CloneInstanceModal key="clone" inst={inst} lockReason={cloneBlocked} onClose={closeModal} />}
+        {modal === "export" && <ExportModpackModal key="export" inst={inst} lockReason={exportBlocked} savesReason={exportSavesReason(inst, busy)} onClose={closeModal} />}
+        {modal === "move" && (
           <MoveInstanceModal
             key="move"
             inst={inst}
             lockReason={moveBlocked}
             onRename={() => {
-              setMoving(false);
+              closeModal();
               open("settings");
             }}
-            onClose={() => setMoving(false)}
+            onClose={closeModal}
           />
         )}
       </AnimatePresence>
-    </Card>
+    </>
   );
 }
 

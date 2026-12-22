@@ -38,7 +38,6 @@ export const MODPACK_CARD_COPY = {
   optionCurrent: "当前版本",
   updateTo: (version: string) => `更新到 ${version}`,
   switchTo: (version: string) => `换到 ${version}`,
-  sameVersion: "已是当前版本",
   rollback: "回到上一版",
   rollbackTo: (version: string) => `回到 ${version}`,
   history: "更新记录",

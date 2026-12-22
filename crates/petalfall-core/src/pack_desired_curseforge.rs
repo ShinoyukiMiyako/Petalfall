@@ -546,7 +546,7 @@ fn read_local_entry_bytes(pack: &Path, entry: &OverrideEntry) -> Result<Vec<u8>>
     let mut archive = zip::ZipArchive::new(BufReader::new(file)).map_err(|source| {
         petalfall_modpack::Error::Corrupt {
             path: pack.to_path_buf(),
-            source,
+            source: Box::new(source),
         }
     })?;
     let mut member =
@@ -554,16 +554,20 @@ fn read_local_entry_bytes(pack: &Path, entry: &OverrideEntry) -> Result<Vec<u8>>
             .by_index(entry.index)
             .map_err(|source| petalfall_modpack::Error::Corrupt {
                 path: pack.to_path_buf(),
-                source,
+                source: Box::new(source),
             })?;
-    let name = petalfall_modpack::decode_entry_name(member.name_raw())
-        .unwrap_or_else(|| member.name().to_owned());
+    let name = petalfall_modpack::entry_name(&member).map_err(|source| {
+        petalfall_modpack::Error::Corrupt {
+            path: pack.to_path_buf(),
+            source: Box::new(source),
+        }
+    })?;
     if name != entry.entry_name {
         return Err(petalfall_modpack::Error::Corrupt {
             path: pack.to_path_buf(),
-            source: zip::result::ZipError::InvalidArchive(
+            source: Box::new(zip::result::ZipError::InvalidArchive(
                 format!("第 {} 个条目已不是 {}", entry.index, entry.entry_name).into(),
-            ),
+            )),
         }
         .into());
     }

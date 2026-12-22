@@ -15,18 +15,12 @@ export const ACCOUNTS_COPY = {
   menuAuthlib: "authlib-injector",
 
   currentTag: "Current account",
-  addedAgo: (relative) => `Added ${relative}`,
   verifiedSuffix: "Game ownership verified",
   reloginSuffix: "Sign-in required",
+  offlineSuffix: "Not verified, for singleplayer and offline-mode servers only",
   copyUuid: "Copy UUID",
-  kvMethod: "Verification",
   kvLastVerified: "Last verified",
   kvAdded: "Date added",
-  method: {
-    microsoft: "Microsoft sign-in",
-    authlib: (server) => `Yggdrasil via ${server}`,
-    offline: "None, for singleplayer and offline-mode servers only",
-  },
   refresh: "Refresh account info",
   // 卡片底部一行要放下「Expired」标签与这个按钮，按钮用短的说法
   relogin: "Sign in",
@@ -43,9 +37,9 @@ export const ACCOUNTS_COPY = {
 
   addCard: "Add account",
   addOptions: {
-    microsoft: { name: "Microsoft", description: "Verified ownership, works on all servers" },
-    offline: { name: "Offline", description: "For singleplayer and offline-mode servers" },
-    authlib: { name: "authlib-injector", description: "Skin sites such as LittleSkin" },
+    microsoft: { name: "Microsoft", description: "For all servers" },
+    offline: { name: "Offline", description: "Offline-mode play" },
+    authlib: { name: "authlib-injector", description: "Sites like LittleSkin" },
   },
 
   empty: {
@@ -65,12 +59,13 @@ export const ACCOUNTS_COPY = {
 } satisfies Copy<typeof zh.ACCOUNTS_COPY>;
 
 export const SKIN_COPY = {
-  entry: "Change skin",
-  title: "Change skin",
+  entry: "Skin & Cape",
+  title: "Skin & Cape",
   current: "Current skin",
   next: "New skin",
   pick: "Choose image",
-  pickHint: "Drag in or choose a 64 × 64 or 64 × 32 PNG image",
+  nextEmpty: "Drag in a skin image, or choose one",
+  pickHint: "Supports 64 × 64 or 64 × 32 PNG images",
   model: "Player model",
   wide: "Wide (Steve)",
   slim: "Slim (Alex)",
@@ -83,8 +78,8 @@ export const SKIN_COPY = {
   noticeMicrosoft: "The image will be sent to Mojang's servers, where every player can see it. Only upload images you have the right to use, and follow the Minecraft Community Standards.",
   noticeAuthlib: (server) =>
     `The image will be sent to ${server}, where every player can see it. Only upload images you have the right to use, and follow the Minecraft Community Standards. Some skin sites charge points for an upload, and the image is also saved to your closet on that site.`,
-  upload: "Upload",
-  cancel: "Cancel",
+  upload: "Upload skin",
+  close: "Close",
   noDraft: "Choose an image first",
   busy: "Changing the skin…",
   needsNetwork: "Connect to the internet to change the skin",
@@ -114,6 +109,7 @@ export const SKIN_COPY = {
 
 export const CAPE_COPY = {
   title: "Cape",
+  instantHint: "Your choice applies immediately",
   hide: "No cape",
   unnamed: "Unnamed cape",
   current: "In use",

@@ -849,6 +849,7 @@ mod tests {
                     height: 480,
                 },
                 fullscreen: true,
+                window_follows_global: Some(false),
                 isolation: IsolationOverride::Enabled,
                 description: Some("樱花生存".into()),
                 ..VersionSettings::default()

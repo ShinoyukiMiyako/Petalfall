@@ -97,6 +97,9 @@ function place(id: string, incoming: readonly { folder: string; world: Omit<Worl
   return folders;
 }
 
+/** 从资源平台装的地图同样落成存档，与导入走同一套重名规则。 */
+export const placeMockWorlds = place;
+
 async function importWorlds(args: MockArgs): Promise<PlacedWorldsDto> {
   const command = "import_worlds";
   const taskId = str(command, args, "taskId");

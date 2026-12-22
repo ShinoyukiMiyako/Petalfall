@@ -10,6 +10,8 @@ export const ACCOUNT_KIND_COPY = {
   authlib: (server: string) => `外置登录 · ${server}`,
 } as const;
 
+export const SKIN_DIALOG_SHORTCUT = "皮肤与披风…";
+
 // ---------------------------------------------------------------- 登录
 
 export const MICROSOFT_LOGIN_COPY = {

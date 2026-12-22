@@ -1,7 +1,7 @@
 // 繁体界面的账户页推导：删除确认的几句后果直接相接，用词按台湾的说法。
 import { expect, it } from "vitest";
 import type { Account } from "../../domain/adapt";
-import { deleteConfirm, verifyMethod } from "./model";
+import { deleteConfirm, kindLine } from "./model";
 
 const sakura: Account = {
   uuid: "uuid-Sakura",
@@ -23,6 +23,7 @@ it("删除最后一个账户、游戏正用着它", () => {
   });
 });
 
-it("外置登录的验证方式带上服务器名", () => {
-  expect(verifyMethod(sakura)).toBe("LittleSkin 的 Yggdrasil 驗證");
+it("类型行：外置登录带上服务器名，离线账户写明能用在哪里", () => {
+  expect(kindLine(sakura).text).toBe("外置登入 · LittleSkin");
+  expect(kindLine({ ...sakura, kind: "offline", authServer: null, serverUrl: null }).text).toBe("離線帳號 · 不經過驗證，僅用於單人遊戲與離線伺服器");
 });

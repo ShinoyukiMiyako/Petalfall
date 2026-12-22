@@ -84,6 +84,8 @@ export interface LaunchedDto {
   offline: boolean;
   /** 没有波及整局的缺失时不带这个键；只少几段声音不算。 */
   asset_effects?: AssetEffect[];
+  /** 开着共用截图文件夹但没用上，截图仍保存在实例自己的文件夹里；用上了或没开时不带这个键。 */
+  screenshots_not_shared?: true;
 }
 
 /** 降级启动被拒绝时 invalid_argument 的 detail.field。 */

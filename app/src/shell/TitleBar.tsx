@@ -14,6 +14,7 @@ import { useLauncherSelector } from "../state/launcher";
 import { findInstance } from "../state/selectors";
 import { IconButton } from "../ui/IconButton";
 import { KeyHint } from "../ui/KeyHint";
+import { useHeadingInView } from "../ui/page-heading";
 import { Tooltip } from "../ui/Tooltip";
 import { AccountCapsule, SLIDES_WITH_CAPSULE } from "./AccountCapsule";
 import { SHELL_ACTION_ERROR, TITLEBAR_COPY } from "../copy/shell";
@@ -75,9 +76,11 @@ function HistoryButtons() {
 /**
  * 页面标题；实例页是「实例库 / 实例名 / 分页名」面包屑，概览分页不写分页名。放不下时先收起「实例库」，再截短实例名（见样式表）。
  * 换页、换实例、换分页时新出现的那段文字淡入、不位移，与下方页面根和分页面板的入场同步，不再是顶上先换、内容后到。
+ * 页面自己有页头时，大标题在视口里就不再写一遍，滚出视口后淡入。隐去时仍占着位置：左列宽度不变，状态岛不随滚动挪动。
  */
 export function PageTitle() {
   const { route, go } = useNav();
+  const headingInView = useHeadingInView();
   const inst = useLauncherSelector((s) => (route.page === "instance" ? findInstance(s, route.id) : undefined));
   // 挂载时就在的标题跟着外壳一起出现，不单独淡入
   const mounted = useMounted();
@@ -85,7 +88,13 @@ export function PageTitle() {
   const shown = { opacity: 1, transition: fade.in };
   if (route.page !== "instance") {
     return (
-      <motion.span key={route.page} className={styles.title} initial={enter} animate={shown}>
+      <motion.span
+        key={route.page}
+        className={styles.title}
+        aria-hidden={headingInView || undefined}
+        initial={enter}
+        animate={headingInView ? { opacity: 0, transition: fade.out } : shown}
+      >
         {PAGE_LABEL[route.page]}
       </motion.span>
     );
@@ -160,7 +169,8 @@ export function WindowControls({ maximized, run: pageRun }: { maximized: boolean
   const shellRun = useRunner();
   const run = pageRun === undefined ? shellRun : pageRun;
   return (
-    <div className={styles.window}>
+    // 按下不取焦点（与系统标题栏一致）：弹窗打开时也能点，取了焦点会被焦点圈定拉到弹窗的第一个控件，打断正在输入的那一格
+    <div className={styles.window} onMouseDown={(event) => event.preventDefault()}>
       <button type="button" className={styles.winButton} aria-label={TITLEBAR_COPY.minimize} onClick={() => void run(() => port.minimize(), SHELL_ACTION_ERROR.minimize)}>
         <span className={styles.winFace}>
           <Icon name="win-min" size={16} />

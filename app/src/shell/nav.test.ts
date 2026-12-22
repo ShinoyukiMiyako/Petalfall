@@ -178,11 +178,11 @@ describe("导航历史：失效路由剪除", () => {
 
 describe("页面与流程模块表", () => {
   const loader = () => Promise.resolve({ default: () => null });
-  const allPages = Object.fromEntries(["home", "library", "instance", "discover", "tasks", "accounts", "settings"].map((p) => [`./pages/${p}/index.tsx`, loader]));
+  const allPages = Object.fromEntries(["home", "library", "instance", "discover", "resources", "tasks", "accounts", "settings"].map((p) => [`./pages/${p}/index.tsx`, loader]));
 
   it("目录名与 Route 的 page 一一对应", () => {
     const table = buildPageTable(allPages);
-    expect(Object.keys(table).sort()).toEqual(["accounts", "discover", "home", "instance", "library", "settings", "tasks"]);
+    expect(Object.keys(table).sort()).toEqual(["accounts", "discover", "home", "instance", "library", "resources", "settings", "tasks"]);
     expect(table.home).toBe(loader);
   });
 

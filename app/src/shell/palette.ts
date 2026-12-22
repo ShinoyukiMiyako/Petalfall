@@ -3,7 +3,7 @@
 // 匹配等级（越小越靠前）：0 名称完全相同，1 名称以查询开头，2 名称里某个词以查询开头，
 // 3 名称包含查询，4 关键词（英文名、拼音、拼音首字母、版本号）以查询开头或包含查询。不区分大小写。
 // 分组顺序固定：实例、跳转、操作、插件、账户、资源；组内按等级、等级相同保持构造顺序。
-// 空查询：实例只列最近游玩的 5 个（从没玩过的排最后），其余各组全列，没有资源组。
+// 空查询：实例只列最近游玩的 5 个（从没玩过的排最后），放不下时组末接一条去看全部的入口；其余各组全列，没有资源组。
 
 export type PaletteGroup = "instance" | "jump" | "action" | "plugin" | "account" | "resource";
 
@@ -20,6 +20,8 @@ export interface PaletteCandidate {
   keywords: readonly string[];
   /** 实例条目的最近游玩时间（空查询时排序用）；其余条目为 null。 */
   lastPlayedAt: number | null;
+  /** 实例组末尾去看全部的入口：不是实例，不参与最近游玩的排序，也不占那 5 个名额。 */
+  viewAll?: true;
 }
 
 /** 词边界：空格、连字符、下划线、间隔号、点。 */
@@ -54,7 +56,13 @@ export interface PaletteSection<T extends PaletteCandidate> {
   items: T[];
 }
 
-/** 过滤、排序并分组。资源组条目由调用方只在查询非空时提供。 */
+/** 空查询时的实例组：最近游玩的几个，后面接去看全部的入口。 */
+function recentInstances<T extends PaletteCandidate>(members: readonly T[]): T[] {
+  const recent = members.filter((c) => c.viewAll !== true).sort(byRecent).slice(0, RECENT_INSTANCE_LIMIT);
+  return [...recent, ...members.filter((c) => c.viewAll === true)];
+}
+
+/** 过滤、排序并分组。资源组条目由调用方只在查询非空时提供；去看全部实例的入口只在查询为空、实例多于 RECENT_INSTANCE_LIMIT 个时提供。 */
 export function rankPalette<T extends PaletteCandidate>(query: string, candidates: readonly T[]): PaletteSection<T>[] {
   const empty = normalizeQuery(query) === "";
   const sections: PaletteSection<T>[] = [];
@@ -63,7 +71,7 @@ export function rankPalette<T extends PaletteCandidate>(query: string, candidate
     let items: T[];
     if (empty) {
       if (group === "resource") continue;
-      items = group === "instance" ? [...members].sort(byRecent).slice(0, RECENT_INSTANCE_LIMIT) : members;
+      items = group === "instance" ? recentInstances(members) : members;
     } else {
       items = members
         .map((item, order) => ({ item, order, level: group === "resource" ? 0 : matchLevel(query, item.label, item.keywords) }))

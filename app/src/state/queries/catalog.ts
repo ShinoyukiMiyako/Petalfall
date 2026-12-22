@@ -27,7 +27,7 @@ import { resources, useResource, type ResourceResult } from "../resource";
 
 export type { GameDirectoryDto, GameDirectoryInspectionDto, GameDirectoryProblem, NamedDirectoryDto } from "../../ipc/config";
 export type { GpuAdapterDto, GpuAdaptersDto, JavaInstallationDto, JavaSource, JavaUpdateDto, JavaVersionDto } from "../../ipc/java";
-export type { LoaderChoice, LoaderVersionDto, ManifestDto, ManifestVersionDto, OptiFineBuildDto, OptiFineForgeFit, VersionRequirementsDto } from "../../ipc/instances";
+export type { LoaderChoice, LoaderVersionDto, ManifestDto, ManifestVersionDto, OptiFineBuildDto, OptiFineLoaderFit, VersionRequirementsDto } from "../../ipc/instances";
 export type { MemoryAdviceDto, UpdaterInfoDto } from "../../ipc/system";
 
 /** manifest —— 每个版本附可装的加载器；断网时为缓存，stale_since 与 fetch_error 说明情况。 */
@@ -45,14 +45,14 @@ export function useLoaderVersions(loader: LoaderChoice | null, mcVersion: string
 }
 
 /**
- * optifine-builds:<mc>:<Forge 版本，原版为 -> —— 能安装的 OptiFine 正式版，新的在前；给了 Forge 版本时附上能否与它一起安装。
- * mcVersion 为 null 时不请求。
+ * optifine-builds:<mc>:<加载器>:<加载器版本>，原版为 optifine-builds:<mc>:- —— 能安装的 OptiFine 正式版，新的在前；给了加载器时附上能否与
+ * 它一起安装。mcVersion 为 null 时不请求。
  */
-export function useOptiFineBuilds(mcVersion: string | null, forgeVersion: string | null): ResourceResult<OptiFineBuildDto[]> {
-  const key = mcVersion === null ? null : `optifine-builds:${mcVersion}:${forgeVersion === null ? "-" : forgeVersion}`;
+export function useOptiFineBuilds(mcVersion: string | null, loader: LoaderChoice | null, loaderVersion: string | null): ResourceResult<OptiFineBuildDto[]> {
+  const key = mcVersion === null ? null : `optifine-builds:${mcVersion}:${loader === null ? "-" : `${loader}:${loaderVersion}`}`;
   return useResource(key, () => {
     if (mcVersion === null) throw new Error("未启用的查询不应发出请求");
-    return listOptiFineBuilds(mcVersion, forgeVersion);
+    return listOptiFineBuilds(mcVersion, loader, loaderVersion);
   });
 }
 

@@ -13,6 +13,7 @@ export const KIND_ICON: Readonly<Record<TaskKind, IconName>> = {
   resourcepack: "resource-pack",
   shader: "shader",
   datapack: "datapack",
+  world: "world",
   repair: "box",
   world_backup: "world",
   world_restore: "world",

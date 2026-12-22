@@ -345,6 +345,33 @@ describe("通知栈的落点", () => {
   });
 });
 
+describe("弹窗旁的通知只占弹窗左侧的留白", () => {
+  const modalWidth = () => getComputedStyle(region()).getPropertyValue("--toasts-modal");
+
+  it("通知栈按开着的弹窗的档位算留白；上面再叠一个窄的确认框，仍按下面较宽的那个", async () => {
+    bootOverrides(ipc, { instances: [instanceDto("生存")] });
+    await mount();
+    expect(modalWidth()).toBe("");
+    act(() => void shell.confirm({ title: "清空", body: "清空后无法恢复", confirmLabel: "清空" }));
+    await flush();
+    expect(modalWidth()).toBe("420px");
+
+    act(() => shell.openCreateInstance());
+    await flush();
+    expect(modalWidth()).toBe("560px");
+  });
+
+  it("各档宽度与弹窗自己的一致", () => {
+    const modalSheet = readFileSync(join(HERE, "../ui/Modal.module.css"), "utf8");
+    const widths = (css: string, rule: RegExp) => Object.fromEntries([...css.matchAll(rule)].map((m) => [m[1], m[2]]));
+    const base = /\.dialog \{\s*--modal-width: (\d+px)/.exec(modalSheet);
+    if (base === null) throw new Error("弹窗样式表里没有默认宽度");
+    const expected = { md: base[1], ...widths(modalSheet, /\.dialog\[data-size="(\w+)"\] \{\s*--modal-width: (\d+px)/g) };
+    expect(Object.keys(expected).sort()).toEqual(["lg", "md", "sm", "xl"]);
+    expect(widths(SHEET, /\[data-sk-modal-layer="(\w+)"\][^{]*\{\s*--toasts-modal: (\d+px)/g)).toEqual(expected);
+  });
+});
+
 describe("换角时旧角那一栈原地淡出", () => {
   const ghosts = () => [...document.querySelectorAll<HTMLElement>(`.${styles.ghost}`)];
   const ghostFrom = (ghost: HTMLElement) => Number(ghost.style.getPropertyValue("--toasts-ghost-from"));
@@ -435,6 +462,29 @@ describe("换角时旧角那一栈原地淡出", () => {
     expect(ghost.textContent).not.toContain("已开始创建");
     expect(region().textContent).toContain("已开始创建");
     expect(finishers).toHaveLength(1);
+  });
+
+  it("拷贝的宽度与左外边距是容器在旧角最后画出来的，不是换角之后的", async () => {
+    stubFades();
+    const sizes = stubResizeObserver();
+    bootOverrides(ipc, { instances: [instanceDto("生存")] });
+    await mount();
+    await clearToasts();
+    act(() => shell.openCreateInstance());
+    await flush();
+    act(() => launcher.actions.toast("error", "常驻的失败"));
+    await flush();
+    // jsdom 不算 clamp()：用内联样式给出弹窗旁收窄后的几何，再给出回右下角后的
+    region().style.width = "44px";
+    region().style.marginLeft = "-8px";
+    sizes.resize(region(), 44);
+    region().style.width = "340px";
+    region().style.marginLeft = "0px";
+
+    act(() => shell.closeCreateInstance());
+    await observed();
+    const [ghost] = ghosts();
+    expect([ghost.dataset.corner, ghost.style.width, ghost.style.marginLeft]).toEqual(["aside", "44px", "-8px"]);
   });
 
   it("拷贝里的倒计时细线对到原件此刻的进度，不在淡出的那一份里跳回起点", async () => {

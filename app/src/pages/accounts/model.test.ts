@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Account } from "../../domain/adapt";
-import { cardFoot, deleteConfirm, displayUuid, kindLine, nextAfterRemoval, verifyMethod } from "./model";
+import { cardFoot, deleteConfirm, displayUuid, kindLine, nextAfterRemoval } from "./model";
 
 function account(name: string, kind: Account["kind"], extra: Partial<Account> = {}): Account {
   return {
@@ -95,21 +95,13 @@ describe("kindLine", () => {
     expect(kindLine({ ...msA, status: "expired" })).toEqual({ text: "微软账户 · 需要重新登录", tone: "warn" });
   });
 
-  it("离线与正常的外置登录只写类型", () => {
-    expect(kindLine(offA)).toEqual({ text: "离线账户", tone: "default" });
+  it("正常的外置登录写类型与服务器名，离线账户写明能用在哪里", () => {
     expect(kindLine(ygg)).toEqual({ text: "外置登录 · LittleSkin", tone: "default" });
-  });
-});
-
-describe("verifyMethod", () => {
-  it("三种账户各自的验证方式", () => {
-    expect(verifyMethod(msA)).toBe("微软账户登录");
-    expect(verifyMethod(ygg)).toBe("LittleSkin 的 Yggdrasil 验证");
-    expect(verifyMethod(offA)).toBe("不经过验证，只用于单人与离线服务器");
+    expect(kindLine(offA)).toEqual({ text: "离线账户 · 不经过验证，只用于单人与离线服务器", tone: "default" });
   });
 
   it("外置登录缺服务器名是契约被破坏，报错而不是写空", () => {
-    expect(() => verifyMethod({ ...ygg, authServer: null })).toThrow("外置登录账户 Sakura 缺少服务器名");
+    expect(() => kindLine({ ...ygg, authServer: null })).toThrow("外置登录账户缺少服务器名");
   });
 });
 

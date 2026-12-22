@@ -28,6 +28,7 @@ import { InstallStageTab } from "./InstallStage";
 import styles from "./instance.module.css";
 import { LogsTab } from "./LogsTab";
 import { crashRanAfter, creationFinished, creationRef, creationRefEqual, heldInstallStage, installStage, isCrashActive, modpackSyncHolds, pageViewEqual, tabStep, updatablePacks } from "./model";
+import { useJarRefusal } from "./mods-tab/useModList";
 import { ModsTab } from "./ModsTab";
 import { PlaceFilesModal } from "./PlaceFilesModal";
 import { ResourcesTab } from "./ResourcesTab";
@@ -59,8 +60,9 @@ export default function InstancePage({ route }: PageProps<"instance">) {
   const inst = useLauncherSelector((s) => getInstance(s, route.id));
   const view = useLauncherSelector((s) => launchView(s, getInstance(s, route.id)), pageViewEqual);
   const ops = useInstanceOps(inst);
+  useJarRefusal(inst, ops.modsReason);
   const [renaming, setRenaming] = useState(false);
-  const creation = useLauncherSelector((s) => creationRef(s.tasks, route.id), creationRefEqual);
+  const creation= useLauncherSelector((s) => creationRef(s.tasks, route.id), creationRefEqual);
   const modpackSync = useLauncherSelector((s) => modpackSyncHolds(s.tasks, route.id));
   const actual = installStage(inst, creation, modpackSync);
   // 新建或导入还没装好：占位项盘上没有目录，扫到了的也只是装了一半的现场，按需查询一律不发
@@ -182,7 +184,7 @@ export default function InstancePage({ route }: PageProps<"instance">) {
 
   return (
     <Page className={styles.page}>
-      <Hero inst={inst} ops={ops} view={view} crashActive={crashActive} renaming={renaming} onRenamingChange={setRenaming} />
+      <Hero inst={inst} queryId={queryId} ops={ops} view={view} crashActive={crashActive} renaming={renaming} onRenamingChange={setRenaming} />
       {/* 标签条这一行是一级区块，和头图、面板一起按序号入场；也是换标签时外壳滚回的锚点 */}
       <EntranceBlock className={styles.tabBar} {...{ [NAV_ANCHOR_ATTR]: "" }}>
         <Tabs id={tabsId} value={tab} onChange={onTab} items={items} ariaLabel={PAGE_COPY.tabsLabel} />

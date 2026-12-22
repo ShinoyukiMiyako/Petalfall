@@ -14,7 +14,7 @@ import { fade, springs } from "../../../lib/motion";
 import { REFLOW_PAUSED_ATTR, useReflow } from "../../../lib/reflow";
 import { cx } from "../../../lib/util";
 import type { Platform } from "../../../domain/types";
-import { useNav, useShell } from "../../../shell/shell";
+import { useNav } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
 import { errorText } from "../../../state/errors";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector, useNow } from "../../../state/launcher";
@@ -33,7 +33,7 @@ import { IconButton } from "../../../ui/IconButton";
 import { Inset } from "../../../ui/Inset";
 import { List, ListRow } from "../../../ui/ListRow";
 import { Loadable } from "../../../ui/Loadable";
-import { LoaderDot, LoaderTag } from "../../../ui/LoaderTag";
+import { LoaderTag } from "../../../ui/LoaderTag";
 import { Modal } from "../../../ui/Modal";
 import { SegmentedControl } from "../../../ui/SegmentedControl";
 import { Skeleton } from "../../../ui/Skeleton";
@@ -493,17 +493,14 @@ function DetailBody({ entry, detail, onTitle, onClose, onOpenDependency, fitInst
   const stale = switching && switchGate.view === "skeleton";
   // 切换失败的说明块进出时，下面的标签内容从原位置滑过去
   const mainReflow = useReflow<HTMLDivElement>();
-  // 紧凑档两栏叠成一列，右栏排在左栏下面：换标签时左栏一帧变高变矮，右栏从原位置滑过去。
-  // 只在这一档挂：并排时右栏吸顶，吸住后它的位置随滚动变，下一次让位会把它当成位移、从滚动前的位置滑回来；并排时也没有别的兄弟会被挤动
-  const { tier } = useShell();
-  const gridReflow = useReflow<HTMLDivElement>();
 
   return (
     <div className={styles.root} aria-busy={switching || undefined}>
       <DetailHero detail={detail} zh={zh} listedType={detail.platform === entry.platform ? entry.listedType : null} platforms={platforms} stale={stale} />
       <StatsBar detail={detail} stale={stale} />
       <SubscribeFacts subscribe={subscribe} />
-      <div ref={tier === "compact" ? gridReflow : undefined} className={styles.bodyGrid}>
+      {/* 两栏网格不挂让位：右栏吸顶，吸住后位置随滚动变，挂上会被当成位移、从滚动前的位置滑回来 */}
+      <div className={styles.bodyGrid}>
         <div ref={mainReflow} className={styles.mainColumn}>
           <div className={styles.tabsRow}>
             <Tabs<DetailTab>
@@ -633,7 +630,7 @@ function DetailHero({ detail, zh, listedType, platforms, stale }: DetailHeroProp
     .slice(0, CATEGORY_TAGS);
   return (
     <div className={styles.hero}>
-      <Cover hue={hue} seed={detail.project_id} height={HERO_HEIGHT} remoteUrl={gallery} shade="left">
+      <Cover hue={hue} seed={detail.project_id} height={HERO_HEIGHT} remoteUrl={gallery} shade="left" petalsClearLeft>
         <div className={cx(styles.heroInner, styles.dimmable)} data-stale={stale || undefined}>
           <span className={styles.heroIcon}>
             <Thumb url={detail.icon_url} kind={kind} hue={hue} size={96} />
@@ -717,8 +714,8 @@ function StatsBar({ detail, stale }: { detail: ProjectDetail; stale: boolean }) 
   const latest = detail.latest_version;
   return (
     <div className={cx(styles.stats, styles.dimmable)} data-stale={stale || undefined}>
-      <Stat icon="download" label={DETAIL_COPY.statDownloads} value={formatCount(detail.downloads)} />
-      <Stat icon="heart" label={DETAIL_COPY.statFollows} value={detail.follows === null ? DETAIL_COPY.notProvided : formatCount(detail.follows)} />
+      <Stat icon="download" label={DETAIL_COPY.statDownloads(PLATFORM_LABEL[detail.platform])} value={formatCount(detail.downloads)} />
+      <Stat icon="heart" label={DETAIL_COPY.statFollows(PLATFORM_LABEL[detail.platform])} value={detail.follows === null ? DETAIL_COPY.notProvided : formatCount(detail.follows)} />
       <Stat icon="layers" label={DETAIL_COPY.statLatest} value={latest === null ? DETAIL_COPY.noVersion : latest.version_number} />
       <Stat icon="clock" label={DETAIL_COPY.statUpdated} value={modified === null ? DETAIL_COPY.notProvided : formatRelativeLabel(modified, now)} />
       <Stat
@@ -961,7 +958,7 @@ function VersionsList({ detail, data, stale, showingPrevious, dim, filter, shown
                     showLoaders && loaders.length > 0 ? (
                       <span className={styles.versionLoaders} role="img" aria-label={DETAIL_COPY.loaderList(loaders.map((l) => LOADER_NAME[l]))}>
                         {loaders.map((l) => (
-                          <LoaderDot key={l} loader={l} />
+                          <LoaderTag key={l} loader={l} size="sm" />
                         ))}
                       </span>
                     ) : undefined

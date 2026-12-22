@@ -137,7 +137,8 @@
   min-width: 0;
 }
 
-.versionPick {
+.versionPick,
+.planItem {
   display: inline-flex;
   min-width: 0;
 }

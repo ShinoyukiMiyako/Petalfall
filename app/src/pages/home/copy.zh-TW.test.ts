@@ -17,3 +17,7 @@ it("问候卡的下载行：暂停着的与排队的单列，只有本地任务�
   expect(downloadsLine({ ...counts, paused: 2, queued: 1 })).toBe("2 個下載已暫停，1 個排隊中");
   expect(downloadsLine({ ...counts, local: 1 })).toBe("1 個任務進行中");
 });
+
+it("連不上的伺服器：上次在線的人數一段裡不換行", () => {
+  expect(HOME_COPY.lastOnline("1 個月前", 12_000)).toBe("1 個月前 1.2\u00a0萬\u00a0人在線上");
+});

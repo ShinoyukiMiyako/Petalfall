@@ -87,7 +87,7 @@ export const CRASH_CATEGORY_TEXT = {
   optifine_incompatible: {
     label: "OptiFine 不兼容",
     title: "OptiFine 与当前加载器不兼容",
-    explain: "日志指向 OptiFine 与此实例的加载器版本不匹配。OptiFine 只支持特定版本的 Forge，在 Fabric 与 Quilt 上还需额外安装转接 Mod。",
+    explain: "日志指向 OptiFine 与此实例的加载器版本不匹配。OptiFine 只支持特定版本的 Forge 与 NeoForge，在 Fabric 与 Quilt 上还需额外安装转接 Mod。",
   },
   native_library_missing: {
     label: "本地库缺失",
@@ -99,11 +99,17 @@ export const CRASH_CATEGORY_TEXT = {
     title: "Intel 集成显卡驱动出错",
     explain: "日志指向 Intel 集成显卡的驱动。请先更新驱动，再尝试让游戏改用独立显卡。",
     explainNamed: (file: string) => `日志指向 Intel 集成显卡的驱动文件 ${file}。请先更新驱动，再尝试让游戏改用独立显卡。`,
+    cause: "日志指向 Intel 集成显卡的驱动。",
+    causeNamed: (file: string) => `日志指向 Intel 集成显卡的驱动文件 ${file}。`,
   },
   graphics_driver: {
     label: "显卡驱动",
-    title: "显卡驱动或 OpenGL 不可用",
+    title: "显卡驱动或图形 API 不可用",
     explain: "游戏未能创建窗口，多见于显卡驱动过旧，或游戏运行在集成显卡上。",
+    explainNamed: (file: string) => `日志指向显卡的驱动文件 ${file}。请先更新驱动，再尝试让游戏改用独立显卡。`,
+    explainNvidia: (file: string) => `日志指向 NVIDIA 显卡的驱动文件 ${file}。请更新显卡驱动后重试。`,
+    cause: "游戏未能创建窗口，多见于显卡驱动过旧，或游戏运行在集成显卡上。",
+    causeNamed: (file: string) => `日志指向显卡的驱动文件 ${file}。`,
   },
   corrupted_jar: {
     label: "文件损坏",
@@ -118,8 +124,9 @@ export const CRASH_CATEGORY_TEXT = {
   jvm_args_invalid: {
     label: "JVM 参数有误",
     title: "Java 不接受这些 JVM 参数",
-    explain: "日志指向自定义的 JVM 参数，Java 未能启动。请在实例设置中更正或删除有误的参数后重试。",
-    explainNamed: (arg: string) => `日志指向 JVM 参数 ${arg}。Java 无法识别该参数，未能启动。请在实例设置中更正或删除该参数后重试。`,
+    // 参数写在实例设置还是全局参数里，要对过两处的参数才知道，由一键尝试那一行说
+    explain: "日志指向自定义的 JVM 参数，Java 未能启动。请更正或删除有误的参数后重试。",
+    explainNamed: (arg: string) => `日志指向 JVM 参数 ${arg}。Java 无法识别该参数，未能启动。请更正或删除该参数后重试。`,
   },
   native_crash: {
     label: "进程异常退出",
@@ -133,6 +140,10 @@ export const CRASH_CATEGORY_TEXT = {
       `退出码 ${hex}（${phrase}），日志中未匹配到已知原因。此问题常见于显卡驱动、Java 本体或带本地库的 Mod。可先更新显卡驱动，再更换 Java 版本重试。`,
   },
 } as const;
+
+/** 游戏能换图形 API 时，显卡类线索的解释：cause 是上面表里的同名一句，后面接改用 OpenGL 的办法与设置所在的位置。 */
+export const explainWithOpengl = (cause: string) =>
+  `${cause}请将图形 API 改为 OpenGL 后重试，该设置位于游戏内的「选项 → 视频设置 → 图形 API」。仍然崩溃时，请更新显卡驱动。`;
 
 /** 崩溃通用句式「日志指向 A 与 B」的各段。 */
 export const CLUE_COPY = {

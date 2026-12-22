@@ -7,8 +7,8 @@
 use std::collections::HashSet;
 
 use petalfall_core::{
-    is_safe_instance_id, CoreError, InstanceError, KeysFit, SettingsApplied, SettingsBackupInfo,
-    SettingsPart, SettingsSharePlan, SettingsTarget,
+    is_safe_instance_id, CoreError, GraphicsBackend, InstanceError, KeysFit, SettingsApplied,
+    SettingsBackupInfo, SettingsPart, SettingsSharePlan, SettingsTarget,
 };
 use serde::Serialize;
 use tauri::State;
@@ -247,6 +247,56 @@ pub(crate) async fn restore_game_settings_with(
         .map_err(instance_error)
 }
 
+fn backend_name(backend: GraphicsBackend) -> &'static str {
+    match backend {
+        GraphicsBackend::Default => "default",
+        GraphicsBackend::OpenGl => "opengl",
+        GraphicsBackend::Vulkan => "vulkan",
+    }
+}
+
+fn parse_backend(name: &str) -> Result<GraphicsBackend, CommandError> {
+    [
+        GraphicsBackend::Default,
+        GraphicsBackend::OpenGl,
+        GraphicsBackend::Vulkan,
+    ]
+    .into_iter()
+    .find(|backend| backend_name(*backend) == name)
+    .ok_or_else(|| CommandError::invalid_argument(format!("未知的图形 API：{name}")))
+}
+
+/// 更改实例 options.txt 里的图形 API（default / opengl / vulkan），返回原来的取值；没有这份文件时新建。
+#[tauri::command]
+pub async fn set_graphics_backend(
+    id: String,
+    backend: String,
+    facade: State<'_, Facade>,
+    locks: State<'_, InstanceLocks>,
+) -> Result<&'static str, CommandError> {
+    set_graphics_backend_with(&facade, &locks, &id, &backend).await
+}
+
+pub(crate) async fn set_graphics_backend_with(
+    facade: &Facade,
+    locks: &InstanceLocks,
+    id: &str,
+    backend: &str,
+) -> Result<&'static str, CommandError> {
+    let backend = parse_backend(backend)?;
+    ensure_safe_id(id)?;
+    let petalfall = facade.snapshot().await;
+    let _guard = locks
+        .in_dir(petalfall.game_dir())
+        .acquire(id, InstanceActivity::Modifying)?;
+    ensure_game_closed(&petalfall, locks, id).await?;
+    petalfall
+        .set_graphics_backend(id, backend)
+        .await
+        .map(backend_name)
+        .map_err(instance_error)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -353,6 +403,40 @@ mod tests {
             .unwrap_err();
         assert_eq!(missing.code, code::GAME_SETTINGS_BACKUP_MISSING);
         assert_eq!(missing.detail, Some(json!({ "id": "目标" })));
+    }
+
+    /// 开着游戏时不写：游戏退出时会按内存里的旧值写回来。关了之后写进去，返回原来的取值；不认识的取值不写。
+    #[tokio::test]
+    async fn the_graphics_backend_is_written_only_while_the_game_is_closed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (facade, mc) = facade(tmp.path()).await;
+        let locks = InstanceLocks::default();
+        let options = mc.join("versions").join("源").join("options.txt");
+
+        let running = locks.acquire("源", InstanceActivity::Running).unwrap();
+        let busy = set_graphics_backend_with(&facade, &locks, "源", "opengl")
+            .await
+            .unwrap_err();
+        assert_eq!(busy.code, code::INSTANCE_BUSY);
+        drop(running);
+        let unknown = set_graphics_backend_with(&facade, &locks, "源", "metal")
+            .await
+            .unwrap_err();
+        assert_eq!(unknown.code, code::INVALID_ARGUMENT);
+        assert_eq!(std::fs::read_to_string(&options).unwrap(), "fov:0.5\n");
+
+        for (backend, before) in [("opengl", "default"), ("vulkan", "opengl")] {
+            assert_eq!(
+                set_graphics_backend_with(&facade, &locks, "源", backend)
+                    .await
+                    .unwrap(),
+                before
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(&options).unwrap(),
+            "fov:0.5\npreferredGraphicsBackend:\"vulkan\"\n"
+        );
     }
 
     #[tokio::test]

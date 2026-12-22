@@ -19,7 +19,7 @@ import { invalidate as invalidateResources } from "../state/resource";
 import type { CreateInstancePreset } from "../state/flows";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector } from "../state/launcher";
 import { LIBRARY_ROUTE, routeInstanceId, routeKey, sameRoute, type Route } from "../state/route";
-import { activeDownloads, activeTasks, pinnedInstances, placeTargetIds, sessionOf } from "../state/selectors";
+import { activeDownloads, activeTasks, modPlaceTargetIds, pinnedInstances, placeTargetIds, sessionOf } from "../state/selectors";
 import { gameDirDataRejectionOf } from "../state/errors";
 import { launchPromptCopy, type LauncherState, type SliceStatus } from "../state/store";
 import type { Toast } from "../state/toasts";
@@ -155,10 +155,15 @@ export interface ShellApi {
   registerFileDrop(target: FileDropTarget): () => void;
   /**
    * 把认出种类的存档、资源包与光影或数据包放进实例：导航到实例页（已停在那一页就留在原处），由实例页问放进哪个实例。默认放进 into，
-   * 没给或它此刻放不了时放进当前路由指着的实例，再没有就放进当前选中的实例，都不行时放进第一个能放的（安装中的不算）；
-   * 一个能放的实例都没有时用通知说明。拖进窗口的文件与导入整合包时选到的文件都经这里。
+   * 没给或它此刻放不了时放进当前路由指着的实例，再没有就依次放进页面登记的（registerPlaceDefault）与当前选中的实例，都不行时放进
+   * 第一个能放的（安装中的不算）；停在安装中的实例页、或一个能放的实例都没有时留在原处，用通知说明。拖进窗口的文件与导入整合包时
+   * 选到的文件都经这里。
    */
   placeLocalFiles(place: PlaceRequest, into?: string): void;
+  /**
+   * 登记页面上正展示着的实例（主页大卡）：拖进来的文件默认放进它。只影响默认落点，不改当前选中的实例，也不写进设置；返回注销函数。
+   */
+  registerPlaceDefault(instanceId: string): () => void;
   /** 登记收 .jar 的页面：只拿走 .jar，别的拖放仍归外壳；返回注销函数。 */
   registerJarDrop(target: JarDropTarget): () => void;
   /**
@@ -235,6 +240,14 @@ export function ShellProvider({ children }: { children: ReactNode }) {
 }
 
 type NavIntent = "go" | "back" | "forward";
+
+/** 停在的实例此刻放不了文件时的通知标题，按文件种类取。 */
+const PLACE_LOCKED_TITLE: Record<PlaceRequest["kind"], string> = {
+  world: DROP_COPY.worldLocked,
+  packs: DROP_COPY.packsLocked,
+  data_packs: DROP_COPY.dataPacksLocked,
+  mods: DROP_COPY.modsLocked,
+};
 
 /**
  * 同一页换标签或分区（replace）时的落点：页面标出的锚点（标签条、分区导航所在的那一行）已经滚出视口上方时，
@@ -483,12 +496,14 @@ function ShellCore({ children }: { children: ReactNode }) {
     if (crashedHere !== null) actions.dismissSession(crashedHere);
   }, [actions, crashedHere]);
 
-  // 人已经在错误通知指向的页面上：要说的页面都说了，错误通知又不自动消失，留着只会挡住页面上的控件
+  // 人已经在错误通知指向的页面上：要说的页面都说了，错误通知又不自动消失，留着只会挡住页面上的控件。
+  // 崩溃通知放宽到同一实例的任何标签页：头图的提示与「上次崩溃」标签的角标在每个标签页都看得到
   const toasts = useLauncherSelector((s) => s.toasts);
   useEffect(() => {
+    const saidHere = (to: Route) => sameRoute(to, route) || (to.page === "instance" && to.tab === "crash" && route.page === "instance" && route.id === to.id);
     for (const toast of toasts) {
       const action = toast.action;
-      if (toast.tone === "error" && action !== undefined && "to" in action && sameRoute(action.to, route)) actions.dismissToast(toast.id);
+      if (toast.tone === "error" && action !== undefined && "to" in action && saidHere(action.to)) actions.dismissToast(toast.id);
     }
   }, [actions, route, toasts]);
 
@@ -726,26 +741,47 @@ function ShellCore({ children }: { children: ReactNode }) {
 
   // 放进哪个实例在松开那一刻定：只订阅能放的实例 id，实例的进度与别的状态变化不让外壳重渲染
   const placeTargets = useLauncherSelector(placeTargetIds, shallowArrayEqual);
+  const modPlaceTargets = useLauncherSelector(modPlaceTargetIds, shallowArrayEqual);
   const placeTargetsRef = useRef(placeTargets);
+  const modPlaceTargetsRef = useRef(modPlaceTargets);
   useLayoutEffect(() => {
     placeTargetsRef.current = placeTargets;
+    modPlaceTargetsRef.current = modPlaceTargets;
   });
 
+  // 存进 ref 而不是状态：只在松开文件那一刻读，主页切卡不为它重渲染外壳
+  const placeDefaultRef = useRef<string | null>(null);
+  const registerPlaceDefault = useCallback((instanceId: string) => {
+    placeDefaultRef.current = instanceId;
+    return () => {
+      if (placeDefaultRef.current === instanceId) placeDefaultRef.current = null;
+    };
+  }, []);
+
+  /** 返回有没有去实例页问放进哪里；没去的已经用通知说明原因。 */
   const placeLocalFiles = useCallback(
-    (place: PlaceRequest, into?: string) => {
+    (place: PlaceRequest, into?: string): boolean => {
       const now = currentEntry(historyRef.current).route;
       const targets = placeTargetsRef.current;
-      const routed = routeInstanceId(now);
-      const target = into !== undefined && targets.includes(into) ? into : routed !== null && targets.includes(routed) ? routed : targets.length > 0 ? targets[0] : null;
-      if (target === null) {
-        actions.toast("warning", DROP_COPY.noInstance.title, DROP_COPY.noInstance.body);
-        return;
+      // 停在实例页时那个实例一定在列表里，不在能放的之列就是正在安装
+      if (now.page === "instance" && !targets.includes(now.id)) {
+        actions.toast("warning", PLACE_LOCKED_TITLE[place.kind], DROP_COPY.installingReason);
+        return false;
       }
-      // 换到放完之后能看到结果的标签：资源包与光影在「资源」，存档与数据包在概览的存档卡。停在这个实例页时不压历史：
+      const modTargets = modPlaceTargetsRef.current;
+      const preferred = place.kind === "mods" && modTargets.length > 0 ? modTargets : targets;
+      const target = [into, routeInstanceId(now), placeDefaultRef.current, preferred[0]].find((id) => typeof id === "string" && preferred.includes(id));
+      if (typeof target !== "string") {
+        actions.toast("warning", DROP_COPY.noInstance.title, DROP_COPY.noInstance.body);
+        return false;
+      }
+      // 换到放完之后能看到结果的标签：资源包与光影在「资源」，Mod 在「Mod」，存档与数据包在概览的存档卡。停在这个实例页时不压历史：
       // 页面接手后会把 place 去掉，压着的话后退一下原地不动
-      const next: Route = { page: "instance", id: target, tab: place.kind === "packs" ? "resources" : "overview", place };
+      const tab = place.kind === "packs" ? "resources" : place.kind === "mods" ? "mods" : "overview";
+      const next: Route = { page: "instance", id: target, tab, place };
       if (now.page === "instance" && now.id === target) replace(next);
       else go(next);
+      return true;
     },
     [actions, go, replace],
   );
@@ -769,8 +805,8 @@ function ShellCore({ children }: { children: ReactNode }) {
           if (reason === undefined) packs.onDrop(action.place.files.map((file) => file.path));
           else actions.toast("warning", DROP_COPY.packsLocked, reason);
         } else if (action !== null && action.kind === "place") {
-          if (action.place.kind === "world") opened = action.place.file;
-          placeLocalFiles(action.place);
+          // 没去成的已经说明原因，不再说打开了其中一个存档
+          if (placeLocalFiles(action.place) && action.place.kind === "world") opened = action.place.file;
         } else if (action !== null) {
           actions.toast("warning", DROP_COPY.mixedTitle, DROP_COPY.mixedBody(action.groups.map((group) => DROP_COPY.groupName[group])));
         }
@@ -791,9 +827,12 @@ function ShellCore({ children }: { children: ReactNode }) {
     blocked: () => shortcutState.firstRun === true || overlay.isOpen() || shortcutState.paletteOpen,
     go,
     openFiles: openLocalFiles,
+    canPlaceJars: () => placeTargetsRef.current.length > 0,
+    placeJars: (paths) => placeLocalFiles({ kind: "mods", paths }),
     rejectUnsupported: () => void actions.toast("warning", DROP_COPY.notImportable.title, DROP_COPY.notImportable.body),
     rejectJars: () => void actions.toast("warning", DROP_COPY.jarElsewhere.title, DROP_COPY.jarElsewhere.body),
     rejectLockedJars: (reason) => void actions.toast("warning", DROP_COPY.modsLocked, reason),
+    skipJars: (count) => void actions.toast("warning", DROP_COPY.jarsSkipped(count), DROP_COPY.jarsSkippedBody),
     openAuthServer: (url) => void run(() => actions.openAuthlibServer(url), ACTION_ERROR.authlib),
     reportError: (error) => void run(() => Promise.reject(error), SHELL_ACTION_ERROR.fileDrop),
   });
@@ -984,6 +1023,7 @@ function ShellCore({ children }: { children: ReactNode }) {
       registerJarDrop: fileDrop.registerJarDrop,
       registerPackDrop: fileDrop.registerPackDrop,
       placeLocalFiles,
+      registerPlaceDefault,
       fileDropHint: fileDrop.hint,
       pickFile,
       pickFiles,
@@ -1019,6 +1059,7 @@ function ShellCore({ children }: { children: ReactNode }) {
       pickFolder,
       placeLocalFiles,
       registerFind,
+      registerPlaceDefault,
       registerShortcut,
       runToastAction,
       saveFile,

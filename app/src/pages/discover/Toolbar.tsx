@@ -5,7 +5,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type
 import { BlossomBranch } from "../../art/illustrations/BlossomBranch";
 import { useDevicePixelRatio } from "../../art/illustrations/canvas";
 import { Icon } from "../../art/Icon";
-import { LOADER_NAME } from "../../copy/flows";
+import { LOADER_NAME, PAGE_LABEL } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import type { Platform } from "../../domain/types";
 import { springs } from "../../lib/motion";
@@ -25,16 +25,18 @@ import { SearchInput } from "../../ui/SearchInput";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { Select, type SelectOption } from "../../ui/Select";
 import { Tabs } from "../../ui/Tabs";
-import { CATEGORY_GROUP_LABEL, KIND_TAB_LABEL, PLATFORM_LABEL, SEARCH_COPY, SORT_LABEL } from "./copy";
+import { Tooltip } from "../../ui/Tooltip";
+import { CATEGORY_GROUP_LABEL, COMPACT_HOT_COUNT, COMPACT_TOOLBAR_TIGHT, KIND_TAB_LABEL, PLATFORM_LABEL, REGULAR_HOT_COUNT, SEARCH_COPY, SORT_LABEL } from "./copy";
 import styles from "./discover.module.css";
 import {
   CATEGORY_GROUPS,
   clearCategories,
   collapsedCategories,
   DISCOVER_KINDS,
-  FILTER_LOADERS,
   HOT_CATEGORIES,
+  FILTER_LOADERS,
   loaderFilterApplies,
+  onlyPlatform,
   popoverFilterCount,
   resetPopoverFilters,
   SORT_FIELDS,
@@ -45,8 +47,11 @@ import {
   type DiscoverFilters,
 } from "./model";
 
-/** 头图右侧花枝插画的尺寸，按尺寸档。 */
-const BRANCH_SIZE = { compact: { width: 150, height: 110 }, regular: { width: 210, height: 150 }, wide: { width: 260, height: 170 } } as const;
+/** 头图右侧花枝插画的尺寸，按尺寸档。头图高度各档相近，宽档再放大的话最高的花会伸出卡片上沿被裁掉。 */
+const BRANCH_SIZE = { compact: { width: 150, height: 110 }, regular: { width: 210, height: 150 }, wide: { width: 210, height: 150 } } as const;
+
+/** 收起时放几枚热门分类，按尺寸档；宽档各语言都排得下全部。 */
+const HOT_COUNT = { compact: COMPACT_HOT_COUNT, regular: REGULAR_HOT_COUNT, wide: undefined } as const;
 
 /**
  * 悬停头图时花枝轻轻上浮，离开时落回；不循环。不旋转：像素画转一个小角度就满边锯齿。
@@ -85,30 +90,34 @@ export function SearchHero({ filters, onFilters, onQuery, onSubmit, onImport, in
     <Card as="section" padding="lg" className={styles.heroCard}>
       <motion.div ref={hero} className={styles.hero} initial="rest" animate="rest" whileHover={reduced ? undefined : "hover"}>
         <div className={styles.heroMain}>
-          <div className={styles.eyebrowRow}>
-            <span className={styles.eyebrow}>
-              <Icon name="compass" size={14} />
-              {SEARCH_COPY.eyebrow}
-            </span>
-            <Button size="sm" variant="secondary" icon="upload" onClick={onImport}>
+          {/* 标题栏已经写着页名，头图里不再占一行；读屏仍按标题找得到这一页 */}
+          <h1 id={titleId} className="sk-sr-only">{PAGE_LABEL.discover}</h1>
+          <span className={styles.eyebrow}>
+            <Icon name="compass" size={14} />
+            {SEARCH_COPY.eyebrow}
+          </span>
+          <div className={styles.searchRow}>
+            <SearchInput
+              ref={inputRef}
+              size="lg"
+              value={filters.query}
+              onChange={onQuery}
+              onEnter={onSubmit}
+              placeholder={SEARCH_COPY.placeholder}
+              aria-label={SEARCH_COPY.label}
+              shortcut={["Ctrl", "F"]}
+              className={styles.heroSearch}
+            />
+            <Button size="lg" variant="secondary" icon="upload" onClick={onImport}>
               {SEARCH_COPY.importButton}
             </Button>
           </div>
-          <h1 id={titleId} className={styles.heroTitle}>{SEARCH_COPY.heroTitle}</h1>
-          <SearchInput
-            ref={inputRef}
-            size="lg"
-            value={filters.query}
-            onChange={onQuery}
-            onEnter={onSubmit}
-            placeholder={SEARCH_COPY.placeholder}
-            aria-label={SEARCH_COPY.label}
-            shortcut={["Ctrl", "F"]}
-            className={styles.heroSearch}
-          />
-          <CategoryPicker filters={filters} onFilters={onFilters} />
+          {HOT_CATEGORIES[filters.kind].length > 0 && (
+            <CategoryPicker filters={filters} onFilters={onFilters} hotCount={HOT_COUNT[tier]} />
+          )}
         </div>
-        <motion.div className={styles.heroArt} variants={sway} style={{ width: size.width, height: size.height }}>
+        {/* 负的上边距抵掉花枝自己的高度：头图多高只由左侧内容定，花枝贴着底，上方的留白伸进卡片内边距 */}
+        <motion.div className={styles.heroArt} variants={sway} style={{ width: size.width, height: size.height, marginTop: -size.height }}>
           <BlossomBranch width={size.width} height={size.height} />
         </motion.div>
       </motion.div>
@@ -131,8 +140,9 @@ interface CategoryRowView {
  * 第一排一直是同一个节点，只有一组的类型展开、收起时胶囊原地增减，由让位滑到新位置。展开键与「清除分类」接在最后一排末尾：
  * 分好几组的类型展开、收起时它们换到另一排，换的是节点，焦点由这里交给新的展开键。
  * 展开与否只在本页这一次停留里记着，离开再回来是收起的，选中的分类照常恢复、在第一排看得到。
+ * hotCount 是收起时最多放几枚热门分类，不传为全部。
  */
-function CategoryPicker({ filters, onFilters }: { filters: DiscoverFilters; onFilters: (next: DiscoverFilters) => void }) {
+function CategoryPicker({ filters, onFilters, hotCount }: { filters: DiscoverFilters; onFilters: (next: DiscoverFilters) => void; hotCount: number | undefined }) {
   const [expanded, setExpanded] = useState(false);
   const catalogId = useId();
   // 每次聚焦时现找在场的那个展开键，不按挂载记下：换排时旧的展开键留在 DOM 里退场；退场途中又被拉回的那一排不重挂，
@@ -152,12 +162,12 @@ function CategoryPicker({ filters, onFilters }: { filters: DiscoverFilters; onFi
   }, [expanded]);
   const rows: CategoryRowView[] = expanded
     ? CATEGORY_GROUPS[filters.kind].map((g) => ({ id: g.id, label: CATEGORY_GROUP_LABEL[g.id], chips: g.categories }))
-    : [{ id: "hot", label: SEARCH_COPY.hotCategories, chips: collapsedCategories(filters.kind, filters.categories) }];
+    : [{ id: "hot", label: SEARCH_COPY.hotCategories, chips: collapsedCategories(filters.kind, filters.categories, hotCount) }];
   const [first, ...rest] = rows;
   const pick = (key: string) => {
     onFilters(toggleCategory(filters, key));
     // 点掉的是收起时接在热门后面的那枚：它随之从这一排撤下，焦点交给展开键，不掉回页面开头
-    const leaves = !expanded && filters.categories.includes(key) && !HOT_CATEGORIES[filters.kind].some((c) => c.key === key);
+    const leaves = !expanded && filters.categories.includes(key) && !collapsedCategories(filters.kind, [], hotCount).some((c) => c.key === key);
     if (leaves) focusToggle();
   };
   const tail = (
@@ -256,6 +266,9 @@ export function Toolbar({ tabsId, filters, onKind, onFit, onFilters, fitCandidat
   const [anchor, setAnchor] = useState<Element | null>(null);
   const panelId = useId();
   const count = popoverFilterCount(filters);
+  const { tier } = useShell();
+  const tight = tier === "compact" && COMPACT_TOOLBAR_TIGHT;
+  const filterName = count > 0 ? SEARCH_COPY.filterWithCount(count) : SEARCH_COPY.filter;
   const fitOptions: SelectOption<string>[] = [
     { value: FIT_ANY, label: SEARCH_COPY.fitAny },
     ...fitCandidates.map((inst) => ({
@@ -265,9 +278,10 @@ export function Toolbar({ tabsId, filters, onKind, onFit, onFilters, fitCandidat
     })),
   ];
   return (
-    <div className={styles.toolbar}>
+    <div className={styles.toolbar} data-tight={tight || undefined}>
       <Tabs<DiscoverKind>
         id={tabsId}
+        className={styles.kindTabs}
         variant="pill"
         size="sm"
         ariaLabel={SEARCH_COPY.kindTabs}
@@ -287,26 +301,31 @@ export function Toolbar({ tabsId, filters, onKind, onFit, onFilters, fitCandidat
           className={styles.fitSelect}
           listMaxWidth="window"
         />
-        <Button
-          size="sm"
-          variant="secondary"
-          icon="filter"
-          aria-haspopup="dialog"
-          aria-expanded={anchor !== null}
-          aria-controls={anchor !== null ? panelId : undefined}
-          aria-label={count > 0 ? SEARCH_COPY.filterWithCount(count) : SEARCH_COPY.filter}
-          onClick={(e) => setAnchor(anchor === null ? e.currentTarget : null)}
-        >
-          {SEARCH_COPY.filter}
-          {/* 进页时就有的条件数不弹；之后设上第一个条件时弹出，清空时缩小淡出 */}
-          <AnimatePresence initial={false}>{count > 0 && <Badge key="count" count={count} tone="accent" ring className={styles.filterBadge} />}</AnimatePresence>
-        </Button>
+        {/* 收紧时只藏文字，按钮还是同一个节点：开着的筛选面板锚在它身上，窗口变宽变窄都不丢锚点。只剩图标时名称由提示给出 */}
+        <Tooltip content={filterName} disabled={!tight}>
+          <Button
+            size="sm"
+            variant="secondary"
+            icon="filter"
+            aria-haspopup="dialog"
+            aria-expanded={anchor !== null}
+            aria-controls={anchor !== null ? panelId : undefined}
+            aria-label={filterName}
+            onClick={(e) => setAnchor(anchor === null ? e.currentTarget : null)}
+            className={styles.filterButton}
+          >
+            {!tight && SEARCH_COPY.filter}
+            {/* 进页时就有的条件数不弹；之后设上第一个条件时弹出，清空时缩小淡出 */}
+            <AnimatePresence initial={false}>{count > 0 && <Badge key="count" count={count} tone="accent" ring className={styles.filterBadge} />}</AnimatePresence>
+          </Button>
+        </Tooltip>
         <Select<SortField>
           size="sm"
           ariaLabel={SEARCH_COPY.sortLabel}
           value={filters.sort}
           options={SORT_FIELDS.map((s) => ({ value: s, label: SORT_LABEL[s] }))}
           onChange={(sort) => onFilters({ ...filters, sort })}
+          className={styles.sortSelect}
           reserveWidth
         />
       </div>
@@ -330,21 +349,26 @@ function FilterPanel({ filters, onFilters }: { filters: DiscoverFilters; onFilte
       : [];
   // 当前选中的版本不在列表里（快照被隐藏、清单还没到）时仍列出它，下拉不显示成「未选择」
   const listed = filters.gameVersion !== null && !versions.includes(filters.gameVersion) ? [filters.gameVersion, ...versions] : versions;
+  const only = onlyPlatform(filters.kind);
   return (
     <div className={styles.filterBody}>
       <div className={styles.filterRow}>
         <span className={styles.filterRowLabel}>{SEARCH_COPY.platformRow}</span>
-        <SegmentedControl<Platform | typeof PLATFORM_ANY>
-          size="sm"
-          ariaLabel={SEARCH_COPY.platformRow}
-          value={filters.platform === null ? PLATFORM_ANY : filters.platform}
-          onChange={(v) => onFilters({ ...filters, platform: v === PLATFORM_ANY ? null : v })}
-          options={[
-            { value: PLATFORM_ANY, label: SEARCH_COPY.platformAll },
-            { value: "modrinth", label: PLATFORM_LABEL.modrinth },
-            { value: "curseforge", label: PLATFORM_LABEL.curseforge },
-          ]}
-        />
+        {only === null ? (
+          <SegmentedControl<Platform | typeof PLATFORM_ANY>
+            size="sm"
+            ariaLabel={SEARCH_COPY.platformRow}
+            value={filters.platform === null ? PLATFORM_ANY : filters.platform}
+            onChange={(v) => onFilters({ ...filters, platform: v === PLATFORM_ANY ? null : v })}
+            options={[
+              { value: PLATFORM_ANY, label: SEARCH_COPY.platformAll },
+              { value: "modrinth", label: PLATFORM_LABEL.modrinth },
+              { value: "curseforge", label: PLATFORM_LABEL.curseforge },
+            ]}
+          />
+        ) : (
+          <span className={styles.filterFixed}>{SEARCH_COPY.platformOnly(KIND_TAB_LABEL[filters.kind], PLATFORM_LABEL[only])}</span>
+        )}
       </div>
       <div className={styles.filterRow}>
         <span className={styles.filterRowLabel}>{SEARCH_COPY.gameVersionRow}</span>

@@ -16,6 +16,7 @@ use petalfall_install::{
     VanillaInstaller, VanillaSummary, download_forge, forge_installer_url, neoforge_installer_url,
 };
 use petalfall_java::JavaInstallation;
+use petalfall_version::LoaderKind;
 
 use crate::download_stage::{DownloadStage, StageHold};
 use crate::error::{CoreError, Result};
@@ -77,6 +78,16 @@ impl LoaderChoice {
         LoaderChoice::ALL
             .into_iter()
             .find(|choice| choice.key() == key)
+    }
+
+    /// 装好后从版本 JSON 里探出的加载器种类。
+    pub fn kind(self) -> LoaderKind {
+        match self {
+            LoaderChoice::Fabric => LoaderKind::Fabric,
+            LoaderChoice::Quilt => LoaderKind::Quilt,
+            LoaderChoice::Forge => LoaderKind::Forge,
+            LoaderChoice::NeoForge => LoaderKind::NeoForge,
+        }
     }
 
     /// 全部可安装的加载器。

@@ -158,12 +158,15 @@ function button(name: string): HTMLButtonElement {
   return found;
 }
 
-/** 主按钮：「更新到…」或「换到…」。 */
-function planButton(): HTMLButtonElement {
-  const found = buttons().find((b) => {
+/** 主按钮：「更新到…」或「换到…」；选的就是当前版本时没有。 */
+const findPlanButton = () =>
+  buttons().find((b) => {
     const slot = b.querySelector("[data-current]");
     return slot !== null && /^(更新到|换到) /.test(textOf(slot));
   });
+
+function planButton(): HTMLButtonElement {
+  const found = findPlanButton();
   if (found === undefined) throw new Error("整合包卡里没有主按钮");
   return found;
 }
@@ -195,6 +198,12 @@ function notice(kind: string): HTMLElement {
   const found = notices().find((n) => n.dataset.notice === kind);
   if (found === undefined) throw new Error(`整合包卡里没有 ${kind} 提示`);
   return found;
+}
+
+/** a 在文档里排在 b 之前。 */
+function precedes(a: Element, b: Element | null): boolean {
+  if (b === null) throw new Error("要比先后的元素不存在");
+  return (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 }
 
 function dialog(): HTMLElement {
@@ -334,15 +343,19 @@ describe("Modrinth 整合包卡", () => {
     expect(planned.map((t) => [t.version.version_id, t.same_line, t.newer])).toEqual([["fo-650", true, true]]);
   });
 
-  it("已是最新：状态行写已是最新版本，默认选中当前版本，主按钮带原因禁用", async () => {
+  it("已是最新：状态行写已是最新版本，默认选中当前版本，不画主按钮；选了别的版本才出现，选回来又收起", async () => {
     ipc.overrides.set("check_modpack_update", () => modpackUpdateCheckDto({ newer: null }));
     await mount();
     expect(statusText()).toBe(MODPACK_CARD_COPY.upToDate);
-    expect(shownLabel(planButton())).toBe("换到 6.4.1");
-    expect(planButton().getAttribute("aria-disabled")).toBe("true");
-    expect(await reasonOf(planButton())).toBe(MODPACK_CARD_COPY.sameVersion);
-    await click(planButton());
-    expect(planned).toEqual([]);
+    expect(textOf(versionSelect())).toContain("6.4.1");
+    expect(findPlanButton()).toBeUndefined();
+
+    await click(versionSelect());
+    await click(option("6.3.0"));
+    expect(shownLabel(planButton())).toBe("换到 6.3.0");
+    await click(versionSelect());
+    await click(option("6.4.1"));
+    expect(findPlanButton()).toBeUndefined();
   });
 
   it("离线：状态行写无法连接 Modrinth、不写检查时刻，旁边给重试，重试再查一次", async () => {
@@ -586,11 +599,15 @@ describe("Modrinth 整合包卡", () => {
     expect(nav.route).toEqual({ page: "instance", id: ID, tab: "settings" });
   });
 
-  it("当前版本被撤下：危险提示常驻保号说明，给微软账户页面的外链", async () => {
-    ipc.overrides.set("check_modpack_update", (): ModpackUpdateCheckDto => ({ kind: "current_missing", checked_at_ms: Date.now() }));
+  it("当前版本被撤下：危险提示在卡头正下方、常驻保号说明，给微软账户页面的外链；暂停行与检查行不重复原因", async () => {
+    ipc.overrides.set("modpack_sync_status", () => status({ paused: "delisted" }));
+    ipc.overrides.set("check_modpack_update", (): ModpackUpdateCheckDto => ({ kind: "current_missing", checked_at_ms: Date.now() - FIVE_MINUTES_MS, version_id: "fo-641" }));
     await mount();
-    expect(statusText()).toBe("在 Modrinth 上未找到当前版本");
     const strip = notice("taken_down");
+    expect(precedes(strip, card().querySelector("dl"))).toBe(true);
+    expect(statusKind()).toBeUndefined();
+    expect(textOf(card())).toContain("检查于 5 分钟前");
+    expect(textOf(card().querySelector("[data-follow-paused]"))).toBe(`${MODPACK_CARD_COPY.pausedTitle}${MODPACK_CARD_COPY.resumeFollow}`);
     expect(textOf(strip)).toContain(PACK_SOURCE_COPY.takenDownTitle("modrinth"));
     expect(textOf(strip)).toContain(MODPACK_CARD_COPY.takenDownLaunched);
     const open = [...strip.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === MODPACK_CARD_COPY.openAccountPage);
@@ -606,6 +623,44 @@ describe("Modrinth 整合包卡", () => {
     );
     await mount();
     expect(noticeKinds()).toEqual(["taken_down", "content_changed"]);
+    // 只有红色的那条在键值表之前，其余的还在卡底
+    const facts = card().querySelector("dl");
+    expect(precedes(notice("taken_down"), facts)).toBe(true);
+    expect(precedes(notice("content_changed"), facts)).toBe(false);
+  });
+
+  it("撤下提示被未完成与关了隔离挤掉时，暂停行与检查行照写原因", async () => {
+    const pending: ModpackSyncStatusDto["pending"] = { kind: "update", from: null, to: { version_id: "fo-650", version_number: "6.5.0", name: null, published_at: null }, created_at: 1 };
+    ipc.overrides.set("modpack_sync_status", () => status({ paused: "delisted", pending }));
+    ipc.overrides.set("check_modpack_update", (): ModpackUpdateCheckDto => ({ kind: "current_missing", checked_at_ms: Date.now(), version_id: "fo-641" }));
+    await mount(MODRINTH_PACK, { isolated: false });
+    expect(noticeKinds()).toEqual(["unfinished", "not_isolated"]);
+    expect(statusText()).toBe("在 Modrinth 上未找到当前版本");
+    expect(textOf(card().querySelector("[data-follow-paused]"))).toContain(PACK_SOURCE_COPY.pausedDelisted("modrinth"));
+  });
+
+  it.each<[string, string, ModpackUpdateCheckDto]>([
+    ["撤下", "taken_down", { kind: "current_missing", checked_at_ms: 1, version_id: "fo-641" }],
+    ["检出恶意", "platform_malware", { kind: "platform_malware", checked_at_ms: 1, version_id: "fo-641" }],
+  ])("回到上一版已经落地、收尾时失败：留着的还是换之前那一版的检查结果，不把上一版说成%s", async (_label, kind, result) => {
+    let version = "fo-641";
+    ipc.overrides.set("modpack_sync_status", () => status({ current: { version_id: version, version_number: null, name: null, published_at: null } }));
+    ipc.overrides.set("check_modpack_update", () => result);
+    await mount();
+    expect(noticeKinds()).toEqual([kind]);
+
+    ipc.overrides.set("rollback_modpack", () => {
+      version = "fo-630";
+      throw new IpcError("io", "另一个程序正在使用此文件，进程无法访问");
+    });
+    await act(async () => {
+      await launcher.actions.rollbackModpack({ instanceId: ID, packName: "Fabulously Optimized", fromVersion: "6.4.1", toVersion: "6.3.0", backupId: "bk-630", allowUnlisted: true });
+    });
+    await flush();
+    expect(launcher.state.tasks.map((t) => t.status)).toEqual(["failed"]);
+    expect(callsOf(ipc, "check_modpack_update")).toHaveLength(1);
+    expect(noticeKinds()).toEqual([]);
+    expect(statusKind()).toBeUndefined();
   });
 
   it("作者收起与其他线有更新的版本", async () => {
@@ -666,8 +721,10 @@ describe("Modrinth 整合包卡", () => {
     ipc.overrides.set("modpack_sync_status", () => status({ platform: "curseforge", project_id: "925200", current: { version_id: "6001234", version_number: "2.40", name: "2.40", published_at: null } }));
     ipc.overrides.set("check_modpack_update", (): ModpackUpdateCheckDto => ({ kind: "platform_malware", checked_at_ms: Date.now(), version_id: "6001234" }));
     await mount(cfPack);
-    expect(statusText()).toBe(PACK_SOURCE_COPY.platformMalwareTitle);
+    // 标题只在红色提示里写一次，状态行不再重复
+    expect(statusKind()).toBeUndefined();
     const strip = notice("platform_malware");
+    expect(precedes(strip, card().querySelector("dl"))).toBe(true);
     expect(textOf(strip)).toContain(PACK_SOURCE_COPY.platformMalwareBody);
     expect(textOf(strip)).toContain(PACK_SOURCE_COPY.platformMalwareLaunched);
     const open = [...strip.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === MODPACK_CARD_COPY.openAccountPage);

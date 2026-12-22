@@ -50,6 +50,8 @@ import {
   validateOptionalUrl,
   validatePackId,
 } from "./PublishPackModal";
+import styles from "./PublishPackModal.module.css";
+import { configureIssues, flaggedIssues } from "./publish-pack/draft";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
@@ -146,7 +148,7 @@ function clickEl(el: HTMLElement): void {
 
 async function openPublishModal() {
   clickEl(button("更多操作"));
-  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "发布为服务器整合包");
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "发布为服务器整合包…");
   if (item === undefined) throw new Error("头图更多菜单中没有「发布为服务器整合包」");
   clickEl(item);
   await flush();
@@ -200,6 +202,7 @@ beforeEach(() => {
     jvm_args: "",
     resolution: { width: 854, height: 480 },
     fullscreen: false,
+    window_follows_global: null,
   }));
   ipc.overrides.set("list_mods", () => []);
   ipc.overrides.set("check_updates", () => ({ checked: [], candidates: [] }));
@@ -307,6 +310,20 @@ describe("发布弹窗：纯函数校验与构建", () => {
     expect(built.file_groups).toEqual({ "resourcepacks/lotus-ui.zip": "opt-ui" });
     expect(includedFilesOf(preview.files, nextDraft.include).some((f) => f.path === "servers.dat")).toBe(false);
     expect(built.self_host_all).toBe(false);
+  });
+
+  it("configureIssues 按画面顺序列出全部问题；空着的字段改动过或离开过分页后才标红，填错的立即标红", async () => {
+    const draft = { ...initialPublishDraft(await previewPackPublish(ID), ID), memoryMb: "abc", javaMajor: "7", movedTo: "new.example.org" };
+    const issues = configureIssues(draft);
+    expect(issues).toEqual([
+      { field: "manifestUrl", tab: "basics", message: "请填写清单地址", missing: true },
+      { field: "memoryMb", tab: "release", message: "推荐内存须为 1 至 262144 之间的整数", missing: false },
+      { field: "javaMajor", tab: "release", message: "推荐 Java 主版本须为 8 至 64 之间的整数", missing: false },
+      { field: "movedTo", tab: "release", message: "迁址地址须为不含用户信息与片段的 HTTP 或 HTTPS 地址", missing: false },
+    ]);
+    expect(configureValidationError(draft)).toBe("请填写清单地址");
+    expect(flaggedIssues(issues, new Set()).map((issue) => issue.field)).toEqual(["memoryMb", "javaMajor", "movedTo"]);
+    expect(flaggedIssues(issues, new Set(["manifestUrl"])).map((issue) => issue.field)).toEqual(["manifestUrl", "memoryMb", "javaMajor", "movedTo"]);
   });
 
   it("选了全部自己托管时平台文件按自托管计，受限文件不再提示", async () => {
@@ -485,6 +502,7 @@ describe("发布弹窗界面与交互", () => {
 
     await openInstanceAndModal();
     expect(textOf(dialog())).toContain("发布为服务器整合包");
+    expect(textOf(dialog())).toContain("第 1 步，共 2 步 · 内容与清单");
 
     // 填写必填的整合包标识与清单地址
     setInputValue(inputByLabel("整合包标识"), "lotus-survival");
@@ -525,6 +543,7 @@ describe("发布弹窗界面与交互", () => {
 
     // 进入第二步：密钥与发布
     clickEl(button("下一步：密钥与发布", dialog()));
+    expect(textOf(dialog())).toContain("第 2 步，共 2 步 · 密钥与发布");
     expect(textOf(dialog())).toContain("导出成功前无法发布");
     expect(textOf(dialog())).toContain("重新订阅");
 
@@ -581,6 +600,53 @@ describe("发布弹窗界面与交互", () => {
     clickEl(button("打开输出文件夹", dialog()));
     await flush();
     expect(callsOf(ipc, "reveal_in_folder")).toEqual([{ path: "D:\\PublishOut\\v1" }]);
+  });
+
+  it("底栏写出首条原因，点它换到所在分页并聚焦字段；出错的分页带标记，刚打开时不标红", async () => {
+    // jsdom 没有 scrollIntoView
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(Element.prototype, "scrollIntoView", { value: scrollIntoView, configurable: true, writable: true });
+    try {
+      await openInstanceAndModal();
+      const reason = () => dialog().querySelector<HTMLElement>(`.${styles.footReason}`);
+      const jump = () => clickEl(reason()!.querySelector("button")!);
+      const tabs = () => [...dialog().querySelectorAll('[role="tab"]')].map(textOf);
+
+      expect(textOf(reason()!)).toBe("请填写清单地址");
+      expect(reason()!.dataset.flagged).toBeUndefined();
+      expect(dialog().querySelector("[aria-invalid]")).toBeNull();
+      expect(tabs()).toEqual(["基本信息与地址", "纳入目录与文件", "可选组与服务器", "发布选项与生命周期"]);
+
+      // 清单地址空着就离开分页：那一页带上标记；推荐内存填错时在原位说明
+      clickEl(dialog().querySelector<HTMLElement>('[role="tab"]:nth-child(4)')!);
+      setInputValue(inputByLabel("推荐内存"), "abc");
+      const memory = inputByLabel("推荐内存");
+      expect(memory.getAttribute("aria-invalid")).toBe("true");
+      expect(textOf(document.getElementById(memory.getAttribute("aria-describedby")!)!)).toBe("推荐内存须为 1 至 262144 之间的整数");
+      expect(tabs()).toEqual(["基本信息与地址（有错误）", "纳入目录与文件", "可选组与服务器", "发布选项与生命周期（有错误）"]);
+      expect(reason()!.dataset.flagged).toBe("true");
+
+      jump();
+      expect(document.activeElement).toBe(inputByLabel("清单地址"));
+      expect(scrollIntoView.mock.contexts).toEqual([inputByLabel("清单地址")]);
+
+      setInputValue(inputByLabel("清单地址"), "https://pack.example.org/manifest.json");
+      expect(textOf(reason()!)).toBe("推荐内存须为 1 至 262144 之间的整数");
+      await flush();
+      expect(tabs()[0]).toBe("基本信息与地址");
+      jump();
+      expect(document.activeElement).toBe(inputByLabel("推荐内存"));
+
+      setInputValue(inputByLabel("推荐内存"), "4096");
+      expect(reason()).toBeNull();
+
+      // 第二步同样写出主按钮不可用的原因
+      clickEl(button("下一步：密钥与发布", dialog()));
+      expect(textOf(reason()!)).toBe("请先生成发布密钥并完成备份导出");
+      expect(reason()!.querySelector("button")).toBeNull();
+    } finally {
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
   });
 
   it("生成密钥后未发布就关闭弹窗，再次打开时认出已有的发布密钥并带回配置，可直接发布", async () => {

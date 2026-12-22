@@ -1,5 +1,6 @@
 //! 打开整合包压缩包：读清单、列出覆盖文件、把覆盖文件解进实例目录。
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, BufReader, Read};
@@ -367,7 +368,8 @@ fn open_entry<'a>(
     let file = archive
         .by_index(entry.index)
         .map_err(|source| zip_error(pack_path, &entry.entry_name, source))?;
-    if entry_name(&file) != entry.entry_name {
+    let name = entry_name(&file).map_err(|source| corrupt(pack_path, source))?;
+    if name != entry.entry_name {
         return Err(corrupt(
             pack_path,
             ZipError::InvalidArchive(
@@ -445,7 +447,7 @@ fn open(path: &Path) -> Result<ZipArchive<BufReader<File>>> {
 fn corrupt(path: &Path, source: ZipError) -> Error {
     Error::Corrupt {
         path: path.to_path_buf(),
-        source,
+        source: Box::new(source),
     }
 }
 
@@ -483,8 +485,13 @@ fn unsupported(path: &Path, entry: &str, method: u16) -> Error {
 /// 「发送到压缩文件夹」、旧版 WinRAR）不设标志，写的是本地代码页 GBK，按 CP437 解出来是乱码，落点与
 /// 路径校验都会错。带 UTF-8 标志或带 Unicode Path 扩展字段的条目，原始字节本来就是 UTF-8，第一步就命中；
 /// 不设标志却直接写 UTF-8 的打包器也在这一步。前两步都解不了的，才用 zip 按 CP437 解出的名字。
-pub(crate) fn entry_name<R: Read + ?Sized>(file: &ZipFile<'_, R>) -> String {
-    decode_entry_name(file.name_raw()).unwrap_or_else(|| file.name().to_owned())
+pub fn entry_name<R: Read + ?Sized>(
+    file: &ZipFile<'_, R>,
+) -> std::result::Result<String, ZipError> {
+    match decode_entry_name(file.name_raw()) {
+        Some(name) => Ok(name),
+        None => file.name().map(Cow::into_owned),
+    }
 }
 
 /// [`entry_name`] 的前两步：原始字节先按 UTF-8、再按 GBK 解，都解不了为 `None`。自己读中央目录的调用方
@@ -633,7 +640,7 @@ fn entry_metas(archive: &mut ZipArchive<BufReader<File>>, path: &Path) -> Result
             .map_err(|source| corrupt(path, source))?;
         metas.push(EntryMeta {
             index,
-            name: entry_name(&file),
+            name: entry_name(&file).map_err(|source| corrupt(path, source))?,
             is_dir: file.is_dir(),
             is_symlink: file.is_symlink(),
             size: file.size(),

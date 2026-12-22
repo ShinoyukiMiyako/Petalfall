@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest";
 
 const strip = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, "");
 const css = strip(readFileSync(new URL("./accounts.module.css", import.meta.url), "utf8"));
-const kvCss = strip(readFileSync(new URL("../../ui/KV.module.css", import.meta.url), "utf8"));
 
 /** 选择器恰好是 selector 的那条规则的声明（属性 -> 值）；没有这条规则时报错。 */
 function declarations(source: string, selector: string): Record<string, string> {
@@ -69,16 +68,10 @@ describe("选中描边与悬停", () => {
   });
 });
 
-describe("聚光卡的键值表按三行留位", () => {
-  it("核对的前提：KV 每行一行小号字，行距 8", () => {
-    const kv = declarations(kvCss, ".kv");
-    expect(kv["line-height"]).toBe("var(--sk-lh-small)");
-    expect(kv.gap.split(" ")[0]).toBe("var(--sk-space-8)");
-  });
-
-  it("离线账户只有两行时也占三行的高度，行不被拉开", () => {
-    const spotKv = declarations(css, ".spotKv");
-    expect(spotKv["min-height"]).toBe("calc(3 * var(--sk-lh-small) + 2 * var(--sk-space-8))");
-    expect(spotKv["align-content"]).toBe("start");
+describe("聚光卡的验证与添加日期", () => {
+  it("排成一行、不折行：离线账户没有「上次验证」时聚光卡也不变矮", () => {
+    const facts = declarations(css, ".facts");
+    expect([facts.display, facts["flex-direction"], facts["flex-wrap"]]).toEqual(["flex", undefined, undefined]);
+    expect(declarations(css, ".fact")["white-space"]).toBe("nowrap");
   });
 });

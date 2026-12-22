@@ -533,7 +533,7 @@ fn raw_entries(path: &Path) -> Vec<(String, CompressionMethod)> {
     (0..archive.len())
         .map(|i| {
             let file = archive.by_index_raw(i).unwrap();
-            (file.name().to_owned(), file.compression())
+            (file.name().unwrap().into_owned(), file.compression())
         })
         .collect()
 }
@@ -605,6 +605,67 @@ fn bzip2_xz_and_ppmd_overrides_extract_byte_for_byte() {
         medium
     );
     assert_eq!(fs::read(dest.join("one.bin")).unwrap(), small);
+}
+
+/// 只有一个 Shrink 条目的 `.mrpack`，ZIP64 字段里的解压后大小写成 `declared`，实际数据 1 字节。
+fn shrunk_pack_declaring(dir: &Path, declared: u64) -> PathBuf {
+    const NAME: &[u8] = b"modrinth.index.json";
+    const VERSION_ZIP64: u16 = 45;
+    const SHRINK: u16 = 1;
+    let mut zip64 = Vec::new();
+    zip64.extend(1u16.to_le_bytes());
+    zip64.extend(16u16.to_le_bytes());
+    zip64.extend(declared.to_le_bytes());
+    zip64.extend(1u64.to_le_bytes());
+
+    // 本地头与中央目录共有的一段：标志、压缩方式、时间、CRC、两个大小、名字与扩展字段的长度。
+    let mut shared = Vec::new();
+    for value in [0, SHRINK, 0, 0] {
+        shared.extend(value.to_le_bytes());
+    }
+    shared.extend(0u32.to_le_bytes());
+    shared.extend([0xFF; 8]);
+    shared.extend((NAME.len() as u16).to_le_bytes());
+    shared.extend((zip64.len() as u16).to_le_bytes());
+
+    let mut bytes = b"PK\x03\x04".to_vec();
+    bytes.extend(VERSION_ZIP64.to_le_bytes());
+    bytes.extend(&shared);
+    bytes.extend(NAME);
+    bytes.extend(&zip64);
+    bytes.push(0);
+
+    let directory_start = bytes.len() as u32;
+    bytes.extend(b"PK\x01\x02");
+    bytes.extend(VERSION_ZIP64.to_le_bytes());
+    bytes.extend(VERSION_ZIP64.to_le_bytes());
+    bytes.extend(&shared);
+    bytes.extend([0; 14]); // 注释长度、磁盘号、属性与本地头偏移
+    bytes.extend(NAME);
+    bytes.extend(&zip64);
+    let directory_len = bytes.len() as u32 - directory_start;
+
+    bytes.extend(b"PK\x05\x06");
+    for value in [0u16, 0, 1, 1] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(directory_len.to_le_bytes());
+    bytes.extend(directory_start.to_le_bytes());
+    bytes.extend(0u16.to_le_bytes());
+
+    let path = dir.join(format!("declares-{declared}.mrpack"));
+    fs::write(&path, bytes).unwrap();
+    path
+}
+
+/// 声明的大小由压缩包自己写。旧式压缩方式曾按它预分配内存：写得太大时整个程序退出，而不是报包损坏。
+#[test]
+fn absurd_declared_size_of_a_legacy_entry_is_reported_as_corrupt() {
+    let tmp = tempfile::tempdir().unwrap();
+    for declared in [u64::MAX, 1 << 40] {
+        let err = read_pack(&shrunk_pack_declaring(tmp.path(), declared)).unwrap_err();
+        assert!(matches!(err, Error::Corrupt { .. }), "{declared}: {err:?}");
+    }
 }
 
 #[test]
@@ -717,12 +778,9 @@ fn entry_names_decode_as_utf8_then_gbk_then_cp437() {
     // 0xFF 既不是合法 UTF-8 也不是 GBK 的首字节，只能按 CP437 解（U+00A0）。
     patch_name(&path, "legacy#", b"legacy\xFF");
 
-    // zip 自己按 CP437 解，前两个都是乱码：这正是要修的问题。
+    // zip 自己不认 GBK，按 CP437 解成乱码：这正是要修的问题。
     let zip_names: Vec<_> = raw_entries(&path).into_iter().map(|(n, _)| n).collect();
-    assert!(
-        !zip_names.iter().any(|n| n.contains("中文")),
-        "{zip_names:?}"
-    );
+    assert!(!zip_names[1].contains("中文"), "{zip_names:?}");
 
     let archive = read_pack(&path).unwrap();
     let listed: Vec<_> = archive

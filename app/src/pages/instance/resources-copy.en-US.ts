@@ -1,4 +1,4 @@
-// 实例详情页「资源」标签（资源包与光影）的英文译表。
+// 实例详情页「资源」标签（资源包、光影与存档数据包）的英文译表。
 
 import type { Copy } from "../../lib/i18n";
 import type { WorkLock } from "./model";
@@ -9,10 +9,18 @@ const packs = (count: number, noun: string) => (count === 1 ? `1 ${noun}` : `${c
 export const RESOURCES_COPY = {
   resourceTitle: "Resource packs",
   shaderTitle: "Shader packs",
+  dataPackTitle: "World data packs",
+  dataPackSubtitle: "Each data pack only affects the world it's installed in.",
+  findDataPacks: "Find data packs in Discover",
+  noWorldsBody: "Create a world in the game to manage its data packs here. You can browse data packs in Discover now.",
+  manageDataPacks: "Manage data packs…",
+  manageDataPacksLabel: (dir) => `Manage data packs… (world folder: ${dir})`,
   resourceSubtitle: (total: number, enabled: number) => (total === 0 ? "No resource packs added" : `${packs(total, "pack")}, ${enabled} enabled`),
   shaderSubtitle: (total: number, active: boolean) => (total === 0 ? "No shader packs added" : active ? `${packs(total, "pack")}, 1 enabled` : `${packs(total, "pack")}, none enabled`),
   openResourceFolder: "Open resource packs folder",
   openShaderFolder: "Open shader packs folder",
+  addResource: "Add resource pack",
+  addShader: "Add shader pack",
   findResource: "Find resource packs in Discover",
   findShader: "Find shader packs in Discover",
   addLocal: "Add from this PC",

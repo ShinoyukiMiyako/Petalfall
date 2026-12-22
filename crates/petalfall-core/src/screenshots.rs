@@ -2,13 +2,35 @@
 //!
 //! 截图在实例运行时的工作目录下：隔离的实例在自己的版本目录里，不隔离的几个实例共用游戏目录里的那一份。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use petalfall_instance::{Disposer, SCREENSHOTS_DIR, ScreenshotFile, list_screenshots};
 
 use crate::error::Result;
 use crate::facade::Petalfall;
+use crate::folders::same_path;
 use crate::modfs::try_exists;
+
+/// 实例目录顶层的 `screenshots` 是不是指向本游戏目录 `screenshots` 的联接，即开着共用截图时启动前建的那种。它只是
+/// 本机布局，每次启动按开关重建，复制与移动实例时不带它，也不算拦着的链接。阻塞函数。
+///
+/// 比的是联接里记的路径，不要求解得开：共用目录被删掉之后联接悬空，仍然是启动前建的那一个。
+pub(crate) fn is_shared_screenshots_link(game_dir: &Path, instance_dir: &Path) -> Result<bool> {
+    let link = instance_dir.join(SCREENSHOTS_DIR);
+    let io_error = |source| petalfall_base::Error::Io {
+        path: link.clone(),
+        source,
+    };
+    match std::fs::symlink_metadata(&link) {
+        Ok(meta) if meta.is_symlink() => {}
+        Ok(_) => return Ok(false),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(source) => return Err(io_error(source).into()),
+    }
+    let target = std::fs::read_link(&link).map_err(io_error)?;
+    let shared = std::path::absolute(game_dir.join(SCREENSHOTS_DIR)).map_err(io_error)?;
+    Ok(same_path(&target, &shared))
+}
 
 /// 一个实例的截图。
 #[derive(Debug, Clone, PartialEq, Eq)]

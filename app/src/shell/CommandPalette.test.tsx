@@ -3,30 +3,39 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { stubCanvas } from "../art/illustrations/test-canvas";
-import { LAUNCH_COPY } from "../copy/flows";
+import { LAUNCH_COPY, PAGE_LABEL, SETTINGS_SECTION_LABEL } from "../copy/flows";
 import { PACK_CHECK_COPY } from "../copy/pack-follow";
 import { fade } from "../lib/motion";
 import { REFLOW_PAUSED_ATTR } from "../lib/reflow";
 import type { Appearance } from "../domain/types";
 import { IpcError } from "../ipc/errors";
+import type { ConfigDto } from "../ipc/config";
+import { mockInvoke, resetMocks } from "../ipc/mock";
 import type { InstanceDto } from "../ipc/instances";
 import { GAME_EXIT_EVENT, type GameExitEvent } from "../ipc/launch";
 import type { LaunchEntry } from "../launch/useLaunch";
+import { consumeOpenSkinDialog } from "../state/account-intent";
 import { DEFAULT_APPEARANCE, AppearanceProvider } from "../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
 import { activeAccount } from "../state/selectors";
 import { startSession } from "../state/session";
 import { fakeAnimate, keydown, render, stubMatchMedia, stubMediaQueries, stubResizeObserver, type Rendered } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
-import { accountDto, bootOverrides, callsOf, configDto, emit, instanceDto, resetRecorder, settle } from "../test/launcher";
+import { accountDto, bootOverrides, callsOf, emit, instanceDto, resetRecorder, settle } from "../test/launcher";
 import { ChromeProvider, type ChromeApi } from "./chrome";
 import { CommandPalette, currentInstanceEntries, currentInstanceId } from "./CommandPalette";
 import { PALETTE_COPY } from "../copy/shell";
 import { OverlayRoot } from "./overlay";
+import { pickFile } from "./platform";
 import { ShellProvider, useNav, useShell, type NavApi, type ShellApi } from "./shell";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
+
+vi.mock("./platform", async (orig) => {
+  const actual = await orig<typeof import("./platform")>();
+  return { ...actual, pickFile: vi.fn(actual.pickFile) };
+});
 
 const launchOverride = vi.hoisted(() => ({ current: null as ((orig: LaunchEntry) => LaunchEntry) | null }));
 vi.mock("../launch/useLaunch", async (orig) => {
@@ -61,6 +70,7 @@ vi.mock("../lib/reflow", async (orig) => {
 });
 
 let view: Rendered | undefined;
+let config: ConfigDto;
 let nav: NavApi;
 let shell: ShellApi;
 let launcher: LauncherApi;
@@ -117,13 +127,16 @@ function type(value: string) {
 const options = () => [...document.querySelectorAll<HTMLElement>("[role='option']")];
 const activeLabel = () => document.querySelector("[role='option'][aria-selected='true']")?.textContent;
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.useFakeTimers();
   resetRecorder(ipc);
+  resetMocks();
+  config = await mockInvoke<ConfigDto>("get_config");
   stubResizeObserver();
   stubMatchMedia(false);
   stubCanvas();
   bootOverrides(ipc, {
+    config,
     accounts: [accountDto(), accountDto({ uuid: "00000000-0000-0000-0000-00000000a002", name: "Alex" })],
     instances: [instanceDto("生存", { last_played_at: 100 }), instanceDto("创造", { last_played_at: 900 }), instanceDto("空岛")],
   });
@@ -150,6 +163,141 @@ describe("命令面板", () => {
     const labels = options().map((o) => o.textContent);
     expect(labels.slice(0, 3).map((l) => l?.split(/1\.21\.1|当前实例/)[0])).toEqual(["创造", "生存", "空岛"]);
     expect(labels.some((l) => l?.startsWith("在发现中搜索"))).toBe(false);
+  });
+
+  it("空查询：组标题写「最近游玩」；实例多于 5 个时组末给出总数并通往实例库，输入后标题恢复、入口收起", async () => {
+    const names = ["甲", "乙", "丙", "丁", "戊", "己", "庚"];
+    bootOverrides(ipc, { config, accounts: [accountDto()], instances: names.map((name, i) => instanceDto(name, { last_played_at: 100 + i })) });
+    await mount();
+    act(() => shell.openPalette());
+    await flush();
+    const first = () => {
+      const group = document.querySelector<HTMLElement>("[role='listbox'] [role='group']");
+      if (group === null) throw new Error("结果列表里没有分组");
+      return { label: group.getAttribute("aria-label"), rows: [...group.querySelectorAll<HTMLElement>("[role='option']")] };
+    };
+    expect(first().label).toBe(PALETTE_COPY.recentInstances);
+    expect(first().rows).toHaveLength(6);
+    expect(first().rows[0].textContent?.startsWith("庚")).toBe(true);
+    expect(first().rows[5].textContent).toBe(PALETTE_COPY.viewAllInstances(7));
+
+    type("甲");
+    expect(first().label).toBe(PALETTE_COPY.groups.instance);
+    expect(first().rows.map((row) => row.textContent?.startsWith("甲"))).toEqual([true]);
+
+    type("");
+    act(() => first().rows[5].click());
+    await flush();
+    expect(nav.route).toEqual({ page: "library" });
+  });
+
+  it("实例不多于 5 个时已全部列出，不给去看全部的入口", async () => {
+    const names = ["甲", "乙", "丙", "丁", "戊"];
+    bootOverrides(ipc, { config, accounts: [accountDto()], instances: names.map((name, i) => instanceDto(name, { last_played_at: 100 + i })) });
+    await mount();
+    act(() => shell.openPalette());
+    await flush();
+    expect(options().map((o) => o.textContent)).not.toContain(PALETTE_COPY.viewAllInstances(5));
+  });
+
+  it.each<[string, "screenshots" | "resourcepacks" | "shaders"]>([
+    ["截图", "screenshots"],
+    ["resourcepacks", "resourcepacks"],
+    ["guangying", "shaders"],
+    ["shaders", "shaders"],
+  ])("资源库按检索词直达页签 %s", async (query, tab) => {
+    await mount();
+    act(() => shell.openPalette(query));
+    await flush();
+    expect(activeLabel()?.startsWith(PALETTE_COPY.resourceTabs[tab])).toBe(true);
+    expect(options().map((option) => option.textContent)).toContain(PAGE_LABEL.resources);
+    keydown(input(), "Enter");
+    expect(nav.route).toEqual({ page: "resources", tab });
+  });
+
+  it("搜索「原版」列出原版实例，不列版本 JSON 缺失、加载器未识别的", async () => {
+    const broken = instanceDto("旧电脑拷来的", { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null });
+    bootOverrides(ipc, { config, accounts: [accountDto()], instances: [instanceDto("空岛"), broken] });
+    await mount();
+    act(() => shell.openPalette("原版"));
+    await flush();
+    const listed = (name: string) => options().some((o) => o.textContent?.startsWith(name));
+    expect(listed("空岛")).toBe(true);
+    expect(listed("旧电脑拷来的")).toBe(false);
+    type("旧电脑");
+    expect(listed("旧电脑拷来的")).toBe(true);
+  });
+
+  it("资源库的拼音和首字母命中总入口", async () => {
+    await mount();
+    act(() => shell.openPalette("ziyuanku"));
+    await flush();
+    expect(activeLabel()).toBe(PAGE_LABEL.resources);
+    type("zyk");
+    keydown(input(), "Enter");
+    expect(nav.route).toEqual({ page: "resources" });
+  });
+
+  it.each([
+    { section: "general", queries: ["语言", "client_id"] },
+    { section: "download", queries: ["代理", "镜像", "限速", "CurseForge"] },
+    { section: "java", queries: ["独显", "runtime"] },
+    { section: "game", queries: ["内存", "memory", "版本隔离", "isolation", "环境变量", "分辨率", "全屏", "JVM 参数", "JVM"] },
+    { section: "storage", queries: ["游戏目录", "存档备份", "磁盘占用", "清理缓存", "依赖版本", "storage", "cache", "backup", "huancun", "快取", "备份", "缓存"] },
+    { section: "appearance", queries: ["主题", "强调色", "界面缩放", "动画", "zhuti"] },
+    { section: "plugins", queries: ["开发者模式", "plugin index"] },
+    { section: "about", queries: ["诊断包", "许可证", "更新通道"] },
+  ] as const)("按卡片关键词跳转设置分区 $section", async ({ section, queries }) => {
+    await mount();
+    act(() => shell.openPalette());
+    await flush();
+    for (const query of queries) {
+      type(query);
+      expect(activeLabel(), query).toBe(PALETTE_COPY.settingsSection(SETTINGS_SECTION_LABEL[section]));
+    }
+    keydown(input(), "Enter");
+    expect(nav.route).toEqual({ page: "settings", section });
+  });
+
+  it.each([null, "D:/pack.mrpack"])("选择本地整合包，取消时留在原页 %s", async (path) => {
+    vi.mocked(pickFile).mockResolvedValueOnce(path);
+    await mount();
+    act(() => shell.openPalette("mrpack"));
+    await flush();
+    expect(activeLabel()).toBe(PALETTE_COPY.importModpack);
+    keydown(input(), "Enter");
+    await flush();
+    expect(pickFile).toHaveBeenCalledWith(expect.objectContaining({ filter: expect.objectContaining({ extensions: ["mrpack", "zip"] }) }));
+    expect(nav.route).toEqual(path === null ? { page: "home" } : { page: "discover", kind: "modpack", importFile: path });
+  });
+
+  it("在实例库内也能打开空白订阅框", async () => {
+    await mount();
+    act(() => nav.go({ page: "library" }));
+    act(() => shell.openPalette("subscribe"));
+    await flush();
+    expect(activeLabel()).toBe(PALETTE_COPY.subscribeModpack);
+    keydown(input(), "Enter");
+    expect(nav.route).toEqual({ page: "library", subscribe: "" });
+  });
+
+  it("在线正版账户可直达换肤弹窗", async () => {
+    const account = accountDto({ account_type: "microsoft" });
+    bootOverrides(ipc, { config, accounts: [account] });
+    await mount();
+    act(() => shell.openPalette("cape"));
+    await flush();
+    expect(activeLabel()?.startsWith(PALETTE_COPY.changeSkin)).toBe(true);
+    keydown(input(), "Enter");
+    expect(consumeOpenSkinDialog()).toBe(account.uuid);
+    expect(nav.route).toEqual({ page: "accounts" });
+  });
+
+  it("离线账户没有换肤操作", async () => {
+    await mount();
+    act(() => shell.openPalette("cape"));
+    await flush();
+    expect(activeLabel()).toBe(PALETTE_COPY.searchDiscover("cape"));
   });
 
   it("输入查询后高亮回到第一项；↑ 从第一项循环到最后一项「在发现中搜索」", async () => {
@@ -186,7 +334,7 @@ describe("命令面板", () => {
   });
 
   it("构建里没有微软登录 client_id：「添加微软账户」写明原因，执行后去设置的常规分区，不发起登录", async () => {
-    ipc.overrides.set("get_config", () => configDto({ has_client_id: false, microsoft_login_available: false }));
+    ipc.overrides.set("get_config", () => ({ ...config, has_client_id: false, microsoft_login_available: false }));
     await mount();
     act(() => shell.openPalette("weiruan"));
     await flush();
@@ -199,10 +347,12 @@ describe("命令面板", () => {
 
   it("明暗跟随系统时按眼前画的那一档给出切换：系统深色就给「切换到日樱」，执行后写成日樱、不再跟随", async () => {
     const media = stubMediaQueries({ "(prefers-reduced-motion: reduce)": false, "(prefers-color-scheme: dark)": true });
-    ipc.overrides.set("set_appearance", (args) => ({ mode: "system", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture", performance_mode: false, ui_scale: "100", ...(args.patch as object) }));
+    ipc.overrides.set("set_appearance", (args) => ({ mode: "system", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture", performance_mode: false, ui_scale: "100", log_wrap: false, ...(args.patch as object) }));
     await mount({ ...DEFAULT_APPEARANCE, mode: "system" });
     act(() => shell.openPalette("zhuti"));
     await flush();
+    expect(activeLabel()).toBe(PALETTE_COPY.settingsSection(SETTINGS_SECTION_LABEL.appearance));
+    keydown(input(), "ArrowDown");
     expect(activeLabel()?.startsWith(PALETTE_COPY.toDay)).toBe(true);
     keydown(input(), "Enter");
     await flush();
@@ -218,7 +368,7 @@ describe("命令面板", () => {
     ["补全修不好：不出现「修复并启动」", { kind: "no_record", rename_to: null }, false],
   ])("当前实例损坏，%s", async (_name, unrepairable, offered) => {
     ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable, mc_version: null }), instanceDto("创造")]);
-    ipc.overrides.set("get_config", () => configDto({ selected_version: "生存" }));
+    ipc.overrides.set("get_config", () => ({ ...config, selected_version: "生存" }));
     await mount();
     act(() => shell.openPalette("生存"));
     await flush();
@@ -575,17 +725,17 @@ describe("命令面板的结果列表：后台变化让位，键入过滤整批�
     await mount();
     act(() => shell.openPalette());
     await flush();
-    expect(groups().map((g) => g.getAttribute("aria-label"))).not.toContain(PALETTE_COPY.groups.instance);
+    expect(groups().map((g) => g.getAttribute("aria-label"))).not.toContain(PALETTE_COPY.recentInstances);
 
     await reload(withInstances(["生存", 100], ["创造", 900]));
     const played = fades();
-    expect(played.map((p) => [p.el.getAttribute("role"), p.el.getAttribute("aria-label")])).toEqual([["group", PALETTE_COPY.groups.instance]]);
+    expect(played.map((p) => [p.el.getAttribute("role"), p.el.getAttribute("aria-label")])).toEqual([["group", PALETTE_COPY.recentInstances]]);
   });
 });
 
 describe("启动前整合包检查中的命令面板条目", () => {
   it("当前实例检查更新时给出跳过并启动与取消检查，不给出普通启动项", async () => {
-    ipc.overrides.set("get_config", () => configDto({ selected_version: "生存" }));
+    ipc.overrides.set("get_config", () => ({ ...config, selected_version: "生存" }));
     const skipCheck = vi.fn();
     const cancelCheck = vi.fn();
     launchOverride.current = (entry) =>

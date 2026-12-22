@@ -97,6 +97,11 @@
   opacity: 1;
 }
 
+/* 只给占位文字：已有的内容被省略号截掉尾巴，会看成内容就到这里 */
+.input:placeholder-shown:not(:focus) {
+  text-overflow: ellipsis;
+}
+
 .input:disabled {
   cursor: not-allowed;
 }
@@ -123,7 +128,7 @@
 }
 
 /*
- * 悬停与按下铺半透明叠层：实色 bg-2 落在夜樱输入框的 surface 底上只差 1.04:1，看不出悬停。
+ * 悬停与按下铺半透明叠层：实色 bg-2 落在夜樱输入框的 surface 底上只差 1.12:1，悬停不明显。
  * 叠层上的中性字一律提到 text，触屏按住时只有 :active、没有 :hover，按下也写上
  */
 .clear:hover {

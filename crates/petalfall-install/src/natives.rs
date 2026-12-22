@@ -275,7 +275,8 @@ fn extract_jar(jar: &Path, dest: &Path, excludes: &[String]) -> Result<Vec<PathB
     let mut extracted = Vec::new();
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|source| zip_err(jar, source))?;
-        if entry.is_dir() || !should_extract(entry.name(), excludes) {
+        let name = entry.name().map_err(|source| zip_err(jar, source))?;
+        if entry.is_dir() || !should_extract(&name, excludes) {
             continue;
         }
         // enclosed_name 拒绝绝对路径与 `..`，None 说明条目名不安全，跳过。
@@ -330,7 +331,7 @@ mod tests {
     fn build_test_jar(path: &Path) {
         let file = File::create(path).unwrap();
         let mut writer = zip::ZipWriter::new(file);
-        let opts: zip::write::FileOptions<'_, ()> =
+        let opts: zip::write::SimpleFileOptions =
             zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
         writer.start_file("lwjgl.dll", opts).unwrap();
         writer.write_all(b"fake-dll-bytes").unwrap();
@@ -499,7 +500,7 @@ mod tests {
         let jar_path = layout.library_path("org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-windows.jar");
         std::fs::create_dir_all(jar_path.parent().unwrap()).unwrap();
         let mut writer = zip::ZipWriter::new(File::create(&jar_path).unwrap());
-        let opts: zip::write::FileOptions<'_, ()> =
+        let opts: zip::write::SimpleFileOptions =
             zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
         writer.start_file("lwjgl.dll", opts).unwrap();
         writer.write_all(&vec![7u8; DLL_LEN]).unwrap();

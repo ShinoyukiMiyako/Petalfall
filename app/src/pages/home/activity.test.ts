@@ -9,6 +9,7 @@ import {
   monthSummary,
   monthTopInstances,
   ratioPercent,
+  shortHours,
   statsRange,
   streakDays,
   topLoader,
@@ -197,6 +198,21 @@ describe("常玩加载器", () => {
     expect(topLoader(a, instances)).toEqual({ loader: "forge", share: 1 });
   });
 
+  it("加载器未识别的实例不算成原版，占比分母也不含它", () => {
+    const a = buildActivity(
+      stats([
+        day("2026-10-30", 100, [
+          ["坏掉的", 60],
+          ["机械", 30],
+          ["原版", 10],
+        ]),
+      ]),
+      TODAY,
+    );
+    const broken = inst("坏掉的", { status: "broken", brokenReason: "缺少版本 JSON", mcVersion: null });
+    expect(topLoader(a, [...instances, broken])).toEqual({ loader: "forge", share: 0.75 });
+  });
+
   it("没有可归属的时长（都是已删除的实例或 0 分钟）为 null", () => {
     const a = buildActivity(stats([day("2026-10-30", 30, [["已删除", 30]]), day("2026-10-29", 0, [["生存", 0]])]), TODAY);
     expect(topLoader(a, instances)).toBeNull();
@@ -221,14 +237,18 @@ describe("近 7 天时长短写与累计", () => {
     expect(barValue(600)).toBe("10h");
   });
 
-  it("累计时长按整小时四舍五入，占位项不计", () => {
-    const list = [inst("a", { playtimeMin: 90 }), inst("b", { playtimeMin: 29 }), inst("c", { playtimeMin: 600, placeholder: true })];
-    expect(totalPlaytime(list)).toEqual({ hours: 2, count: 2 });
-    expect(totalPlaytime([])).toEqual({ hours: 0, count: 0 });
+  it("时长短写的小时数一位小数、只舍不入，不足 1 小时没有小时数", () => {
+    expect([0, 59, 59.6, 65, 66, 95, 119, 635].map(shortHours)).toEqual([null, null, 1, 1, 1.1, 1.5, 1.9, 10.5]);
   });
 
-  it("有实例的游玩记录读不出时小时数为 null，实例数照算；占位项不影响", () => {
-    const list = [inst("a", { playtimeMin: 90 }), inst("b", { playtimeMin: null }), inst("c", { playtimeMin: 0, placeholder: true })];
-    expect(totalPlaytime(list)).toEqual({ hours: null, count: 2 });
+  it("累计时长按整小时四舍五入，占位项不计", () => {
+    const list = [inst("a", { playtimeMin: 90 }), inst("b", { playtimeMin: 29 }), inst("c", { playtimeMin: 600, placeholder: true })];
+    expect(totalPlaytime(list)).toBe(2);
+    expect(totalPlaytime([])).toBe(0);
+  });
+
+  it("有实例的游玩记录读不出时为 null；占位项读不出不影响", () => {
+    expect(totalPlaytime([inst("a", { playtimeMin: 90 }), inst("b", { playtimeMin: null })])).toBeNull();
+    expect(totalPlaytime([inst("a", { playtimeMin: 90 }), inst("c", { playtimeMin: null, placeholder: true })])).toBe(2);
   });
 });

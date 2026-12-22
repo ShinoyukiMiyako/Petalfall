@@ -245,6 +245,7 @@ mod tests {
                     height: 1080
                 },
                 fullscreen: true,
+                window_follows_global: Some(false),
                 description: Some("生存服".to_owned()),
                 ..VersionSettings::default()
             }

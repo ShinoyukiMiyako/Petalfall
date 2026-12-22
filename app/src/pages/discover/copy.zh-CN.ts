@@ -15,6 +15,7 @@ export const KIND_LABEL: Readonly<Record<DiscoverKind, string>> = {
   resourcepack: "资源包",
   shader: "光影",
   datapack: "数据包",
+  world: "地图",
 };
 
 /** 类型标签条：点开看一类资源。英文在这里用复数，与类型标的单数不同。 */
@@ -25,6 +26,7 @@ export const KIND_TAB_LABEL: Readonly<Record<DiscoverKind, string>> = {
   resourcepack: "资源包",
   shader: "光影",
   datapack: "数据包",
+  world: "地图",
 };
 
 /** 搜不到时空状态的标题，按类型各写一句。 */
@@ -35,6 +37,7 @@ export const EMPTY_WITH_QUERY: Readonly<Record<DiscoverKind, (query: string) => 
   resourcepack: (query) => `未找到与「${query}」相关的资源包`,
   shader: (query) => `未找到与「${query}」相关的光影`,
   datapack: (query) => `未找到与「${query}」相关的数据包`,
+  world: (query) => `未找到与「${query}」相关的地图`,
 };
 
 /** 没有关键词、只按筛选条件也找不到时的标题。 */
@@ -45,6 +48,7 @@ export const EMPTY_NO_QUERY: Readonly<Record<DiscoverKind, string>> = {
   resourcepack: "暂无符合条件的资源包",
   shader: "暂无符合条件的光影",
   datapack: "暂无符合条件的数据包",
+  world: "暂无符合条件的地图",
 };
 
 /**
@@ -129,6 +133,15 @@ export const CATEGORY_GROUP_LABEL = {
   performance: "性能",
 } as const;
 
+/** 紧凑档收起时放几枚热门分类：最窄的窗口里连同「更多」排得进一行，枚数按各语言分类名的长短定。 */
+export const COMPACT_HOT_COUNT: number = 5;
+
+/** 常规档收起时放几枚热门分类，定法同上，按默认的 1120 宽窗口算；七枚是全部。 */
+export const REGULAR_HOT_COUNT: number = 7;
+
+/** 紧凑档的工具条要不要收紧（类型标签间距变小、筛选按钮只留图标）：只给照常排放不进一行的语言打开。 */
+export const COMPACT_TOOLBAR_TIGHT: boolean = false;
+
 export const SORT_LABEL: Readonly<Record<SortField, string>> = {
   relevance: "相关度",
   downloads: "下载量",
@@ -140,8 +153,7 @@ export const SORT_LABEL: Readonly<Record<SortField, string>> = {
 export const SEARCH_COPY = {
   eyebrow: "Modrinth · CurseForge",
   importButton: "导入整合包文件",
-  heroTitle: "寻找让世界更有趣的内容",
-  placeholder: "搜索 Mod、整合包、资源包、光影…",
+  placeholder: "搜索 Mod、整合包等资源…",
   label: "搜索资源",
   hotCategories: "热门分类",
   /** 热门分类那一排末尾的展开键：展开后列出这种类型的全部分类。 */
@@ -158,6 +170,8 @@ export const SEARCH_COPY = {
   sortLabel: "排序",
   platformRow: "平台",
   platformAll: "全部",
+  /** 这一类资源只有一个平台有：平台那一行不能选，写明是哪个。kind 取标签条上的写法。 */
+  platformOnly: (kind: string, platform: string) => `${kind}仅由 ${platform} 提供`,
   gameVersionRow: "游戏版本",
   gameVersionAny: "不限",
   showSnapshots: "显示快照",
@@ -200,7 +214,10 @@ export const CARD_COPY = {
   byline: (author: string, relative: string | null) => (relative === null ? author : `${author} · ${relative}更新`),
   installed: (n: number) => `已安装到 ${n} 个实例`,
   fromPack: (n: number) => `已有 ${n} 个实例来自此整合包`,
-  loaders: (n: number) => `支持 ${n} 种加载器`,
+  /** 底栏加载器的读屏名与悬停提示。 */
+  loaders: (names: readonly string[]) => `支持 ${names.join("、")}`,
+  /** 底栏排不下全部加载器名称时的写法，first 是第一个的名称。 */
+  loadersMore: (first: string, total: number) => `${first} 等 ${total} 种`,
   downloads: (n: number) => `下载 ${formatCount(n)}`,
   follows: (n: number) => `关注 ${formatCount(n)}`,
 } as const;
@@ -223,8 +240,9 @@ export const DETAIL_COPY = {
   back: (name: string) => `返回 ${name}`,
   loadFailed: "无法加载资源详情",
   by: (author: string | null, summary: string) => `by ${author === null ? CARD_COPY.authorUnknown : author} · ${summary}`,
-  statDownloads: "下载量",
-  statFollows: "关注",
+  /** 详情里是当前来源一个平台的数，搜索结果的合并卡是两个平台之和：写明平台，免得看成同一个数前后不一。 */
+  statDownloads: (platform: string) => `${platform} 下载量`,
+  statFollows: (platform: string) => `${platform} 关注数`,
   statLatest: "最新版本",
   statUpdated: "更新于",
   statFileSize: "文件大小",
@@ -255,7 +273,7 @@ export const DETAIL_COPY = {
   gameVersionList: (versions: readonly string[]) => versions.join("、"),
   /** 列不下时：前几个加上总数。 */
   manyGameVersions: (head: readonly string[], total: number) => `${head.join("、")} 等 ${total} 个`,
-  /** 版本行的加载器圆点的读屏名。 */
+  /** 版本行的加载器标签的读屏名。 */
   loaderList: (names: readonly string[]) => names.join("、"),
   externalPage: "在网页上打开",
 } as const;
@@ -276,7 +294,9 @@ export const INSTALL_COPY = {
   noneSuitsVersionBridgeable: "现有实例均不原生支持此版本，也可经 Connector 安装。",
   createForMod: "新建可安装此 Mod 的实例",
   versionLabel: "版本",
-  versionAuto: "自动（每个实例取最合适的版本）",
+  versionAuto: "自动",
+  /** 展开后「自动」一项的第二行；收起时只写「自动」，触发器旁边还有「另存为…」，放不下解释。 */
+  versionAutoHint: "每个实例取最合适的版本",
   /** 版本选择旁的按钮：把选定版本的文件存到玩家选的文件夹，不装进实例。 */
   saveAs: "另存为…",
   /** 「另存为…」在「自动」时不可用的原因：自动是每个实例各取一个版本，没有单独的一个文件。 */
@@ -297,7 +317,8 @@ export const INSTALL_COPY = {
   },
   /** 目标行复选框的无障碍名：实例名、判定与原因。 */
   targetLabel: (instance: string, verdict: string, reason: string | null) => (reason === null ? `${instance}，${verdict}` : `${instance}，${verdict}，${reason}`),
-  updateReason: (from: string, to: string) => `已安装 ${from}，将更换为 ${to}`,
+  /** 行尾的标签或存档的勾选框已说明是更新，只写版本的变化，窄栏里两个版本号都看得到。 */
+  updateReason: (from: string, to: string) => `${from} → ${to}`,
   installedInWorld: (world: string) => `已安装到存档「${world}」`,
   installedInWorlds: (count: number) => `已安装到 ${count} 个存档`,
   instanceInstalling: "实例正在安装",
@@ -341,7 +362,6 @@ export const INSTALL_COPY = {
   viaConnector: "经 Sinytra Connector 运行，可能无法正常工作",
   connectorNote: "将同时安装 Sinytra Connector 与 Forgified Fabric API。出现问题时，请先移除这个 Mod；Connector 环境下的问题请勿报告给 Mod 作者。",
   connectorEol: "Connector 的 1.20.1 版本已停止维护。",
-  /** 宽窗口里实例列表在右侧，窄窗口里排在介绍下面：不指方位。 */
   footNone: "请勾选实例后安装",
   /** 从面板新建的实例还在安装。 */
   footAwaiting: (instance: string) => `「${instance}」安装完成后将自动勾选`,
@@ -468,13 +488,18 @@ export const IMPORT_COPY = {
 } as const;
 
 export const BLOCKED_COPY = {
+  enableRetry: "开启自动下载并重试",
+  autoEnabled: "已开启自动下载",
+  retryHint: "再次点击安装或导入时，将自动尝试直接下载。",
+  enableWatch: "开启下载文件夹自动识别",
+  openDownloads: "打开系统下载文件夹",
   title: "需要手动下载的文件",
   intro: (n: number) => `这 ${n} 个文件的作者不允许启动器直接下载。请从 CurseForge 网页下载后，返回此处重新检查。`,
   /** 自动识别开着时替换 intro。 */
   introWatching: (n: number) => `这 ${n} 个文件的作者不允许启动器直接下载。请从 CurseForge 网页下载。文件保存到系统的下载文件夹后将自动识别。`,
   /**
    * 按「自动下载受限的 CurseForge 文件」的当前取值给的一句提示：开关默认关着，碰到这类文件时在这里让人知道有它。
-   * 关着时只说在哪打开，不给跳转：从清单跳去设置会丢掉正在进行的导入。
+   * 关着时可以在清单里直接打开，避免跳去设置丢掉正在进行的导入。
    * 开着时按入口说：失败任务的清单可能是打开这一项之前留下的，底栏另给「重新安装」再试；导入时的清单来自刚读的预览，已经试过直接下载。
    */
   restrictedSetting: {

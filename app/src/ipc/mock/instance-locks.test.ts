@@ -11,6 +11,7 @@ import {
   backupWorld,
   deleteInstance,
   exportWorld,
+  exportWorldBackupArchive,
   getInstanceSettings,
   getSidebarPins,
   installVersion,
@@ -100,11 +101,12 @@ describe("mock 的任务命令与后端一样核对发起时的游戏目录", ()
     ["backup_world", (t, d) => backupWorld(t, d, FABRIC, "新的世界")],
     ["restore_world_backup", (t, d) => restoreWorldBackup(t, d, FABRIC, "新的世界", "1.zip")],
     ["export_world", (t, d) => exportWorld(t, d, FABRIC, "新的世界", "D:\\导出\\a.zip")],
+    ["export_world_backup_archive", (t, d) => exportWorldBackupArchive(t, d, { scope: "instance", id: FABRIC }, "新的世界", "1.zip", "D:\\导出\\a.zip")],
     ["install_modpack", (t, d) => installModpack(t, d, { kind: "file", path: "D:\\a.mrpack" }, null, [])],
     ["export_modpack", (t, d) => exportModpack(t, d, FABRIC, exportOptions)],
   ];
 
-  it("gameDir 不是当前目录：十条命令都报 game_dir_changed，detail 带两个目录；实例没被占住，任务 id 也没登记", async () => {
+  it("gameDir 不是当前目录：十一条命令都报 game_dir_changed，detail 带两个目录；实例没被占住，任务 id 也没登记", async () => {
     for (const [cmd, call] of COMMANDS) {
       const error = await rejection(call(`t-${cmd}`, STALE));
       expect([cmd, error.code, error.detail]).toEqual([cmd, "game_dir_changed", { expected: STALE, current: mockGameDir() }]);
@@ -574,7 +576,7 @@ describe("mock 的存档读写互斥与后端同序", () => {
 
     const unmark = markMockSavesWritten(SHARED_B);
     const written = await rejection(withSaves("t-written", SHARED_A));
-    expect([written.message, written.detail]).toEqual([`实例 ${SHARED_B} 正在向存档安装数据包，请稍后重试`, { id: SHARED_B, activity: "modifying" }]);
+    expect([written.message, written.detail]).toEqual([`实例 ${SHARED_B} 正在安装数据包或地图，请稍后重试`, { id: SHARED_B, activity: "modifying" }]);
     unmark();
     expect((await withSaves("t-settled", SHARED_A)).path).toBe(OPTIONS.destination);
   });
@@ -611,7 +613,7 @@ describe("mock 的存档读写互斥与后端同序", () => {
 
   it("正在装数据包：备份与带存档的导出都报 instance_busy，写明在装数据包，结束后放开", async () => {
     const unmark = markMockSavesWritten(ISOLATED);
-    const expected = [`实例 ${ISOLATED} 正在向存档安装数据包，请稍后重试`, { id: ISOLATED, activity: "modifying" }];
+    const expected = [`实例 ${ISOLATED} 正在安装数据包或地图，请稍后重试`, { id: ISOLATED, activity: "modifying" }];
     expect(await busy(backupWorld("t-backup", mockGameDir(), ISOLATED, WORLD))).toEqual(expected);
     expect(await busy(withSaves("t-saves"))).toEqual(expected);
     unmark();

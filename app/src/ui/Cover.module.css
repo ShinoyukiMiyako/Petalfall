@@ -39,6 +39,7 @@
 }
 
 .art,
+.icon,
 .media {
   position: absolute;
   inset: 0;
@@ -55,11 +56,13 @@
  * 盖在旧层上的新层（媒体晚到，或换了色相、方块、图片）连同压暗整层淡入；媒体盖上来时身份方块同时淡出，淡完由组件卸下。
  * 往下换反过来：旧层叠在垫到下面的新形态上淡出，同一时长同一曲线；远程图淡出时身份方块同时淡入
  */
+.icon[data-reveal],
 .art[data-reveal],
 .media[data-reveal] {
   animation: reveal var(--sk-dur-reveal) var(--sk-ease-out);
 }
 
+.icon[data-conceal],
 .art[data-conceal],
 .media[data-conceal] {
   animation: conceal var(--sk-dur-reveal) var(--sk-ease-out) forwards;
@@ -74,11 +77,13 @@
 }
 
 /* 减少动画：只保留不超过 200ms 的透明度淡入淡出 */
+:global([data-sk-reduced]) .icon[data-reveal],
 :global([data-sk-reduced]) .art[data-reveal],
 :global([data-sk-reduced]) .media[data-reveal] {
   animation: reveal var(--sk-dur-in) var(--sk-ease-out);
 }
 
+:global([data-sk-reduced]) .icon[data-conceal],
 :global([data-sk-reduced]) .art[data-conceal],
 :global([data-sk-reduced]) .media[data-conceal] {
   animation: conceal var(--sk-dur-in) var(--sk-ease-out) forwards;

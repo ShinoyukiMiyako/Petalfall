@@ -67,6 +67,8 @@ export const TOAST_COPY = {
     title: `「${name}」的部分资源文件未下载完`,
     body: `本次游戏可能${effects.map((effect) => ASSET_EFFECT[effect]).join("、")}。下次启动前将再次补全`,
   }),
+  /** 游戏起来之后：开着共用截图文件夹，但实例的截图目录没能链接过去。 */
+  screenshotsNotShared: (name: string) => ({ title: `「${name}」无法共用截图文件夹`, body: "截图仍保存在实例自己的文件夹，原因见启动日志" }),
   viewCrashAction: "查看诊断",
   /** 游戏退出后的自动备份有存档没备份成：正文是第一个失败存档的后端原文。 */
   autoBackupFailed: (instance: string, message: string) => ({ title: `「${instance}」的自动备份未完成`, body: message }),
@@ -151,6 +153,7 @@ export const ACTION_ERROR = {
   installJava: "无法开始下载 Java",
   updateJava: "无法开始更新 Java",
   dedicatedGpu: "无法改用独立显卡",
+  graphicsApi: "无法更改图形 API",
   servers: "服务器列表未保存",
   firstRun: "无法保存首次设置",
   saveJournal: "下载任务记录未保存",

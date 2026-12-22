@@ -23,7 +23,8 @@ chrono = { version = "0.4", default-features = false, features = ["alloc"] }
 # 构建失败：deflate 走 flate2 的纯 Rust 后端，bzip2 0.6 的默认后端是 libbz2-rs-sys（不是 bzip2-sys），
 # lzma / xz 走 lzma-rust2，ppmd、deflate64、legacy-zip（shrink / reduce / implode）各自是纯 Rust crate。
 # 不开 zstd（zstd-sys 要编 C，Zstandard 条目报不支持的压缩方式）与 aes-crypto（加密，不是压缩方式）。
-zip = { version = "8", default-features = false, features = [
+# 停在 9.0.x：9.1 起解压器到读的时候才建，打开条目时不再报不支持的压缩方式，读包时的那一遍预检会失灵。
+zip = { version = "~9.0.5", default-features = false, features = [
     "deflate-flate2",
     "deflate64",
     "bzip2",

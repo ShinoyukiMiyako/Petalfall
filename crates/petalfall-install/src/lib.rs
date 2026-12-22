@@ -20,7 +20,7 @@
 //! - 按实例名安装（[`instance`]）：原版与加载器 JSON 合并成一份自洽 JSON 落进实例目录；Forge / NeoForge
 //!   的可用版本由 [`forge_versions`] 从 Maven 元数据推出。
 //! - OptiFine（[`optifine`]）：版本列表与文件取自 BMCLAPI；单独安装时跑它自带的补丁程序、合成版本 JSON，
-//!   与 Forge 一起安装时原样放进 mods。
+//!   与 Forge、NeoForge 一起安装时原样放进 mods。
 //! - 完整性补全（[`ensure_complete`]）：任何版本启动前的缺失检查与补全入口，借下载引擎的幂等语义
 //!   「缺什么补什么、已就绪零成本略过」。资源文件没下完的不超过一成时先放过（[`MissingAssets`]）。
 //!
@@ -66,5 +66,5 @@ pub use forge_versions::{
 pub use instance::{merge_for_instance, write_instance_json};
 pub use layout::{ASSET_OBJECTS_BASE, GameLayout};
 pub use missing_assets::MissingAssets;
-pub use optifine::{ForgeFit, ForgeRequirement, JarVersion, OptiFineBuild, OptiFineInstaller};
+pub use optifine::{JarVersion, LoaderFit, LoaderRequirement, OptiFineBuild, OptiFineInstaller};
 pub use vanilla::{VERSION_MANIFEST_V2, VanillaInstall, VanillaInstaller, VanillaSummary};

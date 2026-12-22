@@ -5,6 +5,8 @@ import type * as zh from "./place-copy.zh-CN";
 
 export const PLACE_COPY = {
   target: "新增至",
+  modsTitle: (_count) => "新增模組",
+  noModTargets: "目前沒有可新增模組的實例。請先安裝含模組載入器的實例。",
   resourcePacksTitle: (_count) => "新增資源包",
   shadersTitle: (_count) => "新增光影",
   packsTitle: "新增資源包與光影",

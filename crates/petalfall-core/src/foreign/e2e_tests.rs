@@ -102,7 +102,10 @@ async fn prism_instances_go_from_the_picked_data_folder_to_new_instances() {
          MaxMemAlloc=4000\n\
          MinMemAlloc=512\n\
          OverrideJavaArgs=true\n\
-         JvmArgs=-Xss4M\n"
+         JvmArgs=-Xss4M\n\
+         OverrideWindow=true\n\
+         MinecraftWinWidth=1280\n\
+         MinecraftWinHeight=720\n"
             .as_bytes(),
     );
     write(
@@ -172,6 +175,10 @@ async fn prism_instances_go_from_the_picked_data_folder_to_new_instances() {
         MappedSettings {
             memory_mb: Some(4096),
             jvm_args: Some("-Xss4M".into()),
+            resolution: Some(Resolution {
+                width: 1280,
+                height: 720,
+            }),
             description: Some("周末一起玩".into()),
             ignored: vec![ignored("MinMemAlloc", IgnoredReason::MaxMemoryOnly)],
             ..Default::default()
@@ -220,6 +227,11 @@ async fn prism_instances_go_from_the_picked_data_folder_to_new_instances() {
         VersionSettings {
             memory_mb: Some(4096),
             jvm_args: "-Xss4M".into(),
+            resolution: Resolution {
+                width: 1280,
+                height: 720,
+            },
+            window_follows_global: Some(false),
             isolation: IsolationOverride::Enabled,
             description: Some("周末一起玩".into()),
             ..VersionSettings::default()
@@ -236,8 +248,12 @@ async fn prism_instances_go_from_the_picked_data_folder_to_new_instances() {
     assert_eq!((outcome.copied_files, outcome.copied_bytes), (0, 0));
     assert!(outcome.version_dir.join("从未启动.json").is_file());
     assert_eq!(
-        settings_of(&outcome.version_dir).await.isolation,
-        IsolationOverride::Enabled
+        settings_of(&outcome.version_dir).await,
+        VersionSettings {
+            isolation: IsolationOverride::Enabled,
+            ..VersionSettings::default()
+        },
+        "来源没有单独设置窗口的仍跟随全局"
     );
 
     assert_eq!(tree(&data), before, "来源一个字节都不动");
@@ -445,6 +461,7 @@ async fn launcher_settings_in_the_game_directory_are_previewed_and_written() {
                         width: 854,
                         height: 480,
                     }),
+                    fullscreen: Some(false),
                     isolation: Some(IsolationOverride::Disabled),
                     ..Default::default()
                 },
@@ -517,6 +534,7 @@ async fn launcher_settings_in_the_game_directory_are_previewed_and_written() {
                 width: 854,
                 height: 480,
             },
+            window_follows_global: Some(false),
             isolation: IsolationOverride::Disabled,
             ..VersionSettings::default()
         }

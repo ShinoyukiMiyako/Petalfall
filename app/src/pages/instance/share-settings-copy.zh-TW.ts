@@ -46,6 +46,7 @@ export const SHARE_SETTINGS_COPY = {
   previewFailedReason: "無法讀取遊戲設定。請重試後再套用",
   nonePartPicked: "請選擇要套用的內容",
   noneTargetPicked: "請選擇目標實例",
+  willOverwrite: (count) => `將覆寫 ${count} 個實例`,
   applyError: "無法套用遊戲設定",
 
   appliedOne: (source, target) => `已將「${source}」的遊戲設定套用到「${target}」`,

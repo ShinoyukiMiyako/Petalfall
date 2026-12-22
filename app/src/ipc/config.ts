@@ -57,6 +57,16 @@ export interface WorldBackupSettings {
   max_total_gb: number;
 }
 
+export interface DefaultResolutionDto {
+  width: number;
+  height: number;
+}
+
+export interface GlobalEnvVarDto {
+  name: string;
+  value: string;
+}
+
 export interface ConfigDto {
   /** 当前游戏目录（.minecraft）绝对路径。 */
   game_dir: string;
@@ -85,6 +95,16 @@ export interface ConfigDto {
   watch_downloads_for_curseforge_files: boolean;
   /** "auto" 或 java 可执行文件绝对路径。 */
   default_java: string;
+  /** 全局默认窗口尺寸；未设置时为 null（游戏使用自身默认 1280×720）。 */
+  default_resolution: DefaultResolutionDto | null;
+  /** 全局默认全屏启动。 */
+  default_fullscreen: boolean;
+  /** 全局默认追加 JVM 参数（实例自身参数排在其后）。 */
+  global_jvm_args: string[];
+  /** 全局默认环境变量（实例同名环境变量优先覆盖）。 */
+  global_env_vars: GlobalEnvVarDto[];
+  /** 开启后，隔离实例共用 <游戏目录>/screenshots 截图文件夹。 */
+  shared_screenshots: boolean;
   after_launch: AfterLaunch;
   /** 启动时是否自动检查启动器更新；手动检查不受它限制。 */
   check_updates: boolean;
@@ -144,6 +164,14 @@ export interface ConfigPatch {
   checkUpdates?: boolean;
   /** "auto"，或存在的 java 可执行文件的绝对路径。 */
   defaultJava?: string;
+  /** 全局默认窗口尺寸，宽 320-7680、高 240-4320；与 clearDefaultResolution 同时给报 invalid_argument。 */
+  defaultResolution?: DefaultResolutionDto;
+  /** 清掉全局默认窗口尺寸，回到不指定。 */
+  clearDefaultResolution?: true;
+  defaultFullscreen?: boolean;
+  globalJvmArgs?: string[];
+  globalEnvVars?: GlobalEnvVarDto[];
+  sharedScreenshots?: boolean;
   skippedUpdateVersion?: string;
   notifiedUpdateVersion?: string;
   language?: UiLanguage;

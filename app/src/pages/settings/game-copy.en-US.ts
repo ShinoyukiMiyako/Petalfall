@@ -143,12 +143,35 @@ export const ISOLATION_LEVEL = {
   all: { label: "Full isolation", desc: "Each instance uses its own .minecraft. Instances never affect each other, but this uses the most space" },
 } satisfies Copy<typeof zh.ISOLATION_LEVEL>;
 
-export const NEW_INSTANCE_COPY = {
+export const NEW_INSTANCE_TEXT = {
   title: "New instances",
   template: "Use default settings",
   templateDesc:
-    "When you create an instance or import a modpack, the default settings saved from an instance's settings (key binds, render distance, and server list) are added to the new instance. Files already in the instance stay unchanged. When this is off, default settings are never applied, but the saved ones are kept.",
-} satisfies Copy<typeof zh.NEW_INSTANCE_COPY>;
+    "When you create an instance or import a modpack, automatically adds your saved default settings (key binds and render distance in options.txt, the server list in servers.dat, and OptiFine option files) to the new instance. Files already in the instance stay unchanged. When this is off, default settings are never applied, but the saved ones are kept.",
+  manageTitle: "Current default settings",
+  sourceSaved: (relative: string) => ({ before: "From “", after: `”, saved ${relative}` }),
+  sourceUnsaved: { before: "From “", after: "”" },
+  unknownSource: "Default setting files saved in the data folder",
+  files: (names: readonly string[]) => `${names.length === 1 ? "Included file" : "Included files"}: ${names.join(", ")}`,
+  absent: "No default settings yet",
+  noInstancesHint: "No instances in this game directory yet. Launch a game once to save its settings.",
+  noReadyInstancesHint: "Existing instances are still installing. Wait for installation to finish.",
+  readFailed: "Couldn't read the default settings",
+  sourceTitle: "Source instance",
+  sourceDesc: "Save the selected instance's game settings as the default or apply them to other instances.",
+  noInstancesPlaceholder: "No instances available",
+  noInstancesReason: "No instances in the current game directory",
+  noReadyInstancesReason: "Existing instances are still installing",
+  save: "Save as default",
+  clear: "Clear",
+  busy: {
+    installing: "Can't save while an installation is writing to this instance's folder",
+    renaming: "Can't save while this instance is being renamed",
+    deleting: "This instance is being deleted",
+    moving: "Can't save while this instance is being moved to another game directory",
+    cloning: "Can't save while this instance is being duplicated",
+  },
+} satisfies Copy<typeof zh.NEW_INSTANCE_TEXT>;
 
 export const GAME_DIR_COPY = {
   title: "Game directory",
@@ -242,6 +265,19 @@ export const DISK_USAGE_TEXT = {
   java: "Java",
   worldBackups: "World backups",
   cache: "Cache",
+  cleanCache: `Clear ${APP_NAME_EN} cache`,
+  cacheDesc: "Files will be downloaded again as needed.",
+  cacheEmpty: "The cache is empty",
+  cacheTitle: `Clear ${APP_NAME_EN} cache?`,
+  cacheConfirm: "Clear cache",
+  cacheDone: `${APP_NAME_EN} cache cleared`,
+  cacheSkipped: (count: number) => (count === 1 ? "1 cache folder wasn't cleared" : `${count} cache folders weren't cleared`),
+  cacheSkippedLine: {
+    linked: (path: string) => `${path}: this folder is a directory junction or symbolic link`,
+    protected: (path: string) => `${path}: this folder overlaps with instance, world, or similar folders`,
+  },
+  cacheFailed: `Couldn't clear ${APP_NAME_EN} cache`,
+  cacheBody: (bytes: number) => `About ${formatBytes(bytes)} of cached files will be deleted permanently. Files will be downloaded again as needed.`,
   unusedTitle: "Unused files",
   unusedDesc: "Libraries and assets that no version uses, including versions installed by other launchers",
   unusedSome: (count: number, bytes: number) => `${files(count)}, ${formatBytes(bytes)} in total`,
@@ -289,3 +325,52 @@ export const PLUGINS_COPY = {
   // 与来源、发布者指纹同排一行，写全 Version 时指纹排不下
   version: (version: string) => version,
 } satisfies Copy<typeof zh.PLUGINS_COPY>;
+
+export const LAUNCH_DEFAULTS_COPY = {
+  share: "Apply to other instances…",
+  restore: "Restore previous settings…",
+  window: "Default window and full screen",
+  priority: "Individual window size or full-screen settings take precedence.",
+  fullscreen: "Launch in full screen",
+  size: "Default window size",
+  unspecified: "Game default (1280 × 720)",
+  custom: "Custom",
+  width: "Window width",
+  height: "Window height",
+  invalidSize: "Enter whole numbers: width 320–7680, height 240–4320",
+  saveSize: "Save size",
+  launch: "Global launch defaults",
+  jvm: "Additional JVM arguments",
+  argsDesc: "Added before instance arguments. Separate arguments with spaces or line breaks. Enclose arguments containing spaces in double quotes.",
+  heapOverride: "-Xmx here overrides the memory setting above and those of all instances",
+  invalidArgs: "Check for unmatched double quotes, line breaks within arguments, or null characters",
+  saveArgs: "Save arguments",
+  reset: "Reset",
+  env: "Global environment variables",
+  envDesc: "Instance values override global values with the same name.",
+  name: "Variable name",
+  value: "Value",
+  invalidName: "Enter a variable name without an equals sign",
+  reserved: `This name is reserved by ${APP_NAME_EN}`,
+  duplicate: "An environment variable with this name already exists",
+  add: "Add variable",
+  remove: "Remove variable",
+} satisfies Copy<typeof zh.LAUNCH_DEFAULTS_COPY>;
+
+export const GLOBAL_BACKUPS_COPY = {
+  deleted: "Instance deleted",
+  title: "All world backups",
+  desc: "Includes shared worlds and backups from deleted instances.",
+  openFolder: "Open backup folder",
+  manage: "Manage all backups…",
+  empty: "No world backups in this game folder",
+  export: "Export ZIP…",
+  target: "Restore to instance",
+  targetSource: "Source instance",
+  restore: "Restore…",
+  noSource: "No source instance is available. Choose an instance above first.",
+  noTarget: "Create an instance or wait for installation to finish. ZIP export is still available.",
+  remove: "Move to Recycle Bin",
+  removeTitle: "Move this backup to the Recycle Bin?",
+  removeBody: (world: string, time: string) => `The backup of “${world}” from ${time} will be removed. Existing worlds are unaffected.`,
+} satisfies Copy<typeof zh.GLOBAL_BACKUPS_COPY>;

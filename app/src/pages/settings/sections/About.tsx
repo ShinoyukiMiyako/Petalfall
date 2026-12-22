@@ -1,4 +1,5 @@
-// 关于：品牌卡、启动器更新卡、版本信息、支持入口（导出诊断包、日志目录、使用须知、隐私说明、协议全文、附加条款、素材许可、第三方许可、问题反馈）、
+// 关于：品牌卡、启动器更新卡、版本信息、支持入口（使用文档、导出诊断包、问题反馈、日志目录）、
+// 须知与许可（使用须知、隐私说明、协议全文、附加条款、素材许可、第三方许可）、
 // 页尾的版权与无担保声明（AGPL 第 5(d) 条要求界面上有）、素材许可与名称商标的声明，以及商标、原版图案与数据来源的声明。
 // 更新面板由外壳挂载。版本、发布通道与构建日期取构建时注入的构建信息：它和安装包、更新器比较用的是同一个版本号。
 
@@ -12,10 +13,11 @@ import { COPY_FEEDBACK_MS } from "../../../domain/limits";
 import { APP_LICENSE, APP_NAME_EN, ASSET_LICENSE, buildInfo, DOCS_URL, ISSUES_URL, REPO_URL, type BuildInfo } from "../../../lib/app-info";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
-import { useLauncherActions } from "../../../state/launcher";
+import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
 import { useAdditionalTerms, useAssetLicense, useLicenseText, usePrivacyNotice, useThirdPartyLicenses, useUsageNotice, type ThirdPartyPackage } from "../../../state/queries/about";
 import { useRevocationStatus, type RevocationStatusDto } from "../../../state/queries/pack-follow";
 import type { ResourceResult } from "../../../state/resource";
+import { Appear } from "../../../ui/Appear";
 import { Button } from "../../../ui/Button";
 import { Card } from "../../../ui/Card";
 import { CardHeader } from "../../../ui/CardHeader";
@@ -24,6 +26,7 @@ import { Inset } from "../../../ui/Inset";
 import { LoadedBody } from "../../../ui/LoadedBody";
 import { Modal } from "../../../ui/Modal";
 import { NoticeDialog } from "../../../ui/NoticeDialog";
+import { Select } from "../../../ui/Select";
 import { SettingRow } from "../../../ui/SettingRow";
 import { Skeleton } from "../../../ui/Skeleton";
 import { Tag } from "../../../ui/Tag";
@@ -231,16 +234,47 @@ function PrivacyNoticeDialog({ open, onClose }: { open: boolean; onClose: () => 
   return <NoticeDialog open={open} onClose={onClose} notice={usePrivacyNotice(open)} copy={NOTICE_DIALOG_COPY.privacy} />;
 }
 
-/** 支持卡上能打开的弹窗；同一时刻只开一个。 */
-type SupportDialog = "usage-notice" | "privacy-notice" | "license-text" | "additional-terms" | "asset-license" | "third-party";
+const launcherOnly = { value: "__none__", label: ABOUT_COPY.launcherOnly, instanceId: null };
+
+function DiagnosticExportRow() {
+  const diagnostics = useExportDiagnosticBundle();
+  const instances = useLauncherSelector((state) => state.instances);
+  const [picked, setPicked] = useState(launcherOnly.value);
+  // 实例本身也可能叫 __none__，给实例选项加前缀，导出时仍用原始 id。
+  const available = instances
+    .filter((i) => i.status !== "installing" && !i.placeholder)
+    .map((i) => ({ value: `instance:${i.id}`, label: ABOUT_COPY.includeInstance(i.name), instanceId: i.id }));
+  const selected = available.find((option) => option.value === picked) ?? launcherOnly;
+  const hasInstances = available.length > 0;
+  return (
+    <SettingRow title={DIAG_BUNDLE_COPY.action} description={hasInstances ? ABOUT_COPY.diagnosticsHint : DIAG_BUNDLE_COPY.launcherHint} stackOnCompact={hasInstances}>
+      <div className={s.templateControls}>
+        <Appear itemClassName={s.templateSelectHost}>
+          {hasInstances && (
+            <Select<string>
+              size="sm"
+              block
+              listMaxWidth="window"
+              ariaLabel={ABOUT_COPY.diagnosticsScope}
+              options={[launcherOnly, ...available]}
+              value={selected.value}
+              onChange={setPicked}
+              disabled={diagnostics.busy}
+            />
+          )}
+        </Appear>
+        <Button size="sm" variant="ghost" icon="archive" loading={diagnostics.busy} onClick={() => void diagnostics.start(selected.instanceId)}>
+          {ABOUT_COPY.exportDiagnostics}
+        </Button>
+      </div>
+    </SettingRow>
+  );
+}
 
 function SupportCard() {
   const run = useRunner();
   const actions = useLauncherActions();
   const commands = useSettingsCommands();
-  const diagnostics = useExportDiagnosticBundle();
-  const [dialog, setDialog] = useState<SupportDialog | null>(null);
-  const close = () => setDialog(null);
   return (
     <Card>
       <CardHeader title={ABOUT_COPY.supportTitle} icon="help" />
@@ -249,10 +283,10 @@ function SupportCard() {
           {ABOUT_COPY.open}
         </Button>
       </SettingRow>
-      {/* 不选实例：关于页只收落樱自身的日志与环境，实例的部分从实例的崩溃诊断页导出 */}
-      <SettingRow title={DIAG_BUNDLE_COPY.action} description={DIAG_BUNDLE_COPY.launcherHint}>
-        <Button size="sm" variant="ghost" icon="archive" loading={diagnostics.busy} onClick={() => void diagnostics.start(null)}>
-          {ABOUT_COPY.exportDiagnostics}
+      <DiagnosticExportRow />
+      <SettingRow title={ABOUT_COPY.feedback} description={ABOUT_COPY.feedbackDesc}>
+        <Button size="sm" variant="ghost" icon="external" onClick={() => void run(() => actions.openExternal(ISSUES_URL), ABOUT_COPY.feedbackFailed)}>
+          {ABOUT_COPY.open}
         </Button>
       </SettingRow>
       <SettingRow title={ABOUT_COPY.openLogs} description={ABOUT_COPY.openLogsDesc}>
@@ -260,41 +294,37 @@ function SupportCard() {
           {ABOUT_COPY.open}
         </Button>
       </SettingRow>
-      <SettingRow title={ABOUT_COPY.usageNotice} description={ABOUT_COPY.usageNoticeDesc}>
-        <Button size="sm" variant="ghost" icon="file-text" onClick={() => setDialog("usage-notice")}>
-          {ABOUT_COPY.view}
-        </Button>
-      </SettingRow>
-      <SettingRow title={ABOUT_COPY.privacyNotice} description={ABOUT_COPY.privacyNoticeDesc}>
-        <Button size="sm" variant="ghost" icon="file-text" onClick={() => setDialog("privacy-notice")}>
-          {ABOUT_COPY.view}
-        </Button>
-      </SettingRow>
-      <SettingRow title={ABOUT_COPY.licenseText} description={ABOUT_COPY.licenseTextDesc}>
-        <Button size="sm" variant="ghost" icon="file-text" onClick={() => setDialog("license-text")}>
-          {ABOUT_COPY.view}
-        </Button>
-      </SettingRow>
-      <SettingRow title={ABOUT_COPY.additionalTerms} description={ABOUT_COPY.additionalTermsDesc}>
-        <Button size="sm" variant="ghost" icon="file-text" onClick={() => setDialog("additional-terms")}>
-          {ABOUT_COPY.view}
-        </Button>
-      </SettingRow>
-      <SettingRow title={ABOUT_COPY.assetLicense} description={ABOUT_COPY.assetLicenseDesc}>
-        <Button size="sm" variant="ghost" icon="file-text" onClick={() => setDialog("asset-license")}>
-          {ABOUT_COPY.view}
-        </Button>
-      </SettingRow>
-      <SettingRow title={ABOUT_COPY.licenses} description={ABOUT_COPY.licensesDesc}>
-        <Button size="sm" variant="ghost" icon="file-text" onClick={() => setDialog("third-party")}>
-          {ABOUT_COPY.view}
-        </Button>
-      </SettingRow>
-      <SettingRow title={ABOUT_COPY.feedback} description={ABOUT_COPY.feedbackDesc}>
-        <Button size="sm" variant="ghost" icon="external" onClick={() => void run(() => actions.openExternal(ISSUES_URL), ABOUT_COPY.feedbackFailed)}>
-          {ABOUT_COPY.open}
-        </Button>
-      </SettingRow>
+    </Card>
+  );
+}
+
+/** 须知与许可卡上能打开的弹窗；同一时刻只开一个。 */
+type LegalDialog = "usage-notice" | "privacy-notice" | "license-text" | "additional-terms" | "asset-license" | "third-party";
+
+const LEGAL_ROWS: readonly { dialog: LegalDialog; title: string; description: string }[] = [
+  { dialog: "usage-notice", title: ABOUT_COPY.usageNotice, description: ABOUT_COPY.usageNoticeDesc },
+  { dialog: "privacy-notice", title: ABOUT_COPY.privacyNotice, description: ABOUT_COPY.privacyNoticeDesc },
+  { dialog: "license-text", title: ABOUT_COPY.licenseText, description: ABOUT_COPY.licenseTextDesc },
+  { dialog: "additional-terms", title: ABOUT_COPY.additionalTerms, description: ABOUT_COPY.additionalTermsDesc },
+  { dialog: "asset-license", title: ABOUT_COPY.assetLicense, description: ABOUT_COPY.assetLicenseDesc },
+  { dialog: "third-party", title: ABOUT_COPY.licenses, description: ABOUT_COPY.licensesDesc },
+];
+
+function LegalCard() {
+  const [dialog, setDialog] = useState<LegalDialog | null>(null);
+  const close = () => setDialog(null);
+  return (
+    <Card>
+      <CardHeader title={ABOUT_COPY.legalTitle} icon="file-text" />
+      <div className={s.legalList}>
+        {LEGAL_ROWS.map((row) => (
+          <SettingRow key={row.dialog} className={s.legalRow} title={row.title} description={row.description}>
+            <Button size="sm" variant="ghost" icon="file-text" onClick={() => setDialog(row.dialog)}>
+              {ABOUT_COPY.view}
+            </Button>
+          </SettingRow>
+        ))}
+      </div>
       <UsageNoticeDialog open={dialog === "usage-notice"} onClose={close} />
       <PrivacyNoticeDialog open={dialog === "privacy-notice"} onClose={close} />
       <LicenseTextDialog open={dialog === "license-text"} onClose={close} />
@@ -313,6 +343,7 @@ export function AboutSection() {
       <UpdateCard />
       <VersionCard build={build} />
       <SupportCard />
+      <LegalCard />
       <Inset className={s.notices}>
         <p className={s.disclaimer}>{ABOUT_COPY.copyright}</p>
         <p className={s.disclaimer}>{ABOUT_COPY.freeSoftware}</p>

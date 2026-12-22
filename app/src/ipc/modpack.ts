@@ -251,7 +251,8 @@ export interface ModpackVersionBriefDto {
 
 export type ModpackUpdateCheckDto =
   | { kind: "not_checked" }
-  | { kind: "current_missing"; checked_at_ms: number }
+  /** version_id 是检查时的当前版本；没有时不知道说的是哪一版，按过期的结果处理。 */
+  | { kind: "current_missing"; checked_at_ms: number; version_id?: string }
   | {
       kind: "checked";
       checked_at_ms: number;

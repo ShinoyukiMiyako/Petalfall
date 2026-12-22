@@ -43,8 +43,19 @@
 .value[data-kind="text"] {
   font-size: var(--sk-fs-heading);
   letter-spacing: normal;
+}
+
+/* 省略号对弹性容器里的裸文字不生效，截断落在包着文字的这一层上 */
+.text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 文字型字号小一档，行也就矮一截：垫一个数字字号的零宽字符，行高与基线都和同排的数字格一样，下面的说明不上跳。垫在截断层里面，裁切框与数字格同高，降部不被切掉 */
+.text::before {
+  content: "\200b" / "";
+  font-size: var(--sk-fs-title);
 }
 
 .unit {

@@ -134,8 +134,13 @@ const MIXIN_NAMED_MOD: &str = r"(?i)mixin (?:apply|prepare) for mod ([a-z0-9_\-]
 /// 一句，中文两种写法都认。
 const JVM_ARG_REJECTED: &str = r"(?i)^(?:unrecognized option: \S+|error: could not find or load main class [^\s.]+\s*$|错误: 找不到或无法加载主类 [^\s.]+\s*$|錯誤: 找不到或無法載入主要類別 [^\s.]+\s*$)";
 
-/// Intel OpenGL 驱动（ig4icd64、ig75icd64、ig9icd64、igxelpicd64 等）出现在原生调用栈帧行里。
-const INTEL_ICD_FRAME: &str = r"(?i)^\s*#?\s*C\s+\[(ig[0-9a-z]{0,8}icd(?:32|64)\.dll)\+";
+/// Intel 的 OpenGL 驱动（ig4icd64、ig75icd64、ig9icd64、igxelpicd64 等）与 Vulkan 驱动（igvk64）出现在原生调用栈帧行里。
+const INTEL_DRIVER_FRAME: &str = r"(?i)^\s*#?\s*C\s+\[(ig(?:[0-9a-z]{0,8}icd|vk)(?:32|64)\.dll)\+";
+
+/// NVIDIA 与 AMD 的驱动出现在原生调用栈帧行里：NVIDIA 的 OpenGL 与 Vulkan 共用 nvoglv64；AMD 的 OpenGL 是 atio6axx
+/// （32 位为 atioglxx），Vulkan 是 amdvlk64。
+const NVIDIA_AMD_DRIVER_FRAME: &str =
+    r"(?i)^\s*#?\s*C\s+\[((?:nvoglv(?:32|64)|atio6axx|atioglxx|amdvlk(?:32|64))\.dll)\+";
 
 const RULES: &[Rule] = &[
     Rule {
@@ -193,7 +198,7 @@ const RULES: &[Rule] = &[
             r"(?i)vm option '([^']+)'|heap size: (\S+)|unrecognized option: (\S+)|main class ([^\s.]+)\s*$|主类 ([^\s.]+)\s*$|主要類別 ([^\s.]+)\s*$",
         ),
         summary: "Java 不接受自定义的 JVM 参数",
-        advice: "请在实例设置中更正或删除有误的 JVM 参数后重试。",
+        advice: "请更正或删除有误的 JVM 参数后重试。",
     },
     Rule {
         category: CrashCategory::MissingLanguageProvider,
@@ -259,7 +264,7 @@ const RULES: &[Rule] = &[
         // 版本串取自 jar 名或 OptiFine 自报的版本行，去掉 .jar 后缀。
         extract: Some(r"(?i)\b(optifine_(?:[0-9a-z_]|\.[0-9a-z_])+?)(?:\.jar)?(?:[^0-9a-z_.]|$)"),
         summary: "OptiFine 与当前加载器不兼容",
-        advice: "请更换为与当前 Forge 版本对应的 OptiFine，或先停用 OptiFine。在 Fabric 与 Quilt 上还需另行安装转接 Mod。",
+        advice: "请更换为与当前 Forge 或 NeoForge 版本对应的 OptiFine，或先停用 OptiFine。在 Fabric 与 Quilt 上还需另行安装转接 Mod。",
     },
     Rule {
         category: CrashCategory::MixinFailure,
@@ -310,10 +315,10 @@ const RULES: &[Rule] = &[
         // 只认 JVM 错误日志里 Problematic frame（`# C  [ig9icd64.dll+0x57a41c]`）与 Native frames 的帧行：
         // 同一份文件的 Dynamic libraries 段也会列出这个 dll，那只说明它被加载过。
         patterns: &[],
-        regex: Some(INTEL_ICD_FRAME),
-        extract: Some(INTEL_ICD_FRAME),
+        regex: Some(INTEL_DRIVER_FRAME),
+        extract: Some(INTEL_DRIVER_FRAME),
         summary: "Intel 集成显卡驱动出错",
-        advice: "请更新 Intel 显卡驱动，并尝试让游戏改用独立显卡运行。",
+        advice: "请更新 Intel 显卡驱动，并尝试让游戏改用独立显卡运行。Minecraft 26.2 及以上版本请先将图形 API 改为 OpenGL（options.txt 中的 preferredGraphicsBackend:\"opengl\"）。",
     },
     Rule {
         category: CrashCategory::GraphicsDriver,
@@ -324,10 +329,10 @@ const RULES: &[Rule] = &[
             "wgl: the driver does not appear to support opengl",
             "could not create context",
         ],
-        regex: None,
-        extract: None,
-        summary: "显卡驱动或 OpenGL 支持异常",
-        advice: "请更新显卡驱动，并确认游戏使用独立显卡运行。过旧的显卡可尝试安装 OpenGL 兼容运行库。",
+        regex: Some(NVIDIA_AMD_DRIVER_FRAME),
+        extract: Some(NVIDIA_AMD_DRIVER_FRAME),
+        summary: "显卡驱动或图形 API 支持异常",
+        advice: "请更新显卡驱动，并确认游戏使用独立显卡运行。过旧的显卡可尝试安装 OpenGL 兼容运行库。Minecraft 26.2 及以上版本请先将图形 API 改为 OpenGL（options.txt 中的 preferredGraphicsBackend:\"opengl\"）。",
     },
     Rule {
         category: CrashCategory::CorruptedJar,
@@ -1926,13 +1931,62 @@ More details:\n\
             CrashCategory::IntelGraphicsDriver,
         );
         assert_eq!(native.detail.as_deref(), Some("igxelpicd64.dll"));
+        let vulkan = find(
+            "# C  [igvk64.dll+0x3c1e20]",
+            CrashCategory::IntelGraphicsDriver,
+        );
+        assert_eq!(vulkan.detail.as_deref(), Some("igvk64.dll"));
 
         // Dynamic libraries 段只说明 dll 被加载过；别家驱动的帧不归 Intel。
         for other in [
             "0x00007ffb49000000 - 0x00007ffb4a9f6000 \tC:\\WINDOWS\\System32\\DriverStore\\FileRepository\\iigd_dch.inf_amd64_f1c2\\ig9icd64.dll",
-            "# C  [nvoglv64.dll+0xe1d8b5]",
+            "0x00007ffb49000000 - 0x00007ffb4a9f6000 \tC:\\WINDOWS\\System32\\DriverStore\\FileRepository\\iigd_dch.inf_amd64_f1c2\\igvk64.dll",
+            "# C  [nvwgf2umx.dll+0xe1d8b5]",
+            "# C  [amdvlk64.dll+0x5d210]",
         ] {
             assert_absent(other, CrashCategory::IntelGraphicsDriver);
+        }
+    }
+
+    /// 帧行点得出是 NVIDIA 或 AMD 的驱动时归显卡驱动并带上文件名；没有帧行、只是窗口建不起来时没有文件名可带。
+    #[test]
+    fn nvidia_and_amd_driver_frames_are_graphics_driver_clues() {
+        for (line, file) in [
+            ("# C  [nvoglv64.dll+0xe1d8b5]", "nvoglv64.dll"),
+            ("C  [nvoglv32.dll+0x8f1a40]", "nvoglv32.dll"),
+            ("# C  [atio6axx.dll+0x1b2c3d]", "atio6axx.dll"),
+            ("C  [atioglxx.dll+0x2a10f0]", "atioglxx.dll"),
+            ("# C  [amdvlk64.dll+0x5d210]", "amdvlk64.dll"),
+        ] {
+            let log = format!(
+                "{line}\n#  EXCEPTION_ACCESS_VIOLATION (0xc0000005) at pc=0x1, pid=1, tid=2"
+            );
+            let diags = analyze(&log, Some(1));
+            assert_eq!(diags.len(), 1, "{diags:?}");
+            assert_eq!(diags[0].category, CrashCategory::GraphicsDriver, "{line}");
+            assert_eq!(diags[0].detail.as_deref(), Some(file));
+            assert!(
+                diags[0].advice.contains(
+                    "Minecraft 26.2 及以上版本请先将图形 API 改为 OpenGL（options.txt 中的 preferredGraphicsBackend:\"opengl\"）"
+                ),
+                "{}",
+                diags[0].advice
+            );
+        }
+        let window = find(
+            "java.lang.IllegalStateException: Failed to create window",
+            CrashCategory::GraphicsDriver,
+        );
+        assert_eq!(window.detail, None);
+
+        // Dynamic libraries 段只说明 dll 被加载过；NVIDIA 的 Direct3D 驱动不参与游戏渲染。
+        for other in [
+            "0x00007ffb49000000 - 0x00007ffb4a9f6000 \tC:\\WINDOWS\\System32\\DriverStore\\FileRepository\\nv_dispi.inf_amd64_3c4d\\nvoglv64.dll",
+            "0x00007ffb49000000 - 0x00007ffb4a9f6000 \tC:\\WINDOWS\\System32\\DriverStore\\FileRepository\\u0400000.inf_amd64_1a2b\\B400000\\atio6axx.dll",
+            "0x00007ffb49000000 - 0x00007ffb4a9f6000 \tC:\\WINDOWS\\System32\\DriverStore\\FileRepository\\u0400000.inf_amd64_1a2b\\B400000\\amdvlk64.dll",
+            "# C  [nvwgf2umx.dll+0xe1d8b5]",
+        ] {
+            assert_absent(other, CrashCategory::GraphicsDriver);
         }
     }
 

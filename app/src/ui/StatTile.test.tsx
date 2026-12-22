@@ -49,6 +49,26 @@ describe("StatTile", () => {
     expect(container.querySelectorAll<HTMLElement>("[data-kind]")[2].dataset.kind).toBe("text");
   });
 
+  it("样式：文字型的值由一个数字字号的零宽字符撑行，与同排的数字格同高、同基线", () => {
+    const css = readFileSync(resolve(__dirname, "StatTile.module.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(css).toMatch(/(?:^|\n)\.value\s*\{[^}]*\salign-items:\s*baseline;[^}]*\sfont-size:\s*var\(--sk-fs-title\);\s*line-height:\s*1\.15;/);
+    expect(css).toMatch(/(?:^|\n)\.text::before\s*\{\s*content:\s*"\\200b" \/ "";\s*font-size:\s*var\(--sk-fs-title\);\s*\}/);
+  });
+
+  it("文字型的值包一层来截断：省略号写在弹性容器上对裸文字不生效；数字型不包", () => {
+    const container = mount(
+      <StatGrid columns={2}>
+        <StatTile label="上次游玩" value="没有记录" kind="text" />
+        <StatTile label="Mod" value="12" unit="个" />
+      </StatGrid>,
+    );
+    const [text, number] = [...container.querySelectorAll<HTMLElement>("[data-kind]")];
+    expect([...text.children].map((el) => [el.className, el.textContent])).toEqual([[expect.stringContaining("text"), "没有记录"]]);
+    expect([...number.children].map((el) => el.textContent)).toEqual(["个"]);
+    const css = readFileSync(resolve(__dirname, "StatTile.module.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(css).toMatch(/(?:^|\n)\.text\s*\{\s*min-width:\s*0;\s*overflow:\s*hidden;\s*text-overflow:\s*ellipsis;\s*\}/);
+  });
+
   describe("环比晚到（delta 为 null）", () => {
     const tile = (delta: StatDelta | null | undefined) => <StatTile icon="box" label="Mod" value="12" unit="个" delta={delta} />;
     const rerender = (ui: ReactNode) =>

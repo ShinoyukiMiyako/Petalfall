@@ -9,6 +9,7 @@ import { TextureTile, useTextureTile } from "../art/iso/TextureTile";
 import { springAt } from "../lib/motion";
 import { cssVars, cx } from "../lib/util";
 import styles from "./Cover.module.css";
+import { drawIconBackdrop, useNightMode } from "./icon-backdrop";
 import { useNearViewport, useRemoteImage } from "./remote-image";
 
 /** 卡面右侧身份方块的宽度：W = 32 × floor(卡面高 × 0.5 / 32)，最小 32；方块宽度只有 32 / 64 / 96 / 128 四档。 */
@@ -40,14 +41,18 @@ export interface CoverProps {
   seed: string;
   /** 卡面高度由页面给定；圆角由所在卡片的裁切负责，卡面自身不设圆角。 */
   height: number;
-  /** 远程图（整合包封面、资讯头图、实例的玩家图片）；null 或缺省时不取图。加载中与失败时显示平铺或 art 形态。 */
+  /** 远程图（整合包封面、资讯头图、实例的玩家图片）；null 或缺省时不取图。加载中与失败时显示平铺、图标底纹或 art 形态。 */
   remoteUrl?: string | null;
+  /** 资源图标地址：无远程图与材质平铺（或尚未就绪、加载失败）时，由图标派生双色柔光与轮廓肌理底纹。 */
+  iconUrl?: string | null;
   /** 材质平铺：给出时平铺这块方块的侧面材质，本机读不到材质时画 art 形态；与 remoteUrl 同时给出时以远程图为准。 */
   texture?: InstanceCover | null;
   /** 实例卡面右侧的身份方块；远程图显示时不画。 */
   identity?: { instanceId: string; cover: InstanceCover } | null;
   /** 远程图或材质平铺上放文字时的压暗区：下方 42% 或左侧 55%。 */
   shade?: "bottom" | "left" | null;
+  /** 左侧压着标题：底纹花瓣让开左侧文字区，不夹进字里。 */
+  petalsClearLeft?: boolean;
   /** 解码后的远程位图是否保留在常驻缓存（反复切换的大卡用，重挂或切页回来直接同步命中、不再重解与闪回）。 */
   retainBitmap?: boolean;
   /** 叠在卡面上的内容（标题等）。 */
@@ -56,22 +61,24 @@ export interface CoverProps {
 }
 
 /**
- * 卡面：卡片顶部或背景的视觉区，根上的 data-source 写明实际显示的形态（art / texture / remote），
+ * 卡面：卡片顶部或背景的视觉区，根上的 data-source 写明实际显示的形态（art / icon / texture / remote），
  * 文字不放在卡面内部的调用方按它给文字换媒体色。
- * art 形态 = 色相渐变底 + 樱花底纹（+ 右侧实例方块）；texture 形态为封面方块的侧面材质平铺，静止时微糊；
- * remote 形态为远程图。texture 与 remote 都按媒体处理：媒体文字色，有文字的一侧加压暗。
- * 悬停（在可点宿主内）时底纹上浮 4 px、远程图放大 3%、平铺对焦清晰并随指针做视差。
+ * art 形态 = 色相渐变底 + 樱花底纹（+ 右侧实例方块）；icon 形态由资源图标派生双色柔光与轮廓底纹，与 art 共享日浅夜暗的对比度体系；
+ * texture 形态为封面方块的侧面材质平铺，静止时微糊；remote 形态为远程图。texture 与 remote 都按媒体处理：媒体文字色，有文字的一侧加压暗。
+ * 悬停（在可点宿主内）时底纹上浮 4 px、远程图与图标底纹放大 3%、平铺对焦清晰并随指针做视差。
  *
- * 换形态：媒体晚到（art → texture、art / texture → remote）时旧的一层留在下面，新的一层连同压暗整层淡入盖上去，
- * 淡入播完才卸下旧层，身份方块随之淡出；不出现「先换成灰底加压暗、图再淡入」的中间态。
+ * 换形态：晚到的高层形态（art → icon → texture → remote）到了时旧的一层留在下面，新的一层整层淡入盖上去，
+ * 淡入播完才卸下旧层，远程图到位时身份方块随之淡出；不出现「先换成灰底加压暗、图再淡入」的中间态。
  * 同一形态换了内容（色相、平铺的方块、图片地址）同样是新的一层盖上去。往下换（远程图撤掉、不再平铺）反过来：
  * 新的形态垫到最下面，旧的一层留在上面淡出，淡完才卸下，身份方块随之淡入。
  * 首帧就有的形态（平铺材质已在缓存里）不播淡入，跟着所在页面的入场走。
  */
-export function Cover({ hue, seed, height, remoteUrl = null, texture = null, identity = null, shade = null, retainBitmap = false, children, className }: CoverProps) {
+export function Cover({ hue, seed, height, remoteUrl = null, iconUrl = null, texture = null, identity = null, shade = null, petalsClearLeft = false, retainBitmap = false, children, className }: CoverProps) {
   const ref = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const iconCanvasRef = useRef<HTMLCanvasElement>(null);
   const dpr = useDevicePixelRatio();
+  const nightMode = useNightMode();
   const near = useNearViewport(ref);
   const tile = useTextureTile(texture);
   const reduced = useReducedMotionConfig() === true;
@@ -92,10 +99,18 @@ export function Cover({ hue, seed, height, remoteUrl = null, texture = null, ide
   // 宽度量出来之前不加载：解码尺寸按卡面最长边 × dpr × 2 封顶，再向上取整到档位；常驻卡面不等待视口观察器异步回报
   const maxEdge = Math.ceil((Math.max(width, height) * dpr * 2) / DECODE_EDGE_STEP_PX) * DECODE_EDGE_STEP_PX;
   const image = useRemoteImage(remoteUrl, (retainBitmap || near) && width > 0, maxEdge, "thumb", retainBitmap);
+  const iconImage = useRemoteImage(iconUrl, near && width > 0, 128, "thumb");
   const remote = image.status === "ready";
   const textured = !remote && tile !== null;
+  const iconed = !remote && !textured && iconImage.status === "ready";
   const target: LayerFace =
-    remote && remoteUrl !== null ? { kind: "remote", url: remoteUrl } : tile !== null ? { kind: "texture", tile } : { kind: "art", hue, seed };
+    remote && remoteUrl !== null
+      ? { kind: "remote", url: remoteUrl }
+      : tile !== null
+        ? { kind: "texture", tile }
+        : iconed && iconUrl !== null
+          ? { kind: "icon", url: iconUrl }
+          : { kind: "art", hue, seed };
   const shown = target.kind;
 
   // 换形态在渲染期同步记下：新的一层挂上的这一帧，旧的一层就得已经垫在下面（往上换），或者已经叠在上面（往下换）
@@ -107,7 +122,7 @@ export function Cover({ hue, seed, height, remoteUrl = null, texture = null, ide
   }
   const revealed = (id: number) => setStack((s) => settleReveal(s, id));
   const concealed = (id: number) => setStack((s) => s.filter((l) => l.id !== id || l.phase !== "conceal"));
-  const media = layers.some((l) => l.face.kind !== "art");
+  const media = layers.some((l) => l.face.kind === "remote" || l.face.kind === "texture");
   const remoteLeaving = shown !== "remote" && layers.some((l) => l.face.kind === "remote");
 
   useLayoutEffect(() => {
@@ -118,6 +133,17 @@ export function Cover({ hue, seed, height, remoteUrl = null, texture = null, ide
     const r = coverRect(image.bitmap.width, image.bitmap.height, canvas.width, canvas.height);
     ctx.drawImage(image.bitmap, r.sx, r.sy, r.sw, r.sh, 0, 0, canvas.width, canvas.height);
   }, [image, width, height, dpr]);
+
+  useLayoutEffect(() => {
+    if (shown !== "icon" || iconImage.status !== "ready" || width === 0) return;
+    const canvas = iconCanvasRef.current;
+    if (!canvas) throw new Error("卡面的图标底纹 <canvas> 尚未挂载");
+    const ctx = prepareDisplayCanvas(canvas, width, height, dpr, true);
+    drawIconBackdrop(ctx, width, height, dpr, iconImage.bitmap, hue, nightMode, {
+      cacheKey: iconUrl,
+      naturalWidth: iconImage.naturalWidth,
+    });
+  }, [shown, iconImage, iconUrl, width, height, dpr, hue, nightMode]);
 
   // 减少动画时不跟指针：没有视差，平铺保持静止形态
   useEffect(() => {
@@ -142,7 +168,15 @@ export function Cover({ hue, seed, height, remoteUrl = null, texture = null, ide
       // 色相跟着这一层走：换了色相时旧的一层还是旧的颜色，新的一层盖上去
       return (
         <div key={id} className={styles.art} style={cssVars({ "--hue": face.hue })} {...marks}>
-          <CoverPattern hue={face.hue} seed={face.seed} className={styles.pattern} />
+          <CoverPattern hue={face.hue} seed={face.seed} clearLeft={petalsClearLeft} className={styles.pattern} />
+        </div>
+      );
+    }
+    if (face.kind === "icon") {
+      const live = phase !== "conceal" && sameFace(face, target);
+      return (
+        <div key={id} className={styles.icon} {...marks}>
+          <canvas ref={live ? iconCanvasRef : undefined} className={styles.image} />
         </div>
       );
     }
@@ -183,12 +217,16 @@ export function Cover({ hue, seed, height, remoteUrl = null, texture = null, ide
   );
 }
 
-/** 卡面的三种形态，按「晚到」的先后排：art 一开始就有，平铺要等材质，远程图要等下载解码。 */
-type CoverLayer = "art" | "texture" | "remote";
-const LAYER_RANK: Readonly<Record<CoverLayer, number>> = { art: 0, texture: 1, remote: 2 };
+/** 卡面的四种形态，按「晚到」与优先级排：art 一开始就有，图标底纹等小图标，平铺要等材质，远程图要等大图下载解码。 */
+type CoverLayer = "art" | "icon" | "texture" | "remote";
+const LAYER_RANK: Readonly<Record<CoverLayer, number>> = { art: 0, icon: 1, texture: 2, remote: 3 };
 
-/** 一层画的是什么：形态加内容。同一形态换了内容（色相或种子、平铺的那一格、图片地址）也是另一层。 */
-type LayerFace = { kind: "art"; hue: number; seed: string } | { kind: "texture"; tile: ImageBitmap } | { kind: "remote"; url: string };
+/** 一层画的是什么：形态加内容。同一形态换了内容（色相或种子、图标地址、平铺的那一格、图片地址）也是另一层。 */
+type LayerFace =
+  | { kind: "art"; hue: number; seed: string }
+  | { kind: "icon"; url: string }
+  | { kind: "texture"; tile: ImageBitmap }
+  | { kind: "remote"; url: string };
 
 /** still：静止；reveal：盖在下面的层上淡入；conceal：叠在新形态上淡出，淡完卸下。 */
 type LayerPhase = "still" | "reveal" | "conceal";
@@ -202,6 +240,7 @@ interface Layer {
 
 function sameFace(a: LayerFace, b: LayerFace): boolean {
   if (a.kind === "art" && b.kind === "art") return a.hue === b.hue && a.seed === b.seed;
+  if (a.kind === "icon" && b.kind === "icon") return a.url === b.url;
   if (a.kind === "texture" && b.kind === "texture") return a.tile === b.tile;
   if (a.kind === "remote" && b.kind === "remote") return a.url === b.url;
   return false;

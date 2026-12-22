@@ -277,7 +277,7 @@ function PackRows({
           <ListRow
             key={pack.file_name}
             inactive={!pack.enabled}
-            leading={<Thumb url={pack.icon} kind="datapack" hue={hueOf(pack.file_name)} size={40} inactive={!pack.enabled} />}
+            leading={<Thumb url={pack.icon} kind="datapack" hue={hueOf(pack.file_name)} size={40} />}
             title={
               <span className={styles.rowTitle}>
                 <span className={styles.ellipsis}>{pack.file_name}</span>

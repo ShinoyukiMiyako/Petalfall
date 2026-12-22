@@ -11,7 +11,7 @@
 //
 // 确认步的开局选项（沿用默认设置、加载器的 API、性能组合、OptiFine）的勾选记在这里而不是确认步里：跳回前面改了加载器或版本
 // 再回来，用户动过的勾选还在。默认设置、开局 Mod 与 OptiFine 从选定加载器起就开始查，到确认步时多半已经查好。
-// OptiFine 只在原版（单独安装）与 Forge（放进 mods）时出现，装的是能装的最新正式版。
+// OptiFine 只在原版（单独安装）、Forge 与 NeoForge（放进 mods）时出现，装的是能装的最新正式版。
 
 import { AnimatePresence, motion, useComposedRefs, useIsPresent, useReducedMotionConfig, type AnimationDefinition } from "framer-motion";
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref } from "react";
@@ -180,7 +180,7 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
   const willPin = useLauncherSelector(canPinMore);
   const actions = useLauncherActions();
   const { go } = useNav();
-  const { confirm } = useShell();
+  const { confirm, pickFile } = useShell();
   const run = useRunner();
   const now = useNow(60_000);
 
@@ -258,9 +258,9 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
   // ---- 开局选项
   const template = useTemplateInfo();
   const starter = useStarterMods(loader, version === null ? null : version.id);
-  // Forge 要等版本号定下来才知道哪一版 OptiFine 合得来
+  // 加载器要等版本号定下来才知道哪一版 OptiFine 合得来
   const optifineOffered = offersOptiFine(loader);
-  const optifineBuilds = useOptiFineBuilds(optifineOffered && version !== null && (loader === "vanilla" || loaderVersion !== null) ? version.id : null, loader === "forge" ? loaderVersion : null);
+  const optifineBuilds = useOptiFineBuilds(optifineOffered && version !== null && (loader === "vanilla" || loaderVersion !== null) ? version.id : null, loader === "vanilla" ? null : loader, loaderVersion);
   const optifineUnavailable = optifineOffered ? optifineBlock(optifineBuilds) : null;
   const optifine = optifineBuilds.status === "ready" ? optifineChoice(optifineBuilds.data) : null;
   const optifineChecked = optifineOffered && optionChecked(optifineUnavailable, picks.optifine, false);
@@ -333,7 +333,7 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
     coverChanged: cover.block !== DEFAULT_COVER.block,
   });
 
-  const requestClose = async () => {
+  const requestClose = async (onAccepted?: () => void) => {
     if (creating) return;
     if (filled >= DISCARD_CONFIRM_THRESHOLD) {
       const d = CREATE_COPY.discard;
@@ -341,7 +341,21 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
       if (!ok) return;
     }
     onClose();
+    onAccepted?.();
   };
+
+  const importLocal = () =>
+    void run(async () => {
+      const path = await pickFile("modpack");
+      if (path !== null) await requestClose(() => go({ page: "discover", kind: "modpack", importFile: path }));
+    }, CREATE_COPY.pickFailed);
+
+  const importLauncher = () =>
+    void requestClose(() => {
+      // 向导也能从实例库本页打开，此时导航不会换页，交给实例库在向导关闭时接手。
+      sessionStorage.setItem("petalfall:import-launcher", "open");
+      go({ page: "library" });
+    });
 
   const create = async () => {
     if (!canCreate || version === null) throw new Error("新建实例的必填项还没齐，创建按钮不应可点");
@@ -389,7 +403,22 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
   const renderStep = () => {
     switch (step) {
       case "name":
-        return <NameStep name={name} error={nameError} onChange={setName} rejected={rejected} />;
+        return (
+          <>
+            <div className={styles.shortcuts}>
+              <Button size="sm" onClick={importLocal}>
+                {CREATE_COPY.importLocal}
+              </Button>
+              <Button size="sm" onClick={() => void requestClose(() => go({ page: "library", subscribe: "" }))}>
+                {CREATE_COPY.subscribe}
+              </Button>
+              <Button size="sm" onClick={importLauncher}>
+                {CREATE_COPY.importLauncher}
+              </Button>
+            </div>
+            <NameStep name={name} error={nameError} onChange={setName} rejected={rejected} />
+          </>
+        );
       case "version":
         return (
           <VersionStep
@@ -453,7 +482,7 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
               optifine: optifineBuilds,
               optifineBlock: optifineUnavailable,
               optifineEdition: optifine === null ? null : optifine.edition,
-              forgeVersion: loader === "forge" ? loaderVersion : null,
+              loaderVersion,
               checked,
               onPick: (key, value) => setPicks((p) => ({ ...p, [key]: value })),
               now,
@@ -466,6 +495,8 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
 
   const isLast = index === visible.length - 1;
   const onName = step === "name";
+  const nameEmpty = onName && trimmed === "";
+  const nameReady = onName && valid.name;
   const primaryLabel = !isLast ? CREATE_COPY.next : creating ? CREATE_COPY.creating : CREATE_COPY.create;
 
   return (
@@ -481,9 +512,13 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
       layoutKey={step}
       icon={<InstanceAvatarBase instanceId={previewId} cover={cover} size={56} />}
       footerStart={
-        // 两句提示叠在同一格里交叉淡化：宽度取长的那句，换步时右边的按钮行不因它变宽变窄
+        // 三句提示叠在同一格里交叉淡化：宽度取长的那句，填好名称、换步时右边的按钮行不因它变宽变窄。
+        // 名称填了但不能用时三句都不显示：缺什么由输入框下的校验错误说明，按 Enter 此刻也前进不了
         <span className={styles.footHint}>
-          <span className={styles.footHintLine} data-current={onName || undefined} aria-hidden={!onName || undefined}>
+          <span className={styles.footHintLine} data-current={nameEmpty || undefined} aria-hidden={!nameEmpty || undefined}>
+            {CREATE_COPY.hintName}
+          </span>
+          <span className={styles.footHintLine} data-current={nameReady || undefined} aria-hidden={!nameReady || undefined}>
             {CREATE_COPY.hintEnter}
             <KeyHint keys={["Enter"]} />
             {CREATE_COPY.hintEnterAfter}

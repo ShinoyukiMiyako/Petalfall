@@ -21,13 +21,17 @@ export const TASKS_COPY = {
     running: "当前总速度",
     waiting: "等待开始",
     paused: "下载已暂停",
-    idle: "全部下载已完成",
+    idle: "暂无进行中的任务",
     remaining: (bytes: string, eta: string) => `剩余 ${bytes} · ${eta}`,
     idleSub: "新任务开始后，此处将显示吞吐曲线",
     downloaded: "已下载",
     processed: "已处理",
     batchTotal: "本批合计",
     chartIdle: `最近 ${THROUGHPUT_SAMPLES} 秒无下载流量`,
+    /** 曲线左下：横轴的时间范围。 */
+    chartRange: `最近 ${THROUGHPUT_SAMPLES} 秒`,
+    /** 曲线右上：这段时间里的最高速度。 */
+    chartPeak: (speed: string) => `峰值 ${speed}`,
   },
 
   lanes: {
@@ -36,6 +40,8 @@ export const TASKS_COPY = {
     idle: "空闲",
     queued: (count: number) => `另有 ${count} 个任务在排队，通道空闲后按加入顺序开始`,
     none: "暂无排队的任务",
+    /** 窄窗口里通道卡收成的一行：占了几条通道、还有几个在排队。 */
+    usage: (busy: number, queued: number) => `${busy}/${MAX_PARALLEL_TASKS} 通道占用${queued > 0 ? `，${queued} 个排队` : ""}`,
     progressLabel: (title: string) => joinMixed(title, "的进度"),
     /** 暂停着的通道：读屏名称带上状态，不只靠色调区分。 */
     pausedProgressLabel: (title: string) => `${joinMixed(title, "的进度")}，已暂停`,

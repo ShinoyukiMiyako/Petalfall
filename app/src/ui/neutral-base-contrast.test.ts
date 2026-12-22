@@ -62,14 +62,14 @@ describe("标签条胶囊变体的选中块", () => {
     expect(selectedRatio(appearance)).toBeGreaterThanOrEqual(4.5);
   });
 
-  it("实际对比度：日樱樱粉 6.21、紫水晶 6.07、青苔 6.14，夜樱 6.86 / 7.41 / 8.66", () => {
+  it("实际对比度：日樱樱粉 6.21、紫水晶 6.07、青苔 6.14，夜樱 6.01 / 6.49 / 7.59", () => {
     expect(APPEARANCE_NAMES.map((a) => [a, round(selectedRatio(a))])).toEqual([
       ["日樱 · 樱粉", 6.21],
       ["日樱 · 紫水晶", 6.07],
       ["日樱 · 青苔", 6.14],
-      ["夜樱 · 樱粉", 6.86],
-      ["夜樱 · 紫水晶", 7.41],
-      ["夜樱 · 青苔", 8.66],
+      ["夜樱 · 樱粉", 6.01],
+      ["夜樱 · 紫水晶", 6.49],
+      ["夜樱 · 青苔", 7.59],
     ]);
   });
 });
@@ -93,8 +93,8 @@ describe("卡片头的图标底座", () => {
     expect(iconRatio(appearance)).toBeGreaterThanOrEqual(4.5);
   });
 
-  it("实际对比度不随强调色变：日樱 4.90，夜樱 5.94", () => {
-    expect(APPEARANCE_NAMES.map((a) => round(iconRatio(a)))).toEqual([4.9, 4.9, 4.9, 5.94, 5.94, 5.94]);
+  it("实际对比度不随强调色变：日樱 4.90，夜樱 5.13", () => {
+    expect(APPEARANCE_NAMES.map((a) => round(iconRatio(a)))).toEqual([4.9, 4.9, 4.9, 5.13, 5.13, 5.13]);
   });
 });
 
@@ -150,9 +150,9 @@ describe("设置页分区导航的选中胶囊", () => {
     return { pill: round(contrast(pill, card)), ring: round(contrast(ring, card)), hover: round(contrast(hover, card)) };
   };
 
-  it("与卡面的对比：描边日樱 1.21、夜樱 1.47，高于悬停叠层的 1.18 / 1.35；胶囊底只有 1.14 / 1.09", () => {
+  it("与卡面的对比：描边日樱 1.21、夜樱 1.47，高于悬停叠层的 1.18 / 1.35；胶囊底只有 1.14 / 1.25", () => {
     const day = { pill: 1.14, ring: 1.21, hover: 1.18 };
-    const night = { pill: 1.09, ring: 1.47, hover: 1.35 };
+    const night = { pill: 1.25, ring: 1.47, hover: 1.35 };
     expect(APPEARANCE_NAMES.map(groundRatios)).toEqual([day, day, day, night, night, night]);
   });
 });

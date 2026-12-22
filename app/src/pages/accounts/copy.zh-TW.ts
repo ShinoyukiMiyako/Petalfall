@@ -15,18 +15,12 @@ export const ACCOUNTS_COPY = {
   menuAuthlib: "外置登入",
 
   currentTag: "目前帳號",
-  addedAgo: (relative) => `新增於 ${relative}`,
   verifiedSuffix: "正版已驗證",
   reloginSuffix: "需要重新登入",
+  offlineSuffix: "不經過驗證，僅用於單人遊戲與離線伺服器",
   copyUuid: "複製 UUID",
-  kvMethod: "驗證方式",
   kvLastVerified: "上次驗證",
   kvAdded: "新增日期",
-  method: {
-    microsoft: "Microsoft 帳號登入",
-    authlib: (server) => `${server} 的 Yggdrasil 驗證`,
-    offline: "不經過驗證，僅用於單人遊戲與離線伺服器",
-  },
   refresh: "重新整理帳號資訊",
   relogin: "重新登入",
   refreshed: "帳號資訊已更新",
@@ -42,9 +36,9 @@ export const ACCOUNTS_COPY = {
 
   addCard: "新增帳號",
   addOptions: {
-    microsoft: { name: "Microsoft 帳號", description: "正版驗證，可進入所有線上伺服器" },
-    offline: { name: "離線帳號", description: "無需連網，適用於單人遊戲與離線伺服器" },
-    authlib: { name: "外置登入", description: "LittleSkin 等第三方驗證伺服器" },
+    microsoft: { name: "Microsoft 帳號", description: "可進入正版伺服器" },
+    offline: { name: "離線帳號", description: "單人與離線伺服器" },
+    authlib: { name: "外置登入", description: "LittleSkin 等皮膚站" },
   },
 
   empty: {
@@ -64,12 +58,13 @@ export const ACCOUNTS_COPY = {
 } satisfies Copy<typeof zh.ACCOUNTS_COPY>;
 
 export const SKIN_COPY = {
-  entry: "更換皮膚",
-  title: "更換皮膚",
+  entry: "皮膚與披風",
+  title: "皮膚與披風",
   current: "目前皮膚",
   next: "新皮膚",
   pick: "選擇圖片",
-  pickHint: "請拖入或選擇一張 64x64 或 64x32 的 PNG 圖片",
+  nextEmpty: "拖入皮膚圖片，或選擇圖片",
+  pickHint: "支援 64x64 或 64x32 的 PNG 圖片",
   model: "體型",
   wide: "寬手臂（Steve）",
   slim: "細手臂（Alex）",
@@ -82,8 +77,8 @@ export const SKIN_COPY = {
   noticeMicrosoft: "上傳的圖片將傳送至 Mojang 的伺服器，所有玩家都能看到。請僅上傳有權使用的圖片，並遵守 Minecraft 社群準則。",
   noticeAuthlib: (server) =>
     `上傳的圖片將傳送至 ${server}，所有玩家都能看到。請僅上傳有權使用的圖片，並遵守 Minecraft 社群準則。部分皮膚站上傳時將扣除積分，圖片也將存入該站的衣櫃。`,
-  upload: "上傳",
-  cancel: "取消",
+  upload: "上傳皮膚",
+  close: "關閉",
   noDraft: "請先選擇圖片",
   busy: "正在更換皮膚…",
   needsNetwork: "連上網路後才能更換皮膚",
@@ -113,6 +108,7 @@ export const SKIN_COPY = {
 
 export const CAPE_COPY = {
   title: "披風",
+  instantHint: "選擇後立即生效",
   hide: "不顯示披風",
   unnamed: "未命名的披風",
   current: "目前",

@@ -61,13 +61,13 @@ function sessionIdOf(id: string): string {
 
 /** 新建实例装好时要写封面：实例设置按传入的原样存下。 */
 function stubInstanceSettings(): void {
-  const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
+  const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false, window_follows_global: null };
   ipc.overrides.set("get_instance_settings", () => settings);
   ipc.overrides.set("set_instance_settings", (args) => args.settings);
 }
 
 describe("改实例设置后按需重扫实例列表", () => {
-  const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
+  const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false, window_follows_global: null };
 
   it.each([
     ["隔离（换工作目录，存档数与 Mod 数跟着变）", { isolation: "enabled" as const }, 1],
@@ -87,7 +87,7 @@ describe("改实例设置后按需重扫实例列表", () => {
 });
 
 describe("同一实例的设置读改写按调用顺序串行", () => {
-  const initial = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
+  const initial = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false, window_follows_global: null };
   let disk: Record<string, Record<string, unknown>>;
 
   beforeEach(() => {
@@ -226,6 +226,25 @@ describe("加载器自带的库缺失", () => {
     expect(call.taskId).toEqual(expect.any(String));
     const toast = store.getState().toasts.find((t) => t.tone === "success");
     expect(toast).toMatchObject({ title: "「生存」的加载器已重新安装", action: { label: "启动" } });
+  });
+
+  it("补好以后，补全前读取失败的资源包与 Mod 列表重读，别的实例不动", async () => {
+    await launchFails();
+    const reads: string[] = [];
+    const stops = ["content:生存:packs", "mods:生存", "content:创造:packs"].map((key) =>
+      resources.subscribe(
+        key,
+        async () => reads.push(key),
+        () => undefined,
+      ),
+    );
+    await settle();
+    reads.length = 0;
+    ipc.overrides.set("repair_instance", () => repaired);
+    await runnable(store.actions.failureFix(sessionIdOf("生存"), "reinstall_loader")).run();
+    await settle();
+    for (const stop of stops) stop();
+    expect(reads.sort()).toEqual(["content:生存:packs", "mods:生存"]);
   });
 
   it("重装失败：通知写任务标题与后端原文；重试仍是重装，不退回普通补全", async () => {
@@ -526,7 +545,7 @@ describe("改名迁移启动会话", () => {
     await store.actions.launch("生存");
     const session = sessionIdOf("生存");
     expect(store.actions.failureFix(session, "rename_instance")).toEqual({ to: { page: "instance", id: "生存", tab: "overview", open: "rename" } });
-    expect(store.actions.failureFix(session, "change_game_dir")).toEqual({ to: { page: "settings", section: "game" } });
+    expect(store.actions.failureFix(session, "change_game_dir")).toEqual({ to: { page: "settings", section: "storage" } });
 
     renameOnDisk("生存", "生存二");
     await store.actions.renameInstance("生存", "生存二");
@@ -1035,7 +1054,7 @@ describe("改名迁移任务", () => {
     expect(callsOf(ipc, "install_resource").map((a) => a.versionId)).toEqual(["生存", "生存二"]);
     expect(store.getState().toasts.map((t) => t.body)).toContain("已放入「生存二」，请进入游戏后在光影列表中选择");
 
-    const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
+    const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false, window_follows_global: null };
     ipc.overrides.set("get_instance_settings", () => settings);
     ipc.overrides.set("set_instance_settings", (args) => args.settings);
     java.resolve({ component: "java-runtime-delta", version: { major: 21, minor: 0, security: 5, patch: 0, build: 11, raw: "21.0.5" }, java_executable: "C:/jdk21/bin/java.exe" });
@@ -1044,14 +1063,15 @@ describe("改名迁移任务", () => {
   });
 
   it.each([
-    ["备份存档", "world_backup", "backup_world", { id: "生存", world: "w1" }, "id"],
-    ["导出存档", "world_backup", "export_world", { id: "生存", world: "w1", dest: "D:\\导出\\w1.zip" }, "id"],
-    ["恢复存档", "world_restore", "restore_world_backup", { id: "生存", world: "w1", file: "1720-manual.zip" }, "id"],
-    ["导出整合包", "modpack_export", "export_modpack", { id: "生存", options: { destination: "D:\\包.mrpack", name: "包", version: "1.0.0", summary: null, extras: [], include_disabled: false } }, "id"],
-    ["更新一个 Mod", "mod", "update_mod", { versionId: "生存", fileName: "a.jar", modVersionId: "v2" }, "versionId"],
-    ["开局 Mod", "mod", "install_mods", { versionId: "生存", platform: "modrinth", projectId: "p", starter: true, items: [{ platform: "modrinth", projectId: "p", modVersionId: "v", title: "P", fileSize: null }] }, "versionId"],
-    ["批量更新", "mod", "update_mods", { versionId: "生存", items: [{ fileName: "a.jar", platform: "modrinth", projectId: "p", modVersionId: "v", title: "P", fileSize: null }] }, "versionId"],
-  ] as const)("重启后恢复的%s：改名后任务与命令参数都指向新名字", async (_name, kind, command, args, key) => {
+    ["备份存档", "world_backup", "backup_world", { id: "生存", world: "w1" }, { id: "生存二" }],
+    ["导出存档", "world_backup", "export_world", { id: "生存", world: "w1", dest: "D:\\导出\\w1.zip" }, { id: "生存二" }],
+    ["导出存档备份", "world_backup", "export_world_backup_archive", { source: { scope: "instance", id: "生存" }, world: "w1", file: "1720-manual.zip", destination: "D:\\导出\\w1.zip" }, { source: { scope: "instance", id: "生存二" } }],
+    ["恢复存档", "world_restore", "restore_world_backup", { id: "生存", world: "w1", file: "1720-manual.zip" }, { id: "生存二" }],
+    ["导出整合包", "modpack_export", "export_modpack", { id: "生存", options: { destination: "D:\\包.mrpack", name: "包", version: "1.0.0", summary: null, extras: [], include_disabled: false } }, { id: "生存二" }],
+    ["更新一个 Mod", "mod", "update_mod", { versionId: "生存", fileName: "a.jar", modVersionId: "v2" }, { versionId: "生存二" }],
+    ["开局 Mod", "mod", "install_mods", { versionId: "生存", platform: "modrinth", projectId: "p", starter: true, items: [{ platform: "modrinth", projectId: "p", modVersionId: "v", title: "P", fileSize: null }] }, { versionId: "生存二" }],
+    ["批量更新", "mod", "update_mods", { versionId: "生存", items: [{ fileName: "a.jar", platform: "modrinth", projectId: "p", modVersionId: "v", title: "P", fileSize: null }] }, { versionId: "生存二" }],
+  ] as const)("重启后恢复的%s：改名后任务与命令参数都指向新名字", async (_name, kind, command, args, renamed) => {
     store.stop();
     resetRecorder(ipc);
     const record: TaskRecordDto = {
@@ -1079,7 +1099,36 @@ describe("改名迁移任务", () => {
     await store.actions.renameInstance("生存", "生存二");
     const [task] = store.getState().tasks;
     expect(task.instanceId).toBe("生存二");
-    expect(task.spec.args).toEqual({ ...args, [key]: "生存二" });
+    expect(task.spec.args).toEqual({ ...args, ...renamed });
+  });
+
+  it("从别的实例找回存档失败后来源实例改名：重试按来源的新名字找备份，恢复到的实例不变；来源是别处的不动", async () => {
+    let fail = true;
+    ipc.overrides.set("restore_world_backup", () => {
+      if (fail) throw new IpcError("io_failed", "磁盘暂时不可用");
+      return { world: "w1", previous_in_recycle_bin: false };
+    });
+    // 备份文件夹名的大小写可能与实例不同
+    instances = [instanceDto("Survival"), instanceDto("创造")];
+    await store.actions.reload("instances");
+    await store.actions.recoverWorld("创造", { scope: "instance", id: "survival" }, "w1", "旧世界", "1720-manual.zip");
+    await store.actions.recoverWorld("创造", { scope: "instance", id: "已删除的实例" }, "w2", "旧世界", "1720-manual.zip");
+    await store.actions.recoverWorld("创造", { scope: "shared" }, "w3", "旧世界", "1720-manual.zip");
+    await settle();
+    const failed = store.getState().tasks;
+    expect(failed.map((t) => t.status)).toEqual(["failed", "failed", "failed"]);
+
+    renameOnDisk("Survival", "生存二");
+    await store.actions.renameInstance("Survival", "生存二");
+    fail = false;
+    resetRecorder(ipc);
+    for (const task of failed) store.actions.retryTask(task.id);
+    await settle();
+    expect(callsOf(ipc, "restore_world_backup").map((a) => [a.id, a.world, a.source])).toEqual([
+      ["创造", "w1", { scope: "instance", id: "生存二" }],
+      ["创造", "w2", { scope: "instance", id: "已删除的实例" }],
+      ["创造", "w3", { scope: "shared" }],
+    ]);
   });
 
   it.each([
@@ -1343,7 +1392,7 @@ describe("改名已落盘、之后的读取失败：内存里挂在旧 id 上的
     expect(state.toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["error", "无法刷新实例列表", "读取失败：拒绝访问。 (os error 5)"]);
     expect(error).toHaveBeenCalledWith("无法刷新实例列表", expect.objectContaining({ code: "io_error" }));
 
-    const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
+    const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false, window_follows_global: null };
     ipc.overrides.set("get_instance_settings", () => settings);
     ipc.overrides.set("set_instance_settings", (args) => args.settings);
     java.resolve({ component: "java-runtime-delta", version: { major: 21, minor: 0, security: 5, patch: 0, build: 11, raw: "21.0.5" }, java_executable: "C:/jdk21/bin/java.exe" });
@@ -1489,7 +1538,7 @@ describe("新建实例入队即成为当前实例，侧栏有空位时安装期�
     install = deferred<{ id: string }>();
     ipc.overrides.set("install_version", () => install.promise);
     ipc.overrides.set("set_sidebar_pins", (args) => args.pins);
-    const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
+    const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false, window_follows_global: null };
     ipc.overrides.set("get_instance_settings", () => settings);
     ipc.overrides.set("set_instance_settings", (args) => args.settings);
     store = await startedStore();
@@ -2366,6 +2415,21 @@ describe("启动前没补全的资源文件", () => {
   });
 });
 
+describe("共用截图文件夹没用上", () => {
+  const warnings = () =>
+    store
+      .getState()
+      .toasts.filter((t) => t.tone === "warning")
+      .map((t) => [t.title, t.body]);
+
+  it("游戏起来后说清截图存在哪里", async () => {
+    ipc.overrides.set("launch_game", () => ({ pid: 7, offline: false, screenshots_not_shared: true }));
+    await store.actions.launch("生存");
+    expect(sessionOf(store.getState(), "生存")).toMatchObject({ phase: "running" });
+    expect(warnings()).toEqual([["「生存」无法共用截图文件夹", "截图仍保存在实例自己的文件夹，原因见启动日志"]]);
+  });
+});
+
 describe("重试失败的新建", () => {
   const spec = { name: "新世界", mcVersion: "1.21.1", loader: "fabric" as const, loaderVersion: "0.16.10", cover: "grass" };
   /** 后端失败时保留的目录：带着安装标记，结局是失败。 */
@@ -2503,7 +2567,7 @@ describe("删除还在安装的新建实例", () => {
     install = deferred<{ id: string }>();
     ipc.overrides.set("install_version", () => install.promise);
     ipc.overrides.set("set_sidebar_pins", (args) => args.pins);
-    const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
+    const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false, window_follows_global: null };
     ipc.overrides.set("get_instance_settings", () => settings);
     ipc.overrides.set("set_instance_settings", (args) => args.settings);
     ipc.overrides.set("delete_instance", (args) => {

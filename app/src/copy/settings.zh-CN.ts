@@ -9,7 +9,7 @@ import type { UiReloadBlocker } from "../state/ui-reload";
 export const MODE_TEXT: Readonly<Record<AppearanceMode, { label: string; desc: string }>> = {
   day: { label: "日樱", desc: "浅粉白底，适合白天" },
   night: { label: "夜樱", desc: "深紫灰底与紫水晶点缀" },
-  system: { label: "跟随系统", desc: "随 Windows 的浅色、深色模式切换" },
+  system: { label: "跟随系统", desc: "随 Windows 的明暗切换" },
 };
 
 export const ACCENT_LABEL: Readonly<Record<AccentName, string>> = {

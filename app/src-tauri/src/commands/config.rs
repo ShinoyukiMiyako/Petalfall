@@ -2,15 +2,15 @@
 
 use std::path::{Path, PathBuf};
 
-use petalfall_core::config::UiLanguage;
+use petalfall_core::config::{validate_launch_defaults, UiLanguage};
 use petalfall_core::data_format::GuardMode;
 use petalfall_core::folders::{
     default_game_dir, inspect_game_directory as inspect_dir, probe_dir, validate_game_dir,
 };
 use petalfall_core::{
-    AfterLaunch, CoreError, DownloadSourcePolicy, GameDirProblem, GameDirectoryEntry,
-    IsolationPolicy, MemorySettings, NamedDirectory, Petalfall, ProxyMode, TextureService,
-    WorldBackupSettings,
+    AfterLaunch, CoreError, DownloadSourcePolicy, EnvVar, GameDirProblem, GameDirectoryEntry,
+    IsolationPolicy, MemorySettings, NamedDirectory, Petalfall, ProxyMode, Resolution,
+    TextureService, WorldBackupSettings,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -71,6 +71,12 @@ pub struct ConfigDto {
     pub auto_download_java: bool,
     /// 全局默认 Java：`"auto"` 或 java 可执行文件绝对路径。
     pub default_java: String,
+    /// 默认窗口尺寸，未指定时为 null。
+    pub default_resolution: Option<Resolution>,
+    pub default_fullscreen: bool,
+    pub global_jvm_args: Vec<String>,
+    pub global_env_vars: Vec<EnvVar>,
+    pub shared_screenshots: bool,
     /// 游戏启动后启动器窗口的去留。
     pub after_launch: AfterLaunch,
     /// 是否自动检查启动器更新。
@@ -129,6 +135,11 @@ pub(crate) fn config_dto(petalfall: &Petalfall) -> ConfigDto {
             Some(path) => path.display().to_string(),
             None => DEFAULT_JAVA_AUTO.to_owned(),
         },
+        default_resolution: config.default_resolution,
+        default_fullscreen: config.default_fullscreen,
+        global_jvm_args: config.global_jvm_args.clone(),
+        global_env_vars: config.global_env_vars.clone(),
+        shared_screenshots: config.shared_screenshots,
         after_launch: config.after_launch,
         check_updates: config.check_updates,
         cache_directory: config
@@ -213,6 +224,11 @@ pub(crate) struct ConfigPatch {
     after_launch: Option<AfterLaunch>,
     check_updates: Option<bool>,
     default_java: Option<Option<PathBuf>>,
+    default_resolution: Option<Option<Resolution>>,
+    default_fullscreen: Option<bool>,
+    global_jvm_args: Option<Vec<String>>,
+    global_env_vars: Option<Vec<EnvVar>>,
+    shared_screenshots: Option<bool>,
     skipped_update_version: Option<String>,
     notified_update_version: Option<String>,
     language: Option<UiLanguage>,
@@ -247,6 +263,12 @@ pub(crate) struct RawConfigPatch {
     pub after_launch: Option<String>,
     pub check_updates: Option<bool>,
     pub default_java: Option<String>,
+    pub default_resolution: Option<Resolution>,
+    pub clear_default_resolution: Option<bool>,
+    pub default_fullscreen: Option<bool>,
+    pub global_jvm_args: Option<Vec<String>>,
+    pub global_env_vars: Option<Vec<EnvVar>>,
+    pub shared_screenshots: Option<bool>,
     pub skipped_update_version: Option<String>,
     pub notified_update_version: Option<String>,
     pub language: Option<String>,
@@ -283,6 +305,12 @@ pub async fn update_config(
     after_launch: Option<String>,
     check_updates: Option<bool>,
     default_java: Option<String>,
+    default_resolution: Option<Resolution>,
+    clear_default_resolution: Option<bool>,
+    default_fullscreen: Option<bool>,
+    global_jvm_args: Option<Vec<String>>,
+    global_env_vars: Option<Vec<EnvVar>>,
+    shared_screenshots: Option<bool>,
     skipped_update_version: Option<String>,
     notified_update_version: Option<String>,
     language: Option<String>,
@@ -315,6 +343,12 @@ pub async fn update_config(
         after_launch,
         check_updates,
         default_java,
+        default_resolution,
+        clear_default_resolution,
+        default_fullscreen,
+        global_jvm_args,
+        global_env_vars,
+        shared_screenshots,
         skipped_update_version,
         notified_update_version,
         language,
@@ -362,6 +396,25 @@ async fn parse_patch(raw: RawConfigPatch) -> Result<ConfigPatch, CommandError> {
         Some(value) => Some(parse_default_java(&value).await?),
         None => None,
     };
+    // Tauri 的可选入参不能区分 null 与省略，沿用 clearClientId 的显式清除约定。
+    let default_resolution = match (raw.default_resolution, raw.clear_default_resolution) {
+        (Some(_), Some(true)) => {
+            return Err(CommandError::invalid_argument(
+                "defaultResolution 与 clearDefaultResolution 不能同时提供",
+            ));
+        }
+        (None, Some(true)) => Some(None),
+        (resolution, _) => resolution.map(Some),
+    };
+    validate_launch_defaults(
+        raw.default_resolution,
+        raw.global_jvm_args.as_deref().unwrap_or_default(),
+        raw.global_env_vars.as_deref().unwrap_or_default(),
+    )
+    .map_err(|err| {
+        CommandError::invalid_argument(&err.reason)
+            .with_detail(json!({ "field": err.field, "reason": err.reason }))
+    })?;
     Ok(ConfigPatch {
         download_source: raw
             .download_source
@@ -399,6 +452,11 @@ async fn parse_patch(raw: RawConfigPatch) -> Result<ConfigPatch, CommandError> {
             .transpose()?,
         check_updates: raw.check_updates,
         default_java,
+        default_resolution,
+        default_fullscreen: raw.default_fullscreen,
+        global_jvm_args: raw.global_jvm_args,
+        global_env_vars: raw.global_env_vars,
+        shared_screenshots: raw.shared_screenshots,
         skipped_update_version: raw.skipped_update_version,
         notified_update_version: raw.notified_update_version,
         language: raw.language.as_deref().map(parse_language).transpose()?,
@@ -471,6 +529,21 @@ fn apply_patch(petalfall: &mut Petalfall, patch: ConfigPatch) -> Result<(), Comm
     }
     if let Some(java) = patch.default_java {
         petalfall.set_default_java(java);
+    }
+    if let Some(resolution) = patch.default_resolution {
+        petalfall.set_default_resolution(resolution);
+    }
+    if let Some(fullscreen) = patch.default_fullscreen {
+        petalfall.set_default_fullscreen(fullscreen);
+    }
+    if let Some(args) = patch.global_jvm_args {
+        petalfall.set_global_jvm_args(args);
+    }
+    if let Some(env) = patch.global_env_vars {
+        petalfall.set_global_env_vars(env);
+    }
+    if let Some(enabled) = patch.shared_screenshots {
+        petalfall.set_shared_screenshots(enabled);
     }
     if let Some(version) = patch.skipped_update_version {
         petalfall.set_skipped_update_version(Some(version));
@@ -941,6 +1014,120 @@ mod tests {
         )
         .unwrap();
         Facade::new(petalfall)
+    }
+
+    #[tokio::test]
+    async fn launch_defaults_persist_and_resolution_can_be_cleared_separately() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_in(dir.path());
+        let resolution = Resolution {
+            width: 320,
+            height: 4320,
+        };
+        let env = EnvVar {
+            name: "PROFILE".into(),
+            value: "a b".into(),
+        };
+        update_config_with(
+            &facade,
+            RawConfigPatch {
+                default_resolution: Some(resolution),
+                default_fullscreen: Some(true),
+                global_jvm_args: Some(vec!["-Dname=a b".into()]),
+                global_env_vars: Some(vec![env.clone()]),
+                shared_screenshots: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let store = petalfall_core::ConfigStore::at(dir.path().join("config.json"));
+        let saved = store.load().await.unwrap();
+        assert_eq!(saved.default_resolution, Some(resolution));
+        assert!(saved.default_fullscreen);
+        assert_eq!(saved.global_jvm_args, ["-Dname=a b"]);
+        assert_eq!(saved.global_env_vars, std::slice::from_ref(&env));
+        assert!(saved.shared_screenshots);
+        let dto = read_config(&facade).await;
+        assert_eq!(dto.default_resolution, Some(resolution));
+        assert!(dto.default_fullscreen);
+        assert_eq!(dto.global_jvm_args, saved.global_jvm_args);
+        assert_eq!(dto.global_env_vars, [env]);
+        assert!(dto.shared_screenshots);
+
+        update_config_with(
+            &facade,
+            RawConfigPatch {
+                clear_default_resolution: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(read_config(&facade).await.default_resolution, None);
+        assert_eq!(
+            store.load().await.unwrap(),
+            PetalfallConfig {
+                default_resolution: None,
+                ..saved
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn invalid_launch_default_rejects_the_entire_patch() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_in(dir.path());
+        for (patch, field) in [
+            (
+                RawConfigPatch {
+                    default_resolution: Some(Resolution {
+                        width: 7681,
+                        height: 720,
+                    }),
+                    ..Default::default()
+                },
+                "default_resolution",
+            ),
+            (
+                RawConfigPatch {
+                    global_jvm_args: Some(vec!["-Dname=a\nb".into()]),
+                    ..Default::default()
+                },
+                "global_jvm_args",
+            ),
+            (
+                RawConfigPatch {
+                    global_env_vars: Some(vec![EnvVar {
+                        name: "java_tool_options".into(),
+                        value: "x".into(),
+                    }]),
+                    ..Default::default()
+                },
+                "global_env_vars",
+            ),
+        ] {
+            let err = update_config_with(
+                &facade,
+                RawConfigPatch {
+                    shared_screenshots: Some(true),
+                    ..patch
+                },
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(err.code, code::INVALID_ARGUMENT);
+            assert_eq!(err.detail.unwrap()["field"], field);
+            assert!(!read_config(&facade).await.shared_screenshots);
+        }
+        let err = parse_patch(RawConfigPatch {
+            default_resolution: Some(Resolution::default()),
+            clear_default_resolution: Some(true),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, code::INVALID_ARGUMENT);
     }
 
     #[test]

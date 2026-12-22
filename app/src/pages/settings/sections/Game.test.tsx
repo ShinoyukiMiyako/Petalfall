@@ -12,7 +12,7 @@ import { stubCanvas } from "../../../art/illustrations/test-canvas";
 import { LOADING_DELAY_MS } from "../../../domain/limits";
 import type { GameDirectoryDto } from "../../../ipc/config";
 import { IpcError } from "../../../ipc/errors";
-import type { InstanceDto } from "../../../ipc/instances";
+import type { InstanceDto, TemplateInfoDto } from "../../../ipc/instances";
 import { mockInvoke, resetMocks } from "../../../ipc/mock";
 import type { MemoryAdviceDto } from "../../../ipc/system";
 import { OverlayRoot } from "../../../shell/overlay";
@@ -24,7 +24,9 @@ import { render, stepFrames, stubMatchMedia, stubResizeObserver } from "../../..
 import type { IpcRecorder } from "../../../test/fake-bridge";
 import { callsOf, deferred, memoryAdviceDto, resetRecorder, settle } from "../../../test/launcher";
 import { SETTINGS_COMMANDS, SettingsCommandsProvider, type SettingsCommands } from "../commands";
+import { LAUNCH_DEFAULTS_COPY as launchCopy } from "../copy";
 import SettingsPage from "../index";
+import { resetLaunchDrafts } from "../launch-drafts";
 import s from "../settings.module.css";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -56,7 +58,7 @@ const wait = (ms: number) =>
   });
 
 /** reduced 为真时按外观里打开了「减少动画」渲染（外观层据此设根部的 MotionConfig）。 */
-async function mountGame(reduced = false) {
+async function mountGame(reduced = false, section: "game" | "storage" = "game") {
   render(
     <AppearanceProvider initial={{ ...DEFAULT_APPEARANCE, reduceMotion: reduced }}>
       <LauncherProvider>
@@ -70,7 +72,7 @@ async function mountGame(reduced = false) {
     </AppearanceProvider>,
   );
   await flush();
-  act(() => nav.go({ page: "settings", section: "game" }));
+  act(() => nav.go({ page: "settings", section }));
   await flush();
 }
 
@@ -106,6 +108,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   resetMocks();
   resetRecorder(ipc);
+  resetLaunchDrafts();
   stubResizeObserver();
   stubMatchMedia(false);
   stubCanvas();
@@ -117,13 +120,21 @@ beforeEach(() => {
 });
 
 describe("游戏 · 卡片之间的让位", () => {
-  it("七张卡片直接排在载入门的分区卡片栈里：一张变高时由那一层的让位把下面的卡片滑过去，分区不再自己包一层", async () => {
-    await mountGame();
-    const cards = ["内存", "版本隔离", "新实例", "游戏目录", "依赖版本", "磁盘占用", "存档备份"].map(card);
-    const stack = cards[0].parentElement;
-    if (stack === null) throw new Error("内存卡片没有父元素");
-    expect(stack.classList.contains(s.sectionFlow)).toBe(true);
-    expect([...stack.children]).toEqual(cards);
+  it("游戏与存储与目录分区的卡片都直接排在载入门的分区卡片栈里：一张变高时由那一层的让位把下面的卡片滑过去，分区不再自己包一层", async () => {
+    await mountGame(false, "game");
+    const gameCards = ["内存", "版本隔离", "新实例", "默认窗口与全屏", "全局默认启动参数"].map(card);
+    const gameStack = gameCards[0].parentElement;
+    if (gameStack === null) throw new Error("内存卡片没有父元素");
+    expect(gameStack.classList.contains(s.sectionFlow)).toBe(true);
+    expect([...gameStack.children]).toEqual(gameCards);
+
+    act(() => nav.go({ page: "settings", section: "storage" }));
+    await flush();
+    const storageCards = ["游戏目录", "依赖版本", "磁盘占用", "存档备份"].map(card);
+    const storageStack = storageCards[0].parentElement;
+    if (storageStack === null) throw new Error("游戏目录卡片没有父元素");
+    expect(storageStack.classList.contains(s.sectionFlow)).toBe(true);
+    expect([...storageStack.children]).toEqual(storageCards);
   });
 });
 
@@ -261,7 +272,7 @@ describe("游戏 · 其他文件夹", () => {
     const found = deferred<{ name: string; path: string }[]>();
     ipc.overrides.set("list_game_directories", () => dirs.promise);
     ipc.overrides.set("discover_game_directories", () => found.promise);
-    await mountGame();
+    await mountGame(false, "storage");
     const games = card("游戏目录");
     await wait(LOADING_DELAY_MS * 2);
     expect(games.querySelector('[class*="skeleton"]')).toBeNull();
@@ -285,7 +296,7 @@ describe("游戏 · 其他文件夹", () => {
       throw new Error("拒绝访问 game_dirs.json");
     });
     ipc.overrides.set("discover_game_directories", () => []);
-    await mountGame();
+    await mountGame(false, "storage");
     const games = card("游戏目录");
     const alert = live<HTMLElement>(games, '[data-tone="danger"]');
     expect(alert.map((el) => el.textContent)).toEqual(["无法读取游戏目录列表拒绝访问 game_dirs.json重试"]);
@@ -304,7 +315,7 @@ describe("游戏 · 其他文件夹", () => {
     const found = deferred<{ name: string; path: string }[]>();
     ipc.overrides.set("list_game_directories", () => [dir("默认目录", CURRENT, true), dir("HMCL", "D:\\HMCL\\.minecraft")]);
     ipc.overrides.set("discover_game_directories", () => found.promise);
-    await mountGame();
+    await mountGame(false, "storage");
     const games = card("游戏目录");
     expect(games.textContent).not.toContain("发现未记录的文件夹");
     await act(async () => {
@@ -325,7 +336,7 @@ describe("游戏 · 其他文件夹", () => {
     let dirs = [dir("默认目录", CURRENT, true), dir("HMCL", "D:\\HMCL\\.minecraft"), dir("PCL", "D:\\PCL\\.minecraft")];
     ipc.overrides.set("list_game_directories", () => dirs);
     ipc.overrides.set("discover_game_directories", () => []);
-    await mountGame();
+    await mountGame(false, "storage");
     const games = card("游戏目录");
     const rows = () => live<HTMLLIElement>(games, "li").map((li) => li.querySelector(`.${s.dirName}`)?.textContent);
     expect(rows()).toEqual(["HMCL", "PCL"]);
@@ -346,7 +357,7 @@ describe("游戏 · 其他文件夹", () => {
       let dirs = [dir("默认目录", CURRENT, true), dir("HMCL", "D:\\HMCL\\.minecraft")];
       ipc.overrides.set("list_game_directories", () => dirs);
       ipc.overrides.set("discover_game_directories", () => []);
-      await mountGame(reduced);
+      await mountGame(reduced, "storage");
       const games = card("游戏目录");
       const row = (name: string) => {
         const found = live<HTMLLIElement>(games, "li").find((li) => li.querySelector(`.${s.dirName}`)?.textContent === name);
@@ -375,6 +386,386 @@ describe("游戏 · 其他文件夹", () => {
       expect(added.style.opacity).toBe("0");
       expect(added.style.transform).toBe("");
     });
+  });
+});
+
+describe("游戏 · 新实例默认设置管理", () => {
+  function instancePicker(root: HTMLElement): HTMLButtonElement {
+    const found = [...root.querySelectorAll<HTMLButtonElement>('[role="combobox"]')].find(
+      (el) => el.getAttribute("aria-label") === "来源实例",
+    );
+    if (found === undefined) throw new Error("找不到实例选择下拉框");
+    return found;
+  }
+
+  /** 卡片里的设置行按标题取：行是标题上两层的那个元素（文字列之外是整行）。 */
+  function rowOf(root: HTMLElement, title: string): HTMLElement {
+    const heading = [...root.querySelectorAll<HTMLElement>("span")].find((el) => el.textContent === title && el.id.endsWith("-title"));
+    const row = heading?.parentElement?.parentElement;
+    if (row === null || row === undefined) throw new Error(`找不到设置行「${title}」`);
+    return row;
+  }
+
+  async function pickInstance(root: HTMLElement, label: string) {
+    await click(instancePicker(root));
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) => el.textContent === label);
+    if (option === undefined) throw new Error(`下拉列表中没有实例「${label}」`);
+    await click(option);
+  }
+
+  it("「当前默认设置」一行只有状态与「清除」，下拉、「保存为默认」与「应用到其他实例…」都在「来源实例」一行", async () => {
+    await mountGame();
+    const newInst = card("新实例");
+    const controls = (row: HTMLElement) => [...row.querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent?.trim());
+    const status = rowOf(newInst, "当前默认设置");
+    expect(status.textContent).toBe("当前默认设置暂无默认设置清除");
+    expect(controls(status)).toEqual(["清除"]);
+
+    const source = rowOf(newInst, "来源实例");
+    expect(source.textContent).toContain("从所选实例提取游戏设置，保存为默认设置或应用到其他实例。");
+    expect(controls(source)).toEqual(["来源实例", "保存为默认", "应用到其他实例…"]);
+
+    // 换来源不改状态一行：选中的实例不会被当成已保存的默认设置
+    await pickInstance(newInst, "1.21");
+    expect(instancePicker(newInst).textContent).toBe("1.21");
+    expect(status.textContent).toBe("当前默认设置暂无默认设置清除");
+  });
+
+  it("全局选择实例保存为默认设置、展示来源与已含文件，清除后恢复空状态并将焦点从「清除」移交到「保存为默认」", async () => {
+    await mountGame();
+    const newInst = card("新实例");
+    expect(rowOf(newInst, "当前默认设置").textContent).toContain("暂无默认设置");
+
+    const clear = buttonIn(newInst, "清除");
+    const save = buttonIn(newInst, "保存为默认");
+    const slot = clear.closest<HTMLElement>(`.${s.templateClearSlot}`);
+    if (slot === null) throw new Error("「清除」不在常驻占位槽里");
+    expect(slot.hasAttribute("inert")).toBe(true);
+    expect(slot.hasAttribute("data-hidden")).toBe(true);
+
+    // 选择游玩过的实例「1.21」并保存为默认设置
+    await pickInstance(newInst, "1.21");
+    expect(instancePicker(newInst).textContent).toBe("1.21");
+    await click(save);
+    expect(callsOf(ipc, "save_instance_as_template")).toEqual([{ id: "1.21" }]);
+    expect(newInst.textContent).toContain("取自「1.21」，");
+    expect(newInst.textContent).toContain("保存");
+    expect(newInst.textContent).toContain("包含文件：options.txt、servers.dat");
+    expect(slot.hasAttribute("inert")).toBe(false);
+    expect(slot.hasAttribute("data-hidden")).toBe(false);
+
+    // 焦点在「清除」上时点击清除：按钮仍挂在槽里占宽，进入 inert 隐藏态，焦点平滑移交到「保存为默认」
+    act(() => clear.focus());
+    expect(document.activeElement).toBe(clear);
+    await click(clear);
+    expect(callsOf(ipc, "clear_template")).toHaveLength(1);
+    expect(newInst.contains(clear)).toBe(true);
+    expect(slot.hasAttribute("inert")).toBe(true);
+    expect(slot.hasAttribute("data-hidden")).toBe(true);
+    expect(rowOf(newInst, "当前默认设置").textContent).toContain("暂无默认设置");
+    expect(document.activeElement).toBe(save);
+  });
+
+  it("来源实例为空（手放进数据目录的文件）时写出数据目录来源并列出实际文件；默认选中按 source_instance 回退，过滤安装中的实例", async () => {
+    const listed = await mockInvoke<InstanceDto[]>("list_instances");
+    // 第一个实例正在安装（应被过滤），第二个与第三个就绪
+    const [first, second, third] = listed;
+    ipc.overrides.set("list_instances", () =>
+      listed.map((i) => (i.id === first.id ? { ...i, activity: "installing" } : i)),
+    );
+    let currentTemplate: TemplateInfoDto = {
+      present: true,
+      files: [
+        { name: "options.txt", size: 2048 },
+        { name: "servers.dat", size: 512 },
+        { name: "optionsof.txt", size: 1024 },
+      ],
+      source_instance: third.id,
+      saved_at: Date.now() - 180_000,
+      enabled: true,
+    };
+    ipc.overrides.set("template_info", () => currentTemplate);
+
+    await mountGame();
+    const newInst = card("新实例");
+    // 默认选中优先取 source_instance（third.id）
+    expect(instancePicker(newInst).textContent).toBe(third.id);
+    expect(newInst.textContent).toContain(`取自「${third.id}」，3 分钟前保存`);
+    expect(newInst.textContent).toContain("包含文件：options.txt、servers.dat、optionsof.txt");
+
+    // 打开下拉：正在安装的 first.id 不在列表中
+    await click(instancePicker(newInst));
+    const optionNames = [...document.querySelectorAll<HTMLElement>('[role="option"]')].map((el) => el.textContent);
+    expect(optionNames).not.toContain(first.id);
+    expect(optionNames).toContain(second.id);
+    expect(optionNames).toContain(third.id);
+    await click(instancePicker(newInst));
+
+    // 换成手放进数据目录的无来源模板
+    currentTemplate = {
+      present: true,
+      files: [{ name: "options.txt", size: 1024 }],
+      source_instance: null,
+      saved_at: null,
+      enabled: true,
+    };
+    await act(async () => {
+      invalidate("template");
+      await settle(20);
+    });
+    expect(newInst.textContent).toContain("已保存默认设置文件（来自数据目录）");
+    expect(newInst.textContent).toContain("包含文件：options.txt");
+  });
+
+  it("空实例列表与全部实例安装中时：下拉框与「保存为默认」均禁用并给出清晰说明，点击不触发保存", async () => {
+    ipc.overrides.set("list_instances", () => []);
+    await mountGame();
+    const newInst = card("新实例");
+    const picker = instancePicker(newInst);
+    const save = buttonIn(newInst, "保存为默认");
+
+    expect(picker.disabled).toBe(true);
+    expect(picker.textContent).toBe("暂无可用实例");
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    expect(rowOf(newInst, "来源实例").textContent).toContain("当前游戏目录中暂无实例，新建或导入并启动一次游戏后即可提取。");
+
+    await click(save);
+    expect(callsOf(ipc, "save_instance_as_template")).toEqual([]);
+  });
+
+  it("目标实例正处于移动或改名忙碌态时「保存为默认」软禁用；默认设置读取出错时展示原因并可重试恢复", async () => {
+    const listed = await mockInvoke<InstanceDto[]>("list_instances");
+    const [target] = listed;
+    await mockInvoke("update_config", { selectedVersion: target.id });
+    ipc.overrides.set("list_instances", () => listed.map((i) => (i.id === target.id ? { ...i, activity: "moving" } : i)));
+    ipc.overrides.set("template_info", () => {
+      throw new Error("模板目录拒绝访问");
+    });
+
+    await mountGame();
+    const newInst = card("新实例");
+    expect(newInst.textContent).toContain("无法读取默认设置");
+    expect(newInst.textContent).toContain("模板目录拒绝访问");
+
+    const save = buttonIn(newInst, "保存为默认");
+    expect(instancePicker(newInst).textContent).toBe(target.id);
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    await click(save);
+    expect(callsOf(ipc, "save_instance_as_template")).toEqual([]);
+
+    ipc.overrides.delete("template_info");
+    const retry = buttonIn(newInst, "重试");
+    expect([retry.dataset.variant, retry.dataset.size]).toEqual(["ghost", "sm"]);
+    await click(retry);
+    expect(rowOf(newInst, "当前默认设置").textContent).toContain("暂无默认设置");
+  });
+
+  it("默认设置慢加载：300 ms 内保持不可见占位，超时后显示两行骨架，到达后同一刻切换为内容", async () => {
+    const pending = deferred<TemplateInfoDto>();
+    ipc.overrides.set("template_info", () => pending.promise);
+    await mountGame();
+    const newInst = card("新实例");
+    expect(newInst.querySelectorAll('[aria-busy="true"]')).toHaveLength(1);
+    expect(newInst.querySelectorAll("[data-pending]")).toHaveLength(1);
+
+    await wait(LOADING_DELAY_MS);
+    expect(newInst.querySelectorAll("[data-pending]")).toHaveLength(0);
+    expect(newInst.querySelectorAll('[aria-busy="true"]')).toHaveLength(1);
+
+    await act(async () => {
+      pending.resolve({ present: false, files: [], source_instance: null, saved_at: null, enabled: true });
+      await settle(20);
+    });
+    await wait(LOADING_DELAY_MS);
+    expect(newInst.querySelector('[aria-busy="true"]')).toBeNull();
+    expect(rowOf(newInst, "当前默认设置").textContent).toContain("暂无默认设置");
+  });
+});
+
+describe("游戏 · 要点保存的启动参数与窗口尺寸", () => {
+  const argsCard = () => card(launchCopy.launch);
+  const windowCard = () => card(launchCopy.window);
+  const marked = (root: HTMLElement) => root.textContent?.includes("未保存") === true;
+  const saveDisabled = (root: HTMLElement, label: string) => buttonIn(root, label).getAttribute("aria-disabled") === "true";
+
+  function field(label: string): HTMLInputElement | HTMLTextAreaElement {
+    const found = [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")].find((el) => el.getAttribute("aria-label") === label);
+    if (found === undefined) throw new Error(`找不到输入框「${label}」`);
+    return found;
+  }
+
+  function type(label: string, value: string) {
+    const input = field(label);
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")?.set;
+    if (setter === undefined) throw new Error("输入框没有赋值方法");
+    act(() => {
+      setter.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  async function pressEnter(label: string) {
+    act(() => {
+      field(label).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await flush();
+  }
+
+  const sizeSelect = () => {
+    const found = windowCard().querySelector<HTMLButtonElement>(`button[aria-label="${launchCopy.size}"]`);
+    if (found === null) throw new Error("找不到窗口尺寸下拉框");
+    return found;
+  };
+
+  /** 窗口卡里还在的宽高输入框的值；退场中的不算。 */
+  const sizeFields = () => [...windowCard().querySelectorAll<HTMLInputElement>("input")].filter((el) => el.closest("[inert]") === null).map((el) => el.value);
+
+  async function pickSize(label: string) {
+    await click(sizeSelect());
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) => el.closest("[data-exiting]") === null && el.textContent?.trim() === label);
+    if (option === undefined) throw new Error(`找不到窗口尺寸「${label}」`);
+    await click(option);
+  }
+
+  async function goTo(route: Parameters<NavApi["go"]>[0]) {
+    act(() => nav.go(route));
+    await flush();
+  }
+
+  /** 标签淡出走完。 */
+  const settleMark = () => stepFrames(30);
+
+  it("副标题说明有内容要保存后才生效，其他分区仍写更改立即生效", async () => {
+    await mountGame();
+    expect(document.querySelector("header p")?.textContent).toBe("游戏 · 多数更改立即生效，标有「未保存」的内容需保存后生效");
+    await goTo({ page: "settings", section: "storage" });
+    expect(document.querySelector("header p")?.textContent).toMatch(/ · 更改立即生效$/);
+  });
+
+  it("JVM 参数：没有改动时不能保存；改了之后换分区再回来，内容与标签都在；保存写入解析后的参数，标签消失", async () => {
+    await mountGame();
+    expect([marked(argsCard()), saveDisabled(argsCard(), launchCopy.saveArgs)]).toEqual([false, true]);
+
+    type(launchCopy.jvm, '-Xms1G "-Da=one two"');
+    expect([marked(argsCard()), saveDisabled(argsCard(), launchCopy.saveArgs)]).toEqual([true, false]);
+    expect(marked(windowCard())).toBe(false);
+
+    await goTo({ page: "settings", section: "storage" });
+    await goTo({ page: "settings", section: "game" });
+    expect(field(launchCopy.jvm).value).toBe('-Xms1G "-Da=one two"');
+    expect(marked(argsCard())).toBe(true);
+
+    await click(buttonIn(argsCard(), launchCopy.saveArgs));
+    await settleMark();
+    expect(callsOf(ipc, "update_config")).toEqual([{ globalJvmArgs: ["-Xms1G", "-Da=one two"] }]);
+    expect([marked(argsCard()), saveDisabled(argsCard(), launchCopy.saveArgs)]).toEqual([false, true]);
+
+    // 只把空格换成换行，解析出来的参数不变
+    type(launchCopy.jvm, '-Xms1G\n"-Da=one two"\n');
+    expect([marked(argsCard()), saveDisabled(argsCard(), launchCopy.saveArgs)]).toEqual([false, true]);
+  });
+
+  it("JVM 参数：引号没配对时算未保存、不能保存；重置后回到已保存的值，换分区再回来也不再出现", async () => {
+    await mountGame();
+    type(launchCopy.jvm, '"-Da=one');
+    expect([marked(argsCard()), saveDisabled(argsCard(), launchCopy.saveArgs)]).toEqual([true, true]);
+
+    await click(buttonIn(argsCard(), launchCopy.reset));
+    await settleMark();
+    expect([field(launchCopy.jvm).value, marked(argsCard())]).toEqual(["", false]);
+
+    await goTo({ page: "settings", section: "storage" });
+    await goTo({ page: "settings", section: "game" });
+    expect([field(launchCopy.jvm).value, marked(argsCard())]).toEqual(["", false]);
+    expect(callsOf(ipc, "update_config")).toEqual([]);
+  });
+
+  it("JVM 参数：写了 -Xmx 就说明会覆盖全部实例的内存设置，后面的引号还没配对时照旧；只写 -Xms 或删掉后不提示", async () => {
+    await mountGame();
+    const warned = () => [...argsCard().querySelectorAll<HTMLElement>('[data-tone="warn"]')].some((el) => el.closest("[inert]") === null && el.textContent === "此处的 -Xmx 将覆盖上方与全部实例的内存设置");
+    const seen = ["-Xms1G", "-Xms1G -Xmx8G", '-Xmx8G "-Da=one', '"-Xmx8G"', '"-Da=use -Xmx8G"', ""].map((value) => {
+      type(launchCopy.jvm, value);
+      return warned();
+    });
+    expect(seen).toEqual([false, true, true, true, false, false]);
+  });
+
+  it("窗口尺寸：不指定与选了预设时没有宽高输入与保存按钮，选自定义才出现", async () => {
+    await mountGame();
+    expect([sizeSelect().textContent?.trim(), sizeFields()]).toEqual([launchCopy.unspecified, []]);
+    expect(windowCard().textContent).not.toContain(launchCopy.saveSize);
+
+    await pickSize("1600 × 900");
+    expect([sizeSelect().textContent?.trim(), sizeFields()]).toEqual(["1600 × 900", []]);
+    expect(callsOf(ipc, "update_config")).toEqual([{ defaultResolution: { width: 1600, height: 900 } }]);
+
+    await pickSize(launchCopy.custom);
+    expect([sizeSelect().textContent?.trim(), sizeFields()]).toEqual([launchCopy.custom, ["1600", "900"]]);
+    expect(windowCard().textContent).toContain(launchCopy.saveSize);
+
+    await pickSize(launchCopy.unspecified);
+    expect([sizeSelect().textContent?.trim(), sizeFields()]).toEqual([launchCopy.unspecified, []]);
+    expect(callsOf(ipc, "update_config")).toHaveLength(2);
+  });
+
+  it("窗口尺寸：手填的值存下后正好是预设，输入收起，焦点交给下拉", async () => {
+    await mountGame();
+    await pickSize(launchCopy.custom);
+    type(launchCopy.width, "1920");
+    type(launchCopy.height, "1080");
+    act(() => field(launchCopy.height).focus());
+    await pressEnter(launchCopy.height);
+    expect(callsOf(ipc, "update_config")).toEqual([{ defaultResolution: { width: 1920, height: 1080 } }]);
+    expect([sizeSelect().textContent?.trim(), sizeFields()]).toEqual(["1920 × 1080", []]);
+    expect(document.activeElement).toBe(sizeSelect());
+  });
+
+  it("窗口尺寸：选了自定义就算未保存，离开设置页再回来仍在；按 Enter 保存后标签消失，没有改动时按 Enter 不写入", async () => {
+    await mountGame();
+    expect(marked(windowCard())).toBe(false);
+
+    await pickSize(launchCopy.custom);
+    expect([marked(windowCard()), saveDisabled(windowCard(), launchCopy.saveSize)]).toEqual([true, false]);
+    type(launchCopy.width, "1000");
+
+    await goTo({ page: "home" });
+    expect(document.querySelector("textarea")).toBeNull();
+    await goTo({ page: "settings", section: "game" });
+    expect([field(launchCopy.width).value, field(launchCopy.height).value, sizeSelect().textContent?.trim()]).toEqual(["1000", "720", launchCopy.custom]);
+    expect(marked(windowCard())).toBe(true);
+
+    await pressEnter(launchCopy.width);
+    await settleMark();
+    expect(callsOf(ipc, "update_config")).toEqual([{ defaultResolution: { width: 1000, height: 720 } }]);
+    expect([marked(windowCard()), saveDisabled(windowCard(), launchCopy.saveSize)]).toEqual([false, true]);
+
+    await pressEnter(launchCopy.width);
+    expect(callsOf(ipc, "update_config")).toHaveLength(1);
+  });
+
+  it("窗口尺寸：改到一半选了预设，草稿丢掉，写入的是预设", async () => {
+    await mountGame();
+    await pickSize(launchCopy.custom);
+    type(launchCopy.width, "1000");
+    await pickSize("1920 × 1080");
+    await settleMark();
+    expect(callsOf(ipc, "update_config")).toEqual([{ defaultResolution: { width: 1920, height: 1080 } }]);
+    expect([sizeSelect().textContent?.trim(), sizeFields(), marked(windowCard())]).toEqual(["1920 × 1080", [], false]);
+  });
+
+  it("保存失败：两张卡的草稿与标签都留着，可以再存", async () => {
+    await mountGame();
+    ipc.overrides.set("update_config", () => {
+      throw new IpcError("io", "配置写入失败");
+    });
+    await pickSize(launchCopy.custom);
+    type(launchCopy.width, "1000");
+    type(launchCopy.jvm, "-Xms1G");
+    await click(buttonIn(windowCard(), launchCopy.saveSize));
+    await click(buttonIn(argsCard(), launchCopy.saveArgs));
+    await settleMark();
+    expect([field(launchCopy.width).value, marked(windowCard()), saveDisabled(windowCard(), launchCopy.saveSize)]).toEqual(["1000", true, false]);
+    expect([field(launchCopy.jvm).value, marked(argsCard()), saveDisabled(argsCard(), launchCopy.saveArgs)]).toEqual(["-Xms1G", true, false]);
   });
 });
 
@@ -416,5 +807,12 @@ describe("游戏 · 样式约定", () => {
     expect(settingsCss).toContain(".dirRow:not([inert]) ~ .dirRow:not([inert])");
     expect(settingsCss).not.toMatch(/\.dirRow\s*\+\s*\.dirRow/);
     expect(decl(settingsCss, ".dirList", "position")).toBe("relative");
+  });
+
+  it("新实例默认设置的状态槽常驻至少两行高，来源一句单行截断实例名而不折行", () => {
+    expect(decl(settingsCss, ".templateStatus", "min-height")).toBe("calc(var(--sk-lh-small) * 2)");
+    expect(decl(settingsCss, ".templateSource", "display")).toBe("flex");
+    expect(decl(settingsCss, ".templateSource", "white-space")).toBe("nowrap");
+    expect(decl(settingsCss, ".templateSourceName", "text-overflow")).toBe("ellipsis");
   });
 });

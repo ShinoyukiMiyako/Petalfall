@@ -92,7 +92,7 @@
   pointer-events: none;
 }
 
-/* 夜樱的 bg-2 与卡面几乎同色，选中胶囊改用更亮一级的 bg-3，描边也提到 line-2 */
+/* 夜樱选中胶囊用比 bg-2 更亮一级的 bg-3，描边也提到 line-2：line 与 bg-3 几乎同色 */
 :global([data-sk-mode="night"]) .navPill {
   border-color: var(--sk-line-2);
   background: var(--sk-bg-3);
@@ -397,6 +397,88 @@
   line-height: var(--sk-lh-caption);
 }
 
+/* ---------------------------------------------------------------- 新实例默认设置 */
+
+/* 默认设置现状的槽：读取中（两行文字骨架）、已保存（来源一行 + 包含文件一行）、未保存都至少占两行高，读完与存清时不跳 */
+.templateStatus {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: calc(var(--sk-lh-small) * 2);
+}
+
+.templateStatusBody {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* 来源一句整行排开：只让最长 32 字的实例名按单行省略（悬停看全名），前后两段写全，不折成两行 */
+.templateSource {
+  display: flex;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.templateSourceName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.templateError {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sk-space-2);
+  min-width: 0;
+}
+
+.templateErrorHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+/* 下拉与它后面的按钮：包成一组，compact 档折到说明下方时整组靠右排开 */
+.templateControls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+/* 来源实例的下拉后面跟两三个按钮，一行排不下时按钮折到下一行，不去压窄下拉里的实例名 */
+.sourceControls {
+  flex-wrap: wrap;
+}
+
+/* 「清除」常驻占位：无默认设置时透明且带 inert 不可交互，存下或清除时左侧状态文字的宽度不变、不重新折行 */
+.templateClearSlot {
+  display: inline-flex;
+  flex: none;
+  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
+}
+
+.templateClearSlot[data-hidden] {
+  opacity: 0;
+  transition: opacity var(--sk-dur-out) var(--sk-ease-in);
+}
+
+.templateSelectHost {
+  display: inline-flex;
+  flex: 0 1 180px;
+  min-width: 0;
+}
+
+.templateSelect {
+  width: 180px;
+  max-width: 100%;
+}
+
 /* ---------------------------------------------------------------- Java */
 
 /* 「自动选择」在两列时也独占一整行 */
@@ -529,6 +611,11 @@
   flex-direction: column;
   gap: var(--sk-space-10);
   margin-top: var(--sk-space-18);
+}
+
+/* 间距算在警示自己的内边距里：不在场时不留空，退场抽出布局时也不下移 */
+.argsNotice {
+  padding-bottom: var(--sk-space-12);
 }
 
 .subsectionHead {
@@ -723,6 +810,11 @@
   font-size: var(--sk-fs-caption);
   line-height: 1.65;
   color: var(--sk-text-2);
+}
+
+/* 「须知与许可」的六行只是查阅文本的入口，行距比设置行收紧一档，不与上面的常用入口争高度 */
+.legalList .legalRow {
+  padding: var(--sk-space-8) 0;
 }
 
 /*
@@ -920,4 +1012,37 @@
  */
 .switchRow {
   border-bottom: 1px solid var(--sk-line);
+}
+
+.inlineActions,
+.backupLine {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+.backupLine {
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+
+.backupGroup {
+  display: grid;
+  gap: var(--sk-space-12);
+  border-top: thin solid var(--sk-line);
+  padding-top: var(--sk-space-12);
+  min-width: 0;
+}
+
+/* 与保存按钮同在 260 px 的一行里：放不下时先收窄，不把按钮挤到下一行 */
+.dimension {
+  flex: 1 1 8ch;
+  max-width: 9ch;
+}
+
+.envField {
+  flex: 1 1 15ch;
+  min-width: 0;
 }

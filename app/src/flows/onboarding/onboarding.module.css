@@ -90,8 +90,8 @@
 }
 
 /*
- * 叠层落在左栏 bg-2 上，text-2 只剩日樱 4.17:1、夜樱 4.39:1。可点回而步名是 text-2 的步（已跳过的、退回后还没再走到的）
- * 悬停时步名连同「已跳过」提到 text
+ * 叠层落在左栏 bg-2 上，text-2 只剩日樱 4.17:1、夜樱 3.75:1。可点回而步名是 text-2 的步（到过、但还没用「下一步」离开过的）
+ * 悬停时步名提到 text
  */
 .railItem:hover:not(:disabled) {
   background: var(--sk-fill-hover);
@@ -159,19 +159,6 @@
   font-size: var(--sk-fs-small);
   line-height: var(--sk-lh-small);
   font-weight: var(--sk-w-medium);
-}
-
-/* 跳过那一步时才挂上；进出由组件上的 popMark 驱动，这里不再另挂关键帧 */
-.railSkipped {
-  font-size: var(--sk-fs-caption);
-  line-height: var(--sk-lh-caption);
-  color: var(--sk-text-2);
-  /* 字色写在自己身上，不跟整行的字色过渡走：悬停变色时另配同一段过渡，与步名同拍 */
-  transition: color var(--sk-dur-hover) var(--sk-ease);
-}
-
-.railItem:hover:not(:disabled) .railSkipped {
-  color: var(--sk-text);
 }
 
 /* ---------------------------------------------------------------- 右栏：标题、步骤内容、底栏 */
@@ -266,18 +253,54 @@
 /*
  * 步骤内容在停留期间会从不溢出变成溢出（提示晚到、文件夹列表变长、登录后多出账户区）：滚动条槽常驻，
  * 出现滚动条时内容不收窄。槽伸进右栏的右内边距里，内容右缘仍与标题、底栏对齐。
+ * 纵向滚动会连横向一起裁切：左缘外扩 4px 再用等量内边距补回，贴左缘的卡片画在卡外的选中外环与焦点环留在裁切框里，内容左缘不动。
  */
 .scroll {
   flex: 1;
   min-height: 0;
+  margin-top: calc(-1 * var(--sk-space-4));
   margin-right: calc(-1 * var(--sk-scrollbar-size));
+  margin-left: calc(-1 * var(--sk-space-4));
+  padding-top: var(--sk-space-4);
+  padding-left: var(--sk-space-4);
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
 
 /*
+ * 下面还有内容时，底栏上沿渐隐一截，提示可以往下滚；滚到底时淡掉。贴在可视区下沿、不占高度，也不盖住滚动条。
+ * 深浅由滚动位置驱动：内容不溢出时滚动时间轴不生效，停在 opacity: 0。左边同样外扩，把外环也盖进渐隐里
+ */
+.scroll::after {
+  content: "";
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: block;
+  height: var(--sk-space-24);
+  margin-top: calc(-1 * var(--sk-space-24));
+  margin-left: calc(-1 * var(--sk-space-4));
+  background: var(--sk-surface);
+  mask-image: linear-gradient(to bottom, transparent, black);
+  opacity: 0;
+  pointer-events: none;
+  animation: moreBelow linear both;
+  animation-timeline: scroll();
+  animation-range: calc(100% - var(--sk-space-24)) 100%;
+}
+
+@keyframes moreBelow {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/*
  * 定位基准：退场中的按钮脱离布局后按这里定位，原地淡出。不能放在两侧按钮组上：右侧那组被推到右端、
- * 宽度随内容变，「跳过」离开时组从左侧收窄，退场层还按旧的左偏移摆，会落到主按钮上被盖住。底栏的左缘与上缘都不动
+ * 宽度随内容变，「跳过其余设置」离开时组从左侧收窄，退场层还按旧的左偏移摆，会落到主按钮上被盖住。底栏的左缘与上缘都不动
  */
 .footer {
   position: relative;
@@ -301,7 +324,7 @@
   display: flex;
 }
 
-/* 主按钮按「开始使用」加后置箭头定宽，每一步都是这个宽度：换到最后一步、点下后转圈时，左边的「跳过」都不被推走 */
+/* 主按钮按「开始使用」加后置箭头定宽，每一步都是这个宽度：换到最后一步、点下后转圈时，左边正在淡出的「跳过其余设置」不被推走 */
 .primaryAction {
   flex: none;
 }
@@ -553,20 +576,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-8);
-}
-
-/*
- * 「继续添加」的常驻槽：弹性盒让按钮不落在行框里，槽与按钮同高。点掉后按钮留在原处淡出，
- * 标题行的高度仍由它撑着，不从按钮高落到文字高。
- */
-.addMore {
-  display: flex;
-  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
-}
-
-.addMore[data-spent] {
-  opacity: 0;
-  transition: opacity var(--sk-dur-out) var(--sk-ease-in);
 }
 
 .accountChips {

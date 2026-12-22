@@ -31,6 +31,8 @@ export const SELECT_COPY = {
 /** 数字与标签的读屏名，以及加载器标签上的「原版」。 */
 export const READOUT_COPY = {
   vanilla: "原版",
+  /** 加载器标签：版本信息读不出来，说不出是哪种加载器。 */
+  loaderUnrecognized: "未识别",
   /** 分段控件带计数的项。 */
   segment: (label: string, count: number) => `${label}，${count} 个`,
   /** 数据块：amount 已带单位（「12.5 小时」）。 */
@@ -66,11 +68,15 @@ export const CALENDAR_COPY = {
   /** 图例两端。 */
   less: "少",
   more: "多",
+  /** 图例里每一档的时长范围，单位分钟：最低一档、中间各档、最高一档。 */
+  levelUnder: (max: number) => `不到 ${formatPlaytime(max)}`,
+  levelBetween: (min: number, max: number) => `${formatPlaytime(min)}至 ${formatPlaytime(max)}`,
+  levelFrom: (min: number) => `${formatPlaytime(min)}以上`,
 } as const;
 
 export const LOG_COPY = {
   level: { all: "全部", warn: "警告及以上", error: "错误" },
-  /** launcher 同时是日志行的来源一栏。 */
+  /** launcher 与 game 同时是日志行的来源一栏，也写进复制出去的文本。 */
   source: { all: "全部来源", launcher: APP_NAME, game: "游戏" },
   copy: "复制当前显示的日志",
   copied: (lines: number) => `已复制 ${lines} 行`,

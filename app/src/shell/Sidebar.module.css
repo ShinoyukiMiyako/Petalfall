@@ -14,7 +14,7 @@
   gap: var(--sk-space-6);
   box-sizing: border-box;
   width: 64px;
-  padding: var(--sk-space-10) 0;
+  padding: var(--sk-space-8) 0;
   border: 1px solid var(--sk-line);
   border-radius: var(--sk-r-xl);
   background: var(--sk-surface);
@@ -46,7 +46,7 @@
   display: grid;
   place-items: center;
   width: 100%;
-  height: 44px;
+  height: 42px;
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--sk-dur-hover) var(--sk-ease);
@@ -66,8 +66,8 @@
 }
 
 .selBlock {
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  height: 42px;
   border-radius: var(--sk-r);
   background: var(--sk-accent-soft);
   transition:
@@ -120,8 +120,8 @@
   display: inline-grid;
   place-items: center;
   box-sizing: border-box;
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  height: 42px;
   padding: 0;
   border: 0;
   border-radius: var(--sk-r);
@@ -207,15 +207,15 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: var(--sk-space-6);
+  gap: var(--sk-space-4);
   margin: 0;
   padding: var(--sk-space-4) 0;
   list-style: none;
 }
 
 .pin {
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  height: 42px;
   touch-action: none;
 }
 
@@ -266,7 +266,7 @@
 .pin::before {
   content: "";
   position: absolute;
-  inset: 2px;
+  inset: 1px;
   border-radius: 12px;
   box-shadow: var(--sk-shadow);
   opacity: 0;
@@ -319,14 +319,14 @@
 
 /*
  * ---- 矮窗口 ----
- * 常规间距下固定满额时胶囊内容高 587px，窗口矮于 659px 就放不下，第 5 个只露半截、要在列表里滚一下。
- * 这时胶囊行距与分隔线上下外边距各收一档（合计省 20px），最小窗口 640 高也放得下；659 及以上沿用常规间距。
+ * 常规间距下固定满额（含五个主导航与设置）时胶囊内容高 603px，窗口矮于 675px 就放不下。
+ * 这时胶囊行距与分隔线上下外边距收紧（合计省 40px），最小窗口 640 高也放得下；675 及以上沿用常规间距。
  * 固定列表自己的行距不收：拖动排序的步长 PIN_STEP 按它算。
  * 容器查询的条件里不能用自定义属性，阈值只能写字面值，它与常规间距的关系由 sidebar-layout 测试钉住。
  */
-@container sk-sidebar (height < 659px) {
+@container sk-sidebar (height < 675px) {
   .capsule {
-    gap: var(--sk-space-4);
+    gap: var(--sk-space-2);
   }
 
   .separator {

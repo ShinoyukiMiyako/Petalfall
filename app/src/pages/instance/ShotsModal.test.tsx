@@ -12,6 +12,7 @@ import { ShellProvider } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider } from "../../state/launcher";
 import { resources } from "../../state/resource";
+import { screenshotsKey } from "../../state/screenshots";
 import { keydown, render, setRect, stubMatchMedia, stubResizeObserver } from "../../test/dom";
 import type { IpcArgs, IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, deferred, instanceDto, resetRecorder, settle, type Deferred } from "../../test/launcher";
@@ -90,7 +91,10 @@ function subtitle(): string {
 }
 
 function button(text: string): HTMLButtonElement {
-  const found = [...dialog().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.getAttribute("aria-label") === text || b.textContent?.trim() === text);
+  // 会换字的按钮把几条文案叠在一格里，看得见的只有标着 data-current 的那条
+  const found = [...dialog().querySelectorAll<HTMLButtonElement>("button")].find(
+    (b) => b.getAttribute("aria-label") === text || b.textContent?.trim() === text || b.querySelector("[data-current]")?.textContent === text,
+  );
   if (found === undefined) throw new Error(`弹窗里没有按钮「${text}」`);
   return found;
 }
@@ -290,6 +294,44 @@ describe("截图窗口：照片展开和返回", () => {
   });
 });
 
+describe("截图窗口：标题行的「选择」", () => {
+  const selecting = () => dialog().querySelector(`.${styles.gridInner}`)?.hasAttribute("data-selecting");
+
+  it("进多选后一张没选也留在多选里，点图是勾选；「完成」清空勾选并退出，点图又是打开大图", async () => {
+    await openModal({ kind: "grid" });
+    expect(selecting()).toBe(false);
+
+    act(() => button("选择").click());
+    expect(selecting()).toBe(true);
+    expect(dialog().textContent).toContain("已选 0 张");
+    expect(button("移至回收站").disabled).toBe(true);
+
+    const tile = button(`选择 ${momentOf(1)} 的截图`);
+    act(() => tile.click());
+    expect(tile.getAttribute("aria-pressed")).toBe("true");
+    expect(dialog().textContent).toContain("已选 1 张");
+    expect(button("移至回收站").disabled).toBe(false);
+
+    act(() => button("取消选择").click());
+    expect(dialog().textContent).toContain("已选 0 张");
+    expect(selecting()).toBe(true);
+
+    act(() => tile.click());
+    act(() => button("完成").click());
+    expect(selecting()).toBe(false);
+    expect(dialog().textContent).not.toContain("已选");
+    act(() => button(`查看 ${momentOf(1)} 的截图`).click());
+    expect(subtitle()).toMatch(/^2 \/ 3 · /);
+    expect(() => button("选择")).toThrow();
+  });
+
+  it("没有截图时不给「选择」", async () => {
+    shots = [];
+    await openModal({ kind: "grid" });
+    expect(() => button("选择")).toThrow();
+  });
+});
+
 describe("截图窗口：批量移至回收站", () => {
   it("移走后焦点交给原位置上留下的那一张：等重读的列表回来再交，它挪到上一行也照样交到", async () => {
     shots = seed(8);
@@ -312,5 +354,24 @@ describe("截图窗口：批量移至回收站", () => {
     listing.resolve(shots.map((s) => ({ ...s })));
     await flush();
     expect(focused().getAttribute("aria-label")).toBe(`查看 ${momentOf(4)} 的截图`);
+  });
+
+  it("移走后，列表里别的实例也重读截图：它们可能共用同一个截图文件夹", async () => {
+    ipc.overrides.set("list_instances", () => [instanceDto(ID), instanceDto("樱花创造")]);
+    await openModal({ kind: "view", fileName: "shot-1.png" });
+    let reads = 0;
+    const stop = resources.subscribe(
+      screenshotsKey("樱花创造"),
+      async () => (reads += 1),
+      () => undefined,
+    );
+    await flush();
+    expect(reads).toBe(1);
+
+    act(() => button("移至回收站").click());
+    await flush();
+    expect(callsOf(ipc, "trash_screenshots")).toEqual([{ id: ID, fileNames: ["shot-1.png"] }]);
+    expect(reads).toBe(2);
+    stop();
   });
 });

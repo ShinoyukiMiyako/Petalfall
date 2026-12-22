@@ -1,7 +1,7 @@
 // 截图的画布：缩略图按 16:9 的框裁切铺满，大图在给定的框里完整显示。图经材质协议取来，解码成位图画进 Canvas
 // （CSP 只放行本源的 <img>，见 ui/remote-image）。
 
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { coverRect, prepareDisplayCanvas, useDevicePixelRatio } from "../../art/illustrations/canvas";
 import { Icon } from "../../art/Icon";
 import { shotColumns } from "../../domain/screenshots";
@@ -14,11 +14,17 @@ import styles from "./shots.module.css";
 /** 后端缩略图的长边：照原样解码，格子再大再小都不重解，缩放只重画。 */
 const THUMB_EDGE = 480;
 
+/** 截图缩略图提前约 4 行进入预取范围，正常滚动时在进视口前即完成解码。 */
+const SHOT_PRELOAD_MARGIN_PX = 640;
+
 /**
- * 缩略图格子在视口附近停够这么久才取。后端第一次取时现做缩略图、同时做的张数有限，截图很多时快速滚动，
+ * 缩略图格子在预取范围里停够这么久才取。后端第一次取时现做缩略图、同时做的张数有限，截图很多时拖拽滚动条飞速掠过，
  * 途经的格子一进范围就取的话都排进了队，停下来的那几格要等前面的做完才出图。
  */
-const THUMB_DWELL_MS = 150;
+const THUMB_DWELL_MS = 120;
+
+/** 本机已缓存的 JPEG 缩略图几毫秒即回，不闪扫光骨架；只有首次生成大图缩略图超过此时长才显出扫光并交叉淡入。 */
+const SHIMMER_DELAY_MS = 180;
 
 /** 把位图按 cover 裁切画满 width × height（CSS 像素）；bitmap 为 null 时这块画布不在，不画。 */
 function useDrawCover(canvas: RefObject<HTMLCanvasElement | null>, bitmap: ImageBitmap | null, width: number, height: number, dpr: number): void {
@@ -64,16 +70,36 @@ export function ShotThumb({ url, width, height, className }: { url: string; widt
   const ref = useRef<HTMLSpanElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const dpr = useDevicePixelRatio();
-  const near = useNearViewport(ref, THUMB_DWELL_MS);
-  const image = useRemoteImage(url, near, THUMB_EDGE);
+  const near = useNearViewport(ref, THUMB_DWELL_MS, SHOT_PRELOAD_MARGIN_PX);
+  const image = useRemoteImage(url, near, THUMB_EDGE, "thumb", true);
+  const [trackedUrl, setTrackedUrl] = useState(url);
+  const [shimmerShown, setShimmerShown] = useState(false);
   const [revealed, setRevealed] = useState(false);
+  if (trackedUrl !== url) {
+    setTrackedUrl(url);
+    setShimmerShown(false);
+    setRevealed(false);
+  }
+  const waiting = near && image.status !== "ready" && image.status !== "failed";
+  useEffect(() => {
+    if (!waiting || shimmerShown) return;
+    const timer = setTimeout(() => setShimmerShown(true), SHIMMER_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [waiting, shimmerShown]);
+
   useDrawCover(canvas, readyBitmap(image), width, height, dpr);
   const view = image.status === "failed" ? "fallback" : image.status === "ready" ? "image" : near ? "loading" : "pending";
+  const showSkeleton = (view === "loading" && shimmerShown) || (view === "image" && shimmerShown && !revealed);
 
   return (
     <span ref={ref} className={cx(styles.thumb, className)} data-view={view} data-shot-thumb-url={url} aria-hidden="true">
-      {(view === "loading" || (view === "image" && !revealed)) && <Skeleton shape="block" width="100%" height="100%" radius="sm" className={styles.shimmer} />}
-      {view === "image" && <canvas ref={canvas} className={styles.canvas} onAnimationEnd={() => setRevealed(true)} />}
+      {showSkeleton && <Skeleton shape="block" width="100%" height="100%" radius="sm" className={styles.shimmer} />}
+      {view === "image" &&
+        (shimmerShown ? (
+          <canvas ref={canvas} className={styles.canvas} onAnimationEnd={() => setRevealed(true)} />
+        ) : (
+          <canvas ref={canvas} className={styles.canvasStill} />
+        ))}
       {view === "fallback" && <Icon name="image" size={24} />}
     </span>
   );
@@ -105,7 +131,7 @@ export function ShotFull({
   // 解码上限按 512 一档取整：拖动窗口改尺寸时不每一像素都重新解一遍原图
   const edge = Math.ceil((Math.max(box.width, box.height) * dpr) / 512) * 512;
   const full = useRemoteImage(url, true, edge);
-  const thumb = useRemoteImage(thumbUrl, true, THUMB_EDGE);
+  const thumb = useRemoteImage(thumbUrl, true, THUMB_EDGE, "thumb", true);
   const natural = size ?? (full.status === "ready" ? { width: full.naturalWidth, height: full.naturalHeight } : thumb.status === "ready" ? { width: thumb.naturalWidth, height: thumb.naturalHeight } : preview ?? { width: 16, height: 9 });
   const scale = Math.min(box.width / natural.width, box.height / natural.height, 1);
   const width = Math.max(1, Math.round(natural.width * scale));

@@ -11,6 +11,8 @@
   gap: var(--sk-space-10);
   width: var(--toasts-width);
   max-width: calc(100% - var(--sk-space-32));
+  /* 通知按栈宽决定要不要收成窄条，见 Toast.module.css */
+  container: sk-toasts / inline-size;
   /*
    * 落点换角时整栈在新角淡入，不做跨屏位移：两个角各用一个动画名，换角就是换名，换名浏览器就重播。
    * 名字单列一条，换角的规则只改名字
@@ -33,6 +35,41 @@
   animation-name: toastsAtAside;
 }
 
+/* 开着的弹窗的档位宽，与 Modal.module.css 的 --modal-width 相同；叠了两层时后面的规则盖过前面的，按较宽的那层算 */
+:global(:root:has([data-sk-modal-layer="sm"]:not([data-exiting]))) .region {
+  --toasts-modal: 420px;
+}
+
+:global(:root:has([data-sk-modal-layer="md"]:not([data-exiting]))) .region {
+  --toasts-modal: 560px;
+}
+
+:global(:root:has([data-sk-modal-layer="lg"]:not([data-exiting]))) .region {
+  --toasts-modal: 760px;
+}
+
+:global(:root:has([data-sk-modal-layer="xl"]:not([data-exiting]))) .region {
+  --toasts-modal: 940px;
+}
+
+/*
+ * 弹窗开着时通知只占弹窗左侧的留白，不压面板里的控件。通知至少要 220 宽才读得成句，留白不够就收成 44 宽的一条（图标加内边距），
+ * 连它也放不下时再收成 8 宽的色条并往窗口边挪 8；弹窗一关，栈回右下角按平时的宽度展开。
+ * 「够不够」写成（差值 × 999）夹在两个宽度之间：差值为负取窄的一头，为正取宽的一头
+ */
+:global(:root:has([data-sk-modal-layer]:not([data-exiting]))) .region {
+  --toasts-gutter: max(var(--sk-space-24), 50% - var(--toasts-modal) / 2);
+  --toasts-fold: clamp(8px, (var(--toasts-gutter) - 68px) * 999, 44px);
+  --toasts-fit: min(var(--toasts-gutter) - var(--sk-space-28), var(--toasts-width));
+  width: clamp(var(--toasts-fold), (var(--toasts-gutter) - 248px) * 999, var(--toasts-fit));
+  margin-left: clamp(-8px, (var(--toasts-gutter) - 68px) * 999, 0px);
+}
+
+/* 收起时指针移上去按平时的宽度展开，移开收回：弹窗里的操作失败时不必先关弹窗才看得到原因。没收起的不变宽 */
+:global(:root:has([data-sk-modal-layer]:not([data-exiting]))) .region:hover {
+  width: max(var(--toasts-fit), min((248px - var(--toasts-gutter)) * 999, var(--toasts-width)));
+}
+
 /*
  * 两个关键帧内容相同，只是名字不同。起点平时是 0；接力换回原角时那一角上一次的拷贝还没淡完，
  * 脚本拿掉它，经 --toasts-enter-from 让容器从它此刻的透明度接着淡入
@@ -50,7 +87,7 @@
 }
 
 /*
- * 换角时旧角留下的那一份拷贝：钉在旧角原地淡出，几何与 .region 在那个角时相同，宽度由脚本照抄容器此刻的 --toasts-width。
+ * 换角时旧角留下的那一份拷贝：钉在旧角原地淡出，几何与 .region 在那个角时相同，宽度与左外边距由脚本照抄容器在那个角最后画出来的。
  * 不带 .region 类，落点规则管不到它。从容器此刻的透明度（--toasts-ghost-from）起淡出：接力换角时容器的淡入还没走完
  */
 .ghost {
@@ -60,8 +97,8 @@
   flex-direction: column;
   justify-content: flex-end;
   gap: var(--sk-space-10);
-  width: var(--toasts-width);
   max-width: calc(100% - var(--sk-space-32));
+  container: sk-toasts / inline-size;
   animation: toastsLeaveCorner var(--sk-dur-out) var(--sk-ease-in) forwards;
 }
 

@@ -19,18 +19,58 @@
   min-width: 0;
 }
 
-.stepBar {
+/*
+ * 底栏按钮左边的原因：占满余下的宽度、靠右贴着按钮。width: 0 让它不参与按钮组的整行宽度，
+ * 原因再长也不把按钮组挤到第二行；最多两行，与按钮同高，换一条原因底栏不变高
+ */
+.footReason {
   display: flex;
+  flex: 1 1 0;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--sk-space-12);
-  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--sk-space-4);
+  width: 0;
+  min-width: 0;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  text-align: right;
 }
 
-.stepIndicator {
-  display: flex;
-  align-items: center;
-  gap: var(--sk-space-8);
+.footReason[data-flagged] {
+  color: var(--sk-danger);
+}
+
+.footReason > svg {
+  flex: none;
+}
+
+.footReasonText {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* 点了跳到要改的字段：靠下划线认出能点 */
+.footJump {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--sk-r-xs);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  outline: none;
+  cursor: pointer;
+}
+
+.footJump:focus-visible {
+  box-shadow: var(--sk-focus);
 }
 
 .grid2 {

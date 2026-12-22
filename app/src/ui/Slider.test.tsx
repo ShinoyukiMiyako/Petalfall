@@ -306,6 +306,18 @@ describe("圆钮与填充的样式", () => {
     expect(ruleOf(".knob")).toContain("width: var(--slider-thumb);");
   });
 
+  it("禁用时只淡化命中区（轨道、填充与圆钮），不碰读数与刻度：正文色与 text-2 照原样", () => {
+    const faded = [...css.matchAll(/(?:^|\n)([^{}\n]*\[data-disabled\][^{}]*)\{([^}]*)\}/g)].filter(([, , body]) => /(^|\s)opacity:/.test(body)).map(([, selector]) => selector.trim());
+    expect(faded).toEqual([".slider[data-disabled] .control"]);
+    expect(ruleOf(".slider[data-disabled] .control")).toContain("opacity: var(--sk-disabled);");
+    expect(ruleOf(".value")).toContain("color: var(--sk-text);");
+    expect(ruleOf(".marks")).toContain("color: var(--sk-text-2);");
+    // 读数与刻度都在命中区之外，不会跟着它一起淡
+    const { control } = mount({ initial: 20, disabled: true, marks: [{ value: 100, label: "上限" }] }, spies());
+    expect(control.textContent).toBe("");
+    expect(control.parentElement?.parentElement?.textContent).toBe("20 个上限");
+  });
+
   /** 规则里 translate 的横向分量（calc 的参数）。 */
   function translateX(selector: string): string {
     const found = /translate: calc\((.*)\) 0;/.exec(ruleOf(selector));

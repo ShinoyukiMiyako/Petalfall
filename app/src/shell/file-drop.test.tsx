@@ -8,7 +8,7 @@ import type { LocalFileDto } from "../ipc/local-files";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
 import { render, stubResizeObserver, type Rendered } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
-import { bootOverrides, resetRecorder, settle } from "../test/launcher";
+import { bootOverrides, instanceDto, resetRecorder, settle } from "../test/launcher";
 import { DropHint } from "./DropHint";
 import { fileExtension, importableFiles, isFileOfKind } from "./file-drop";
 import { OverlayRoot } from "./overlay";
@@ -141,22 +141,49 @@ describe("窗口级拖放：外壳自己处理", () => {
     expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toEqual([["warning", DROP_COPY.notImportable.title, DROP_COPY.notImportable.body]]);
   });
 
-  it("没有页面收 .jar 时拖进 .jar：不显示提示；松开后不导航，说明要到实例的 Mod 页，不再说它不是整合包", async () => {
+  it.each([
+    ["选中的实例带加载器：放进它，不是列表里的第一个", "Forge", "Forge"],
+    ["选中的是原版：放进第一个带加载器的", "Vanilla", "Fabric"],
+  ])("没有页面收 .jar 时拖进 .jar：提示添加 Mod，松开后导航到实例页。%s", async (_, selected, target) => {
+    bootOverrides(ipc, {
+      instances: [
+        instanceDto("Vanilla"),
+        instanceDto("Fabric", { loaders: [{ kind: "fabric", version: "0.16.10" }] }),
+        instanceDto("Forge", { loaders: [{ kind: "forge", version: "52.0.1" }] }),
+      ],
+    });
     await mount();
+    await act(async () => {
+      await launcher.actions.selectInstance(selected);
+      await settle();
+    });
     fire({ type: "enter", content: { kind: "files", paths: [JAR] } });
-    expect(shell.fileDropHint).toBeNull();
+    expect(shell.fileDropHint).toBe("mods");
     fire({ type: "drop", content: { kind: "files", paths: [JAR, JAR_B] } });
-    expect(nav.route).toEqual({ page: "home" });
-    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toEqual([["warning", DROP_COPY.jarElsewhere.title, DROP_COPY.jarElsewhere.body]]);
+    expect(nav.route).toEqual({
+      page: "instance",
+      id: target,
+      tab: "mods",
+      place: { kind: "mods", paths: [JAR, JAR_B] },
+    });
+    expect(launcher.state.toasts).toEqual([]);
   });
 
-  it("没有页面收 .jar 时 .jar 和整合包一起拖进来：照常导入整合包", async () => {
+  it("没有页面收 .jar 时 .jar 和整合包一起拖进来：照常导入整合包，写明有几个 .jar 没有添加", async () => {
     await mount();
     fire({ type: "enter", content: { kind: "files", paths: [JAR, PACK] } });
     expect(shell.fileDropHint).toBe("import");
-    await drop([JAR, PACK]);
+    await drop([JAR, PACK, JAR_B]);
     expect(nav.route).toEqual({ page: "discover", importFile: PACK });
-    expect(launcher.state.toasts).toEqual([]);
+    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toEqual([["warning", DROP_COPY.jarsSkipped(2), DROP_COPY.jarsSkippedBody]]);
+  });
+
+  it("没有页面收 .jar 时 .jar 和资源包一起拖进来：资源包照常问放进哪个实例，写明 .jar 没有添加", async () => {
+    ipc.overrides.set("identify_local_file", () => ({ kind: "resource_pack", folder: null }));
+    await mount();
+    await drop([JAR, "D:\\Downloads\\Faithful.zip"]);
+    expect(nav.route).toMatchObject({ page: "instance", tab: "resources", place: { kind: "packs", files: [{ path: "D:\\Downloads\\Faithful.zip", kind: "resource_pack" }] } });
+    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toEqual([["warning", DROP_COPY.jarsSkipped(1), DROP_COPY.jarsSkippedBody]]);
   });
 
   it("有浮层打开时外壳不处理：不提示、不导航、不提醒", async () => {
@@ -482,7 +509,12 @@ describe("窗口级拖放：页面收 .jar", () => {
     fire({ type: "drop", content: { kind: "files", paths: [JAR] } });
     expect(inner.onDrop).toHaveBeenCalledTimes(1);
     expect(outer.onDrop).toHaveBeenCalledTimes(1);
-    expect(toastsNow()).toEqual([["warning", DROP_COPY.jarElsewhere.title, DROP_COPY.jarElsewhere.body]]);
+    expect(nav.route).toEqual({
+      page: "instance",
+      id: expect.any(String),
+      tab: "mods",
+      place: { kind: "mods", paths: [JAR] },
+    });
   });
 });
 
@@ -642,12 +674,41 @@ describe("窗口级拖放：.zip 按内容分流", () => {
     expect(nav.route).toEqual({ page: "home" });
   });
 
+  it("停在安装中的实例页：说明它正在安装，留在原处，不换到别的实例；几个存档一起拖入也不说打开了其中一个", async () => {
+    bootOverrides(ipc, { instances: [instanceDto("安装中的", { activity: "installing" }), instanceDto("能放的")] });
+    await mount();
+    act(() => nav.go({ page: "instance", id: "安装中的", tab: "resources" }));
+    const reason = "安装任务正在写入此实例的文件夹，完成后才能添加文件";
+    await drop([RES, SHADER]);
+    await drop([DATA]);
+    await drop([WORLD, WORLD_B]);
+    expect(nav.route).toEqual({ page: "instance", id: "安装中的", tab: "resources" });
+    expect(toastsNow()).toEqual([
+      ["warning", "当前无法添加资源包或光影", reason],
+      ["warning", "当前无法添加数据包", reason],
+      ["warning", "当前无法导入存档", reason],
+    ]);
+
+    // 离开它的页面后照常放进能放的实例
+    act(() => nav.go({ page: "library" }));
+    await drop([RES]);
+    expect(nav.route).toMatchObject({ page: "instance", id: "能放的", tab: "resources", place: { kind: "packs" } });
+  });
+
   it("没有能放的实例时说明要先新建实例，不导航", async () => {
     bootOverrides(ipc, { instances: [] });
     await mount();
     await drop([WORLD]);
     expect(nav.route).toEqual({ page: "home" });
     expect(toastsNow()).toEqual([["warning", DROP_COPY.noInstance.title, DROP_COPY.noInstance.body]]);
+  });
+
+  it("没有能放的实例时拖入 .jar 说的是同一条，正文列着 Mod", async () => {
+    bootOverrides(ipc, { instances: [] });
+    await mount();
+    await drop([JAR]);
+    expect(nav.route).toEqual({ page: "home" });
+    expect(toastsNow()).toEqual([["warning", "暂无可用的实例", "Mod、存档、资源包、光影与数据包需要放入实例。请先新建实例"]]);
   });
 
   it("种类分属不止一处时一个都不处理，写明各是哪种", async () => {

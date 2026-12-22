@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @module-tag heavy-page
 // 实例页「资源」标签：整页挂上实例详情，经替身 IPC 断言资源包的显示顺序、发给后端的加载顺序、光影只启用一个、
 // 设置文件不在时的说明，以及拖进窗口的 .zip 交给添加命令。
 import { act, type ReactNode } from "react";
@@ -20,7 +21,7 @@ import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, emit, instanceDto, resetRecorder, settle } from "../../test/launcher";
 import { MORE_MENU_LABEL } from "../../ui/MoreMenu";
 import { RemoteImageProvider } from "../../ui/remote-image";
-import { PAGE_COPY, RESOURCES_COPY } from "./copy";
+import { DATA_PACK_COPY, OVERVIEW_COPY, PAGE_COPY, RESOURCES_COPY } from "./copy";
 import InstancePage from "./index";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -101,8 +102,11 @@ function list(label: string): HTMLElement {
 /** 列表里按显示顺序的行标题。 */
 const rowNames = (label: string) => [...list(label).querySelectorAll(":scope > li")].map((li) => li.querySelector('[class*="title"]')?.textContent);
 
+/** 正在退场的（inert）不算：「检查更新」换成「全部更新」时旧的那个还在原处淡出。 */
 function control(name: string, root: ParentNode = document): HTMLElement {
-  const found = [...root.querySelectorAll<HTMLElement>("button, [role='menuitem']")].find((el) => el.getAttribute("aria-label") === name || el.textContent === name);
+  const found = [...root.querySelectorAll<HTMLElement>("button, [role='menuitem']")].find(
+    (el) => el.closest("[inert]") === null && (el.getAttribute("aria-label") === name || el.textContent === name),
+  );
   if (found === undefined) throw new Error(`找不到控件 ${name}`);
   return found;
 }
@@ -149,6 +153,7 @@ beforeEach(() => {
     shader_settings: true,
   };
   // 后端照写进去的设置重读：启用列表按加载顺序记位置，光影只留一个
+  ipc.overrides.set("list_instance_content", () => ({ worlds: [], resource_packs: [], shader_packs: [] }));
   ipc.overrides.set("list_packs", () => structuredClone(packs));
   ipc.overrides.set("set_resource_packs", (args) => {
     const enabled = args.enabled as string[];
@@ -164,6 +169,37 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe("存档数据包", () => {
+  it("无存档时说明如何创建，发现页仍会选中本实例和数据包分类", async () => {
+    await open();
+    expect(document.body.textContent).toContain(RESOURCES_COPY.noWorldsBody);
+    await click(control(RESOURCES_COPY.findDataPacks));
+    expect(nav.route).toMatchObject({ page: "discover", kind: "datapack", forInstance: ID });
+  });
+
+  it("按最近游玩排序，展开后用同名存档各自的文件夹打开管理弹窗", async () => {
+    const worlds = Array.from({ length: 6 }, (_, index) => ({
+      dir_name: `save-${index}`, name: "Island", level_status: "ok", level_error: null, mode: "survival",
+      last_played: 1000 + index, game_version: null, size_bytes: 1024, modified_at: null,
+    }));
+    ipc.overrides.set("list_instance_content", () => ({ worlds, resource_packs: [], shader_packs: [] }));
+    ipc.overrides.set("list_data_packs", () => ({ recorded: true, packs: [] }));
+    await open();
+    expect(callsOf(ipc, "list_instance_content")).toEqual([{ id: ID }]);
+    const rows = list(RESOURCES_COPY.dataPackTitle);
+    expect(rows.children).toHaveLength(5);
+    expect(rows.firstElementChild?.textContent).toContain("save-5");
+    expect(rows.textContent).not.toContain("save-0");
+    expect(callsOf(ipc, "list_data_packs")).toEqual([]);
+
+    await click(control(OVERVIEW_COPY.expandWorlds(1)));
+    expect(rows.children).toHaveLength(6);
+    await click(control(RESOURCES_COPY.manageDataPacksLabel("save-0"), rows));
+    expect(callsOf(ipc, "list_data_packs")).toEqual([{ id: ID, world: "save-0" }]);
+    expect(document.querySelector('[role="dialog"]:not([inert]) h2')?.textContent).toBe(DATA_PACK_COPY.modalTitle("Island"));
+  });
 });
 
 describe("资源包", () => {
@@ -296,6 +332,16 @@ describe("来源与更新", () => {
     // 已在排队的不再排
     await click(control(RESOURCES_COPY.updateAll(1)));
     expect(callsOf(ipc, "install_resource")).toHaveLength(1);
+  });
+
+  it("焦点在「检查更新」上时查到更新：焦点交给换上来的「全部更新」，不掉回页面开头", async () => {
+    ipc.overrides.set("check_pack_updates", () => checkResult([]));
+    await open();
+    const check = control(RESOURCES_COPY.checkUpdates);
+    check.focus();
+    ipc.overrides.set("check_pack_updates", () => checkResult(origins));
+    await click(check);
+    expect(document.activeElement).toBe(control(RESOURCES_COPY.updateAll(1)));
   });
 
   it("工程只有一份、又是共用目录的别的实例在用的：行上写可另装，点「另装」先确认再排安装；不算更新，不进全部更新与标签计数", async () => {
@@ -483,10 +529,23 @@ it("从本地添加：一次选中的几个 .zip 一起交给添加命令", asyn
   vi.mocked(pickFiles).mockClear();
   vi.mocked(pickFiles).mockResolvedValueOnce(["D:\\下载\\Faithful.zip", "D:\\下载\\Stay True.zip"]);
   await open();
-  await click(control(RESOURCES_COPY.addLocal));
+  await click(control(RESOURCES_COPY.addResource));
   await click(control(RESOURCES_COPY.addZip));
   expect(vi.mocked(pickFiles)).toHaveBeenCalledTimes(1);
   expect(callsOf(ipc, "add_local_packs")).toEqual([{ id: ID, paths: ["D:\\下载\\Faithful.zip", "D:\\下载\\Stay True.zip"] }]);
+});
+
+it("实例被任务占着时，「添加光影」菜单里从本地添加带原因禁用，去发现页照常可用", async () => {
+  bootOverrides(ipc, { instances: [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], activity: "renaming" })] });
+  vi.mocked(pickFiles).mockClear();
+  await open();
+  await click(control(RESOURCES_COPY.addShader));
+  expect(control(RESOURCES_COPY.addZip).getAttribute("aria-disabled")).toBe("true");
+  expect(control(RESOURCES_COPY.addFolder).getAttribute("aria-disabled")).toBe("true");
+  await click(control(RESOURCES_COPY.addZip));
+  expect(vi.mocked(pickFiles)).not.toHaveBeenCalled();
+  await click(control(RESOURCES_COPY.findShader));
+  expect(nav.route).toEqual({ page: "discover", kind: "shader", forInstance: ID });
 });
 
 it("停在资源标签时拖进窗口、认出是资源包的 .zip 交给添加命令，按结果给通知", async () => {

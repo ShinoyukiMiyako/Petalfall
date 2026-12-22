@@ -85,7 +85,7 @@ export const CRASH_CATEGORY_TEXT = {
     label: "OptiFine incompatible",
     title: "OptiFine is incompatible with the current loader",
     explain:
-      "The log indicates that OptiFine doesn't match this instance's loader version. OptiFine only supports specific versions of Forge, and on Fabric and Quilt it also needs a separate adapter mod.",
+      "The log indicates that OptiFine doesn't match this instance's loader version. OptiFine only supports specific versions of Forge and NeoForge, and on Fabric and Quilt it also needs a separate adapter mod.",
   },
   native_library_missing: {
     label: "Missing native library",
@@ -97,11 +97,17 @@ export const CRASH_CATEGORY_TEXT = {
     title: "Intel integrated graphics driver error",
     explain: "The log points to the Intel integrated graphics driver. Update the driver first, then try switching the game to the dedicated graphics card.",
     explainNamed: (file) => `The log points to ${file}, an Intel integrated graphics driver file. Update the driver first, then try switching the game to the dedicated graphics card.`,
+    cause: "The log points to the Intel integrated graphics driver.",
+    causeNamed: (file) => `The log points to ${file}, an Intel integrated graphics driver file.`,
   },
   graphics_driver: {
     label: "Graphics driver",
-    title: "Graphics driver or OpenGL unavailable",
+    title: "Graphics driver or graphics API unavailable",
     explain: "The game couldn't create a window. This usually happens when the graphics driver is too old, or when the game runs on integrated graphics.",
+    explainNamed: (file) => `The log points to ${file}, a graphics driver file. Update the driver first, then try switching the game to the dedicated graphics card.`,
+    explainNvidia: (file) => `The log points to ${file}, an NVIDIA graphics driver file. Update the graphics driver, then try again.`,
+    cause: "The game couldn't create a window. This usually happens when the graphics driver is too old, or when the game runs on integrated graphics.",
+    causeNamed: (file) => `The log points to ${file}, a graphics driver file.`,
   },
   corrupted_jar: {
     label: "Damaged file",
@@ -116,8 +122,8 @@ export const CRASH_CATEGORY_TEXT = {
   jvm_args_invalid: {
     label: "Invalid JVM arguments",
     title: "Java doesn't accept these JVM arguments",
-    explain: "The log points to the custom JVM arguments, and Java couldn't start. Correct or delete the invalid arguments in the instance settings, then try again.",
-    explainNamed: (arg) => `The log points to the JVM argument ${arg}. Java doesn't recognize it and couldn't start. Correct or delete the argument in the instance settings, then try again.`,
+    explain: "The log points to the custom JVM arguments, and Java couldn't start. Correct or delete the invalid arguments, then try again.",
+    explainNamed: (arg) => `The log points to the JVM argument ${arg}. Java doesn't recognize it and couldn't start. Correct or delete the argument, then try again.`,
   },
   native_crash: {
     label: "Abnormal exit",
@@ -130,6 +136,9 @@ export const CRASH_CATEGORY_TEXT = {
       `The exit code is ${hex} (${phrase}), and no known cause was found in the log. This problem usually involves the graphics driver, Java itself, or mods with native libraries. Try updating the graphics driver first, then try a different Java version.`,
   },
 } satisfies Copy<typeof zh.CRASH_CATEGORY_TEXT>;
+
+export const explainWithOpengl: Copy<typeof zh.explainWithOpengl> = (cause) =>
+  `${cause} Change the graphics API to OpenGL and try again. The setting is in the game under Options > Video Settings > Graphics API. If the game still crashes, update the graphics driver.`;
 
 /** 各类别接在「The log points to」后面的写法。 */
 const CLUE_IN_SENTENCE: Readonly<Record<CrashCategoryName, string>> = {

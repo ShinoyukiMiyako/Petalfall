@@ -427,6 +427,10 @@ describe("启动失败：账户验证暂时不可用", () => {
     expect(TOAST_COPY.assetsMissingInGame("周末生存", ["sound"]).body).toBe("本次游戏可能没有声音。下次启动前将再次补全");
   });
 
+  it("共用截图文件夹没用上的通知：写明截图在哪里、原因去哪里看", () => {
+    expect(TOAST_COPY.screenshotsNotShared("周末生存")).toEqual({ title: "「周末生存」无法共用截图文件夹", body: "截图仍保存在实例自己的文件夹，原因见启动日志" });
+  });
+
   it("新增与改动的文案不含禁用词", () => {
     const texts = NAMES.flatMap((name) =>
       (["account_service_down", "account_refresh_network"] as const).flatMap((code) => {

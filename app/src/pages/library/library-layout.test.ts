@@ -117,6 +117,11 @@ describe("卡面与新建卡的悬停", () => {
     expect(pinBackgrounds).toEqual([]);
   });
 
+  it("卡面上的标签不分卡面形态都垫表面色：渐变卡面的底纹花瓣不从版本号后面透出来", () => {
+    // 比标签色调自己的底（一个类加一个属性）多一级，不看两份样式表的先后
+    expect(css).toMatch(/\n\.coverArea \.coverTop :is\(\.chip, \.markTag\)\s*\{\s*background-color: var\(--sk-surface\);\s*\}/);
+  });
+
   it("卡面版本号的字色随卡面形态换时与卡面、标签同一档淡过去（入场时长、减速曲线）；带模糊的文字阴影不过渡，随形态瞬切", () => {
     expect(declarations(".coverVersion").transition).toBe("color var(--sk-dur-in) var(--sk-ease-out)");
     // 阴影仍随媒体形态挂上，只是不补间（那条规则的选择器里带逗号，declarations 按逗号拆分组匹配不到它）

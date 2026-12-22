@@ -250,6 +250,13 @@ describe("资源详情：头图标签行", () => {
     expect(heroTitle()).toBe("Sodium（CurseForge）");
     expect(heroTags()[0]).toBe("Mod");
   });
+
+  it("没有预览图时，底纹的花瓣全部落在左侧文字区（卡面左 55%，viewBox 宽 320 里的 176）以外", async () => {
+    await mount();
+    const petals = [...dialog().querySelectorAll<SVGElement>("[data-lane] svg[data-glyph]")].map((p) => Number(p.style.getPropertyValue("--px")));
+    expect(petals).toHaveLength(4);
+    expect(Math.min(...petals)).toBeGreaterThanOrEqual(176);
+  });
 });
 
 describe("资源详情：默认勾选", () => {
@@ -373,6 +380,28 @@ describe("资源详情：合并卡切换来源", () => {
       { platform: "curseforge", projectId: CF_ID },
     ]);
     expect(callsOf(ipc, "match_instances").map((a) => a.platform)).toContain("curseforge");
+  });
+
+  it("统计条的下载量与关注数写明是哪个平台的，换来源后随新平台的详情一起换", async () => {
+    const counts = () => [...dialog().querySelectorAll(`.${styles.stat}`)].slice(0, 2).map((stat) => [...stat.children].map((part) => part.textContent));
+    await mount();
+    expect(counts()).toEqual([
+      ["Modrinth 下载量", "100"],
+      ["Modrinth 关注数", "1"],
+    ]);
+
+    act(() => radio("CurseForge").click());
+    await flush();
+    // 新平台的详情还没到，显示的仍是 Modrinth 的数，标签不能先换
+    expect(counts()[0]).toEqual(["Modrinth 下载量", "100"]);
+    await act(async () => {
+      curseforge.resolve({ ...detail("curseforge", CF_ID, "Sodium"), downloads: 41, follows: null });
+      await settle();
+    });
+    expect(counts()).toEqual([
+      ["CurseForge 下载量", "41"],
+      ["CurseForge 关注数", "平台未提供"],
+    ]);
   });
 
   it("换来源后介绍正文整段重挂：新平台的段落是新元素，不复用旧段落（让位会把旧段落当成同一段变高了去滑）", async () => {
@@ -1082,6 +1111,8 @@ describe("资源详情：安装面板", () => {
       return el;
     };
     expect(list().textContent).toContain("modrinth-v1");
+    // 行尾写出加载器名称，不只是圆点
+    expect(list().querySelector(`.${styles.versionLoaders}`)?.textContent).toBe("Fabric");
     expect(list().closest("[inert]")).not.toBeNull();
     expect(dialog().querySelector(`[role="tabpanel"] .${styles.rowSkeleton}`)).toBeNull();
 
@@ -1484,18 +1515,12 @@ describe("资源详情：正文两栏的让位", () => {
     return el;
   };
 
-  it("紧凑档两栏叠成一列：右栏排在左栏下面，左栏换标签变高变矮时右栏从原位置滑过去，两栏本身是让位项", async () => {
-    // jsdom 的窗口宽 1024，按外壳的分档是紧凑档
-    await mount(SINGLE);
-    const grid = column(styles.bodyGrid);
-    expect(reflowing.has(grid)).toBe(true);
-    expect([...grid.children]).toEqual([column(styles.mainColumn), column(styles.sideColumn)]);
-    // 左栏里的子项照旧各自让位
-    expect(reflowing.has(column(styles.mainColumn))).toBe(true);
-  });
-
-  it("常规档两栏并排、右栏吸顶：正文网格不挂让位，吸住的右栏随滚动换位置，挂上会被当成位移从滚动前的位置滑回来", async () => {
-    vi.stubGlobal("innerWidth", 1440);
+  // jsdom 的窗口默认宽 1024，按外壳的分档是紧凑档
+  it.each([
+    ["紧凑档", 1024],
+    ["常规档", 1440],
+  ])("%s两栏并排、右栏吸顶：正文网格不挂让位，吸住的右栏随滚动换位置，挂上会被当成位移从滚动前的位置滑回来", async (_tier, width) => {
+    vi.stubGlobal("innerWidth", width);
     await mount(SINGLE);
     expect(reflowing.has(column(styles.bodyGrid))).toBe(false);
     expect(reflowing.has(column(styles.mainColumn))).toBe(true);

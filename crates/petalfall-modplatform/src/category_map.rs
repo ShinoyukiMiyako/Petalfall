@@ -252,7 +252,9 @@ mod tests {
     fn tag_project_type(resource_type: ResourceType) -> &'static str {
         match resource_type {
             ResourceType::DataPack => "mod",
-            other => other.modrinth_project_type(),
+            other => other
+                .modrinth_project_type()
+                .expect("发现页「全部」里的类型 Modrinth 都有"),
         }
     }
 

@@ -16,10 +16,11 @@
   /* 日历当日详情的最小宽与实例列表的最大高 */
   --home-day-detail-min: 150px;
   --home-day-list-max: 168px;
-  /* 近 7 天花期（嵌在问候卡左下）：整行高 72、没玩那天的圆点、选中环（与日历选中环同一画法） */
+  /* 近 7 天花期（嵌在问候卡左下）：整行高 72、没玩那天的圆点、选中环（与日历选中环同一画法）、日位窄时向内画的选中环 */
   --home-week-height: 72px;
   --home-week-dot: 4px;
   --home-picked-ring: 0 0 0 2px var(--sk-surface), 0 0 0 4px var(--sk-accent-strong);
+  --home-picked-ring-inner: inset 0 0 0 2px var(--sk-accent-strong);
   /* 服务器信号格：4 格依次增高 */
   --home-signal-height: 16px;
   --home-signal-bar-width: 4px;
@@ -180,16 +181,24 @@
   padding-right: var(--home-figure-room);
 }
 
+/* 查询容器：第二格统计按这一块的宽度换短写；近 7 天花期按它决定写几天的时长、星期写全还是写一个字（见 .weekBloom 末尾的容器查询） */
 .greetCareer {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-8);
   min-width: 0;
 }
 
+/* 随宽度换写法的文字（FitText）平时写全；换成短写的宽度由各处自己的容器查询定。没显示的那一种不留在无障碍树里 */
+.fitShort {
+  display: none;
+}
+
+/* 两格平分；第二格的字（今日时长、连续天数、加载器名）比一半宽时按内容放宽，第一格让出它用不完的部分 */
 .greetStats {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) minmax(min-content, 1fr);
   gap: var(--sk-space-12);
   min-width: 0;
 }
@@ -217,6 +226,30 @@
 
 .greetStatSkeleton {
   min-width: 0;
+}
+
+/*
+ * 第二格换短写的界线，按第一格放得下「1,234 小时」（73px）再加 12px 列距算：今日时长最宽的「11 小时 35 分钟」是 104px，
+ * 合 189px，取日位 24px 时的 192px；「今天 · 连续 12 天」是 82px，合 167px。
+ */
+@container (width < 192px) {
+  .greetStatValue .fitFull {
+    display: none;
+  }
+
+  .greetStatValue .fitShort {
+    display: inline;
+  }
+}
+
+@container (width < 168px) {
+  .greetStat .ellipsis .fitFull {
+    display: none;
+  }
+
+  .greetStat .ellipsis .fitShort {
+    display: inline;
+  }
 }
 
 /* 立绘的落点：包裹层（出现时淡入）贴在问候卡右下角 */
@@ -689,14 +722,6 @@
   color: var(--sk-text-2);
 }
 
-.dayRowTime {
-  font-size: var(--sk-fs-caption);
-  line-height: var(--sk-lh-caption);
-  color: var(--sk-text-2);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
 /* 当日详情的正文：时长一行，下面是说明或实例列表。骨架照同样的两行画 */
 .dayBody {
   display: flex;
@@ -873,12 +898,49 @@ button.weekDay:focus-visible {
   color: var(--sk-accent-strong);
 }
 
+/* 日位窄于 34px（七个日位加六道 4px 间距不到 262px）时放不下加粗的「Today」：七天一起换成一个字的写法 */
+@container (width < 262px) {
+  .weekLabel .fitFull {
+    display: none;
+  }
+
+  .weekLabel .fitShort {
+    display: inline;
+  }
+}
+
+/*
+ * 日位窄于 28px（七个日位加六道 4px 间距不到 220px）时，最宽的「10.5h」（29px）两天并排就会首尾相接、也贴到选中环上，
+ * 再窄连「1.5h」都比日位宽：只写选中那天的，其余看花的档位与悬停提示。间距并进日位，选中环改成向内画、从时长下面起，
+ * 不再压到相邻的日位与自己的时长；花比环内略宽，排在环的上层，不被环边切掉。
+ */
+@container (width < 220px) {
+  .weekBloom {
+    gap: 0;
+  }
+
+  .weekDay::before {
+    inset: calc(var(--sk-space-6) + var(--sk-lh-micro)) 0 0;
+    box-shadow: var(--home-picked-ring-inner);
+  }
+
+  .weekDay:not([data-picked]) .weekValue {
+    opacity: 0;
+  }
+
+  .weekSlot {
+    position: relative;
+  }
+}
+
 /* ---------------------------------------------------------------- 资讯与服务器的行骨架 */
 
 .rowSkeletons {
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-2);
+  /* 与真实的两种列表一样外伸出行的左右内边距 */
+  margin-inline: calc(var(--sk-space-10) * -1);
   padding-top: var(--sk-space-10);
 }
 
@@ -999,7 +1061,8 @@ button.weekDay:focus-visible {
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-2);
-  margin: var(--sk-space-10) 0 0;
+  /* 左右外伸出行的内边距，与旁边资讯卡的内嵌列表（ui/ListRow）同一条起点 */
+  margin: var(--sk-space-10) calc(var(--sk-space-10) * -1) 0;
   padding: 0;
   list-style: none;
 }
@@ -1025,6 +1088,11 @@ button.weekDay:focus-visible {
   min-height: calc(var(--sk-lh-body) + 2 * var(--sk-lh-caption));
 }
 
+/* 窄档连不上的行不画信号格，文字列把那一格也占上，后面的按钮仍与别的行对齐 */
+.serverText[data-spread] {
+  grid-column: span 2;
+}
+
 .serverDetail {
   display: flex;
   flex-direction: column;
@@ -1033,11 +1101,15 @@ button.weekDay:focus-visible {
   line-height: var(--sk-lh-caption);
 }
 
+/* 名称先占位，版本号用剩下的宽度、放不全就截断；剩下的连几个字母都放不下时版本号折到第二行，被一行的高度裁掉 */
 .serverName {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--sk-space-6);
+  column-gap: var(--sk-space-6);
   min-width: 0;
+  height: var(--sk-lh-body);
+  overflow: hidden;
   font-size: var(--sk-fs-body);
   line-height: var(--sk-lh-body);
   font-weight: var(--sk-w-title);
@@ -1045,8 +1117,9 @@ button.weekDay:focus-visible {
 }
 
 .serverVersion {
-  flex: none;
-  max-width: 50%;
+  flex: 1 1 4em;
+  min-width: 0;
+  max-width: max-content;
   overflow: hidden;
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
@@ -1094,6 +1167,16 @@ button.weekDay:focus-visible {
   line-height: var(--sk-lh-caption);
   color: var(--sk-text-2);
   font-variant-numeric: tabular-nums;
+  /* 只在空格处折行，不把「人在线」拆成两半；一整段比列还宽时才从中间断开 */
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+/* 上面已经有一行「无法连接」时只留一行，整行仍是三行高 */
+.ping + .serverLastSeen {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .onlineDot {
@@ -1163,12 +1246,6 @@ button.weekDay:focus-visible {
 
 .ping[data-state="unreachable"] {
   color: var(--sk-danger);
-}
-
-/* 这张卡在 compact（span 5）与 wide（span 3）两档最窄：「加入」保留文字按钮，延迟文字先让位，只留信号格 */
-:root[data-sk-tier="compact"] .ping,
-:root[data-sk-tier="wide"] .ping {
-  display: none;
 }
 
 .serverJoin {

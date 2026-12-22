@@ -214,6 +214,7 @@ export const DOWNLOADS_WHEN_RUNNING: Readonly<Record<TaskKind, boolean>> = {
   resourcepack: true,
   shader: true,
   datapack: true,
+  world: true,
   repair: true,
   world_backup: false,
   world_restore: false,
@@ -335,6 +336,13 @@ export const SWITCH_ISOLATION_COMMAND = "switch_isolation";
  */
 export const WORLD_TASK_COMMANDS: ReadonlySet<string> = new Set(["backup_world", "export_world", "restore_world_backup", IMPORT_WORLDS_COMMAND, COPY_WORLDS_COMMAND, SWITCH_ISOLATION_COMMAND]);
 
+/**
+ * 把一份已有的存档备份另存到玩家选的位置的任务命令，带着 source（备份的来源：某个实例名下，或共用存档）、world、file 与
+ * destination。只读备份区，不碰现在的存档，所以不在 WORLD_TASK_COMMANDS 里：后端记为 modifying，来源实例的游戏照常能启动，
+ * 只挡它的改名、移动与删除。来源是共用存档时不挂在实例上。
+ */
+export const EXPORT_WORLD_BACKUP_COMMAND = "export_world_backup_archive";
+
 /** 复制存档到别的实例时目标实例的 id；别的任务、或目标就是源实例（不分大小写）时为 null。 */
 export function copyWorldsTarget(task: Pick<Task, "id" | "instanceId" | "spec">): string | null {
   if (task.spec.command !== COPY_WORLDS_COMMAND) return null;
@@ -354,6 +362,17 @@ export const MOVE_TASK_COMMAND = "move_instance";
  * 前端让它与同一实例上的一切排开（另一份复制也排队），新实例名上排着的任务（在副本上升级）也等它做完。
  */
 export const CLONE_TASK_COMMAND = "clone_instance";
+
+/** 标题本身就写着实例名的任务：补全与重装加载器、移动、复制、升级。 */
+const INSTANCE_IN_TITLE_COMMANDS: ReadonlySet<string> = new Set(["repair_instance", MOVE_TASK_COMMAND, CLONE_TASK_COMMAND, UPGRADE_TASK_COMMAND]);
+
+/**
+ * 只有一行标题、旁边没有详情交代实例的地方（并行通道、下载快览）写的任务名：前面带上实例名，几个实例装同一个版本时才分得清。
+ * 实例名在前，放不下时先省略任务标题。任务自己的 title 不动，通知与任务行另有写实例名的位置。
+ */
+export function titleWithInstance(task: Pick<Task, "title" | "instanceId" | "spec">): string {
+  return task.instanceId === null || INSTANCE_IN_TITLE_COMMANDS.has(task.spec.command) ? task.title : `${task.instanceId} · ${task.title}`;
+}
 
 /**
  * 发现页「另存为…」的任务命令，带着 folder（玩家选的文件夹）、platform、projectId 与 fileVersionId 四个参数。
@@ -401,12 +420,12 @@ function touchesSaves(task: Task): boolean {
 }
 
 /**
- * a 与 b 在抢这份存档：存档任务撞上导出整合包（后端只拒勾了存档的导出，这里不拆开导出参数，一律排开）或装数据包，
- * 导出整合包撞上装数据包。两个数据包各写各的，不算。
+ * a 与 b 在抢这份存档：存档任务撞上导出整合包（后端只拒勾了存档的导出，这里不拆开导出参数，一律排开）或装数据包、地图，
+ * 导出整合包撞上装数据包、地图。两个数据包、地图各写各的，不算。
  */
 function savesConflict(a: Task, b: Task): boolean {
-  const dataPack = b.spec.command === "install_resource" && b.spec.args.resourceType === "data_pack";
-  return (dataPack && (touchesSaves(a) || a.spec.command === "export_modpack")) || (touchesSaves(a) && b.spec.command === "export_modpack");
+  const writesSaves = b.spec.command === "install_resource" && (b.spec.args.resourceType === "data_pack" || b.spec.args.resourceType === "world");
+  return (writesSaves && (touchesSaves(a) || a.spec.command === "export_modpack")) || (touchesSaves(a) && b.spec.command === "export_modpack");
 }
 
 /** 复制任务要建的新实例的锁键（小写的 newName）；别的任务为 null。 */
@@ -1148,7 +1167,7 @@ export function exportDestination(spec: TaskSpec): string | null {
   const dest =
     command === "export_world"
       ? args.dest
-      : command === PUBLISH_PACK_COMMAND
+      : command === PUBLISH_PACK_COMMAND || command === EXPORT_WORLD_BACKUP_COMMAND
         ? args.destination
         : command === "export_modpack" && typeof args.options === "object" && args.options !== null
           ? (args.options as Record<string, unknown>).destination

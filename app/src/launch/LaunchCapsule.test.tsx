@@ -475,6 +475,19 @@ describe("运行面「结束游戏」", () => {
     expect(document.activeElement).toBe(stop);
   });
 
+  it("计时按这一局进入运行的时刻满整秒时跳：运行面晚于进入运行才画出来，时长也不比真实的慢一拍", async () => {
+    await runningCapsule();
+    const session = sessionOf(launcher.state, "生存");
+    if (session === null || session.runningSince === null) throw new Error("运行中的会话应有起点");
+    const since = session.runningSince;
+    for (let i = 0; i < 20; i++) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(document.body.textContent).toContain(LAUNCH_COPY.runningTitle(Date.now() - since));
+    }
+  });
+
   it("确认框取消：焦点回到按钮，按钮照常可用", async () => {
     onTestFinished(emulateFocusFixup());
     const stop = await runningCapsule();

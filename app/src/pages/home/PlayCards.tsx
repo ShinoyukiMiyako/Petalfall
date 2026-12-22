@@ -18,7 +18,7 @@ import { useAppearance } from "../../state/appearance";
 import { describeError } from "../../state/errors";
 import { useLauncherSelector } from "../../state/launcher";
 import type { PlayDayDto } from "../../state/queries/home";
-import { findInstance } from "../../state/selectors";
+import { activeSessions, findInstance } from "../../state/selectors";
 import { Appear } from "../../ui/Appear";
 import { Button } from "../../ui/Button";
 import { CalendarHeatmap, addMonths, calendarDayLabel, heatLevel, monthOf, weekdayIndex, type HeatLevel } from "../../ui/CalendarHeatmap";
@@ -42,6 +42,7 @@ import {
   type PlayActivity,
 } from "./activity";
 import { HOME_COPY, WEEKDAY_CHAR } from "./copy";
+import { FitText } from "./FitText";
 import type { PlayView } from "./play-view";
 import s from "./home.module.css";
 
@@ -125,6 +126,8 @@ export interface CalendarCardProps {
 
 export function CalendarCard({ span, play, instances, today, month, onMonthChange, selected, onSelect }: CalendarCardProps) {
   const list = useLauncherSelector((s) => s.instances);
+  // 只取有没有实例在运行，不随日志与加载进度重渲染；接回的局与点启动的一样在会话表里
+  const playing = useLauncherSelector((s) => activeSessions(s).some((session) => session.phase === "running"));
   const { resolvedMode } = useAppearance();
   const ready = play.status === "ready" ? play.activity : null;
   const minMonth = ready === null ? month : ready.minMonth;
@@ -176,7 +179,7 @@ export function CalendarCard({ span, play, instances, today, month, onMonthChang
             <Inset className={s.dayDetail}>
               <span className={s.dayDate}>{dayLabel(selected)}</span>
               <Loadable view={loadView(play)} skeleton={<DaySkeleton />}>
-                {() => <DayDetail activity={readyActivity(play)} date={selected} instances={instances} list={list} />}
+                {() => <DayDetail activity={readyActivity(play)} date={selected} playing={playing} instances={instances} list={list} />}
               </Loadable>
             </Inset>
           </div>
@@ -203,30 +206,34 @@ function DaySkeleton() {
 interface DayDetailProps {
   activity: PlayActivity;
   date: string;
+  /** 有实例正在运行（不含加载阶段）。 */
+  playing: boolean;
   instances: InstancesView;
   list: InstanceList;
 }
 
-function DayDetail({ activity, date, instances, list }: DayDetailProps) {
+function DayDetail({ activity, date, playing, instances, list }: DayDetailProps) {
   // 改选日期时新的一天淡入，读得出换了一天；挂载时就在的那天跟着骨架换内容的淡入走，不再叠一层
   const [firstDate] = useState(date);
   const [moved, setMoved] = useState(false);
   if (!moved && date !== firstDate) setMoved(true);
   return (
     <motion.div key={date} className={s.dayBody} initial={moved ? { opacity: 0 } : false} animate={{ opacity: 1, transition: fade.in }}>
-      <DayContent activity={activity} date={date} instances={instances} list={list} />
+      <DayContent activity={activity} date={date} playing={playing} instances={instances} list={list} />
     </motion.div>
   );
 }
 
-function DayContent({ activity, date, instances, list }: DayDetailProps) {
-  if (!activity.hasRecords) return <span className={s.dayTime}>{HOME_COPY.noRecords}</span>;
+function DayContent({ activity, date, playing, instances, list }: DayDetailProps) {
+  // 时长要等这一局结束才入账：今天还没有记录而游戏在运行时，说正在游玩，不说未游玩
+  const playingToday = playing && date === activity.today;
+  if (!activity.hasRecords) return playingToday ? <DayPlaying /> : <span className={s.dayTime}>{HOME_COPY.noRecords}</span>;
   const day = activity.days.get(date);
   if (day === undefined) {
     const top = monthTopInstances(activity, monthOf(date));
     return (
       <>
-        <span className={s.dayTime}>{HOME_COPY.dayNoPlay}</span>
+        {playingToday ? <DayPlaying /> : <span className={s.dayTime}>{HOME_COPY.dayNoPlay}</span>}
         {top.length > 0 && (
           <Loadable view={instances.view} skeleton={<DayInstancesSkeleton count={Math.min(top.length, MONTH_TOP_LIMIT)} />}>
             {() => (
@@ -262,6 +269,16 @@ function DayContent({ activity, date, instances, list }: DayDetailProps) {
   );
 }
 
+/** 今天还没有记录、游戏正在运行：时长的位置写正在游玩，下面说明何时计入。 */
+function DayPlaying() {
+  return (
+    <>
+      <span className={s.dayTime}>{HOME_COPY.playing}</span>
+      <span className={s.dayHint}>{HOME_COPY.dayPlayingHint}</span>
+    </>
+  );
+}
+
 /** 当天或当月玩过的实例还在等实例列表：照列表逐行画。 */
 function DayInstancesSkeleton({ count }: { count: number }) {
   return (
@@ -275,25 +292,32 @@ function DayInstancesSkeleton({ count }: { count: number }) {
   );
 }
 
-/** 当天玩过、现在还在列表里的实例。 */
-function aliveOn(entries: PlayDayDto["instances"], instances: InstanceList): InstanceSummary[] {
+interface DayInstancePlay {
+  inst: InstanceSummary;
+  /** 当天在这个实例上玩的分钟数。 */
+  minutes: number;
+}
+
+/** 当天玩过、现在还在列表里的实例，带各自当天的时长。 */
+function aliveOn(entries: PlayDayDto["instances"], instances: InstanceList): DayInstancePlay[] {
   return entries.flatMap((entry) => {
     const inst = findInstance({ instances }, entry.version_id);
-    return inst === undefined ? [] : [inst];
+    return inst === undefined ? [] : [{ inst, minutes: entry.minutes }];
   });
 }
 
-function DayInstances({ alive }: { alive: readonly InstanceSummary[] }) {
+function DayInstances({ alive }: { alive: readonly DayInstancePlay[] }) {
   const { go } = useNav();
   if (alive.length === 0) return <span className={s.dayHint}>{HOME_COPY.dayDeleted}</span>;
   return (
     <List className={s.dayList}>
-      {alive.map((inst) => (
+      {alive.map(({ inst, minutes }) => (
         <ListRow
           key={inst.id}
           size="sm"
           leading={<InstanceAvatar instance={inst} size={DAY_AVATAR} status={false} />}
           title={inst.name}
+          trailing={<span className={s.dayRowTime}>{formatPlaytime(minutes)}</span>}
           ariaLabel={HOME_COPY.openInstance(inst.name)}
           onClick={() => go({ page: "instance", id: inst.id, tab: "overview" })}
         />
@@ -321,7 +345,8 @@ function MonthTopInstances({ entries, list }: { entries: readonly MonthInstanceP
             size="sm"
             leading={<InstanceAvatar instance={inst} size={DAY_AVATAR} status={false} />}
             title={inst.name}
-            trailing={<span className={s.dayRowTime}>{formatPlaytime(minutes)}</span>}
+            // 详情栏最窄时只有 150 多宽，时长排在行尾会把名称挤没；两行仍在这一档的行高之内，与骨架同高
+            meta={formatPlaytime(minutes)}
             ariaLabel={HOME_COPY.openInstance(inst.name)}
             onClick={() => go({ page: "instance", id: inst.id, tab: "overview" })}
           />
@@ -353,6 +378,7 @@ export interface WeekBloomProps {
 /**
  * 近 7 天花期：每天一个日位，自上而下是当天时长的短写、这一天的花（按当天分钟数取档，与日历同一口径）、星期。
  * 加载前后是同一组元素：日期由今天就能算出，星期标签加载期间就是真的；数据到了，玩过的日子写上时长、由圆点换成花。
+ * 日位窄、并排写不下时，样式表只让选中那天的时长露出来，别的日子由花的档位与悬停提示说明；星期放不下时换成单个字的写法。
  */
 export function WeekBloom({ activity, today, selected, onPickDay }: WeekBloomProps) {
   const days = lastDays(today, WEEK_DAYS);
@@ -363,6 +389,7 @@ export function WeekBloom({ activity, today, selected, onPickDay }: WeekBloomPro
         const minutes = activity === null ? null : minutesOn(activity, date);
         const played = minutes !== null && minutes > 0;
         const isToday = date === today;
+        const weekday = weekdayIndex(date);
         const recorded = activity !== null && activity.calendar.has(date);
         const label = minutes === null ? undefined : calendarDayLabel(date, recorded ? minutes : undefined, isToday);
         return (
@@ -386,7 +413,9 @@ export function WeekBloom({ activity, today, selected, onPickDay }: WeekBloomPro
                 {played ? barValue(minutes) : null}
               </span>
               <DayBloom level={minutes === null ? null : heatLevel(minutes)} mode={resolvedMode} />
-              <span className={s.weekLabel}>{isToday ? HOME_COPY.weekBloomToday : WEEKDAY_CHAR[weekdayIndex(date)]}</span>
+              <span className={s.weekLabel}>
+                <FitText full={isToday ? HOME_COPY.weekBloomToday : WEEKDAY_CHAR[weekday]} short={HOME_COPY.weekBloomDayShort(weekday, isToday)} />
+              </span>
             </button>
           </Tooltip>
         );

@@ -73,6 +73,7 @@ describe("detail 里的参数写进句子", () => {
     expect(dependents(["A", "B", "C", "D"])).toContain(": “A”, “B”, “C”, and 1 other.");
     expect(dependents(["A", "B", "C", "D", "E"])).toContain(": “A”, “B”, “C”, and 2 others.");
     expect(text("distribution_blocked", { files: [{ file_name: "a.jar" }, { file_name: "b.jar" }] })).toContain("CurseForge website: “a.jar” and “b.jar”.");
+    expect(text("pack_folder_is_pool", { instances: ["A", "B"], kind: "resource_pack" })).toContain("The resource pack folder of “A” and “B” is the shared pool itself.");
   });
 });
 
@@ -106,8 +107,8 @@ describe("同一个码下的几种情形", () => {
 
   it("OptiFine 装不上时按原因写出是哪一种", () => {
     expect(text("install_failed", { reason: "optifine_build_not_found", mc_version: "1.20.1", edition: "HD_U_I6" })).toBe("OptiFine HD_U_I6 for Minecraft 1.20.1 wasn't found.");
-    expect(text("install_failed", { reason: "optifine_loader_unsupported", loader: "Fabric" })).toBe("OptiFine can't be installed with Fabric. It can only be installed on its own or with Forge.");
-    expect(text("install_failed", { reason: "optifine_forge_incompatible", edition: "HD_U_I6", forge_version: "47.1.0" })).toBe("OptiFine HD_U_I6 doesn't support Forge 47.1.0.");
+    expect(text("install_failed", { reason: "optifine_loader_unsupported", loader: "Fabric" })).toBe("OptiFine can't be installed with Fabric. It can only be installed on its own, or with Forge or NeoForge.");
+    expect(text("install_failed", { reason: "optifine_loader_incompatible", edition: "HD_U_K3", loader: "NeoForge", loader_version: "26.3.0.118" })).toBe("OptiFine HD_U_K3 doesn't support NeoForge 26.3.0.118.");
     expect(text("install_failed", { reason: "optifine_jar_mismatch", expected: "OptiFine_1.20.1_HD_U_I6", found: "OptiFine_1.20.1_HD_U_I5" })).toBe(
       "The OptiFine file doesn't match the selected version. Expected OptiFine_1.20.1_HD_U_I6, but found OptiFine_1.20.1_HD_U_I5.",
     );

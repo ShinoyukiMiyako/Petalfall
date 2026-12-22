@@ -11,7 +11,7 @@ import { cx } from "../../lib/util";
 import type { SearchEntry } from "../../state/queries/discover";
 import { Card, type TierName } from "../../ui/Card";
 import { Cover } from "../../ui/Cover";
-import { LoaderDot, type LoaderTagKind } from "../../ui/LoaderTag";
+import { LOADER_LABEL, LoaderDot, type LoaderTagKind } from "../../ui/LoaderTag";
 import { Skeleton } from "../../ui/Skeleton";
 import { Tag } from "../../ui/Tag";
 import { Thumb } from "../../ui/Thumb";
@@ -66,6 +66,32 @@ function InstalledTag({ pack, installed }: { pack: boolean; installed: number })
   );
 }
 
+/**
+ * 底栏右端的加载器：识别色圆点带名称。剩下的宽度排不下全部名称时换成「Fabric 等 3 种」，悬停给出全部名称。
+ * 两种写法都渲染，显示哪一种由样式按剩余宽度取：一页几百张卡，不逐张量宽度。
+ */
+function CardLoaders({ loaders }: { loaders: readonly LoaderTagKind[] }) {
+  const all = CARD_COPY.loaders(loaders.map((l) => LOADER_LABEL[l]));
+  return (
+    <span className={styles.cardLoaders} role="img" aria-label={all}>
+      {loaders.length > 1 && (
+        <span className={styles.loadersShort} title={all}>
+          <LoaderDot loader={loaders[0]} />
+          {CARD_COPY.loadersMore(LOADER_LABEL[loaders[0]], loaders.length)}
+        </span>
+      )}
+      <span className={styles.loadersFull}>
+        {loaders.map((l) => (
+          <span key={l} className={styles.loaderName}>
+            <LoaderDot loader={l} />
+            {LOADER_LABEL[l]}
+          </span>
+        ))}
+      </span>
+    </span>
+  );
+}
+
 export const ResultCard = memo(function ResultCard({ entry, installed, now, onOpen, fresh = false }: ResultCardProps) {
   const kind = resourceKindOf(entry.resource_type);
   const hue = entryHue(entry.hue, entry.project_id, hueOf);
@@ -77,7 +103,7 @@ export const ResultCard = memo(function ResultCard({ entry, installed, now, onOp
   return (
     <Card padding="none" clip onClick={() => onOpen(entry)} ariaLabel={CARD_COPY.open(zh === null ? entry.title : ZH_COPY.nameWithEn(zh.zh, entry.title))} className={cx(styles.card, fresh && styles.fresh)}>
       <div className={styles.band}>
-        <Cover hue={hue} seed={entry.project_id} height={BAND_HEIGHT} remoteUrl={kind === "modpack" ? entry.gallery_url : null} shade="bottom" />
+        <Cover hue={hue} seed={entry.project_id} height={BAND_HEIGHT} remoteUrl={entry.gallery_url} iconUrl={entry.icon_url} shade="bottom" />
         <span className={styles.kindTag}>
           <Tag size="sm" tone={kind === "modpack" ? "accent" : "neutral"}>
             {KIND_LABEL[kind]}
@@ -112,13 +138,7 @@ export const ResultCard = memo(function ResultCard({ entry, installed, now, onOp
               {formatCount(entry.follows)}
             </span>
           )}
-          {showLoaders && loaders.length > 0 && (
-            <span className={styles.loaderDots} role="img" aria-label={CARD_COPY.loaders(loaders.length)}>
-              {loaders.map((l) => (
-                <LoaderDot key={l} loader={l} />
-              ))}
-            </span>
-          )}
+          {showLoaders && loaders.length > 0 && <CardLoaders loaders={loaders} />}
         </div>
       </div>
     </Card>

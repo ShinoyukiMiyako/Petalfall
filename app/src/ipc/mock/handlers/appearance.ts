@@ -2,7 +2,7 @@ import type { AppearanceDto } from "../../appearance";
 import { IpcError } from "../../errors";
 import type { MockArgs, MockHandlers, MockPersist } from "../types";
 
-const DEFAULTS: AppearanceDto = { mode: "day", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture", performance_mode: false, ui_scale: "100" };
+const DEFAULTS: AppearanceDto = { mode: "day", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture", performance_mode: false, ui_scale: "100", log_wrap: false };
 
 let current: AppearanceDto = { ...DEFAULTS };
 
@@ -11,7 +11,7 @@ const MODES: readonly AppearanceDto["mode"][] = ["day", "night", "system"];
 const ACCENTS: readonly AppearanceDto["accent"][] = ["sakura", "amethyst", "moss"];
 const COVER_STYLES: readonly AppearanceDto["cover_background"][] = ["art", "texture"];
 const UI_SCALES: readonly AppearanceDto["ui_scale"][] = ["100", "110", "125", "150"];
-const BOOLEAN_KEYS = ["petals", "panorama", "reduce_motion", "performance_mode"] as const;
+const BOOLEAN_KEYS = ["petals", "panorama", "reduce_motion", "performance_mode", "log_wrap"] as const;
 
 // 与后端对齐：缺 patch 参数是 Tauri 自身的参数错误（纯字符串，前端归为 unknown）；patch 不是对象、
 // 含未知字段、字段给 null（键不出现才算不动）或取值非法由命令自己报 invalid_argument。两种情况整次写入都不生效。
@@ -61,7 +61,7 @@ export function reset(): void {
 }
 
 export const persist: MockPersist = {
-  version: 2,
+  version: 3,
   snapshot: () => current,
   restore: (data) => {
     current = data as AppearanceDto;

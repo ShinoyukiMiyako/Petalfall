@@ -21,6 +21,7 @@ import { heatLevel } from "../../ui/CalendarHeatmap";
 import { MENU_MAX_ACTIONS } from "../../ui/Menu";
 import { RemoteImageProvider } from "../../ui/remote-image";
 import { barValue } from "./activity";
+import { HOME_COPY } from "./copy";
 import s from "./home.module.css";
 import HomePage from "./index";
 import { world } from "./test-data";
@@ -251,10 +252,11 @@ describe("主页：问候与继续游玩", () => {
     expect(document.querySelector("h1")?.textContent).toBe("下午好，Steve");
     expect(text()).toContain("10月30日 · 星期五");
     expect(text()).toContain("离线账户");
-    expect(text()).toContain("43 小时");
-    expect(text()).toContain("累计 · 4 个实例");
-    expect(text()).toContain("1 小时 35 分钟");
-    expect(text()).toContain("今天 · 连续 3 天");
+    expect(text()).toContain("43 小时累计游玩");
+    // 今日时长与连续天数各带一份短写，露出哪一种由样式表按宽度定
+    const rhythm = [...document.querySelectorAll(`.${s.greetStat}`)][1];
+    expect([...rhythm.querySelectorAll(`.${s.fitFull}`)].map((el) => el.textContent)).toEqual(["1 小时 35 分钟", "今天 · 连续 3 天"]);
+    expect([...rhythm.querySelectorAll(`.${s.fitShort}`)].map((el) => el.textContent)).toEqual(["1.5 小时", "今天 · 3 天"]);
     expect(document.querySelector(`.${s.greetBranch}[data-mirror][data-dim]`)).not.toBeNull();
   });
 
@@ -582,7 +584,17 @@ describe("主页：游玩日历与近 7 天花期", () => {
     const cards = [...document.querySelectorAll<HTMLElement>("[data-span]")];
     expect(cards).toHaveLength(5);
     expect(cards.map((c) => c.style.getPropertyValue("--card-span-wide"))).toEqual(["4", "8", "5", "4", "3"]);
-    expect(cards.map((c) => c.style.getPropertyValue("--card-span-compact"))).toEqual(["4", "8", "12", "7", "5"]);
+  });
+
+  it.each([
+    ["compact", 960],
+    ["regular", 1200],
+  ])("%s 档：服务器紧接日历 7:5 同排，资讯排在最后占满下一排", async (tier, width) => {
+    vi.stubGlobal("innerWidth", width);
+    await mount();
+    const cards = [...document.querySelectorAll<HTMLElement>("[data-span]")];
+    expect(cards.slice(2).map((c) => c.querySelector("h2")?.textContent)).toEqual(["游玩日历", "固定的服务器", "资讯"]);
+    expect(cards.map((c) => c.style.getPropertyValue(`--card-span-${tier}`))).toEqual(["4", "8", "7", "5", "12"]);
   });
 
   it("副标题是当月天数与合计；当日详情列出当天玩的实例", async () => {
@@ -590,6 +602,21 @@ describe("主页：游玩日历与近 7 天花期", () => {
     expect(text()).toContain("2026年10月 · 5 天 · 共 5 小时");
     expect(text()).toContain("10月30日 · 周五");
     expect(document.querySelector('[aria-label="打开「生存」"]')).not.toBeNull();
+  });
+
+  it("一天玩了多个实例时，当日详情每行写各自当天的时长，不是当月合计", async () => {
+    ipc.overrides.set("play_stats", (args: IpcArgs) => {
+      const range = args.range as { from: string; to: string };
+      const days = [day("2026-10-29", [["创造", 40]]), day("2026-10-30", [["生存", 95], ["已删除", 20], ["创造", 15]])];
+      return { from: range.from, to: range.to, days, total_minutes: 170, instances: [] };
+    });
+    await mount();
+    expect(document.querySelector(`.${s.dayDetail} .${s.dayTime}`)?.textContent).toBe("2 小时 10 分钟");
+    const rows = [...document.querySelectorAll(`.${s.dayDetail} li`)];
+    expect(rows.map((row) => [row.querySelector("button")?.getAttribute("aria-label"), row.querySelector(`.${s.dayRowTime}`)?.textContent])).toEqual([
+      ["打开「生存」", "1 小时 35 分钟"],
+      ["打开「创造」", "15 分钟"],
+    ]);
   });
 
   it("今天与昨天都未游玩时：问候卡改显近 30 天常玩加载器，避免摆出双零值；游戏退出有了今日记录后立即切回今日时长", async () => {
@@ -627,10 +654,98 @@ describe("主页：游玩日历与近 7 天花期", () => {
     const detail = document.querySelector<HTMLElement>(`.${s.dayDetail}`) as HTMLElement;
     expect(detail.textContent).toContain("当天未游玩");
     expect(detail.textContent).toContain("当月常玩");
-    expect(detail.textContent).toContain("3 小时 35 分钟");
-    expect(detail.textContent).toContain("55 分钟");
+    // 时长写在名称下一行，不排在行尾与名称争宽度
+    expect([...detail.querySelectorAll("button")].map((row) => [...row.querySelectorAll("span")].flatMap((el) => (el.children.length === 0 && el.textContent !== "" ? [el.textContent] : [])))).toEqual([
+      ["生存", "3 小时 35 分钟"],
+      ["创造", "55 分钟"],
+    ]);
     click(buttonByLabel("打开「创造」"));
     expect(nav.route).toEqual({ page: "instance", id: "创造", tab: "overview" });
+  });
+
+  describe("游戏正在运行、时长还没入账", () => {
+    const heroWhen = () => document.querySelector(`.${s.slotCard}[data-role="front"] .${s.heroWhen}`)?.textContent;
+    const dayTime = () => document.querySelector(`.${s.dayDetail} .${s.dayTime}`)?.textContent;
+    const dayDetail = () => document.querySelector(`.${s.dayDetail}`)?.textContent;
+    let days: PlayDayDto[];
+
+    beforeEach(() => {
+      days = PLAY_DAYS.filter((d) => d.date !== "2026-10-30");
+      ipc.overrides.set("play_stats", (args: IpcArgs) => {
+        const range = args.range as { from: string; to: string };
+        return { from: range.from, to: range.to, days, total_minutes: 205, instances: [] };
+      });
+      instances = [instanceDto("生存", { playtime_min: 2480, last_played_at: NOW - DAY })];
+      bootOverrides(ipc, { instances });
+      ipc.overrides.set("list_instances", () => instances);
+    });
+
+    const reattach = () => ipc.overrides.set("running_game", () => ({ games: [runningGameInfo({ version_id: "生存" })], broken_records: [] }));
+
+    it("接回的一局：今天写正在游玩，别的日子照旧；退出后换成今天的时长，大卡恢复上次游玩", async () => {
+      reattach();
+      await mount();
+      expect(heroWhen()).toBe("正在游玩");
+      expect(dayTime()).toBe("正在游玩");
+      expect(dayDetail()).toContain("结束后计入时长");
+      expect(dayDetail()).toContain("当月常玩");
+      expect(dayDetail()).not.toContain("当天未游玩");
+
+      click(weekDay("10月27日"));
+      expect(dayTime()).toBe("当天未游玩");
+      expect(dayDetail()).not.toContain("结束后计入时长");
+      click(weekDay("10月30日"));
+      expect(dayTime()).toBe("正在游玩");
+
+      days = [...days, day("2026-10-30", [["生存", 30]])];
+      instances = instances.map((i) => ({ ...i, last_played_at: NOW - 2 * MINUTE }));
+      act(() => emit(GAME_EXIT_EVENT, { session_id: "reattach-4242-133000000000000000", version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 30 * MINUTE } satisfies GameExitEvent));
+      await flush();
+      expect(heroWhen()).toBe("上次 2 分钟前");
+      expect(dayTime()).toBe("30 分钟");
+      expect(dayDetail()).not.toContain("结束后计入时长");
+    });
+
+    it("一条游玩记录都没有时同样写正在游玩，不写暂无游玩记录", async () => {
+      days = [];
+      reattach();
+      await mount();
+      expect(dayTime()).toBe("正在游玩");
+      expect(dayDetail()).toContain("结束后计入时长");
+      expect(dayDetail()).not.toContain("暂无游玩记录");
+      expect(text()).not.toContain("尚未开始");
+    });
+
+    it("还在加载时不算在玩，进入运行才换成正在游玩", async () => {
+      const launch = deferred<{ pid: number }>();
+      ipc.overrides.set("launch_game", () => launch.promise);
+      await mount();
+      act(() => void launcher.actions.launch("生存"));
+      await flush();
+      expect(launcher.state.sessions.map((x) => x.phase)).toEqual(["preparing"]);
+      expect(heroWhen()).toBe("上次 昨天");
+      expect(dayTime()).toBe("当天未游玩");
+
+      launch.resolve({ pid: 4242 });
+      await flush();
+      expect(launcher.state.sessions.map((x) => x.phase)).toEqual(["running"]);
+      expect(heroWhen()).toBe("正在游玩");
+      expect(dayTime()).toBe("正在游玩");
+    });
+
+    it("今天已有记录：照旧写已入账的时长；大卡只有在跑的那个实例写正在游玩", async () => {
+      days = PLAY_DAYS;
+      instances = [...instances, instanceDto("创造", { playtime_min: 60, last_played_at: NOW - 2 * DAY })];
+      reattach();
+      await mount();
+      expect(dayTime()).toBe("1 小时 35 分钟");
+      expect(dayDetail()).not.toContain("结束后计入时长");
+      expect(heroWhen()).toBe("正在游玩");
+
+      click(buttonByLabel("切换到「创造」（第 2/2 个）"));
+      await flush();
+      expect(heroWhen()).toBe("上次 2 天前");
+    });
   });
 
   it("近 7 天花期：今天是月初时点上个月的那天，日历选中它并翻到上个月", async () => {
@@ -676,7 +791,7 @@ describe("主页：游玩日历与近 7 天花期", () => {
   });
 
   it("夜樱下日历格、图例与近 7 天的花期图形都按夜樱画，切回日樱一起换回来", async () => {
-    ipc.overrides.set("set_appearance", (args: IpcArgs) => ({ mode: "night", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture", performance_mode: false, ui_scale: "100", ...(args.patch as object) }));
+    ipc.overrides.set("set_appearance", (args: IpcArgs) => ({ mode: "night", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture", performance_mode: false, ui_scale: "100", log_wrap: false, ...(args.patch as object) }));
     await mount({ ...DEFAULT_APPEARANCE, mode: "night" });
     const modes = () => [...document.querySelectorAll<HTMLElement>("[data-level][data-mode]")].map((el) => el.dataset.mode);
     expect(modes()).toEqual(Array(13).fill("night"));
@@ -720,8 +835,7 @@ describe("主页：游玩日历与近 7 天花期", () => {
     const greetCard = document.querySelector("h1")?.closest<HTMLElement>("[data-span]") as HTMLElement;
     const dayDetail = document.querySelector<HTMLElement>(`.${s.dayDetail}`);
     if (dayDetail === null) throw new Error("找不到当日详情");
-    expect(greetCard.textContent).toContain("43 小时");
-    expect(greetCard.textContent).toContain("累计 · 4 个实例");
+    expect(greetCard.textContent).toContain("43 小时累计游玩");
 
     ipc.overrides.set("list_instances", () => {
       throw new IpcError("game_dir_data_too_new", "游戏目录的数据格式 3 比这一版认得的 2 新", { path: "D:\\Games\\.minecraft", found: 3, supported: 2, written_by: "1.1.0-dev.57", written_by_channel: "dev" });
@@ -734,13 +848,13 @@ describe("主页：游玩日历与近 7 天花期", () => {
     expect(launcher.state.instances).toEqual([]);
 
     const leavingStats = [...greetCard.querySelectorAll<HTMLElement>("[inert]")].map((el) => el.textContent);
-    expect(leavingStats.some((t) => t?.includes("43 小时") && t.includes("累计 · 4 个实例"))).toBe(true);
+    expect(leavingStats.some((t) => t?.includes("43 小时累计游玩"))).toBe(true);
     expect(greetCard.textContent).toContain("无法读取实例列表");
     const leavingRows = [...dayDetail.querySelectorAll<HTMLElement>("[inert] [aria-label]")].map((el) => el.getAttribute("aria-label"));
     expect(leavingRows).toEqual(["打开「生存」"]);
     expect(dayDetail.textContent).toContain("无法读取实例列表");
     expect(dayDetail.textContent).not.toContain("当天游玩的实例已被删除");
-    expect(text()).not.toContain("0 个实例");
+    expect(text()).not.toContain("0 小时累计游玩");
   });
 
   it("游戏退出：游玩记录与大卡的存档重取，这一局新建的存档进信息行；单纯重扫实例列表不重取", async () => {
@@ -774,8 +888,7 @@ describe("主页：游玩日历与近 7 天花期", () => {
     expect(text()).not.toContain("尚未游玩");
     expect(text()).not.toContain("累计 0 分钟");
     const greetCard = document.querySelector("h1")?.closest<HTMLElement>("[data-span]") as HTMLElement;
-    expect(greetCard.textContent).toContain("未知");
-    expect(greetCard.textContent).toContain("累计 · 4 个实例");
+    expect(greetCard.textContent).toContain("未知累计游玩");
   });
 
   it("游玩记录读取失败：日历原位报错，重试再请求一次", async () => {
@@ -945,7 +1058,171 @@ describe("主页：资讯", () => {
 });
 
 describe("主页：固定的服务器", () => {
+  async function openEditor(name: string) {
+    await openMenu(buttonByLabel(HOME_COPY.serverMore(name)));
+    click(menuItem(HOME_COPY.editServer));
+    await flush();
+    const form = dialog();
+    if (form === null) throw new Error("编辑服务器的弹窗没有打开");
+    expect(form.textContent).toContain(HOME_COPY.editServerTitle);
+    const [nameInput, address] = form.querySelectorAll("input");
+    return { form, nameInput, address, save: buttonByText(HOME_COPY.saveServer, form) };
+  }
+
+  it("编辑预填名称与地址，保存一次保留顺序和实例，并刷新新地址的测速", async () => {
+    const other = { name: "Local", address: "localhost", instance: null };
+    pinned = [other, { name: "Play", address: "play.example", instance: "A" }];
+    await mount();
+    const { form, nameInput, address, save } = await openEditor("Play");
+    expect([nameInput.value, address.value]).toEqual(["Play", "play.example"]);
+    typeInto(nameInput, "  New  ");
+    typeInto(address, " new.example:25570 ");
+    const before = callsOf(ipc, "ping_servers").length;
+    click(save);
+    await flush();
+    expect(callsOf(ipc, "set_pinned_servers")).toEqual([{ servers: [other, { name: "New", address: "new.example:25570", instance: "A" }] }]);
+    expect(form.closest("[inert]")).not.toBeNull();
+    expect(callsOf(ipc, "ping_servers")).toHaveLength(before + 1);
+    expect(document.querySelector('[data-server-row="new.example:25570"]:not([inert])')?.textContent).toContain(HOME_COPY.unreachable);
+  });
+
+  it("编辑拒绝空地址和其他已固定的地址，允许原地址改名与名称留空", async () => {
+    const other = { name: "Other", address: "other.example", instance: "B" };
+    pinned = [{ name: "Play", address: "play.example", instance: null }, other];
+    await mount();
+    const { form, nameInput, address, save } = await openEditor("Play");
+    typeInto(address, " ");
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    expect(form.textContent).toContain(HOME_COPY.addressRequired);
+    for (const conflict of [" OTHER.example ", "other.example:25565"]) {
+      typeInto(address, conflict);
+      expect(address.getAttribute("aria-invalid")).toBe("true");
+      expect(form.textContent).toContain(HOME_COPY.addressDuplicate);
+      expect(save.getAttribute("aria-disabled")).toBe("true");
+      click(save);
+    }
+    expect(callsOf(ipc, "set_pinned_servers")).toHaveLength(0);
+    typeInto(address, "play.example");
+    typeInto(nameInput, "  ");
+    click(save);
+    await flush();
+    expect(callsOf(ipc, "set_pinned_servers")).toEqual([{ servers: [{ name: "", address: "play.example", instance: null }, other] }]);
+  });
+
+  it("名称就是地址的服务器：名称框留空，只改地址保存后名称交给后端按新地址补", async () => {
+    pinned = [{ name: "old.example:25570", address: "old.example:25570", instance: "A" }];
+    await mount();
+    const { nameInput, address, save } = await openEditor("old.example:25570");
+    expect([nameInput.value, address.value]).toEqual(["", "old.example:25570"]);
+    typeInto(address, "new.example");
+    click(save);
+    await flush();
+    expect(callsOf(ipc, "set_pinned_servers")).toEqual([{ servers: [{ name: "", address: "new.example", instance: "A" }] }]);
+  });
+
+  it("地址被后端拒绝时保留输入，修正后可以重试", async () => {
+    pinned = [{ name: "Play", address: "play.example", instance: null }];
+    const write = ipc.overrides.get("set_pinned_servers");
+    if (write === undefined) throw new Error("未登记固定服务器的模拟写入");
+    ipc.overrides.set("set_pinned_servers", () => {
+      throw new IpcError("invalid_argument", "Invalid port");
+    });
+    await mount();
+    const { form, nameInput, address, save } = await openEditor("Play");
+    typeInto(nameInput, "New");
+    typeInto(address, "play.example:99999");
+    click(save);
+    await flush();
+    expect(form.closest("[inert]")).toBeNull();
+    expect([nameInput.value, address.value]).toEqual(["New", "play.example:99999"]);
+    expect(launcher.state.toasts.map((t) => [t.tone, t.body])).toEqual([["error", "Invalid port"]]);
+    ipc.overrides.set("set_pinned_servers", write);
+    typeInto(address, "play.example");
+    click(save);
+    await flush();
+    expect(pinned).toEqual([{ name: "New", address: "play.example", instance: null }]);
+    expect(form.closest("[inert]")).not.toBeNull();
+  });
+
+  it("上下移动只交换相邻两台，首项不能上移，末项不能下移", async () => {
+    const a = { name: "A", address: "a.example", instance: "one" };
+    const b = { name: "B", address: "b.example", instance: null };
+    const c = { name: "C", address: "c.example", instance: "three" };
+    pinned = [a, b, c];
+    await mount();
+    const order = () => [...document.querySelectorAll("[data-server-row]:not([inert])")].map((row) => row.getAttribute("data-server-row"));
+    await openMenu(buttonByLabel(HOME_COPY.serverMore("A")));
+    expect(menuItem(HOME_COPY.moveUp).getAttribute("aria-disabled")).toBe("true");
+    click(menuItem(HOME_COPY.moveDown));
+    await flush();
+    expect(order()).toEqual([b.address, a.address, c.address]);
+    await openMenu(buttonByLabel(HOME_COPY.serverMore("C")));
+    expect(menuItem(HOME_COPY.moveDown).getAttribute("aria-disabled")).toBe("true");
+    click(menuItem(HOME_COPY.moveUp));
+    await flush();
+    expect(order()).toEqual([b.address, c.address, a.address]);
+    expect(callsOf(ipc, "set_pinned_servers")).toEqual([{ servers: [b, a, c] }, { servers: [b, c, a] }]);
+  });
+
+  // 这张卡在 compact 与 wide 两档最窄：只有在线时的延迟数字可以省，连不上与测速中都得写出来
+  it.each([
+    ["compact", 960],
+    ["wide", 1440],
+  ])("%s 档：延迟数字改由信号格的名称与提示说出来，「无法连接」写在上次在线人数的上一行", async (_tier, width) => {
+    vi.stubGlobal("innerWidth", width);
+    pinned = [
+      { name: "晨星", address: "play.example", instance: null },
+      { name: "本地", address: "localhost", instance: null },
+    ];
+    await mount();
+    const rowOf = (address: string) => {
+      const found = document.querySelector<HTMLElement>(`[data-server-row="${address}"]`);
+      if (found === null) throw new Error(`没有 ${address} 这一行`);
+      return found;
+    };
+    const online = rowOf("play.example");
+    expect(online.textContent).not.toContain("38 ms");
+    const signal = online.querySelector('[role="img"][aria-label="延迟 38 ms"]');
+    if (signal === null) throw new Error("信号格没有说明延迟的名称");
+    act(() => {
+      signal.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    });
+    act(() => {
+      vi.advanceTimersByTime(TOOLTIP_TIMING.delay);
+    });
+    expect(document.querySelector("[role='tooltip']")?.textContent).toBe("延迟 38 ms");
+
+    const unreachable = rowOf("localhost");
+    expect(unreachable.querySelector(`.${s.ping}`)?.textContent).toBe("无法连接");
+    expect(unreachable.querySelector(`.${s.ping} + .${s.serverLastSeen}`)?.textContent).toBe("2 小时前 1.2\u00a0万\u00a0人在线");
+    expect(unreachable.querySelector(`.${s.signal}`)).toBeNull();
+  });
+
+  it("compact 档：还在测速的行照样写「测速中」", async () => {
+    vi.stubGlobal("innerWidth", 960);
+    ipc.overrides.set("ping_servers", () => new Promise(() => {}));
+    await mount();
+    expect(document.querySelector(`[data-server-row="play.example"] .${s.ping}`)?.textContent).toBe("测速中");
+  });
+
+  it("名称行悬停给出名称与版本全文；没有版本时只给名称", async () => {
+    pinned = [
+      { name: "晨星", address: "play.example", instance: null },
+      { name: "本地", address: "localhost", instance: null },
+    ];
+    await mount();
+    expect([...document.querySelectorAll<HTMLElement>(`.${s.serverName}`)].map((el) => el.title)).toEqual(["晨星 · Paper 1.21.4", "本地"]);
+  });
+
+  it("服务器说明与在线人数悬停给出全文", async () => {
+    await mount();
+    const row = document.querySelector<HTMLElement>('[data-server-row="play.example"]');
+    expect(row?.querySelector<HTMLElement>(`.${s.serverMotd}`)?.title).toBe("第六周目开荒中");
+    expect(row?.querySelector<HTMLElement>(`.${s.serverOnline}`)?.title).toBe("127/500 在线");
+  });
+
   it("行写在线人数与延迟；加号从多人列表里固定，更多菜单取消固定", async () => {
+    vi.stubGlobal("innerWidth", 1200);
     await mount();
     expect(text()).toContain("1 个 · 在线人数与延迟");
     expect(text()).toContain("127/500 在线");
@@ -962,7 +1239,7 @@ describe("主页：固定的服务器", () => {
     });
     expect(text()).toContain("2 个 · 在线人数与延迟");
     expect(text()).toContain("无法连接");
-    expect(text()).toContain("上次 2 小时前在线 1.2 万");
+    expect(text()).toContain("2 小时前 1.2\u00a0万\u00a0人在线");
 
     await openMenu(buttonByLabel("晨星 的更多操作"));
     click(menuItem("取消固定"));
@@ -1029,6 +1306,27 @@ describe("主页：固定的服务器", () => {
       ],
     });
     expect(form.closest("[inert]")).not.toBeNull();
+  });
+
+  it("先后打开过输入地址、全部服务器与编辑三个弹窗：React 不报重复的 key", async () => {
+    const many: KnownServerDto[] = Array.from({ length: MENU_MAX_ACTIONS + 2 }, (_, i) => ({ name: `服${i + 1}`, address: `s${i + 1}.example`, pinned: false }));
+    ipc.overrides.set("list_known_servers", () => many);
+    const consoleError = vi.spyOn(console, "error");
+    await mount();
+    for (const label of ["输入地址…", `全部 ${many.length} 台服务器`]) {
+      await openMenu(buttonByLabel("固定服务器"));
+      click(menuItem(label));
+      await flush();
+      const opened = dialog();
+      if (opened === null) throw new Error(`「${label}」的弹窗没有打开`);
+      act(() => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      await flush();
+      expect(opened.closest("[inert]")).not.toBeNull();
+    }
+    await openEditor("晨星");
+    expect(consoleError.mock.calls.filter(([message]) => String(message).includes("same key"))).toEqual([]);
   });
 
   it("多人列表里没固定的超过菜单上限：菜单列前几台加「全部 N 台服务器…」，弹窗里每台都能固定，固定一台少一台", async () => {
@@ -1258,6 +1556,7 @@ describe("主页：固定的服务器", () => {
       { name: "晨星", address: "play.example", instance: null },
       { name: "本地", address: "localhost", instance: null },
     ];
+    vi.stubGlobal("innerWidth", 1200);
     await mount();
     const signals = () => [...document.querySelectorAll<HTMLElement>("[data-quality], [data-state]")].filter((el) => el.className.includes("signal")).map((el) => el.dataset.state);
     expect(text()).toContain("38 ms");
@@ -1272,7 +1571,7 @@ describe("主页：固定的服务器", () => {
     expect(signals()).toEqual(["paused", "paused"]);
     expect(document.querySelectorAll("[data-on]")).toHaveLength(0);
     expect(text()).toContain("127/500 在线");
-    expect(text()).toContain("上次 2 小时前在线 1.2 万");
+    expect(text()).toContain("2 小时前 1.2\u00a0万\u00a0人在线");
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3 * 60_000);
     });
@@ -1294,6 +1593,7 @@ describe("主页：固定的服务器", () => {
   });
 
   it("断网时进主页测到的全是无法连接：恢复联网重测回来之前每台写「测速中」，不把断网期间的结果当结论", async () => {
+    vi.stubGlobal("innerWidth", 1200);
     let reachable = false;
     ipc.overrides.set("ping_servers", () => {
       if (!reachable) return pinned.map((p) => ({ ...ping(p.address), reachable: false, latency_ms: null, online: null, max: null, error: "网络不可达" }));
@@ -1589,7 +1889,7 @@ describe("主页：固定服务器的「加入」", () => {
     expect(picker()).toBeNull();
 
     await openMenu(buttonByLabel("晨星 的更多操作"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "更换加入用的实例红石", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", HOME_COPY.editServer, "更换加入用的实例红石", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
   });
 
   it("不勾选「记住」：不保存，直接以选定的实例启动", async () => {
@@ -1637,7 +1937,7 @@ describe("主页：固定服务器的「加入」", () => {
     pinned = [{ name: "晨星", address: "play.example", instance: "已删除" }];
     await mount();
     await openMenu(buttonByLabel("晨星 的更多操作"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "重新选择实例原实例已不存在", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", HOME_COPY.editServer, "重新选择实例原实例已不存在", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
     click(menuItem("重新选择实例"));
     await flush();
     const panel = picker();
@@ -1649,7 +1949,7 @@ describe("主页：固定服务器的「加入」", () => {
     expect(callsOf(ipc, "launch_game").map((a) => [a.versionId, a.quickPlay])).toEqual([["生存", SERVER]]);
 
     await openMenu(buttonByLabel("晨星 的更多操作"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "更换加入用的实例生存", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", HOME_COPY.editServer, "更换加入用的实例生存", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
   });
 
   it("实例列表没读出来：手里的列表是空的，不能断定记住的实例不在了，菜单照旧写它的名字", async () => {
@@ -1659,14 +1959,14 @@ describe("主页：固定服务器的「加入」", () => {
     });
     await mount();
     await openMenu(buttonByLabel("晨星 的更多操作"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "更换加入用的实例生存", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", HOME_COPY.editServer, "更换加入用的实例生存", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
   });
 
   it("记住的实例损坏或版本不支持：它还在列表里，菜单照旧写它的名字，不说它不在了", async () => {
     pinned = [{ name: "晨星", address: "play.example", instance: "空岛" }];
     await mount();
     await openMenu(buttonByLabel("晨星 的更多操作"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "更换加入用的实例空岛", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", HOME_COPY.editServer, "更换加入用的实例空岛", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
   });
 
   it("记住的实例正在运行：「加入」aria-disabled 并写明原因，点了不启动；换成记住隔离的另一个实例时照常以它进服，两局并存", async () => {
@@ -1913,7 +2213,7 @@ describe("主页：固定服务器的「加入」", () => {
     await flush();
     expect(callsOf(ipc, "set_pinned_server_instance")).toEqual([{ address: "play.example", instance: null }]);
     await openMenu(buttonByLabel("晨星 的更多操作"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "创建桌面快捷方式", "取消固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", HOME_COPY.editServer, "创建桌面快捷方式", "取消固定"]);
   });
 
   it("只有一个能加入的实例：不给单选组，直接写明用它", async () => {

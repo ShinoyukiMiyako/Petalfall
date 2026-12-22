@@ -5,12 +5,14 @@ import { MotionConfig } from "framer-motion";
 import { act, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../art/illustrations/test-canvas";
+import { SKIN_DIALOG_SHORTCUT } from "../copy/accounts";
 import { accountKindLabel } from "../copy/flows";
 import { ACCOUNT_COPY, SHELL_ACTION_ERROR } from "../copy/shell";
 import { LOADING_DELAY_MS } from "../domain/limits";
 import type { AccountDto } from "../ipc/accounts";
 import { IpcError } from "../ipc/errors";
 import { fade } from "../lib/motion";
+import { consumeOpenSkinDialog } from "../state/account-intent";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
 import { resources } from "../state/resource";
 import { drainFrames, render, stepFrames, stubMatchMedia, stubResizeObserver, type Rendered } from "../test/dom";
@@ -194,6 +196,48 @@ describe("冷启动时账户还没读到", () => {
     expect(capsule().dataset.kind).toBe("account");
     expect(capsule().hasAttribute("data-pending")).toBe(false);
     expect(faces().map((f) => f.style.opacity)).toEqual(["1"]);
+  });
+});
+
+describe(SKIN_DIALOG_SHORTCUT, () => {
+  const actions = async () => {
+    await mount();
+    act(() => capsule().click());
+    await flush();
+    return [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')];
+  };
+
+  it.each([
+    ALEX,
+    accountDto({ account_type: "authlib_injector", auth_server: "Example Skin", server_url: "https://skin.example/api/yggdrasil/", username: "alex@example.com" }),
+  ])("$account_type → accounts", async (account) => {
+    bootOverrides(ipc, { accounts: [account] });
+    const items = await actions();
+    expect(items.map((item) => item.textContent)).toEqual([SKIN_DIALOG_SHORTCUT, ACCOUNT_COPY.manage + ACCOUNT_COPY.manageHint]);
+    const current = document.querySelector('[role="menuitemradio"][aria-checked="true"]');
+    if (!current) throw new Error("未找到当前账户");
+    act(() => {
+      current.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    });
+    expect(document.activeElement).toBe(items[0]);
+    act(() => items[0].click());
+    await flush();
+    expect(capsule().getAttribute("aria-expanded")).toBe("false");
+    expect(capsule().hasAttribute("data-here")).toBe(true);
+    expect(consumeOpenSkinDialog()).toBe(account.uuid);
+    expect(consumeOpenSkinDialog()).toBeNull();
+  });
+
+  it("navigator.onLine = false", async () => {
+    vi.stubGlobal("navigator", { onLine: false, userAgent: "Windows" });
+    bootOverrides(ipc, { accounts: [ALEX] });
+    expect((await actions()).map((item) => item.textContent)).toEqual([ACCOUNT_COPY.manage + ACCOUNT_COPY.manageHint]);
+  });
+
+  it.each([STEVE, accountDto({ account_type: "microsoft", status: "expired" })])("$account_type · $status", async (account) => {
+    bootOverrides(ipc, { accounts: [account] });
+    const items = await actions();
+    expect(items.map((item) => item.textContent)).toEqual([ACCOUNT_COPY.manage + ACCOUNT_COPY.manageHint]);
   });
 });
 

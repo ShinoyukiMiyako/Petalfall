@@ -40,7 +40,7 @@ fs2 = "0.4"
 fastrand = "2"
 # 读整合包（.mrpack / CurseForge .zip）与 jar 内的 Mod 图标。只留纯 Rust 的 deflate 后端，
 # 规避 Windows 无 C 编译器时的构建失败；与 petalfall-modplatform 同一选择。
-zip = { version = "8", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2"] }
 # 皮肤帽层判定要读 PNG 像素；卡面玩家图片要解码 PNG、JPEG、WebP，并重新编码成 PNG 或 JPEG
 # （jpeg 特性同时带解码与编码，webp 特性只用到解码）。其余格式不开，按文件头认出来也解不了。
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }

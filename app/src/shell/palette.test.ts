@@ -47,6 +47,12 @@ describe("排序与分组", () => {
     expect(rankPalette("", many)[0].items[0].id).toBe("i7");
   });
 
+  it("空查询时去看全部实例的入口排在最近游玩的 5 个之后，不占名额", () => {
+    const viewAll: PaletteCandidate = { ...item("all", "instance", "在实例库中查看全部 7 个"), viewAll: true };
+    const many = Array.from({ length: 7 }, (_, n) => item(`i${n}`, "instance", `实例${n}`, [], n === 0 ? null : n));
+    expect(rankPalette("", [viewAll, ...many])[0].items.map((i) => i.id)).toEqual(["i6", "i5", "i4", "i3", "i2", "all"]);
+  });
+
   it("有查询：组内按等级排，等级相同保持构造顺序；没命中的组整组不出现", () => {
     const sections = rankPalette("生存", candidates);
     expect(sections.map((s) => s.group)).toEqual(["instance"]);

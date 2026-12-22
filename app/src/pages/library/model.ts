@@ -1,14 +1,15 @@
 // 实例库的筛选、搜索、排序与统计：纯函数，页面与测试共用。
 
 import { gameDirSwitchReason, LOADER_NAME } from "../../copy/flows";
+import { unreadableHint } from "../../copy/instance-state";
 import type { InstanceSummary } from "../../domain/adapt";
 import type { LoaderKind } from "../../domain/types";
-import { repairExit, type RepairExit } from "../../domain/rules";
+import { recognizedLoader, repairExit, type RepairExit } from "../../domain/rules";
 import { compareText } from "../../lib/i18n";
 import { REFLOW_MAX_ITEMS } from "../../lib/reflow";
 import type { GameDirectoryDto } from "../../state/queries/catalog";
 import type { SelectOption } from "../../ui/Select";
-import { LIBRARY_COPY } from "./copy";
+import { LIBRARY_COPY, REPAIR_BODY_COPY } from "./copy";
 
 export type LoaderFilter = "all" | LoaderKind;
 export type SortKey = "recent" | "name" | "playtime";
@@ -26,9 +27,13 @@ export interface LibraryView {
 
 export const DEFAULT_VIEW: LibraryView = { loader: "all", query: "", sort: "recent" };
 
+/** 各加载器的实例数；加载器未识别的不归到任何一种，只计在「全部」里。 */
 export function loaderCounts(list: readonly InstanceSummary[]): Readonly<Record<LoaderKind, number>> {
   const counts: Record<LoaderKind, number> = { vanilla: 0, fabric: 0, quilt: 0, forge: 0, neoforge: 0 };
-  for (const inst of list) counts[inst.loader] += 1;
+  for (const inst of list) {
+    const loader = recognizedLoader(inst);
+    if (loader !== null) counts[loader] += 1;
+  }
   return counts;
 }
 
@@ -46,7 +51,9 @@ export function isFiltered(view: LibraryView): boolean {
  * （建议的实例名不带版本号，玩家常常只记得「那个 1.20.1 的」）。与命令面板实例条目的关键词同一组。
  */
 function searchTerms(inst: InstanceSummary): string[] {
-  const terms = [inst.name, inst.loader, LOADER_NAME[inst.loader]];
+  const terms = [inst.name];
+  const loader = recognizedLoader(inst);
+  if (loader !== null) terms.push(loader, LOADER_NAME[loader]);
   if (inst.modpack !== null) terms.push(inst.modpack.name);
   if (inst.mcVersion !== null) terms.push(inst.mcVersion);
   return terms.map((term) => term.toLowerCase());
@@ -54,7 +61,7 @@ function searchTerms(inst: InstanceSummary): string[] {
 
 /** 搜索词按空白拆开，每一段都要在某一样里出现：「1.20.1 fabric」分别对上版本与加载器。 */
 export function matchesView(inst: InstanceSummary, view: LibraryView): boolean {
-  if (view.loader !== "all" && inst.loader !== view.loader) return false;
+  if (view.loader !== "all" && recognizedLoader(inst) !== view.loader) return false;
   const q = normalizedQuery(view.query);
   if (q === "") return true;
   const terms = searchTerms(inst);
@@ -122,7 +129,7 @@ export interface UnrepairableInstance {
   exit: UnrepairableExit;
   /**
    * 实例还带着未完成标记（装到一半，或上次补全没做完）。读不出来的重新扫描只让版本 JSON 重新读得出来，标记还在，
-   * 扫完还要再修复一次，正文的提示不能说扫描就恢复。
+   * 扫完还要再修复一次，明细的提示不能说扫描就恢复。
    */
   pending: boolean;
 }
@@ -131,7 +138,7 @@ export interface UnrepairableInstance {
 export interface BrokenInstances {
   /** 补全能修好的：横幅的按钮只为它们排补全。 */
   repairable: InstanceSummary[];
-  /** 补全修不好的：补全一律被拒，横幅写明原因；只列着一个时按它的出路给按钮，其中有读不出来的时横幅给重新扫描。 */
+  /** 补全修不好的：补全一律被拒，横幅的明细写明原因；只列着一个时按它的出路给按钮，其中有读不出来的时横幅给重新扫描。 */
   unrepairable: UnrepairableInstance[];
 }
 
@@ -155,19 +162,67 @@ export function brokenInstances(list: readonly InstanceSummary[]): BrokenInstanc
   return { repairable, unrepairable };
 }
 
+/** 补全修不好的实例里版本 JSON 读不出来的个数；其余的都是版本 JSON 缺失或损坏，又没有可照着重装的安装记录。 */
+function unreadableCount(broken: BrokenInstances): number {
+  return broken.unrepairable.filter((u) => u.exit.kind === "rescan").length;
+}
+
 /**
- * 修复横幅的标题。有修得好的时只数它们，修不好的留给正文各说各的。数的是需要修复的实例：此刻被锁着（被当作基底、在备份、
- * 在移动）的也算，「全部修复」这一轮跳过它们，它们留在横幅上，锁放开后照样能修。
+ * 修复横幅的标题。全都修得好时说需要修复，掺着修不好的写总数并交代其中几个可修复：下方带叹号的卡片有总数那么多张，
+ * 修复按钮却只管修得好的，两个数都要说。修得好的里此刻被锁着（被当作基底、在备份、在移动）的也算，「全部修复」这一轮跳过它们，
+ * 它们留在横幅上，锁放开后照样能修。
  * 一个都修不好时不说需要修复；全是版本 JSON 读不出来的，文件可能完好、放开占用就恢复，说暂时无法启动而不说修不好；
  * 没有读不出来的说补全修不好；两样掺着时哪种说法都只对一部分，换成中性的无法启动。
  */
 export function repairBannerTitle(broken: BrokenInstances): string {
-  if (broken.repairable.length > 0) return LIBRARY_COPY.repairTitle(broken.repairable.length);
+  const repairable = broken.repairable.length;
   const count = broken.unrepairable.length;
+  if (repairable > 0) return count === 0 ? LIBRARY_COPY.repairTitle(repairable) : LIBRARY_COPY.partlyRepairableTitle(repairable + count, repairable);
   if (count === 0) throw new Error("修复横幅没有要列的实例");
-  const unreadable = broken.unrepairable.filter((u) => u.exit.kind === "rescan").length;
+  const unreadable = unreadableCount(broken);
   if (unreadable === count) return LIBRARY_COPY.unreadableTitle(count);
   return unreadable === 0 ? LIBRARY_COPY.unrepairableTitle(count) : LIBRARY_COPY.mixedTitle(count);
+}
+
+/** 修复横幅标题下的一行摘要：按原因分类计数，不带路径与系统错误，损坏的实例再多也不变长。只列着一个时点名是哪一个。 */
+export function repairSummary(broken: BrokenInstances): string {
+  const { kind, summary, summaryOne } = REPAIR_BODY_COPY;
+  const unreadable = unreadableCount(broken);
+  const parts = [
+    { kind: kind.repairable, count: broken.repairable.length },
+    { kind: kind.lost, count: broken.unrepairable.length - unreadable },
+    { kind: kind.unreadable, count: unreadable },
+  ].filter((part) => part.count > 0);
+  const names = [...broken.repairable, ...broken.unrepairable.map((u) => u.inst)].map((inst) => inst.name);
+  if (names.length === 0) throw new Error("修复横幅没有要列的实例");
+  return names.length === 1 ? summaryOne(names[0], parts[0].kind) : summary(parts);
+}
+
+/** 修复横幅明细里的一行：哪个实例、什么原因与怎么办。 */
+export interface RepairDetail {
+  id: string;
+  name: string;
+  text: string;
+}
+
+/**
+ * 修复横幅的明细：每个实例一行，修得好的在前，各自保持列表顺序。修不好的写明后端给的原因，不承诺补全后就能启动；
+ * 读不出来的接上怎么恢复，还带着未完成标记的扫描之后还要再修复一次，提示换成那一句。
+ */
+export function repairDetails(broken: BrokenInstances): RepairDetail[] {
+  return [
+    ...broken.repairable.map(({ id, name }) => ({ id, name, text: REPAIR_BODY_COPY.repairable })),
+    ...broken.unrepairable.map(({ inst: { id, name }, reason, exit, pending }) => ({
+      id,
+      name,
+      text: exit.kind === "rescan" ? REPAIR_BODY_COPY.unreadable(reason, unreadableHint(pending)) : REPAIR_BODY_COPY.unrepairable(reason),
+    })),
+  ];
+}
+
+/** 明细比摘要多说了什么：只有一个修得好的时摘要已经点了名、说了原因，修复按钮就在旁边，不给展开。 */
+export function hasRepairDetails(broken: BrokenInstances): boolean {
+  return broken.unrepairable.length > 0 || broken.repairable.length > 1;
 }
 
 /**

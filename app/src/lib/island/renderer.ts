@@ -67,6 +67,7 @@ interface FaceMetrics {
   wTitle: number;
   wLabel: number;
   wValue: number;
+  /** 速度文字的留宽；备份、导出、移动这类没有速度的任务为 0，右端只剩百分比。 */
   wExtra: number;
   wMore: number;
   wCheck: number;
@@ -337,13 +338,13 @@ export function createOutlineIsland(host: HTMLElement, ctx: IslandContext): Isla
     else if (face.kind === "launch") sample = "99%";
     else if (face.kind === "task") sample = "100%";
     const wValue = sample === null ? 0 : measure(sample, k("value"));
-    const wExtra = face.kind === "task" ? measure("00.0 MB/s", k("extra")) : 0;
+    const wExtra = face.kind === "task" && face.speed() !== null ? measure("00.0 MB/s", k("extra")) : 0;
     const wMore = face.more > 0 ? measure("+" + face.more, k("more")) : 0;
     const spread = face.kind === "task";
     const wCheck = face.kind === "done" ? CHECK + 4 : 0;
     // 除名称以外各项占的宽度：名称放不下时只截名称
     const fixed = spread
-      ? PADL + LEAD + GAP + (wMore ? 6 + wMore : 0) + 16 + wValue + GAP + wExtra + PADR
+      ? PADL + LEAD + GAP + (wMore ? 6 + wMore : 0) + 16 + wValue + (wExtra ? GAP + wExtra : 0) + PADR
       : PADL + LEAD + GAP + GAP + wCheck + wLabel + (wValue ? 4 + wValue : 0) + (wMore ? GAP + wMore : 0) + PADR;
     return { wTitle, wLabel, wValue, wExtra, wMore, wCheck, spread, fixed, natural: fixed + wTitle };
   }
@@ -468,7 +469,7 @@ export function createOutlineIsland(host: HTMLElement, ctx: IslandContext): Isla
       capMain = Math.min(g.singleMax, room);
       const m = metrics(required(view.main, "单岛主面"));
       // 窄档只留百分比：自然宽度也不给速度留位置
-      const natural = m.spread && capMain < 244 ? m.natural - GAP - m.wExtra : m.natural;
+      const natural = m.wExtra && capMain < 244 ? m.natural - GAP - m.wExtra : m.natural;
       const w = clamp(natural, H + 10, Math.max(H + 10, capMain));
       return { l: -w / 2, m: w / 2, s: w / 2 - H - SLACK, r: w / 2 };
     }
@@ -1072,7 +1073,7 @@ export function createOutlineIsland(host: HTMLElement, ctx: IslandContext): Isla
       // 窄不窄看档位与 geo 给的主岛宽度上限，不看上一面留下的当前宽度
       const frozen = f.covered || f.leaving;
       const narrow = frozen && f.tightAt !== undefined ? f.tightAt : (f.tightAt = capMain < 244);
-      const tight = m.spread && narrow;
+      const tight = m.wExtra > 0 && narrow;
       // 主岛窄、名称又放不全时，启动面只留百分比，把阶段名让给名称（与下载面让出速度同理）：默认窗口宽度下的双岛就落在这一档，
       // 不让的话名称只剩一个省略号。放得下时照常带阶段名；警报与结束的面没有数字，阶段名是唯一的状态，不让
       const lean = frozen && f.leanAt !== undefined ? f.leanAt : (f.leanAt = !m.spread && face.kind === "launch" && narrow && m.natural > capMain);
@@ -1095,7 +1096,7 @@ export function createOutlineIsland(host: HTMLElement, ctx: IslandContext): Isla
         // 退场或被盖住的面沿用离场那一刻的宽度：百分比与速度跟名称一起冻结，不随新布局的宽度重排
         const wFace = (f.covered || f.leaving) && f.wAt !== undefined ? f.wAt : (f.wAt = wAnim);
         extraX = xl + wFace - PADR - m.wExtra;
-        valueX = tight ? xl + wFace - PADR - m.wValue : extraX - GAP - m.wValue;
+        valueX = tight || !m.wExtra ? xl + wFace - PADR - m.wValue : extraX - GAP - m.wValue;
       } else {
         labelX = titleX + titleW + GAP + m.wCheck;
         valueX = lean ? labelX : labelX + m.wLabel + 4;
@@ -1211,11 +1212,11 @@ export function createOutlineIsland(host: HTMLElement, ctx: IslandContext): Isla
       }
       place(f.check, titleX + titleW + GAP + dx, y, m.wCheck ? o * mgO * (f.home ? homeFit(titleX + titleW + GAP + dx + CHECK) : full) * rv(titleX + titleW + GAP + dx + CHECK) : 0);
       if (!m.spread) setText(f.label, face.label);
-      if (m.spread) {
+      if (m.wExtra) {
         // 速度每帧都在变，照搬会让小数位一秒闪十几次：取一次样停住一段再取，每次变化都能完整滚完
         if (!roll || f.speedText === undefined || clock.now() - f.speedAt! >= SPEED_HOLD_MS) {
           const speed = face.speed();
-          // 只有下载面排成左右两端（spread），它的速度按约定总有文字
+          // 有没有速度由任务的种类定，身份不变的一面不会中途改：量尺寸时有、这里没有，说明引擎给错了面
           if (speed === null) throw new Error(`状态岛的下载面 ${face.key} 没有速度文字`);
           f.speedText = speed;
           f.speedAt = clock.now();

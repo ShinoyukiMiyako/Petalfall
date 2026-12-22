@@ -15,18 +15,12 @@ export const ACCOUNTS_COPY = {
   menuAuthlib: "外置登录",
 
   currentTag: "当前账户",
-  addedAgo: (relative: string) => `添加于 ${relative}`,
   verifiedSuffix: "正版已验证",
   reloginSuffix: "需要重新登录",
+  offlineSuffix: "不经过验证，只用于单人与离线服务器",
   copyUuid: "复制 UUID",
-  kvMethod: "验证方式",
   kvLastVerified: "上次验证",
   kvAdded: "添加日期",
-  method: {
-    microsoft: "微软账户登录",
-    authlib: (server: string) => `${server} 的 Yggdrasil 验证`,
-    offline: "不经过验证，只用于单人与离线服务器",
-  },
   refresh: "刷新账户信息",
   relogin: "重新登录",
   refreshed: "账户信息已更新",
@@ -42,9 +36,9 @@ export const ACCOUNTS_COPY = {
 
   addCard: "添加账户",
   addOptions: {
-    microsoft: { name: "微软账户", description: "正版验证，可进入所有在线服务器" },
-    offline: { name: "离线账户", description: "无需联网，适用于单人游戏与离线服务器" },
-    authlib: { name: "外置登录", description: "LittleSkin 等第三方认证服务器" },
+    microsoft: { name: "微软账户", description: "可进入正版服务器" },
+    offline: { name: "离线账户", description: "单人与离线服务器" },
+    authlib: { name: "外置登录", description: "LittleSkin 等皮肤站" },
   },
 
   empty: {
@@ -63,14 +57,15 @@ export const ACCOUNTS_COPY = {
   },
 } as const;
 
-/** 「更换皮肤」入口与弹窗。 */
+/** 「皮肤与披风」入口与弹窗。 */
 export const SKIN_COPY = {
-  entry: "更换皮肤",
-  title: "更换皮肤",
+  entry: "皮肤与披风",
+  title: "皮肤与披风",
   current: "当前皮肤",
   next: "新皮肤",
   pick: "选择图片",
-  pickHint: "请拖入或选择一张 64x64 或 64x32 的 PNG 图片",
+  nextEmpty: "拖入皮肤图片，或选择图片",
+  pickHint: "支持 64x64 或 64x32 的 PNG 图片",
   model: "体型",
   wide: "宽臂（Steve）",
   slim: "细臂（Alex）",
@@ -83,8 +78,8 @@ export const SKIN_COPY = {
   noticeMicrosoft: "上传的图片将发送到 Mojang 的服务器，所有玩家都能看到。请只上传有权使用的图片，并遵守 Minecraft 社区准则。",
   noticeAuthlib: (server: string) =>
     `上传的图片将发送到 ${server}，所有玩家都能看到。请只上传有权使用的图片，并遵守 Minecraft 社区准则。部分皮肤站上传时将扣除积分，图片也将存入该站的衣柜。`,
-  upload: "上传",
-  cancel: "取消",
+  upload: "上传皮肤",
+  close: "关闭",
   noDraft: "请先选择图片",
   busy: "正在更换皮肤…",
   needsNetwork: "联网后才能更换皮肤",
@@ -112,9 +107,10 @@ export const SKIN_COPY = {
   },
 } as const;
 
-/** 「更换皮肤」弹窗里的披风区。 */
+/** 「皮肤与披风」弹窗里的披风区。 */
 export const CAPE_COPY = {
   title: "披风",
+  instantHint: "选择后立即生效",
   hide: "不显示披风",
   unnamed: "未命名披风",
   current: "当前",

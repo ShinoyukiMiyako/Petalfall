@@ -45,6 +45,7 @@ import {
   strandedByMove,
   trimHistory,
   tasksToStart,
+  titleWithInstance,
   type CompositeProgress,
   type DownloadSnapshot,
 } from "./tasks";
@@ -87,6 +88,18 @@ function record(id: string, status: TaskRecordDto["status"], overrides: Partial<
 }
 
 describe("下载队列：纯函数", () => {
+  it("单行任务名：关联实例的带上实例名；没有实例的、标题里已写着实例名的照原样", () => {
+    const named = (command: string, title: string, instanceId: string | null) => titleWithInstance(task("t1", { title, instanceId, spec: { command, args: {} } }));
+    expect(named("install_version", "安装 1.21.1", "建筑创造")).toBe("建筑创造 · 安装 1.21.1");
+    // 存档与实例同名时看不出引号里是哪一个，照样带上
+    expect(named("backup_world", "备份「生存」", "生存")).toBe("生存 · 备份「生存」");
+    expect(named("install_java", "下载 Java 21", null)).toBe("下载 Java 21");
+    expect(named("repair_instance", "补全「生存」的游戏文件", "生存")).toBe("补全「生存」的游戏文件");
+    expect(named("move_instance", "移动「生存」", "生存")).toBe("移动「生存」");
+    expect(named("clone_instance", "复制「生存」", "生存")).toBe("复制「生存」");
+    expect(named("upgrade_instance", "升级「生存」", "生存")).toBe("升级「生存」");
+  });
+
   it("进度条标识：同批次不变，换批次或换尝试即变", () => {
     const a = task("t", { status: "running", totalBytes: 1000 });
     expect(progressTrack(a)).toBe(progressTrack({ ...a, bytes: 500, progress: 0.5 }));
@@ -213,6 +226,12 @@ describe("下载队列：纯函数", () => {
     it("装数据包写的是存档：等同一实例上的备份、恢复做完，备份也等它", () => {
       expect(start([world("w1", "生存", "backup_world", { status: "running" }), resource("d1", "生存", "data_pack")])).toEqual([]);
       expect(start([resource("d1", "生存", "data_pack"), world("w1", "生存", "restore_world_backup")]).map((t) => t.id)).toEqual(["d1"]);
+    });
+
+    it("装地图同样写存档：等备份与导出整合包做完，两张地图一起开始", () => {
+      expect(start([world("w1", "生存", "backup_world", { status: "running" }), resource("m1", "生存", "world")])).toEqual([]);
+      expect(start([pack("p1", "生存", { status: "running" }), resource("m1", "生存", "world")])).toEqual([]);
+      expect(start([resource("m1", "生存", "world"), resource("m2", "生存", "world")]).map((t) => t.id)).toEqual(["m1", "m2"]);
     });
 
     it("装数据包在共用存档的两个实例之间也排开，隔离的实例照常开始", () => {
@@ -1396,7 +1415,7 @@ describe("下载队列：状态容器", () => {
   });
 
   it("下载 Java 时指定了实例：装好后把它的 Java 固定为新装的运行时，通知写明", async () => {
-    const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
+    const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false, window_follows_global: null };
     ipc.overrides.set("get_instance_settings", () => settings);
     ipc.overrides.set("set_instance_settings", (args) => args.settings);
     const store = await startedStore();

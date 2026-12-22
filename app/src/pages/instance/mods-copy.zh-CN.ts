@@ -14,14 +14,14 @@ export const MODS_COPY = {
   disabled: "已停用",
   outdated: "可更新",
   openFolder: "打开 mods 文件夹",
+  bisect: "排查问题 Mod",
+  bisectRequiresMods: "至少需要启用 2 个 Mod 才能进行二分排查",
+  bisectWithoutReport: "没有崩溃报告时，仍可查看启动日志，或在实例副本中排查 Mod 冲突。",
   updateAll: (n: number) => `全部更新 · ${n}`,
   checkUpdates: "检查更新",
   addMod: "添加 Mod",
-  /** 跟在大号的总数后面，自己不写数；总数还没读到为 null。译文按总数分单复数。 */
-  totalUnit: (_total: number | null) => "个 Mod",
   partialNote: (pack: string, total: number, shown: number) =>
     `整合包「${pack}」共 ${total} 个 Mod，此处列出 ${shown} 个代表。其余由整合包统一管理、随整合包版本更新。`,
-  completeNote: (enabled: number, disabled: number) => `已启用 ${enabled} 个，停用 ${disabled} 个。`,
   bannerRunning: "游戏正在运行，Mod 文件被占用。结束游戏后才能启用、停用、更新或移除。",
   bannerInstalling: "实例正在补全文件，完成后才能更改 Mod。",
   bannerMoving: "实例正在移动到其他游戏目录，完成后才能更改 Mod。",
@@ -55,6 +55,9 @@ export const MODS_COPY = {
   /** 只装着 OptiFine 或 LiteLoader 的实例：主加载器同样是原版，但装不了别的加载器。 */
   externalTitle: "此实例无法安装加载器",
   externalBody: (name: string, loader: string) => `「${name}」已安装 ${loader}，无法再安装其他加载器。如需使用 Mod，请新建带加载器的实例。`,
+  /** 版本 JSON 缺失、损坏或读不出来的实例；reason 是已补好句末标点的原因，补全进行中时写此刻在做什么。 */
+  unrecognizedTitle: "无法读取此实例的版本信息",
+  unrecognizedBody: (reason: string) => `无法识别加载器，因此无法列出 Mod。${reason}`,
   emptyTitle: "尚未安装 Mod",
   emptyBody: "请在发现页选择 Mod，安装时选择此实例。前置将自动一并安装。",
   emptyAction: "去发现",
@@ -234,6 +237,7 @@ export const SETTINGS_COPY = {
   followAuto: (summary: string) => `自动分配：${summary}`,
   followFixed: "全局固定值",
   globalSettings: "全局设置",
+  globalHeapOverride: "「设置 · 游戏」的全局 JVM 参数中含有 -Xmx，此处的内存设置不生效",
   belowRecommended: (summary: string) => `${summary}，当前偏少`,
   /** 被封顶时单独设得比建议值高，仍可能不到估算的需求。 */
   belowNeed: (mb: number) => `估算需要 ${formatMemory(mb)}，当前仍偏少`,
@@ -296,6 +300,14 @@ export const SETTINGS_COPY = {
   isolationOnNote: "存档、配置与资源包存放在实例自己的文件夹中。",
   isolationOffNote: "与其他未隔离的实例共用 .minecraft 下的存档与配置。",
   isolationOffForcedNote: "此实例的文件夹中已有存档或 Mod，仍单独存放。",
+  windowMode: "游戏窗口",
+  windowModeNote: "启动时的窗口尺寸与全屏方式。",
+  windowCustom: "单独设置",
+  /** 跟随全局时，框里那行数值下面的来历。 */
+  windowFollowSize: "全局默认窗口尺寸",
+  windowFollowUnspecified: "全局未指定尺寸，使用游戏默认尺寸",
+  windowFullscreen: "全屏",
+  windowFollowFullscreen: "全局已开启全屏启动",
   resolution: "窗口分辨率",
   resolutionNote: "宽 320 到 7680、高 240 到 4320。",
   resolutionWidth: "窗口宽度",

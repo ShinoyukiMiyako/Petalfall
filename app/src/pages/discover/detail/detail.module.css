@@ -170,10 +170,6 @@
   border-bottom: 1px solid var(--sk-line);
 }
 
-:global(:root[data-sk-tier="compact"]) .stats {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
 .stat {
   display: flex;
   flex-direction: column;
@@ -210,8 +206,9 @@
   padding: var(--sk-space-18) var(--sk-space-24) var(--sk-space-24);
 }
 
+/* 窄窗口也保留两栏：叠成一列时安装面板落到介绍全文之后，打开后看不到可勾选的实例。右栏收窄一点，左栏与常规档差不多宽 */
 :global(:root[data-sk-tier="compact"]) .bodyGrid {
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 300px;
 }
 
 .mainColumn {
@@ -225,10 +222,6 @@
   position: sticky;
   top: var(--sk-space-14);
   min-width: 0;
-}
-
-:global(:root[data-sk-tier="compact"]) .sideColumn {
-  position: static;
 }
 
 .tabsRow {
@@ -395,7 +388,6 @@
   justify-content: center;
   gap: var(--sk-space-6);
   height: 56px;
-  padding: 0 var(--sk-space-10);
 }
 
 /* ---- 右栏面板 ---- */
@@ -496,18 +488,38 @@
   color: var(--sk-warn);
 }
 
-/* 英文的原因一行只放得下开头两三个词：折到三行，更长的照旧悬停看全文。行随文字变高时上下留出边距 */
-.targetReason:lang(en) {
+/* 原因的后半句常是关键（实例装的是哪个加载器、缺哪个版本），一行放不下：折到两行，更长的照旧悬停看全文。
+   英文一行只放得下开头两三个词，折到三行。行随文字变高时上下留出边距 */
+.targetReason {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   white-space: normal;
   overflow-wrap: anywhere;
 }
 
-.target:lang(en) > * {
+.targetReason:lang(en) {
+  -webkit-line-clamp: 3;
+}
+
+.targets .target > * {
   padding-block: var(--sk-space-6);
+}
+
+/* 右栏收窄后按原来的间距，「需要 Fabric/NeoForge，该实例安装的是 Forge」要折三行：行内间距收到 8，两行放得下。
+   英文同一句仍要四行，多给一行 */
+:global(:root[data-sk-tier="compact"]) .targetReason:lang(en) {
+  -webkit-line-clamp: 4;
+}
+
+:global(:root[data-sk-tier="compact"]) .targets .target > * {
+  gap: var(--sk-space-8);
+  padding-inline: var(--sk-space-8);
+}
+
+:global(:root[data-sk-tier="compact"]) .targetLead {
+  gap: var(--sk-space-8);
 }
 
 .worldRow {

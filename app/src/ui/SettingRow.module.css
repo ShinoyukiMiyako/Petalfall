@@ -7,6 +7,25 @@
 }
 
 /*
+ * 卡片（data-pad）自己有内边距，首尾的行不再叠上自己的一份：末行去掉下内边距；首行去掉上内边距，紧跟卡片头的留 4 px。
+ * 行外常隔着一两层排布用的包裹层，所以首尾连同卡片以内的祖先一起认：自己与每层祖先的后面（前面）都没有别的块才算。
+ * 退场块（带 inert）不算在场，理由同下面的分隔线：等它从文档里拿掉再收内边距，那一刻卡片高度还要再变一次。
+ * 载入占位的骨架层（祖先的兄弟、带 aria-hidden）淡出时已抽出布局，同样不算
+ */
+[data-pad] .row:not(:has(~ :not([inert])), [data-pad] :has(~ :not([inert])) .row) {
+  padding-bottom: 0;
+}
+
+[data-pad] > .row:first-child {
+  padding-top: 0;
+}
+
+[data-card-header] + .row,
+[data-card-header] + * .row:not(:not([inert]) ~ .row, [data-card-header] + * :not([inert], [aria-hidden="true"]) ~ * .row) {
+  padding-top: var(--sk-space-4);
+}
+
+/*
  * 只在连续的设置行之间画线：首行之上、末行之下、挨着别的块的那一侧都不画。
  * 紧挨在前面的一块退场块（带 inert）不算：它一开始淡出就抽出了布局，线当场画到下一行上；
  * 等它从文档里拿掉再画的话，那一刻线冒出来，行与卡片各高 1 px，卡片外框跟着晃
@@ -45,6 +64,26 @@
   gap: var(--sk-space-8);
   max-width: 60%;
   min-width: 0;
+}
+
+.row[data-stacked] {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sk-space-10);
+}
+
+/* 标题与说明字号不同，按基线对齐；说明放不下时整句落到标题下面 */
+.row[data-stacked] .text {
+  flex-flow: row wrap;
+  align-items: baseline;
+  gap: var(--sk-space-2) var(--sk-space-10);
+}
+
+.row[data-stacked] .control {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: var(--sk-space-8) var(--sk-space-10);
+  max-width: none;
 }
 
 :global([data-sk-tier="compact"]) .row[data-stack] {

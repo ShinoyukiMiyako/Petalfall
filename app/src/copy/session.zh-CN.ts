@@ -4,6 +4,7 @@ import { formatBytes, formatElapsed, formatRelative, formatSpeed } from "../doma
 import type { BaseBlockingActivity, SessionPhase, StopReason } from "../domain/types";
 import type { LaunchWarningCode } from "../ipc/diagnostics";
 import { APP_NAME } from "../lib/app-info";
+import { SETTINGS_SECTION_LABEL } from "./common.zh-CN";
 import { BASE_ACTIVITY_LABEL } from "./instance-state";
 
 // ---------------------------------------------------------------- 启动会话
@@ -255,6 +256,7 @@ export const LAUNCH_WARNING_ACTION_LABEL = {
   change_game_dir: "更换游戏目录",
   rename_instance: "重命名实例",
   manage_accounts: "管理账户",
+  global_settings: "全局设置",
   open_mods: "查看 Mod",
   repair_instance: "补全游戏文件",
 } as const;
@@ -321,3 +323,9 @@ export const LAUNCH_WARNING_TEXT: Readonly<Record<LaunchWarningCode, { title: st
     body: "此实例预计所需的内存超过本机可分配的上限，或启动时空闲内存少于分配量。内存紧张时可能出现卡顿或崩溃。请关闭部分程序或减少 Mod。如使用 32 位 Java，请更换为 64 位。",
   },
 };
+
+/** JVM 参数的提醒接在正文后面说明参数写在哪；写在实例里时不另说。 */
+export const JVM_WARNING_PLACED = {
+  global: (body: string) => `${body}有误的参数位于「设置 · ${SETTINGS_SECTION_LABEL.game}」的全局 JVM 参数中。`,
+  both: (body: string) => `${body}请检查实例设置与「设置 · ${SETTINGS_SECTION_LABEL.game}」中的 JVM 参数。`,
+} as const;

@@ -272,19 +272,18 @@ function MovePreview({ preview, stale, busy, pinned, onRename }: { preview: Move
   const reflow = useReflow<HTMLDivElement>();
   const blocked = preview.blockers.length > 0;
   const nameTaken = preview.blockers.some((b) => b.kind === "name_taken");
+  // 只有一条时原因直接写进说明块：块里只写「当前无法移动」、原因另起一行提醒，会读成轻重不同的两件事
+  const soleReason = preview.blockers.length === 1 ? moveBlockerReason(preview.blockers[0]) : null;
   return (
     <div ref={reflow} className={styles.preview} data-stale={stale || undefined} aria-busy={busy || undefined}>
-      {/* 存档、Mod 和游戏设置不跟着走是点「移动实例」之前必须看到的：排在摘要之前，矮窗口里主体不滚动也露得出来 */}
-      <Appear>{!preview.isolated && <WarnNote key="isolated">{MOVE_COPY.notIsolated}</WarnNote>}</Appear>
-      <Inset>
-        <KV rows={summaryRows(preview)} />
-      </Inset>
+      {/* 不能移动的原因，以及存档、Mod 和游戏设置不跟着走，都是点「移动实例」之前必须看到的：排在摘要之前，矮窗口里主体不滚动也露得出来 */}
       <Appear>
-        {blocked ? (
+        {blocked && (
           <Callout
             key="blocked"
             tone="danger"
             announce
+            fullText={soleReason !== null}
             action={
               nameTaken ? (
                 <Button variant="ghost" size="sm" onClick={onRename}>
@@ -293,14 +292,10 @@ function MovePreview({ preview, stale, busy, pinned, onRename }: { preview: Move
               ) : undefined
             }
           >
-            {MOVE_COPY.blockedTitle}
-          </Callout>
-        ) : (
-          <Callout key="volume" tone="info">
-            {preview.same_volume ? MOVE_COPY.sameVolume : MOVE_COPY.crossVolume}
+            {soleReason === null ? MOVE_COPY.blockedTitle : soleReason}
           </Callout>
         )}
-        {blocked && (
+        {blocked && soleReason === null && (
           <ul key="blockers" className={styles.blockers} aria-label={MOVE_COPY.blockedTitle}>
             {preview.blockers.map((blocker) => (
               <li key={blocker.kind}>
@@ -309,6 +304,18 @@ function MovePreview({ preview, stale, busy, pinned, onRename }: { preview: Move
             ))}
           </ul>
         )}
+        {!preview.isolated && <WarnNote key="isolated">{MOVE_COPY.notIsolated}</WarnNote>}
+        {/* 排在摘要之前：跨盘移动会永久删除原文件，小窗口下不滚动也要看得到 */}
+        {!blocked && (
+          <Callout key="volume" tone="info">
+            {preview.same_volume ? MOVE_COPY.sameVolume : MOVE_COPY.crossVolume}
+          </Callout>
+        )}
+      </Appear>
+      <Inset>
+        <KV rows={summaryRows(preview)} />
+      </Inset>
+      <Appear>
         {preview.missing_in_source > 0 && <WarnNote key="missing">{MOVE_COPY.missingInSource(preview.missing_in_source)}</WarnNote>}
         {pinned && !blocked && <WarnNote key="pinned">{MOVE_COPY.pinned}</WarnNote>}
       </Appear>

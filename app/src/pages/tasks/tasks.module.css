@@ -15,11 +15,6 @@
   gap: var(--sk-space-8);
 }
 
-/* 清除按钮里的计数：数字等宽，同位数的计数换字时宽度不变 */
-.countLabel {
-  font-variant-numeric: tabular-nums;
-}
-
 /* 有任务时的内容区：总览、筛选、列表竖排，间距与页面一级区块相同 */
 .content {
   display: flex;
@@ -28,16 +23,51 @@
   min-width: 0;
 }
 
-/* 行高至少是骨架的高度（--tasks-overview-h 由页面按常量给出）：骨架换成内容时下面的筛选与列表不动 */
+/* 收起与展开时换下的那份以这里为基准原地淡出 */
 .overview {
+  position: relative;
+}
+
+/* 空闲时收成的一行，高度由页面按常量给出，与骨架一致 */
+.overviewIdle {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  box-sizing: border-box;
+  height: calc(var(--tasks-overview-idle-h) - 2px);
+  margin: 0;
+  padding: 0 var(--sk-space-18);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text-2);
+}
+
+.overviewIdleTitle {
+  flex: none;
+  color: var(--sk-text);
+}
+
+.overviewIdleSub {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.overviewCards {
   display: grid;
   grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
-  grid-auto-rows: minmax(var(--tasks-overview-h), auto);
   gap: var(--sk-gap);
 }
 
-:root[data-sk-tier="wide"] .overview {
+:root[data-sk-tier="wide"] .overviewCards {
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+}
+
+/* compact 档只有吞吐卡一张，占满整行 */
+:root[data-sk-tier="compact"] .overviewCards {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 /* ---------------------------------------------------------------- 吞吐卡 */
@@ -47,6 +77,11 @@
   display: flex;
   flex-direction: column;
   min-height: 188px;
+}
+
+/* compact 档的窗口矮，曲线压扁，把高度让给下面的列表 */
+:root[data-sk-tier="compact"] .flow {
+  min-height: 156px;
 }
 
 /* 文字压在贴底的曲线之上 */
@@ -92,9 +127,9 @@
   padding: 0 var(--sk-space-4) 0 0;
 }
 
-/* compact 档卡片太窄，两枚小统计让位给速度 */
+/* compact 档的卡矮，两枚小统计靠上，给曲线右上的峰值让出位置 */
 :root[data-sk-tier="compact"] .flowStats {
-  display: none;
+  align-self: flex-start;
 }
 
 .miniStat {
@@ -119,15 +154,21 @@
   white-space: nowrap;
 }
 
+/* 曲线下面留一行写时间范围：贴到卡底的话，这行字会压在低速时的曲线上。填充往下渐隐到全透明，底缘看不出断口 */
 .chart {
   position: absolute;
   right: 0;
-  bottom: 0;
+  bottom: 30px;
   left: 0;
   width: 100%;
-  height: 86px;
+  height: 72px;
   overflow: hidden;
   pointer-events: none;
+}
+
+/* 压到最高也不碰剩余时间那一行 */
+:root[data-sk-tier="compact"] .chart {
+  height: 34px;
 }
 
 .chartStopTop {
@@ -175,12 +216,41 @@
   vector-effect: non-scaling-stroke;
 }
 
-.chartIdle {
+.chartRange,
+.chartPeak {
   position: absolute;
-  bottom: var(--sk-space-14);
-  left: var(--sk-space-18);
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
+  color: var(--sk-text-2);
+}
+
+.chartRange {
+  bottom: var(--sk-space-8);
+  left: var(--sk-space-18);
+}
+
+/* 落在曲线能画到的最高处之上，速度再高也不与线相叠 */
+.chartPeak {
+  right: var(--sk-space-18);
+  bottom: 96px;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-sk-tier="compact"] .chartPeak {
+  bottom: 62px;
+}
+
+/* 与左下的时间范围同一行 */
+.lanesUsage {
+  position: absolute;
+  right: var(--sk-space-18);
+  bottom: var(--sk-space-8);
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-6);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  font-variant-numeric: tabular-nums;
   color: var(--sk-text-2);
 }
 
@@ -415,6 +485,17 @@
 .rowMetaRight {
   flex: none;
   white-space: nowrap;
+}
+
+/* 已结束的行：结束时刻接在左侧内容后面，不靠右。这些行尾部的按钮有无、宽窄不一，靠右时每行的时刻停在不同的位置 */
+.rowMeta[data-ended] {
+  justify-content: flex-start;
+  gap: 0;
+}
+
+/* 分隔号前后的空格在元素边上，要照原样留着 */
+.rowMeta[data-ended] .rowMetaRight {
+  white-space: pre;
 }
 
 .tile {

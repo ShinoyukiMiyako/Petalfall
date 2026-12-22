@@ -1,4 +1,4 @@
-// 拖进窗口、或在导入整合包时选到的存档、资源包与光影、数据包：问放进哪个实例，再交给已有的导入与添加。
+// 拖进窗口、或在导入整合包时选到的存档、资源包与光影、数据包，以及拖入的 Mod：问放进哪个实例，再交给已有的导入与添加。
 // 实例页按路由里的 place 打开（见 state/route），默认放进本实例，可改放进别的实例（安装中的没有可放的地方，不列），页面不跟着换。
 // 存档走导入存档弹窗（多一个实例下拉）；资源包与光影走「资源」标签的本地添加；数据包还要选放进哪个存档，走数据包弹窗的本地添加。
 // 各自的禁用原因与原处的按钮同一条，换了实例跟着换。
@@ -6,7 +6,7 @@
 import { useState } from "react";
 import { ACTION_ERROR } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
-import type { PackFile, PlaceRequest } from "../../domain/local-files";
+import { canPlaceMods, type PackFile, type PlaceRequest } from "../../domain/local-files";
 import { lastSegment } from "../../domain/paths";
 import { useRunner } from "../../shell/useRunner";
 import { errorText } from "../../state/errors";
@@ -43,6 +43,12 @@ interface TargetPick {
 export function PlaceFilesModal({ request, home, onClose }: PlaceFilesModalProps) {
   const instances = useLauncherSelector((s) => s.instances);
   const [target, setTarget] = useState(home);
+  if (request.kind === "mods") {
+    const candidates = instances.filter(canPlaceMods).sort((a, b) => Number(b.id === home) - Number(a.id === home));
+    const inst = candidates.find((i) => i.id === target) ?? candidates[0];
+    const options = candidates.map((i) => targetOption(i, home));
+    return <PlaceMods inst={inst} paths={request.paths} pick={{ options, onChange: setTarget }} onClose={onClose} />;
+  }
   // 选过的实例被删了就回到本实例：本实例随页面在，页面在它就在
   const chosen = instances.find((i) => i.id === target);
   const inst = chosen !== undefined ? chosen : instances.find((i) => i.id === home);
@@ -51,7 +57,7 @@ export function PlaceFilesModal({ request, home, onClose }: PlaceFilesModalProps
   const options: SelectOption<string>[] = instances
     .filter((i) => i.id === home || i.id === inst.id || i.status !== "installing")
     .sort((a, b) => Number(b.id === home) - Number(a.id === home))
-    .map((i) => ({ value: i.id, label: i.id === home ? WORLD_OPS_COPY.thisInstance(i.name) : i.name, hint: i.mcVersion === null ? undefined : i.mcVersion }));
+    .map((i) => targetOption(i, home));
   const pick: TargetPick = { options, onChange: setTarget };
   switch (request.kind) {
     case "world":
@@ -61,6 +67,10 @@ export function PlaceFilesModal({ request, home, onClose }: PlaceFilesModalProps
     case "data_packs":
       return <PlaceDataPacks inst={inst} files={request.files} pick={pick} onClose={onClose} />;
   }
+}
+
+function targetOption(inst: InstanceSummary, home: string): SelectOption<string> {
+  return { value: inst.id, label: inst.id === home ? WORLD_OPS_COPY.thisInstance(inst.name) : inst.name, hint: inst.mcVersion === null ? undefined : inst.mcVersion };
 }
 
 interface PlaceProps {
@@ -86,17 +96,54 @@ function PlaceWorlds({ inst, source, pick, onClose }: PlaceProps & { source: str
   return <ImportWorldsModal inst={inst} source={source} existing={existing} lockReason={worldOps.manageReason} target={pick} onClose={onClose} />;
 }
 
-function Footer({ submitReason, onSubmit, onClose }: { submitReason: string | undefined; onSubmit(): void; onClose(): void }) {
+function Footer({ submitReason, onSubmit, onClose, loading }: { submitReason: string | undefined; onSubmit(): void; onClose(): void; loading?: boolean }) {
   return (
     <>
       <Button variant="ghost" onClick={onClose}>
         {PLACE_COPY.cancel}
       </Button>
-      <Button variant="primary" icon="plus" disabledReason={submitReason} onClick={onSubmit}>
+      <Button variant="primary" icon="plus" disabledReason={submitReason} loading={loading} onClick={onSubmit}>
         {PLACE_COPY.add}
       </Button>
     </>
   );
+}
+
+function PlaceMods({ inst, paths, pick, onClose }: { inst: InstanceSummary | undefined; paths: readonly string[]; pick: TargetPick; onClose(): void }) {
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      closeOnScrim={false}
+      title={PLACE_COPY.modsTitle(paths.length)}
+      icon="mod"
+      size="md"
+      footer={inst === undefined ? <Button onClick={onClose}>{PLACE_COPY.cancel}</Button> : <ModFooter inst={inst} paths={paths} onClose={onClose} />}
+    >
+      <div className={styles.body}>
+        {inst === undefined ? <p className={styles.hint}>{PLACE_COPY.noModTargets}</p> : <TargetField inst={inst} pick={pick} label={PLACE_COPY.target} />}
+        <List aria-label={PLACE_COPY.filesLabel}>
+          {paths.map((path) => (
+            <ListRow key={path} size="sm" title={lastSegment(path)} />
+          ))}
+        </List>
+      </div>
+    </Modal>
+  );
+}
+
+function ModFooter({ inst, paths, onClose }: { inst: InstanceSummary; paths: readonly string[]; onClose(): void }) {
+  const { modsReason } = useInstanceOps(inst);
+  const actions = useLauncherActions();
+  const run = useRunner();
+  const [adding, setAdding] = useState(false);
+  const submit = async () => {
+    setAdding(true);
+    const outcome = await run(() => actions.addLocalMods(inst.id, paths), ACTION_ERROR.addMod);
+    setAdding(false);
+    if (outcome.ok) onClose();
+  };
+  return <Footer submitReason={modsReason} loading={adding} onSubmit={() => void submit()} onClose={onClose} />;
 }
 
 function packTag(file: PackFile): string {

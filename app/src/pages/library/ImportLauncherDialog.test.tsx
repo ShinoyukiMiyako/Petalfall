@@ -18,9 +18,10 @@ import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import { DEFAULT_UI_SHAPE, UiShapeProvider } from "../../state/ui-shape";
 import { MODAL_CLOSE_LABEL } from "../../ui/Modal";
-import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
+import { focusByKeyboard, render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, deferred, instanceDto, resetRecorder, settle } from "../../test/launcher";
+import { LAUNCHER_SETTINGS_COPY } from "../settings/launcher-settings-copy";
 import { LIBRARY_COPY } from "./copy";
 import { IMPORT_LAUNCHER_COPY } from "./import-launcher-copy";
 import LibraryPage from "./index";
@@ -113,18 +114,27 @@ function button(text: string): HTMLButtonElement {
   return found;
 }
 
-/** 实例行：整行是按钮时文字带着元信息，带标签的行只有标题是按钮，按开头认。 */
-function instanceRow(name: string): HTMLButtonElement {
-  const found = live<HTMLButtonElement>("li button").find((b) => b.textContent !== null && b.textContent.startsWith(name));
-  if (found === undefined) throw new Error(`弹窗里没有实例「${name}」这一行`);
-  return found;
+/** 某个实例或安装配置的勾选框，按称呼认。 */
+const pickBoxes = (title: string) => live<HTMLButtonElement>('[role="checkbox"]').filter((b) => b.getAttribute("aria-label") === title);
+
+function pickBox(title: string): HTMLButtonElement {
+  const found = pickBoxes(title);
+  if (found.length === 0) throw new Error(`弹窗里没有「${title}」的勾选框`);
+  return found[0];
 }
 
-/** 官方启动器一组里某个安装配置的勾选框，按称呼认。 */
-function profileBox(title: string): HTMLButtonElement {
-  const found = live<HTMLButtonElement>('[role="checkbox"]').find((b) => b.getAttribute("aria-label") === title);
-  if (found === undefined) throw new Error(`弹窗里没有安装配置「${title}」的勾选框`);
-  return found;
+/** 某个实例或安装配置所在的那一行。 */
+function instanceRow(title: string): HTMLLIElement {
+  const row = pickBox(title).closest("li");
+  if (row === null) throw new Error(`「${title}」的勾选框不在列表行里`);
+  return row;
+}
+
+/** 确认页里某个实例的那一块。 */
+function confirmBlock(title: string) {
+  const found = live("section").find((el) => el.getAttribute("aria-label") === title);
+  if (found === undefined) throw new Error(`确认页里没有「${title}」这一块`);
+  return found.textContent;
 }
 
 /** 各组的标题（来源启动器的名字），按显示顺序。 */
@@ -139,8 +149,14 @@ async function openDialog() {
   await afterMotion();
 }
 
-async function choose(name: string) {
-  click(instanceRow(name));
+/** 勾上几个实例，按「下一步」进入确认。 */
+async function choose(...names: string[]) {
+  for (const name of names) click(pickBox(name));
+  await next();
+}
+
+async function next() {
+  click(button(IMPORT_LAUNCHER_COPY.next));
   await flush();
   await afterMotion();
 }
@@ -176,6 +192,18 @@ afterEach(() => {
 });
 
 describe("从其他启动器导入：选实例", () => {
+  it("可直接读取当前目录的版本设置，查看预览时不会写入", async () => {
+    ipc.overrides.set("preview_launcher_settings", () => ({ game_dir: "D:/Games/.minecraft", entries: [], broken: [] }));
+    await mount();
+    await openDialog();
+    click(button(IMPORT_LAUNCHER_COPY.readSettings));
+    await flush();
+    await afterMotion();
+    expect(dialog().querySelector("h2")?.textContent).toBe(LAUNCHER_SETTINGS_COPY.entry);
+    expect(text()).toContain(LAUNCHER_SETTINGS_COPY.emptyTitle);
+    expect(callsOf(ipc, "apply_launcher_settings")).toEqual([]);
+  });
+
   it("按来源分组列出默认位置的实例：版本与加载器、部分组件不导入的标签，读不出的单列原因", async () => {
     await mount();
     await openDialog();
@@ -184,9 +212,7 @@ describe("从其他启动器导入：选实例", () => {
     expect(live("ul[aria-label]").map((ul) => ul.getAttribute("aria-label"))).toEqual(["Prism Launcher 中的实例", "Modrinth App 中的实例", "官方启动器中的实例"]);
     expect(text()).toContain(PRISM_ROOT);
     expect(instanceRow("樱花小镇").textContent).toBe("樱花小镇1.21.1 · Fabric");
-    // 带标签的行只有标题是按钮，标签在行尾
-    const forge = instanceRow("机械动力").closest("li");
-    expect(forge?.textContent).toBe(`机械动力1.20.1 · Forge${IMPORT_LAUNCHER_COPY.partialTag}`);
+    expect(instanceRow("机械动力").textContent).toBe(`机械动力1.20.1 · Forge${IMPORT_LAUNCHER_COPY.partialTag}`);
     expect(instanceRow("科技生存").textContent).toBe("科技生存1.21.1 · NeoForge");
     const broken = live("li").find((li) => li.textContent !== null && li.textContent.startsWith("旧版整合包"));
     expect(broken?.textContent).toBe(`旧版整合包无法读取：无法解析 ${PRISM_ROOT}\\instances\\旧版整合包\\mmc-pack.json：只支持格式版本 1`);
@@ -222,7 +248,46 @@ describe("从其他启动器导入：选实例", () => {
     await flush();
     await afterMotion();
     expect(groupTitles()).toEqual(["Prism Launcher", "Modrinth App", "官方启动器"]);
-    expect(live<HTMLButtonElement>("li button").filter((b) => b.textContent !== null && b.textContent.startsWith("樱花小镇"))).toHaveLength(1);
+    expect(pickBoxes("樱花小镇")).toHaveLength(1);
+  });
+
+  it("各家的实例都是勾选：一个也没勾时「下一步」不可用并说明原因，点了也不进确认；勾上即可用", async () => {
+    await mount();
+    await openDialog();
+    expect(live<HTMLButtonElement>('[role="checkbox"]').map((b) => b.getAttribute("aria-label"))).toEqual([
+      "樱花小镇",
+      "机械动力",
+      "科技生存",
+      "最新版本",
+      "fabric-loader-1.21.1",
+      "生存服务器",
+    ]);
+    const nextButton = button(IMPORT_LAUNCHER_COPY.next);
+    expect(nextButton.getAttribute("aria-disabled")).toBe("true");
+    focusByKeyboard(nextButton);
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("请先勾选要导入的实例");
+    await next();
+    expect(callsOf(ipc, "preview_foreign_import")).toEqual([]);
+
+    click(pickBox("樱花小镇"));
+    expect(pickBox("樱花小镇").getAttribute("aria-checked")).toBe("true");
+    expect(nextButton.getAttribute("aria-disabled")).toBeNull();
+    click(pickBox("樱花小镇"));
+    expect(nextButton.getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("选择的文件夹是默认位置里的某一个实例：两处的行是同一个勾选，只导入一份", async () => {
+    await mount();
+    await openDialog();
+    vi.mocked(pickFolder).mockResolvedValueOnce(`${PRISM_ROOT}\\instances\\樱花小镇`);
+    click(button(IMPORT_LAUNCHER_COPY.pickFolder));
+    await flush();
+    await afterMotion();
+    expect(pickBoxes("樱花小镇")).toHaveLength(2);
+    click(pickBox("樱花小镇"));
+    expect(pickBoxes("樱花小镇").map((b) => b.getAttribute("aria-checked"))).toEqual(["true", "true"]);
+    await next();
+    expect(live<HTMLInputElement>("input").map((input) => input.value)).toEqual(["樱花小镇"]);
   });
 
   it("选择的文件夹认不出：报查找失败与后端原文，默认位置的列表照旧", async () => {
@@ -261,7 +326,7 @@ describe("从其他启动器导入：选实例", () => {
     await flush();
     await afterMotion();
     expect(document.querySelector('[role="dialog"]:not([inert])')).toBeNull();
-    expect(nav.route).toEqual({ page: "settings", section: "game" });
+    expect(nav.route).toEqual({ page: "settings", section: "storage" });
   });
 
   it("选择的文件夹已是当前或已添加的游戏目录：当前的只说明版本已在实例库中、没有按钮；已添加的提示切换过去，按钮同样去游戏目录", async () => {
@@ -297,7 +362,7 @@ describe("从其他启动器导入：选实例", () => {
     await flush();
     await afterMotion();
     expect(document.querySelector('[role="dialog"]:not([inert])')).toBeNull();
-    expect(nav.route).toEqual({ page: "settings", section: "game" });
+    expect(nav.route).toEqual({ page: "settings", section: "storage" });
   });
 
   it("关闭弹窗重开后再次选择同一个文件夹会重新扫描，不复用上次的就绪缓存", async () => {
@@ -398,6 +463,7 @@ describe("从其他启动器导入：确认", () => {
     expect(text()).not.toContain(IMPORT_LAUNCHER_COPY.unsupported);
     click(button(IMPORT_LAUNCHER_COPY.back));
     await afterMotion();
+    click(pickBox("科技生存"));
     await choose("机械动力");
     expect(text()).toContain(`${IMPORT_LAUNCHER_COPY.unsupported}OptiFine`);
     expect(text()).toContain(IMPORT_LAUNCHER_COPY.noSettings);
@@ -438,7 +504,28 @@ describe("从其他启动器导入：确认", () => {
     await afterMotion();
   });
 
-  it("返回后再次选中同一个实例按最新盘面重读预览，确认页与提交任务都取新结果", async () => {
+  it("几个来源的实例一起勾选：各一块、各入队一个任务，默认名称避开已有实例", async () => {
+    const running = deferred<never>();
+    ipc.overrides.set("import_foreign_instance", () => running.promise);
+    await mount();
+    await openDialog();
+    await choose("机械动力", "科技生存", "生存服务器");
+    expect(live<HTMLInputElement>("input").map((input) => input.value)).toEqual(["机械动力 2", "科技生存", "生存服务器"]);
+    expect(confirmBlock("机械动力")).toContain(`${IMPORT_LAUNCHER_COPY.unsupported}OptiFine`);
+    expect(confirmBlock("科技生存")).not.toContain(IMPORT_LAUNCHER_COPY.unsupported);
+    expect(text()).toContain("Prism Launcher、Modrinth App、官方启动器");
+    expect(text()).toContain(IMPORT_LAUNCHER_COPY.keepSource);
+    expect(text()).not.toContain(IMPORT_LAUNCHER_COPY.sharedNote);
+
+    click(button(IMPORT_LAUNCHER_COPY.submitMany(3)));
+    await flush();
+    await afterMotion();
+    const tasks = launcher.state.tasks.filter((t) => t.spec.command === "import_foreign_instance");
+    expect(tasks.map((t) => t.title)).toEqual(["从 Prism Launcher 导入 机械动力 2", "从 Modrinth App 导入 科技生存", "从官方启动器导入 生存服务器"]);
+    expect(launcher.state.toasts.map((t) => `${t.tone}:${t.title}`)).toContain("info:已开始导入 3 个实例");
+  });
+
+  it("返回后再次进入确认按最新盘面重读预览，确认页与提交任务都取新结果", async () => {
     const running = deferred<never>();
     ipc.overrides.set("import_foreign_instance", () => running.promise);
     const source = { kind: "folder" as const, launcher: "prism" as const, dir: `${PRISM_ROOT}\\instances\\樱花小镇` };
@@ -485,11 +572,12 @@ describe("从其他启动器导入：确认", () => {
     expect(text()).toContain("4 GB");
     expect(text()).toContain("未找到 D:\\jdk\\bin\\javaw.exe");
 
-    // 返回列表后来源实例在盘上被改动，再选同一个实例不能命中上次的就绪缓存
+    // 返回列表后勾选还在；来源实例在盘上被改动，再次进入确认不能命中上次的就绪缓存
     click(button(IMPORT_LAUNCHER_COPY.back));
     await afterMotion();
+    expect(pickBox("樱花小镇").getAttribute("aria-checked")).toBe("true");
     updated = true;
-    await choose("樱花小镇");
+    await next();
     expect(callsOf(ipc, "preview_foreign_import")).toHaveLength(2);
     expect(text()).toContain("8 GB");
     expect(text()).toContain("D:\\jdk\\bin\\javaw.exe");
@@ -506,22 +594,15 @@ describe("从其他启动器导入：确认", () => {
 });
 
 describe("从其他启动器导入：官方启动器", () => {
-  it("安装配置是勾选行：没有名字的按所选版本称呼，列出游戏文件夹；读不出的按配置名单列；勾选之前「下一步」置灰", async () => {
+  it("安装配置是勾选行：没有名字的按所选版本称呼，列出游戏文件夹；读不出的按配置名单列", async () => {
     await mount();
     await openDialog();
     expect(text()).toContain(IMPORT_LAUNCHER_COPY.profilesHint);
-    expect(profileBox("最新版本").closest("li")?.textContent).toBe("最新版本1.21.4 · 原版 · 默认游戏文件夹");
-    expect(profileBox("fabric-loader-1.21.1").closest("li")?.textContent).toBe("fabric-loader-1.21.11.21.1 · Fabric · 默认游戏文件夹");
-    expect(profileBox("生存服务器").closest("li")?.textContent).toBe("生存服务器1.20.1 · Forge · 生存服务器");
+    expect(instanceRow("最新版本").textContent).toBe("最新版本1.21.4 · 原版 · 默认游戏文件夹");
+    expect(instanceRow("fabric-loader-1.21.1").textContent).toBe("fabric-loader-1.21.11.21.1 · Fabric · 默认游戏文件夹");
+    expect(instanceRow("生存服务器").textContent).toBe("生存服务器1.20.1 · Forge · 生存服务器");
     const broken = live("li").find((li) => li.textContent !== null && li.textContent.startsWith("混合加载器"));
     expect(broken?.textContent).toBe("混合加载器无法读取：实例同时使用了多个加载器：Fabric、Quilt");
-
-    expect(button(IMPORT_LAUNCHER_COPY.next).disabled).toBe(true);
-    click(profileBox("生存服务器"));
-    expect(profileBox("生存服务器").getAttribute("aria-checked")).toBe("true");
-    expect(button(IMPORT_LAUNCHER_COPY.next).disabled).toBe(false);
-    click(profileBox("生存服务器"));
-    expect(button(IMPORT_LAUNCHER_COPY.next).disabled).toBe(true);
   });
 
   it("共用 .minecraft 的两个安装配置：存档只随最近游玩的那个导入，另一个按不复制存档预览与入队；名称互相重名时置灰", async () => {
@@ -529,12 +610,7 @@ describe("从其他启动器导入：官方启动器", () => {
     ipc.overrides.set("import_foreign_instance", () => running.promise);
     await mount();
     await openDialog();
-    click(profileBox("最新版本"));
-    click(profileBox("fabric-loader-1.21.1"));
-    click(profileBox("生存服务器"));
-    click(button(IMPORT_LAUNCHER_COPY.next));
-    await flush();
-    await afterMotion();
+    await choose("最新版本", "fabric-loader-1.21.1", "生存服务器");
 
     const official = (profile: string) => ({ kind: "official", data_dir: OFFICIAL_ROOT, file: "standard", profile });
     const latest = official("8c4a1e5f0b6d4c2a9e7f3b1d5a6c8e0f");
@@ -546,19 +622,14 @@ describe("从其他启动器导入：官方启动器", () => {
       { source: server, skipSaves: false },
     ]);
     expect(live<HTMLInputElement>("input").map((input) => input.value)).toEqual(["最新版本", "fabric-loader-1.21.1", "生存服务器"]);
-    const block = (title: string) => {
-      const found = live("section").find((el) => el.getAttribute("aria-label") === title);
-      if (found === undefined) throw new Error(`批量确认里没有「${title}」这一块`);
-      return found.textContent;
-    };
     expect(text()).toContain(IMPORT_LAUNCHER_COPY.sharedNote);
-    expect(block("最新版本")).toContain(IMPORT_LAUNCHER_COPY.latest(false, "1.21.4"));
-    expect(block("最新版本")).toContain(IMPORT_LAUNCHER_COPY.savesHere(["fabric-loader-1.21.1"]));
-    expect(block("最新版本")).toContain("将复制 486 个文件，共 238 MB");
-    expect(block("fabric-loader-1.21.1")).toContain(IMPORT_LAUNCHER_COPY.savesElsewhere("最新版本"));
-    expect(block("fabric-loader-1.21.1")).toContain("将复制 110 个文件，共 47.0 MB");
-    expect(block("生存服务器")).toContain(IMPORT_LAUNCHER_COPY.gameFolder("D:\\Games\\生存服务器"));
-    expect(block("生存服务器")).not.toContain(IMPORT_LAUNCHER_COPY.savesElsewhere("最新版本"));
+    expect(confirmBlock("最新版本")).toContain(IMPORT_LAUNCHER_COPY.latest(false, "1.21.4"));
+    expect(confirmBlock("最新版本")).toContain(IMPORT_LAUNCHER_COPY.savesHere(["fabric-loader-1.21.1"]));
+    expect(confirmBlock("最新版本")).toContain("将复制 486 个文件，共 238 MB");
+    expect(confirmBlock("fabric-loader-1.21.1")).toContain(IMPORT_LAUNCHER_COPY.savesElsewhere("最新版本"));
+    expect(confirmBlock("fabric-loader-1.21.1")).toContain("将复制 110 个文件，共 47.0 MB");
+    expect(confirmBlock("生存服务器")).toContain(IMPORT_LAUNCHER_COPY.gameFolder("D:\\Games\\生存服务器"));
+    expect(confirmBlock("生存服务器")).not.toContain(IMPORT_LAUNCHER_COPY.savesElsewhere("最新版本"));
     expect(text()).toContain(IMPORT_LAUNCHER_COPY.keepProfiles);
 
     const submit = button(IMPORT_LAUNCHER_COPY.submitMany(3));

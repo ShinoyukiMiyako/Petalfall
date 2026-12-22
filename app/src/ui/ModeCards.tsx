@@ -33,6 +33,8 @@ export interface ModeCardsProps {
   onChange: (mode: PreviewMode) => void;
   /** 单选组的名称，即所在卡片的标题（「明暗」）。 */
   ariaLabel: string;
+  /** 紧凑档：预览矮一档，不带说明。给首次启动向导这类高度有限、还要在同一屏放下别的选项的地方用。 */
+  compact?: boolean;
 }
 
 /** 预览里花枝插画框的尺寸（CSS px）。只有这一档：跟随系统的两半与整幅共用，位图只画一次。 */
@@ -52,11 +54,11 @@ function MiniPreview({ mode, accent }: { mode: Exclude<PreviewMode, "system">; a
   );
 }
 
-export function ModeCards({ value, accent, options, onChange, ariaLabel }: ModeCardsProps) {
+export function ModeCards({ value, accent, options, onChange, ariaLabel, compact = false }: ModeCardsProps) {
   if (new Set(options.map((o) => o.value)).size !== options.length) throw new Error("ModeCards 的选项里有重复的明暗");
   const roving = useRovingGroup(options, value, onChange, false);
   return (
-    <div role="radiogroup" aria-label={ariaLabel} className={styles.modes} onKeyDown={roving.onKeyDown}>
+    <div role="radiogroup" aria-label={ariaLabel} className={styles.modes} data-compact={compact || undefined} onKeyDown={roving.onKeyDown}>
       {options.map((option, i) => {
         const checked = option.value === value;
         return (
@@ -84,7 +86,7 @@ export function ModeCards({ value, accent, options, onChange, ariaLabel }: ModeC
               <Icon name={MODE_ICON[option.value]} size={16} />
               <span className={styles.text}>
                 <span className={styles.name}>{option.label}</span>
-                <span className={styles.desc}>{option.desc}</span>
+                {!compact && <span className={styles.desc}>{option.desc}</span>}
               </span>
               <span className={styles.radio} />
             </span>

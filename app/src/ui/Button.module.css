@@ -5,13 +5,16 @@
 .button {
   --button-height: 36px;
   --button-min-width: 72px;
+  --button-gap: calc(var(--sk-space-8) - 1px);
+  /* 图标边长，与 CONTROL_ICON_SIZE 一致：只给没显示的候选文案让出图标的宽度 */
+  --button-icon: 18px;
   position: relative;
   /* 悬停叠层用 z-index: -1 垫在文字之下、底色之上，需要按钮自成层叠上下文 */
   isolation: isolate;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: calc(var(--sk-space-8) - 1px);
+  gap: var(--button-gap);
   box-sizing: border-box;
   height: var(--button-height);
   min-width: var(--button-min-width);
@@ -42,7 +45,8 @@
 .button[data-size="sm"] {
   --button-height: 30px;
   --button-min-width: 56px;
-  gap: calc(var(--sk-space-6) - 1px);
+  --button-gap: calc(var(--sk-space-6) - 1px);
+  --button-icon: 16px;
   padding: 0 calc(var(--sk-space-12) - 1px);
   font-size: var(--sk-fs-small);
 }
@@ -54,7 +58,8 @@
 .button[data-size="lg"] {
   --button-height: 44px;
   --button-min-width: 96px;
-  gap: calc(var(--sk-space-10) - 1px);
+  --button-gap: calc(var(--sk-space-10) - 1px);
+  --button-icon: 20px;
   padding: 0 var(--sk-space-20);
   border-radius: var(--sk-r);
   font-size: var(--sk-fs-section);
@@ -72,6 +77,42 @@
 .label {
   min-width: 0;
   transition: opacity var(--sk-dur-in) var(--sk-ease-out);
+}
+
+/*
+ * 前置图标加会换的文案（LabelSlot 直接作标签）：按钮照最宽的候选留宽，图标与当前文案作为一组居中。
+ * 槽自己只能让文案居中，富余的宽度会落一半在图标与文字之间，看着像没对齐。
+ * 这里把标签与槽摊平，候选直接排进按钮的网格：图标与当前文案各占中间一列，没显示的候选横跨整行、连同图标的宽度一起撑宽，
+ * 富余的宽度由首尾两列平分。
+ */
+.button[data-has-icon]:has(> .label > [data-align="center"]) {
+  display: inline-grid;
+  grid-template-columns: 1fr auto auto 1fr;
+  column-gap: 0;
+}
+
+.button[data-has-icon][data-block]:has(> .label > [data-align="center"]) {
+  display: grid;
+}
+
+.button[data-has-icon] > .label:has(> [data-align="center"]),
+.button[data-has-icon] > .label > [data-align="center"] {
+  display: contents;
+}
+
+.button[data-has-icon]:has(> .label > [data-align="center"]) > .glyphSlot {
+  grid-area: 1 / 2;
+  margin-right: var(--button-gap);
+}
+
+.button[data-has-icon] > .label > [data-align="center"] > * {
+  grid-area: 1 / 1 / auto / -1;
+  padding-left: calc(var(--button-icon) + var(--button-gap));
+}
+
+.button[data-has-icon] > .label > [data-align="center"] > [data-current] {
+  grid-area: 1 / 3;
+  padding-left: 0;
 }
 
 /* 后置图标的翻转（展开收起的箭头）：只转独立的 rotate，与按下的 transform 缩放互不覆盖 */
@@ -122,8 +163,8 @@
 }
 
 /*
- * 悬停与按下的底是下方的叠层：实色 bg-2 在夜樱的卡片、浮层与弹窗上只差 1.01-1.04:1，落在凹陷区与行悬停（本身就是 bg-2）上完全看不出。
- * text-2 留在叠层上悬停最低 3.68:1、按下最低 3.02:1，字与图标一并提到 text；按下也要提，键盘按住空格时只有 :active、没有 :hover
+ * 悬停与按下的底是下方的叠层：实色 bg-2 在夜樱的卡片、浮层与弹窗上只差 1.12-1.14:1，落在凹陷区（本身就是 bg-2）上完全看不出。
+ * text-2 留在叠层上悬停最低 3.17:1、按下最低 2.63:1，字与图标一并提到 text；按下也要提，键盘按住空格时只有 :active、没有 :hover
  */
 .button[data-variant="ghost"]:hover:not(:disabled, [aria-disabled="true"]),
 .button[data-variant="ghost"]:active:not(:disabled, [aria-disabled="true"]) {

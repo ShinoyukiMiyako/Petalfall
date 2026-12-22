@@ -24,7 +24,7 @@ import { usePaintedOnce } from "../lib/usePaintedOnce";
 import { useLauncherActions, useLauncherSelector } from "../state/launcher";
 import { clearableFinishedCount, findInstance } from "../state/selectors";
 import type { LauncherState } from "../state/store";
-import { allPaused, batchTrack, isActiveTask, isStartedTask, KEEPS_DOWNLOADS_COMMANDS, modpackTaskDownloads, modpackTaskOp, progressTrack, supportsPause } from "../state/tasks";
+import { allPaused, batchTrack, isActiveTask, isStartedTask, KEEPS_DOWNLOADS_COMMANDS, modpackTaskDownloads, modpackTaskOp, progressTrack, supportsPause, titleWithInstance } from "../state/tasks";
 import { Appear } from "../ui/Appear";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -459,11 +459,12 @@ function PeekRow({ task: placed, finishing, onCancel, onPause, onResume }: { tas
   const paused = task.status === "paused";
   const progress = holding ? 1 : task.progress;
   const track = progressTrack(task);
+  const name = titleWithInstance(task);
   return (
     <motion.li className={styles.row} inert={!present} initial={entering ? insert.initial : false} animate={painted ? insert.animate : insert.initial} exit={insert.exit}>
       <div className={styles.rowHead}>
-        <span className={styles.rowTitle} title={task.title}>
-          {task.title}
+        <span className={styles.rowTitle} title={name}>
+          {name}
         </span>
         {/* 暂停与继续是同一个位置上的两种样子，与下载任务页的任务行一样从排队起就占着（排队时不可见）：轮到运行时标题的省略位置不变 */}
         {paused ? (
@@ -480,7 +481,7 @@ function PeekRow({ task: placed, finishing, onCancel, onPause, onResume }: { tas
         )}
         <IconButton icon="x" size="sm" label={PEEK_COPY.cancel} tooltipSide="left" disabled={holding} focusableWhenDisabled onClick={onCancel} />
       </div>
-      <ProgressBar value={queued ? 0 : progress} tone={queued ? "muted" : paused ? "warn" : "accent"} size="sm" track={track} label={PEEK_COPY.rowProgress(task.title)} />
+      <ProgressBar value={queued ? 0 : progress} tone={queued ? "muted" : paused ? "warn" : "accent"} size="sm" track={track} label={PEEK_COPY.rowProgress(name)} />
       <div className={styles.rowMeta}>
         <span className={styles.rowDetail}>{queued || task.phase === null ? task.detail : taskPhaseText(task.phase, "short")}</span>
         <span className={styles.rowState}>

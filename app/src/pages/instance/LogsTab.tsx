@@ -4,7 +4,7 @@
 import { motion } from "framer-motion";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../art/Icon";
-import { ACTION_ERROR, phaseLabel } from "../../copy/flows";
+import { ACTION_ERROR, DIAG_BUNDLE_COPY, phaseLabel } from "../../copy/flows";
 import { logLineFromDto, type InstanceSummary } from "../../domain/adapt";
 import { clock, formatDate, formatRelativeLabel } from "../../domain/format";
 import { COPY_FEEDBACK_MS } from "../../domain/limits";
@@ -15,6 +15,7 @@ import { useReflow } from "../../lib/reflow";
 import { useMounted } from "../../lib/useMounted";
 import { useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
+import { useAppearance } from "../../state/appearance";
 import { useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
 import {
   revealLaunchLog,
@@ -41,6 +42,7 @@ import { Select, type SelectOption } from "../../ui/Select";
 import { Skeleton } from "../../ui/Skeleton";
 import { Tag } from "../../ui/Tag";
 import { Tooltip } from "../../ui/Tooltip";
+import { useExportDiagnosticBundle } from "../shared/useExportDiagnosticBundle";
 import { earlierLaunchLabel, HISTORY_KIND_LABEL, lastLaunchLabel, launchSessionHint, LOGS_COPY } from "./copy";
 import styles from "./instance.module.css";
 import { HISTORY_PAGE, historyItems, type HistoryItem } from "./model";
@@ -86,9 +88,12 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
   const now = useNow(30_000);
   const { copyText, registerFind } = useShell();
   const run = useRunner();
+  const bundle = useExportDiagnosticBundle();
   const [level, setLevel] = useState<LogLevelFilter>("all");
   const [source, setSource] = useState<LogSourceFilter>("all");
   const [query, setQuery] = useState("");
+  // 换行开关是阅读习惯，不分实例：跟外观偏好一起存，换实例、重开后还是上次选的那样
+  const { appearance, setAppearance } = useAppearance();
   const searchRef = useRef<HTMLInputElement>(null);
   // 控制台没画出来（加载中、空状态）时搜索框不在，Ctrl+F 什么也不做
   useEffect(
@@ -105,7 +110,7 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
   // 会话一离开实时就去读留底（后端推送退出事件之前已经写好）：停留期满会话清空时留底多半已经在手，直接换数据
   const lastLog = useLastLaunchLog(live ? null : queryId);
   // 会话清空了、留底还没读回（读得慢，或在状态岛里提前收起了会话）：接着画刚结束的这一局，两者是同一份输出。
-  // 不在中间换成骨架：那会让整卡闪一次、控制台重挂，换行开关与滚动位置都丢掉
+  // 不在中间换成骨架：那会让整卡闪一次、控制台重挂，滚动位置丢掉
   const [ended, setEnded] = useState<SessionState | null>(null);
   if (session !== null && !live && ended !== session) setEnded(session);
   else if (session === null && ended !== null && lastLog.status !== "loading") setEnded(null);
@@ -184,6 +189,19 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
         className={styles.sessionPicker}
       />
     );
+  const exportButton = (
+    <Tooltip content={LOGS_COPY.exportHint} wrap>
+      <Button variant="ghost" size="sm" icon="archive" loading={bundle.busy} onClick={() => void bundle.start(inst.id)}>
+        {DIAG_BUNDLE_COPY.action}
+      </Button>
+    </Tooltip>
+  );
+  const headerActions = (
+    <>
+      {picker}
+      {exportButton}
+    </>
+  );
   /** 在文件夹中定位正在画的这一份日志：startedAt 为 null 是最近一次启动的 latest.log。 */
   const revealLog = (startedAt: number | null) => (queryId === null ? undefined : () => void run(() => revealLaunchLog(queryId, startedAt), ACTION_ERROR.openFolder));
 
@@ -201,7 +219,7 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
       if (earlierShown.ended === null && earlierShown.lines.length === 0) {
         return (
           <div className={styles.consolePad}>
-            <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={earlierLaunchLabel(relative, false)} actions={picker} />
+            <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={earlierLaunchLabel(relative, false)} actions={headerActions} />
             <EmptyState compact scene="book-pen" title={LOGS_COPY.noOutputTitle} body={LOGS_COPY.noOutputBody} />
           </div>
         );
@@ -211,7 +229,7 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
     } else if (earlierError !== null) {
       return (
         <div className={styles.consolePad}>
-          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} actions={picker} />
+          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} actions={headerActions} />
           <ModuleError title={LOGS_COPY.earlierError} error={earlierError.error} onRetry={earlierError.reload} />
         </div>
       );
@@ -222,14 +240,14 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
     } else if (lastLog.status === "error") {
       return (
         <div className={styles.consolePad}>
-          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} actions={picker} />
+          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} actions={headerActions} />
           <ModuleError title={LOGS_COPY.error} error={lastLog.error} onRetry={lastLog.reload} />
         </div>
       );
     } else if (lastData !== null && lastData.ended === null && lastData.lines.length === 0) {
       return (
         <div className={styles.consolePad}>
-          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={lastLaunchLabel(formatRelativeLabel(lastData.started_at, now), false)} actions={picker} />
+          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={lastLaunchLabel(formatRelativeLabel(lastData.started_at, now), false)} actions={headerActions} />
           <EmptyState compact scene="book-pen" title={LOGS_COPY.noOutputTitle} body={LOGS_COPY.noOutputBody} />
         </div>
       );
@@ -242,7 +260,7 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
       const earlierOnly = picker !== undefined;
       return (
         <div className={styles.consolePad}>
-          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={earlierOnly ? LOGS_COPY.noLatestRecord : LOGS_COPY.noRecord} actions={picker} />
+          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={earlierOnly ? LOGS_COPY.noLatestRecord : LOGS_COPY.noRecord} actions={headerActions} />
           <EmptyState
             compact
             scene="book-pen"
@@ -260,6 +278,8 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
         dropped={dropped}
         live={isLive}
         viewKey={viewKey}
+        wrap={appearance.logWrap}
+        onWrapChange={(logWrap) => void run(() => setAppearance({ logWrap }), LOGS_COPY.wrapSaveFailed)}
         level={level}
         source={source}
         query={query}
@@ -272,6 +292,7 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
         onOpenFolder={() => ops.openFolder("logs")}
         openFolderDisabledReason={ops.folderReason("logs")}
         onOpenLogFile={revealLog(logFile)}
+        actions={exportButton}
         className={styles.consoleBody}
         filteredEmpty={LOGS_COPY.noLinesForFilter}
         filters={
@@ -327,12 +348,18 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
 /** 级别计数槽的定宽位数：会话日志与留底都至多 5000 行。 */
 const LEVEL_COUNT_DIGITS = 4;
 
-/** 控制台的加载占位：与控制台同一套框架（头部的图标、标题、副标题一行，查找一组与两组筛选，下面是日志区的行）。 */
+/** 控制台的加载占位：与控制台同一套框架（头部的图标、标题、副标题一行与最右的导出按钮，查找一组与两组筛选，下面是日志区的行）。 */
 function ConsoleSkeleton() {
   return (
     <>
       <div className={styles.consoleSkeletonHead}>
-        <CardHeader className={styles.consoleSkeletonHeader} icon={<Skeleton shape="square" size={30} />} title={LOGS_COPY.consoleTitle} subtitle={null} />
+        <CardHeader
+          className={styles.consoleSkeletonHeader}
+          icon={<Skeleton shape="square" size={30} />}
+          title={LOGS_COPY.consoleTitle}
+          subtitle={null}
+          actions={<Skeleton shape="block" width={108} height={30} radius="sm" />}
+        />
         <div className={styles.consoleSkeletonFilters}>
           <div className={styles.consoleSkeletonFind}>
             <Skeleton shape="block" width="var(--log-picker-width)" height={30} radius="sm" className={styles.sessionPicker} />

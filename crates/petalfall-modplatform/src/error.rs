@@ -51,7 +51,7 @@ pub enum Error {
     Zip {
         path: PathBuf,
         #[source]
-        source: zip::result::ZipError,
+        source: Box<zip::result::ZipError>,
     },
 
     /// CurseForge 需要 API key 才能访问，但环境变量 `PETALFALL_CURSEFORGE_API_KEY` 缺失或为空。

@@ -27,6 +27,8 @@ export const PAGE_COPY = {
 export const HERO_COPY = {
   eyebrowVanilla: "Vanilla instance",
   eyebrowModded: "Modded instance",
+  // 单独一个 Unknown 与下面的「Unknown version」标签分不开，写明是加载器
+  eyebrowUnrecognized: "Unknown loader",
   eyebrowModpack: (source) => `Modpack · ${source}`,
   modpackLocal: "Local file",
   played: (minutes) => `Played for ${formatPlaytime(minutes)}`,
@@ -51,10 +53,12 @@ export const HERO_COPY = {
   cloning: "Duplicating…",
   upgrading: (pct) => `Upgrading ${pct}`,
   lastCrash: "Crashed last time",
+  packTakenDown: "Version withdrawn",
+  packMalware: "Version flagged as malicious",
   pin: "Pin to sidebar",
   unpin: "Unpin from sidebar",
   openFolder: "Open instance folder",
-  exportModpack: "Export modpack",
+  exportModpack: "Export modpack…",
   moveInstance: "Move to another game directory…",
   cloneInstance: "Duplicate instance…",
   upgradeInstance: "Upgrade game version…",
@@ -131,7 +135,7 @@ export const LOCK_REASON = {
 
 export const MOVE_COPY = {
   title: "Move to another game directory",
-  subtitle: (name) => `“${name}” will be moved along with its world backups`,
+  subtitle: (name) => `Move “${name}” along with its world backups`,
   targetsLabel: "Target game directory",
   unavailable: "Can't access this location right now",
   noOthers: "No other game directories have been added yet. Choose a folder as the target.",
@@ -175,10 +179,7 @@ export const MOVE_COPY = {
 
 export const EXPORT_COPY = {
   title: "Export modpack",
-  subtitle: (name, mcVersion, loader) => {
-    const head = mcVersion === null ? `“${name}”` : `“${name}” · ${mcVersion}`;
-    return loader === null ? head : `${head} · ${loader}`;
-  },
+  subtitle: (name, mcVersion, loader) => [name, mcVersion, loader].filter((part) => part !== null).join(" · "),
   reading: "Reading mods and config files…",
   readingReason: "Reading mods and config files",
   retry: "Retry",
@@ -211,10 +212,8 @@ export const EXPORT_COPY = {
   fileStat: (files, bytes) => `${count(files, "file", "files")} · ${formatBytes(bytes)}`,
   disabledMods: (n) => `Include ${count(n, "disabled mod", "disabled mods")}`,
   disabledHint: "Still disabled after import",
-  statsLabel: "Export preview",
-  indexedLabel: "Linked to Modrinth",
+  indexedLabel: "From Modrinth on import",
   indexedValue: (n) => count(n, "mod", "mods"),
-  indexedHint: "Downloaded from Modrinth on import",
   bundledLabel: "Bundled in the file",
   unlisted: (n) =>
     n === 1
@@ -267,8 +266,9 @@ export const OVERVIEW_COPY = {
   // 标签已经写了在数什么，单位不重复名词，也就不分单复数
   modsUnit: "installed",
   modsVanilla: "Vanilla doesn't load mods",
+  modsUnrecognized: "Unknown loader",
   modsOutdated: (n) => `${count(n, "update", "updates")} available`,
-  modsLatest: "All up to date",
+  modsLatest: "No updates found",
   modsUnknown: "Couldn't read mods",
   worldsUnit: "saved",
   worldsSize: (bytes) => `${formatBytes(bytes)} in total`,
@@ -276,7 +276,6 @@ export const OVERVIEW_COPY = {
 
   worldsTitle: "Worlds",
   worldsSubtitle: (n, bytes) => `${count(n, "world", "worlds")} · ${formatBytes(bytes)}`,
-  worldsEmptySubtitle: "Worlds created in the game will appear here",
   openSaves: "Open worlds folder",
   openWorld: (name) => `Open the folder containing “${name}”`,
   enterWorld: (name) => `Play “${name}”`,
@@ -327,6 +326,7 @@ export const OVERVIEW_COPY = {
   manage: "Manage",
   vanillaPeek: "Vanilla doesn't load mods. To use them, install a loader on this instance.",
   externalPeek: (loader) => `This instance has ${loader} installed, so another loader can't be installed. To use mods, create a new instance with a loader.`,
+  unrecognizedPeek: "The loader is unknown, so mods can't be listed.",
   newInstance: "New instance",
   noModsPeek: "No mods installed yet.",
   findMods: "Find mods in Discover",
@@ -396,7 +396,7 @@ export const WORLD_BACKUP_COPY = {
   remove: "Delete",
   removeLabel: (moment) => `Delete the backup from ${moment}`,
   autoOnNote: (keep) => `Worlds you've played are backed up automatically after the game exits. Each world keeps up to ${count(keep, "automatic backup", "automatic backups")}.`,
-  autoOffNote: `Automatic backups are off. You can turn them on in Settings > ${SETTINGS_SECTION_LABEL.game}.`,
+  autoOffNote: `Automatic backups are off. You can turn them on in Settings > ${SETTINGS_SECTION_LABEL.storage}.`,
   autoSkippedNote: `${APP_NAME_EN} closes after the game starts, so worlds aren't backed up automatically. Change this in Settings > ${SETTINGS_SECTION_LABEL.general}.`,
   goSettings: "Open Settings",
   openFolder: "Open backup folder",
@@ -472,7 +472,7 @@ export const DATA_PACK_COPY = {
   openFolder: "Open data pack folder",
   add: "Add data pack",
   checkUpdates: "Check for updates",
-  noUpdates: "All data packs are up to date",
+  noUpdates: "No data pack updates found",
   running: "Can't change data packs while the game is running",
   added: (name) => `Added data pack ${name}`,
   trashed: (name) => `Moved ${name} to the Recycle Bin`,

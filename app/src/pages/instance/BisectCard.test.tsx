@@ -232,11 +232,11 @@ describe("排查卡：出现的条件", () => {
     expect(maybeCard()).toBeNull();
   });
 
-  it("手动触发的崩溃不出这张卡", async () => {
+  it("手动触发的崩溃仍保留排查卡供其他问题排查", async () => {
     ipc.overrides.set("last_crash", () => crashReport({ diagnoses: [{ ...clue("manual_debug_crash"), source: "crash_report" }] }));
     await open();
     expect(document.body.textContent).toContain("此崩溃由按住 F3+C 十秒手动触发");
-    expect(maybeCard()).toBeNull();
+    expect(maybeCard()).not.toBeNull();
   });
 });
 

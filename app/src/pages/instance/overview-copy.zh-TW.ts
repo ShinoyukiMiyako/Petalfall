@@ -20,6 +20,7 @@ export const PAGE_COPY = {
 export const HERO_COPY = {
   eyebrowVanilla: "原版實例",
   eyebrowModded: "自建模組實例",
+  eyebrowUnrecognized: "未辨識",
   eyebrowModpack: (source) => `整合包 · ${source}`,
   modpackLocal: "本機檔案",
   played: (minutes) => `已遊玩 ${formatPlaytime(minutes)}`,
@@ -44,10 +45,12 @@ export const HERO_COPY = {
   cloning: "正在複製…",
   upgrading: (pct) => `升級中 ${pct}`,
   lastCrash: "上次崩潰",
+  packTakenDown: "版本已下架",
+  packMalware: "版本已標記為惡意",
   pin: "釘選到側邊欄",
   unpin: "從側邊欄取消釘選",
   openFolder: "開啟實例資料夾",
-  exportModpack: "匯出整合包",
+  exportModpack: "匯出整合包…",
   moveInstance: "移動到其他遊戲目錄…",
   cloneInstance: "複製實例…",
   upgradeInstance: "升級遊戲版本…",
@@ -124,7 +127,7 @@ export const LOCK_REASON = {
 
 export const MOVE_COPY = {
   title: "移動到其他遊戲目錄",
-  subtitle: (name) => `「${name}」將連同存檔備份一併移動`,
+  subtitle: (name) => `連同存檔備份一併移動「${name}」`,
   targetsLabel: "目標遊戲目錄",
   unavailable: "目前無法存取此位置",
   noOthers: "尚未記錄其他遊戲目錄。請選擇一個資料夾作為目標。",
@@ -166,10 +169,7 @@ export const MOVE_COPY = {
 
 export const EXPORT_COPY = {
   title: "匯出整合包",
-  subtitle: (name, mcVersion, loader) => {
-    const head = mcVersion === null ? `「${name}」` : `「${name}」· ${mcVersion}`;
-    return loader === null ? head : `${head} · ${loader}`;
-  },
+  subtitle: (name, mcVersion, loader) => [name, mcVersion, loader].filter((part) => part !== null).join(" · "),
   reading: "正在讀取模組與設定檔…",
   readingReason: "正在讀取模組與設定檔",
   retry: "重試",
@@ -202,10 +202,8 @@ export const EXPORT_COPY = {
   fileStat: (files, bytes) => `${files} 個檔案 · ${formatBytes(bytes)}`,
   disabledMods: (n) => `包含已停用的 ${n} 個模組`,
   disabledHint: "匯入後仍為停用狀態",
-  statsLabel: "匯出預覽",
-  indexedLabel: "透過 Modrinth 索引",
+  indexedLabel: "匯入時從 Modrinth 下載",
   indexedValue: (n) => `${n} 個模組`,
-  indexedHint: "匯入時從 Modrinth 下載",
   bundledLabel: "打包進檔案",
   unlisted: (n) => `${n} 個模組不在 Modrinth 上，檔案將直接打包到整合包中。分享前請確認作者允許轉載。`,
   showList: "檢視",
@@ -254,8 +252,9 @@ export const OVERVIEW_COPY = {
   dirError: (reason) => `無法讀取實例資料夾：${reason}`,
   modsUnit: "個",
   modsVanilla: "原版不載入模組",
+  modsUnrecognized: "載入器未辨識",
   modsOutdated: (n) => `${n} 個有更新`,
-  modsLatest: "均為最新版本",
+  modsLatest: "未發現可用的更新",
   modsUnknown: "無法讀取模組數量",
   worldsUnit: "個",
   worldsSize: (bytes) => `共 ${formatBytes(bytes)}`,
@@ -263,7 +262,6 @@ export const OVERVIEW_COPY = {
 
   worldsTitle: "存檔",
   worldsSubtitle: (n, bytes) => `${n} 個存檔 · ${formatBytes(bytes)}`,
-  worldsEmptySubtitle: "進入遊戲建立世界後將顯示在此處",
   openSaves: "開啟存檔資料夾",
   openWorld: (name) => `開啟「${name}」所在的資料夾`,
   enterWorld: (name) => `進入「${name}」`,
@@ -314,6 +312,7 @@ export const OVERVIEW_COPY = {
   manage: "管理",
   vanillaPeek: "原版實例不載入模組。如需安裝 Sodium、JEI 等模組，請為此實例安裝載入器。",
   externalPeek: (loader) => `此實例已安裝 ${loader}，無法再安裝其他載入器。如需安裝 Sodium、JEI 等模組，請建立帶有載入器的實例。`,
+  unrecognizedPeek: "無法辨識載入器，因此無法列出模組。",
   newInstance: "建立實例",
   noModsPeek: "尚未安裝任何模組。",
   findMods: "前往探索頁尋找模組",
@@ -380,7 +379,7 @@ export const WORLD_BACKUP_COPY = {
   remove: "刪除",
   removeLabel: (moment) => `刪除 ${moment} 的備份`,
   autoOnNote: (keep) => `遊戲結束後將自動備份遊玩過的存檔。每個存檔保留 ${keep} 份自動備份。`,
-  autoOffNote: `自動備份已關閉，可在「設定 > ${SETTINGS_SECTION_LABEL.game}」中開啟。`,
+  autoOffNote: `自動備份已關閉，可在「設定 > ${SETTINGS_SECTION_LABEL.storage}」中開啟。`,
   autoSkippedNote: `「遊戲啟動後」已設為「關閉${APP_NAME_ZH_TW}」，遊戲結束時將不會自動備份存檔。可在「設定 > ${SETTINGS_SECTION_LABEL.general}」中變更。`,
   goSettings: "前往設定",
   openFolder: "開啟備份資料夾",

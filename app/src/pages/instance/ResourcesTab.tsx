@@ -1,5 +1,5 @@
-// 实例的「资源」标签：资源包与光影两张卡，列出工作目录里的包，可启用、停用、调整资源包顺序、切换光影、移至回收站，
-// 段头可打开文件夹、去发现页、从本地添加（.zip 或文件夹）。停在这一页时拖进窗口的文件由外壳按内容分流，认出的资源包与光影
+// 实例的「资源」标签：资源包、光影与存档数据包，列出工作目录里的包，可启用、停用、调整资源包顺序、切换光影、移至回收站，
+// 段头可打开文件夹、添加（去发现页，或从本地选 .zip 与文件夹）。停在这一页时拖进窗口的文件由外壳按内容分流，认出的资源包与光影
 // 直接添加到这个实例，存档、数据包与整合包和别的页面一样处理。
 //
 // 资源包照游戏资源包界面的样子排：启用的在前，越靠上越优先；未启用的在后，按名称。启用一个时它排到最上面，与游戏里选中一样。
@@ -26,12 +26,13 @@ import { packIconUrl } from "../../art/iso/catalog";
 import { ACTION_ERROR } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatBytes } from "../../domain/format";
+import { recognizedLoader } from "../../domain/rules";
 import { useReflow } from "../../lib/reflow";
 import { useNav, useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import { errorRecord } from "../../state/errors";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector } from "../../state/launcher";
-import { useInstancePacks, type InstancePacksDto, type ListedResourcePackDto, type ListedShaderPackDto, type PackKindDto, type PackOriginDto, type PackUpdatesDto } from "../../state/queries/instance";
+import { useInstanceContent, useInstancePacks, type InstancePacksDto, type ListedResourcePackDto, type ListedShaderPackDto, type PackKindDto, type PackOriginDto, type PackUpdatesDto } from "../../state/queries/instance";
 import type { ResourceResult } from "../../state/resource";
 import { sharedWorkingDirGame } from "../../state/selectors";
 import { packProjectKey, packProjectsBeingInstalled } from "../../state/tasks";
@@ -42,7 +43,6 @@ import { Card } from "../../ui/Card";
 import { CardHeader } from "../../ui/CardHeader";
 import { EmptyState } from "../../ui/EmptyState";
 import { IconButton } from "../../ui/IconButton";
-import { LabelSlot } from "../../ui/LabelSlot";
 import { List, ListRow } from "../../ui/ListRow";
 import { Loadable } from "../../ui/Loadable";
 import type { MenuEntry, MenuItem } from "../../ui/Menu";
@@ -53,11 +53,13 @@ import { Tag } from "../../ui/Tag";
 import { Thumb } from "../../ui/Thumb";
 import { Toggle } from "../../ui/Toggle";
 import { Tooltip } from "../../ui/Tooltip";
-import { RESOURCES_COPY, RESOURCES_LOCK_REASON } from "./copy";
+import { OVERVIEW_COPY, RESOURCES_COPY, RESOURCES_LOCK_REASON } from "./copy";
+import { DataPacksModal } from "./DataPacksModal";
 import styles from "./instance.module.css";
 import type { InstanceOps } from "./ops";
-import { updatablePacks } from "./model";
+import { sortWorlds, updatablePacks, worldsPlaceholder, WORLDS_PREVIEW } from "./model";
 import { FolderButton, loadableView, ModuleError, SlowHint, useModuleView } from "./parts";
+import { useWorldOps, worldRef, type WorldRef } from "./WorldBackupsModal";
 
 export interface ResourcesTabProps {
   inst: InstanceSummary;
@@ -68,8 +70,6 @@ export interface ResourcesTabProps {
 }
 
 const NETWORK_FAILED = "network_failed";
-/** 「全部更新 · N」按两位数留宽，与 Mod 页同一口径。 */
-const UPDATE_COUNT_WIDEST = 99;
 
 /** 来源与更新落到各行时用的东西，两张卡共用。 */
 interface UpdatesView {
@@ -337,7 +337,95 @@ export function ResourcesTab({ inst, queryId, ops, updates }: ResourcesTabProps)
           />
         </>
       )}
+      <DataPacksCard inst={inst} queryId={queryId} ops={ops} />
     </div>
+  );
+}
+
+function DataPacksCard({ inst, queryId, ops }: Pick<ResourcesTabProps, "inst" | "queryId" | "ops">) {
+  const { go } = useNav();
+  const content = useInstanceContent(queryId);
+  const load = useModuleView(content);
+  const worldOps = useWorldOps(inst, ops);
+  const [expanded, setExpanded] = useState(false);
+  // 关闭时保留存档，退场期间弹窗仍显示原来的标题与数据包。
+  const [selected, setSelected] = useState<WorldRef | null>(null);
+  const [open, setOpen] = useState(false);
+  const placeholder = worldsPlaceholder(inst.worldCount);
+  const skeleton = placeholder.kind === "empty" ? (
+    <div className={styles.emptySkeleton}>
+      <Skeleton shape="square" size={64} />
+      <span className={styles.emptySkeletonTitle}><Skeleton shape="text" width={96} /></span>
+      <span className={styles.emptySkeletonBody}><Skeleton shape="text" width={220} /></span>
+    </div>
+  ) : (
+    <>
+      <RowSkeletons rows={placeholder.rows} />
+      {placeholder.foot && <div className={styles.cardFoot}><Skeleton shape="block" width={112} height={30} radius="sm" /></div>}
+    </>
+  );
+
+  return (
+    <Card>
+      <CardHeader
+        icon="datapack"
+        title={RESOURCES_COPY.dataPackTitle}
+        subtitle={RESOURCES_COPY.dataPackSubtitle}
+        level={2}
+        actions={
+          <Button size="sm" icon="compass" onClick={() => go({ page: "discover", kind: "datapack", forInstance: inst.id })}>
+            {RESOURCES_COPY.findDataPacks}
+          </Button>
+        }
+      />
+      <Loadable view={loadableView(load.view)} skeleton={skeleton}>
+        {() => {
+          if (content.status === "loading") throw new Error("加载门已放行，存档查询却还在加载");
+          if (content.status === "error") return <ModuleError title={OVERVIEW_COPY.worldsError} error={content.error} onRetry={content.reload} />;
+          const worlds = sortWorlds(content.data.worlds);
+          if (worlds.length === 0) return <EmptyState compact scene="map" title={OVERVIEW_COPY.worldsEmptyTitle} body={RESOURCES_COPY.noWorldsBody} />;
+          const shown = expanded ? worlds : worlds.slice(0, WORLDS_PREVIEW);
+          return (
+            <>
+              <List aria-label={RESOURCES_COPY.dataPackTitle}>
+                {shown.map((world) => {
+                  const ref = worldRef(world);
+                  return (
+                    <ListRow
+                      key={ref.dir}
+                      title={ref.name}
+                      meta={ref.name === ref.dir ? undefined : ref.dir}
+                      leading={<Thumb url={null} kind="datapack" hue={hueOf(ref.dir)} size={40} />}
+                      trailing={
+                        <Button
+                          size="sm"
+                          aria-label={RESOURCES_COPY.manageDataPacksLabel(ref.dir)}
+                          onClick={() => {
+                            setSelected(ref);
+                            setOpen(true);
+                          }}
+                        >
+                          {RESOURCES_COPY.manageDataPacks}
+                        </Button>
+                      }
+                    />
+                  );
+                })}
+              </List>
+              {worlds.length > WORLDS_PREVIEW && (
+                <div className={styles.cardFoot}>
+                  <Button variant="ghost" size="sm" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
+                    {expanded ? OVERVIEW_COPY.collapse : OVERVIEW_COPY.expandWorlds(worlds.length - WORLDS_PREVIEW)}
+                  </Button>
+                </div>
+              )}
+            </>
+          );
+        }}
+      </Loadable>
+      <SlowHint slow={load.slow} />
+      {selected !== null && <DataPacksModal key={selected.dir} inst={inst} world={selected} open={open} onClose={() => setOpen(false)} ops={ops} worldOps={worldOps} />}
+    </Card>
   );
 }
 
@@ -403,8 +491,9 @@ interface CardProps {
 }
 
 /**
- * 卡头的「检查更新」：这张卡里有可更新的行时换成「全部更新 · N」，同一个按钮换文案、按两位数留宽（同 Mod 页）。N 按工程计，
- * 并排几份都会被换下的只算一个（updatablePacks）。检查一次就是两张卡一起查；全部更新只排这张卡里的，已在排队的不再排。
+ * 卡头的「检查更新」：平时只是图标按钮，这张卡里有可更新的行时换成带字的「全部更新 · N」。它排在卡头按钮的最左，变宽只往
+ * 空处长，右边的按钮不被挤动。N 按工程计，并排几份都会被换下的只算一个（updatablePacks）。检查一次就是两张卡一起查；
+ * 全部更新只排这张卡里的，已在排队的不再排。
  */
 function UpdateAllButton({ kind, listed, lock, updates }: { kind: PackKindDto; listed: readonly string[]; lock: PackLock; updates: UpdatesView }) {
   const outdated = updatablePacks(
@@ -413,21 +502,35 @@ function UpdateAllButton({ kind, listed, lock, updates }: { kind: PackKindDto; l
       return origin === undefined ? [] : [origin];
     }),
   );
-  const label = outdated.length > 0 ? RESOURCES_COPY.updateAll(outdated.length) : RESOURCES_COPY.checkUpdates;
   const queued = outdated.filter((o) => isInstalling(updates, o));
+  const found = outdated.length > 0;
+  // 键盘按下「检查更新」后焦点一直在它上面，查到更新时它被换下：把焦点交给换上来的那个，不掉回页面开头
+  const slot = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    if (slot.current === null || !slot.current.contains(document.activeElement)) return;
+    const next = slot.current.querySelector<HTMLElement>(":scope > :not([inert]) button");
+    if (next === null) throw new Error("「检查更新」与「全部更新」一个都没有画出来");
+    next.focus();
+  }, [found]);
   return (
-    <Button
-      size="sm"
-      icon="refresh"
-      aria-label={label}
-      loading={outdated.length > 0 ? queued.length > 0 : updates.checking}
-      disabledReason={outdated.length > 0 ? lock.edit : undefined}
-      onClick={outdated.length > 0 ? () => updates.onUpdate(outdated.filter((o) => !isInstalling(updates, o))) : updates.onCheck}
-    >
-      <span className={styles.num}>
-        <LabelSlot current={label} options={[RESOURCES_COPY.checkUpdates, label, RESOURCES_COPY.updateAll(UPDATE_COUNT_WIDEST)]} />
-      </span>
-    </Button>
+    <span ref={slot} className={styles.appearInline}>
+      <Appear itemClassName={styles.appearInline}>
+        {found ? (
+          <Button
+            key="update-all"
+            size="sm"
+            icon="refresh"
+            loading={queued.length > 0}
+            disabledReason={lock.edit}
+            onClick={() => updates.onUpdate(outdated.filter((o) => !isInstalling(updates, o)))}
+          >
+            <span className={styles.num}>{RESOURCES_COPY.updateAll(outdated.length)}</span>
+          </Button>
+        ) : (
+          <IconButton key="check" size="sm" icon="refresh" label={RESOURCES_COPY.checkUpdates} loading={updates.checking} onClick={updates.onCheck} />
+        )}
+      </Appear>
+    </span>
   );
 }
 
@@ -492,7 +595,7 @@ function detailsItem(updates: UpdatesView, origin: PackOriginDto | undefined, fi
   };
 }
 
-/** 段头的三个操作：打开文件夹、去发现页、从本地添加（压缩包或文件夹）。 */
+/** 段头的两个操作：打开文件夹，与带字的「添加」菜单（去发现页，或从本地选压缩包、文件夹）。实例被任务占着时只挡从本地添加，发现页照常能去。 */
 function PackActions({ inst, ops, lock, kind }: Omit<CardProps, "packs" | "updates"> & { kind: PackKindDto }) {
   const { go } = useNav();
   const { pickFiles, pickFolder } = useShell();
@@ -506,24 +609,29 @@ function PackActions({ inst, ops, lock, kind }: Omit<CardProps, "packs" | "updat
     const folder = await pickFolder("pack");
     return folder === null ? null : [folder];
   };
-  const items: MenuEntry[] = [
-    { label: RESOURCES_COPY.addZip, icon: "file", onSelect: () => void add(() => pickFiles("pack")) },
-    { label: RESOURCES_COPY.addFolder, icon: "folder", onSelect: () => void add(pickFolderPack) },
-  ];
   const resource = kind === "resource_pack";
+  const local = { disabled: lock.add !== undefined, disabledReason: lock.add };
+  const items: MenuEntry[] = [
+    {
+      label: resource ? RESOURCES_COPY.findResource : RESOURCES_COPY.findShader,
+      icon: "compass",
+      onSelect: () => go({ page: "discover", kind: resource ? "resourcepack" : "shader", forInstance: inst.id }),
+    },
+    { kind: "group", label: RESOURCES_COPY.addLocal },
+    { label: RESOURCES_COPY.addZip, icon: "file", ...local, onSelect: () => void add(() => pickFiles("pack")) },
+    { label: RESOURCES_COPY.addFolder, icon: "folder", ...local, onSelect: () => void add(pickFolderPack) },
+  ];
   return (
     <>
       <FolderButton ops={ops} target={resource ? "resourcepacks" : "shaderpacks"} label={resource ? RESOURCES_COPY.openResourceFolder : RESOURCES_COPY.openShaderFolder} size="sm" />
-      <IconButton
-        icon="compass"
-        label={resource ? RESOURCES_COPY.findResource : RESOURCES_COPY.findShader}
-        size="sm"
-        onClick={() => go({ page: "discover", kind: resource ? "resourcepack" : "shader", forInstance: inst.id })}
-      />
       <MenuButton
         items={items}
         placement="bottom-end"
-        trigger={(props) => <IconButton {...props} icon="plus" label={RESOURCES_COPY.addLocal} size="sm" disabledReason={lock.add} />}
+        trigger={(props) => (
+          <Button {...props} size="sm" icon="plus">
+            {resource ? RESOURCES_COPY.addResource : RESOURCES_COPY.addShader}
+          </Button>
+        )}
       />
     </>
   );
@@ -676,7 +784,7 @@ function ShaderPackCard({
   const load = useModuleView(packs);
   const data = packs.status === "ready" ? packs.data : null;
   const subtitle = data === null ? null : RESOURCES_COPY.shaderSubtitle(data.shader_packs.length, data.shader_packs.some((p) => p.file_name === active));
-  const settingsReason = data === null || data.shader_settings ? undefined : inst.loader === "vanilla" ? RESOURCES_COPY.shaderVanilla : RESOURCES_COPY.shaderSettingsMissing;
+  const settingsReason = data === null || data.shader_settings ? undefined : recognizedLoader(inst) === "vanilla" ? RESOURCES_COPY.shaderVanilla : RESOURCES_COPY.shaderSettingsMissing;
   const editReason = lock.edit !== undefined ? lock.edit : settingsReason;
   return (
     <Card>

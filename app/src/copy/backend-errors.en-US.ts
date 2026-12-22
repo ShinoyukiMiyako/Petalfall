@@ -36,6 +36,7 @@ const UPDATES_OFF = "so automatic updates are turned off";
 const SOURCE_BEHIND = "The update source hasn't caught up yet.";
 const LOCAL_MOD_REFUSED = "The file can't be added. It isn't a usable .jar file, or the instance already has this mod or a file with the same name.";
 const LOCAL_PACK_REFUSED = "The file can't be added. It isn't a usable resource pack or shader pack, or a file with the same name already exists.";
+const PACK_FOLDER_IS_POOL = "The instance's pack folder is the shared pool itself. Remove the pack from the shared pool instead.";
 const SIGNED_MANIFEST_INVALID = "The modpack manifest isn't valid, so it can't be applied.";
 const WORLD_ENTRY_UNPACKABLE = "The world contains an item that can't be packed.";
 
@@ -222,13 +223,13 @@ export const BACKEND_ERROR_TEXT = {
         ),
         optifine_loader_unsupported: withDetail(
           { loader: "text" },
-          ({ loader }) => `OptiFine can't be installed with ${loader}. It can only be installed on its own or with Forge.`,
-          "OptiFine can only be installed on its own or with Forge.",
+          ({ loader }) => `OptiFine can't be installed with ${loader}. It can only be installed on its own, or with Forge or NeoForge.`,
+          "OptiFine can only be installed on its own, or with Forge or NeoForge.",
         ),
-        optifine_forge_incompatible: withDetail(
-          { edition: "text", forge_version: "text" },
-          ({ edition, forge_version }) => `OptiFine ${edition} doesn't support Forge ${forge_version}.`,
-          "This version of OptiFine doesn't support the selected Forge version.",
+        optifine_loader_incompatible: withDetail(
+          { edition: "text", loader: "text", loader_version: "text" },
+          ({ edition, loader, loader_version }) => `OptiFine ${edition} doesn't support ${loader} ${loader_version}.`,
+          "This version of OptiFine doesn't support the selected loader version.",
         ),
         optifine_jar_mismatch: withDetail(
           { expected: "text", found: "text" },
@@ -604,6 +605,14 @@ export const BACKEND_ERROR_TEXT = {
       shader: "The shader mod hasn't created its settings file yet. Launch the game once before changing the shader pack.",
     },
     "The game hasn't created its settings file yet. Launch the game once and try again.",
+  ),
+  pack_folder_is_pool: byKind(
+    "kind",
+    {
+      resource_pack: withDetail({ instances: "names" }, ({ instances }) => `The resource pack folder of ${listed(instances)} is the shared pool itself. Remove the pack from the shared pool instead.`, PACK_FOLDER_IS_POOL),
+      shader: withDetail({ instances: "names" }, ({ instances }) => `The shader pack folder of ${listed(instances)} is the shared pool itself. Remove the pack from the shared pool instead.`, PACK_FOLDER_IS_POOL),
+    },
+    PACK_FOLDER_IS_POOL,
   ),
   unsafe_file_name: withDetail({ platform: "text", file_name: "text" }, ({ platform, file_name }) => `${platform} returned an unsafe file name: “${file_name}”.`, "The platform returned an unsafe file name."),
   mod_file_unsupported: withDetail(

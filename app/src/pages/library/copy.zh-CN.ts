@@ -3,15 +3,19 @@
 import { joinMixed, LOADER_NAME } from "../../copy/common";
 import { PACK_CHECK_COPY } from "../../copy/pack-follow";
 import { sentence } from "../../copy/session";
-import { formatPlaytime } from "../../domain/format";
+import { formatCount, formatPlaytime } from "../../domain/format";
 import type { LoaderKind } from "../../domain/types";
 import type { SortKey } from "./model";
 
 export const LIBRARY_COPY = {
-  subtitle: (count: number, pinned: number, minutes: number | null) =>
-    `共 ${count} 个实例 · ${pinned} 个固定在侧栏 · ${minutes === null ? "无法读取累计时长" : `累计 ${formatPlaytime(minutes)}`}`,
+  /** pinned 为 null 时不写固定数：窄窗口里副标题只剩一行的宽度，固定了哪些侧栏上看得到。 */
+  subtitle: (count: number, pinned: number | null, minutes: number | null) =>
+    [`共 ${count} 个实例`, ...(pinned === null ? [] : [`${pinned} 个固定在侧栏`]), minutes === null ? "无法读取累计时长" : `累计 ${formatPlaytime(minutes)}`].join(" · "),
   subtitleEmpty: "暂无实例",
   importModpack: "导入整合包",
+  settingsAvailable: (count: number) => `当前目录有 ${formatCount(count)} 个实例可导入 PCL 或 HMCL 的版本设置（内存、Java 等）。`,
+  reviewSettings: "查看并导入",
+  dismissSettings: "忽略",
   importLauncher: "从其他启动器导入",
   create: "新建实例",
 
@@ -24,8 +28,10 @@ export const LIBRARY_COPY = {
   dirVersions: (count: number) => `${count} 个版本`,
   dirVersionsUnknown: "无法读取版本数",
 
-  /** 有修得好的实例时的标题，count 只数修得好的；此刻被锁着、修复按钮这一轮跳过的也算在内。 */
+  /** 横幅列出的实例全都修得好时的标题；此刻被锁着、修复按钮这一轮跳过的也算在内。 */
   repairTitle: (count: number) => `${count} 个实例需要修复`,
+  /** 修得好的与修不好的同列时的标题：count 数横幅列出的全部，repairable 是其中修得好的，修复按钮只管它们。 */
+  partlyRepairableTitle: (count: number, repairable: number) => `${count} 个实例无法启动，其中 ${repairable} 个可修复`,
   /** 横幅列出的实例一个都修不好时的标题：补全一律被拒，不说需要修复。 */
   unrepairableTitle: (count: number) => `${count} 个实例无法通过补全修复`,
   /** 一个都修不好、而且全是版本 JSON 读不出来的：文件可能完好，放开占用或修好权限就恢复，不说修不好。 */
@@ -37,6 +43,8 @@ export const LIBRARY_COPY = {
   mixedTitle: (count: number) => `${count} 个实例无法启动`,
   repairOne: "立即修复",
   repairAll: "全部修复",
+  showRepairDetails: "查看明细",
+  hideRepairDetails: "收起明细",
 
   current: "当前",
   /** 自托管签名清单订阅的实例的来源标签。 */
@@ -61,6 +69,7 @@ export const LIBRARY_COPY = {
   unpinned: (name: string) => `已从侧栏取消固定「${name}」`,
 
   menu: {
+    exportModpack: "导出整合包…",
     open: "打开详情",
     select: "设为当前实例",
     selected: "已是当前实例",
@@ -95,7 +104,7 @@ export const LIBRARY_COPY = {
 
   emptyTitle: "实例库为空",
   emptyBody: "请新建实例并选择版本、加载器与封面，或在发现页将整合包导入为实例。",
-  emptyAction: "去发现导入整合包",
+  emptyAction: "去发现页查找整合包",
 
   noMatchTitle: "暂无符合条件的实例",
   noMatchQuery: (query: string, loader: LoaderKind | null) =>
@@ -114,16 +123,20 @@ export const LIBRARY_COPY = {
   loadingLabel: "正在读取实例列表",
 } as const;
 
-const quoted = (names: readonly string[]) => names.map((n) => `「${n}」`).join("");
-
-/** 修复横幅正文的各句。哪些实例合成一句、按什么先后排，见 copy.ts 的 repairBody。 */
+/** 修复横幅正文：一行摘要只说有哪几类、各几个；明细里每个实例一行，名称另写在前面。实例归哪一类见 model.ts 的 repairSummary。 */
 export const REPAIR_BODY_COPY = {
-  /** 补全修得好的几个实例。 */
-  repairable: (names: readonly string[]) => `${quoted(names)}缺少游戏文件，补全后即可启动。`,
-  /** 补全修不好、原因相同的几个实例。 */
-  unrepairable: (names: readonly string[], reason: string) => sentence(`${quoted(names)}无法通过补全修复：${reason}`),
-  /** 版本 JSON 读不出来的一个实例：文件可能完好，说暂时无法启动，不说补全修不好。 */
-  unreadable: (name: string, reason: string) => `${quoted([name])}暂时无法启动：${sentence(reason)}`,
-  /** 各句连成一段。 */
-  paragraph: (sentences: readonly string[]) => sentences.join(""),
+  /** 摘要里的几类，接在个数或实例名后面。 */
+  kind: {
+    repairable: "缺少游戏文件",
+    lost: "版本 JSON 缺失或损坏",
+    unreadable: "版本 JSON 无法读取",
+  },
+  summary: (parts: readonly { count: number; kind: string }[]) => parts.map(({ count, kind }) => `${count} 个${kind}`).join("，"),
+  /** 只列着一个实例时点名，旁边的按钮只管它。 */
+  summaryOne: (name: string, kind: string) => `「${name}」${kind}`,
+
+  repairable: "缺少游戏文件，补全后即可启动。",
+  unrepairable: (reason: string) => sentence(`无法通过补全修复：${reason}`),
+  /** 版本 JSON 读不出来的：文件可能完好，说暂时无法启动，不说补全修不好；hint 是怎么恢复。 */
+  unreadable: (reason: string, hint: string) => `暂时无法启动：${sentence(reason)}${hint}`,
 } as const;

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // @module-tag heavy-page
-// 设置页游戏分区的「依赖版本」卡：每行的状态文字与「文件不完整」标签、汇总数字；清理名单只收可清理且没被占用的，
+// 设置页「存储与目录」分区的「依赖版本」卡：每行的状态文字与「文件不完整」标签、汇总数字；清理名单只收可清理且没被占用的，
 // 名单为空时按钮不可用并说明原因；确认后按名单顺序逐个清理、遇到失败即停，结束后重读列表，成功通知只算清理成功的。
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -56,7 +56,7 @@ async function mountGame() {
     </AppearanceProvider>,
   );
   await flush();
-  act(() => nav.go({ page: "settings", section: "game" }));
+  act(() => nav.go({ page: "settings", section: "storage" }));
   await flush();
 }
 

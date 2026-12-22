@@ -33,6 +33,10 @@ export const LOADER_DESCRIPTION = {
 const listLoaders = (loaders: readonly LoaderKind[]) => loaders.map((k) => LOADER_NAME[k]).join("、");
 
 export const CREATE_COPY = {
+  importLocal: "匯入本機整合包…",
+  subscribe: "透過連結訂閱整合包…",
+  importLauncher: "從其他啟動器匯入…",
+  pickFailed: "無法開啟選擇檔案的對話方塊",
   title: "建立實例",
   subtitle: (index, total, step) => `第 ${index} 步，共 ${total} 步 · ${STEP_LABEL[step]}`,
   stepsLabel: "建立步驟",
@@ -41,6 +45,7 @@ export const CREATE_COPY = {
   previewMeta: (mcVersion, loader, loaderVersion) =>
     loaderVersion === null ? `${mcVersion} · ${LOADER_NAME[loader]}` : `${mcVersion} · ${LOADER_NAME[loader]} ${loaderVersion}`,
 
+  hintName: "輸入名稱後繼續",
   hintEnter: "按",
   hintEnterAfter: "繼續",
   hintEsc: "Esc 可隨時關閉，已填寫的內容將不會儲存",
@@ -58,7 +63,6 @@ export const CREATE_COPY = {
     hint: "建立後可隨時在實例詳細資訊中重新命名",
     ideasLabel: "建議名稱",
     ideas: ["週末生存", "建築創造", "和朋友連線", "模組嚐鮮", "空島挑戰"],
-    roadmap: "接下來選擇遊戲版本、載入器與封面。可隨時從左側跳回已完成的步驟。",
   },
 
   version: {
@@ -158,10 +162,10 @@ export const CREATE_COPY = {
       apiMissing: (name, mcVersion) => `${name} 尚無支援 ${mcVersion} 的版本`,
       apiNotFound: (name) => `在 Modrinth 上找不到 ${name}`,
       optifine: "同時安裝 OptiFine（高清修復）",
-      optifineNote: (label, withForge) => (withForge ? `將安裝 ${label}，作為模組放入 mods 資料夾` : `將安裝 ${label}`),
+      optifineNote: (label, asMod) => (asMod ? `將安裝 ${label}，作為模組放入 mods 資料夾` : `將安裝 ${label}`),
       optifineNone: (mcVersion) => `OptiFine 尚無支援 ${mcVersion} 的正式版`,
-      optifineForgeUnsupported: (mcVersion) => `支援 ${mcVersion} 的 OptiFine 無法與 Forge 一起安裝`,
-      optifineForgeNewer: (forge) => `OptiFine 不支援 Forge ${forge}。請在「${STEP_LABEL.loaderVersion}」步驟選擇較新的版本`,
+      optifineLoaderUnsupported: (mcVersion, loader) => `支援 ${mcVersion} 的 OptiFine 無法與 ${LOADER_NAME[loader]} 一起安裝`,
+      optifineLoaderNewer: (loader, version) => `OptiFine 不支援 ${LOADER_NAME[loader]} ${version}。請在「${STEP_LABEL.loaderVersion}」步驟選擇較新的版本`,
       performance: (names) =>
         names.length === 0
           ? "安裝效能最佳化組合"

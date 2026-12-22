@@ -2,6 +2,7 @@
 // play_stats 只列出有游玩的日子；区间内没列出的日子就是这天没玩（0 分钟），不是缺数据。
 
 import type { InstanceSummary } from "../../domain/adapt";
+import { recognizedLoader } from "../../domain/rules";
 import type { LoaderKind } from "../../domain/types";
 import type { PlayDayDto, PlayRangeArgs, PlayStatsDto } from "../../state/queries/home";
 import { addDays, addMonths, monthOf } from "../../ui/CalendarHeatmap";
@@ -157,11 +158,11 @@ export interface LoaderShare {
 }
 
 /**
- * 近 30 天时长最多的加载器。按每天每个实例实际玩的分钟归到它的加载器；已删除的实例（不在列表里）不计，
- * 占比的分母也不含它们。没有可归属的时长时为 null。并列时取先累计到的那个（实例列表顺序）。
+ * 近 30 天时长最多的加载器。按每天每个实例实际玩的分钟归到它的加载器；已删除的实例（不在列表里）与加载器未识别的
+ * 实例不计，占比的分母也不含它们。没有可归属的时长时为 null。并列时取先累计到的那个（实例列表顺序）。
  */
 export function topLoader(activity: PlayActivity, instances: readonly InstanceSummary[]): LoaderShare | null {
-  const loaderOf = new Map(instances.map((i) => [i.id, i.loader]));
+  const loaderOf = new Map(instances.map((i) => [i.id, recognizedLoader(i)]));
   const totals = new Map<LoaderKind, number>();
   let all = 0;
   for (const date of lastDays(activity.today, LOADER_WINDOW_DAYS)) {
@@ -169,7 +170,7 @@ export function topLoader(activity: PlayActivity, instances: readonly InstanceSu
     if (day === undefined) continue;
     for (const entry of day.instances) {
       const loader = loaderOf.get(entry.version_id);
-      if (loader === undefined || entry.minutes <= 0) continue;
+      if (loader === undefined || loader === null || entry.minutes <= 0) continue;
       const before = totals.get(loader);
       totals.set(loader, (before === undefined ? 0 : before) + entry.minutes);
       all += entry.minutes;
@@ -185,26 +186,28 @@ export function topLoader(activity: PlayActivity, instances: readonly InstanceSu
 }
 
 /**
- * 近 7 天花期日位上方的时长短写：满 1 小时写「1.5h」（一位小数，只舍不入，整点不写 .0），否则写「42m」。
- * 先按整分钟取整，与悬停提示（formatPlaytime）用同一个分钟数；119 分钟提示写 1 小时 59 分钟，这里写 1.9h，不进位成 2h。
+ * 时长短写用的小时数：一位小数，只舍不入；不足 1 小时为 null，由调用方写分钟。先按整分钟取整，与全写（formatPlaytime）
+ * 用同一个分钟数；119 分钟全写是 1 小时 59 分钟，这里是 1.9，不进位成 2。
  */
-export function barValue(minutes: number): string {
+export function shortHours(minutes: number): number | null {
   const total = Math.round(minutes);
-  if (total < 60) return `${total}m`;
   // 按 6 分钟一档的整数算，不经浮点的 toFixed
-  const tenths = Math.floor(total / 6);
-  const whole = Math.floor(tenths / 10);
-  const tenth = tenths % 10;
-  return tenth === 0 ? `${whole}h` : `${whole}.${tenth}h`;
+  return total < 60 ? null : Math.floor(total / 6) / 10;
 }
 
-/** 全部实例的累计时长（整小时）与实例数；新建、导入中的占位项不算。有实例的游玩记录读不出时加不出总数，hours 为 null。 */
-export function totalPlaytime(instances: readonly InstanceSummary[]): { hours: number | null; count: number } {
-  const real = instances.filter((i) => !i.placeholder);
+/** 近 7 天花期日位上方的时长短写：满 1 小时写「1.5h」（整点不写 .0），否则写「42m」。 */
+export function barValue(minutes: number): string {
+  const hours = shortHours(minutes);
+  return hours === null ? `${Math.round(minutes)}m` : `${hours}h`;
+}
+
+/** 全部实例的累计时长（整小时）；新建、导入中的占位项不算。有实例的游玩记录读不出时加不出总数，为 null。 */
+export function totalPlaytime(instances: readonly InstanceSummary[]): number | null {
   let minutes = 0;
-  for (const inst of real) {
-    if (inst.playtimeMin === null) return { hours: null, count: real.length };
+  for (const inst of instances) {
+    if (inst.placeholder) continue;
+    if (inst.playtimeMin === null) return null;
     minutes += inst.playtimeMin;
   }
-  return { hours: Math.round(minutes / 60), count: real.length };
+  return Math.round(minutes / 60);
 }

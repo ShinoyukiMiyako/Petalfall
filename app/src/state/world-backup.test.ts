@@ -10,7 +10,7 @@ import type { PlacedWorldsDto } from "../ipc/worlds";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, callsOf, deferred, emit, instanceDto, resetRecorder, settle, startedStore, type Deferred } from "../test/launcher";
 import { resources } from "./resource";
-import { busyWorlds, isolationSwitching, savesBusyIds } from "./selectors";
+import { busyWorlds, closeNeedsConfirm, isolationSwitching, savesBusyIds } from "./selectors";
 import { worldBackupsKey, type LauncherStore } from "./store";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -213,6 +213,47 @@ describe("备份、导出与恢复入队", () => {
     expect(toast("已导出「旧世界」").action?.label).toBe("打开所在文件夹");
     await runAction("已导出「旧世界」");
     expect(callsOf(ipc, "reveal_in_folder")).toEqual([{ path: "D:\\导出\\w1.zip" }]);
+  });
+
+  it("导出已有的备份：来源是实例时按实例自己的写法挂上去、算改动中，不挡它启动；完成后同一条导出通知，关窗前要确认", async () => {
+    const exported = deferred<ExportResultDto>();
+    ipc.overrides.set("export_world_backup_archive", () => exported.promise);
+    ipc.overrides.set("reveal_in_folder", () => null);
+    instances = [instanceDto("Survival"), instanceDto("创造")];
+    await store.actions.refreshInstances();
+    // 来源 id 取自备份文件夹名，大小写与实例不同
+    const source = { scope: "instance", id: "survival" } as const;
+    await store.actions.exportWorldBackup(source, "w1", "旧世界", "1700000000000-auto.zip", "D:\\导出\\w1.zip");
+    await settle();
+    const [task] = store.getState().tasks;
+    expect(task).toMatchObject({ kind: "world_backup", title: "导出「旧世界」", detail: "「Survival」", instanceId: "Survival", status: "running" });
+    expect(callsOf(ipc, "export_world_backup_archive")).toEqual([
+      { gameDir: "D:/Games/.minecraft", taskId: `${task.id}#1`, source, world: "w1", file: "1700000000000-auto.zip", destination: "D:\\导出\\w1.zip" },
+    ]);
+    expect(store.getState().instances.find((i) => i.id === "Survival")).toMatchObject({ activity: "modifying" });
+    expect(savesBusyIds(store.getState())).toEqual([]);
+    expect(closeNeedsConfirm(store.getState())).toMatchObject({ tasks: 1, downloads: 0, backups: 0 });
+    exported.resolve({ path: "D:\\导出\\w1.zip", size_bytes: 3 * MB });
+    await settle();
+    expect(toasts()).toContainEqual(["success", "已导出「旧世界」", "D:\\导出\\w1.zip"]);
+    await runAction("已导出「旧世界」");
+    expect(callsOf(ipc, "reveal_in_folder")).toEqual([{ path: "D:\\导出\\w1.zip" }]);
+  });
+
+  it("导出共用存档的备份：不挂在实例上，详情写共用存档；失败单独一条、不说成下载失败，重试照原样再来", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    ipc.overrides.set("export_world_backup_archive", () => Promise.reject(new IpcError("world_backup_not_found", "没有这份备份")));
+    const source = { scope: "shared" } as const;
+    await store.actions.exportWorldBackup(source, "w1", "旧世界", "1700000000000-auto.zip", "D:\\导出\\w1.zip");
+    await settle();
+    const [task] = store.getState().tasks;
+    expect(task).toMatchObject({ kind: "world_backup", title: "导出「旧世界」", detail: "共用存档", instanceId: null, status: "failed" });
+    expect(toasts().map(([tone, title]) => [tone, title])).toEqual([["error", "导出「旧世界」失败"]]);
+    ipc.overrides.set("export_world_backup_archive", () => ({ path: "D:\\导出\\w1.zip", size_bytes: 3 * MB }));
+    store.actions.retryTask(task.id);
+    await settle();
+    expect(callsOf(ipc, "export_world_backup_archive")[1]).toEqual({ gameDir: "D:/Games/.minecraft", taskId: `${task.id}#2`, source, world: "w1", file: "1700000000000-auto.zip", destination: "D:\\导出\\w1.zip" });
+    expect(store.getState().tasks[0].status).toBe("done");
   });
 
   it("恢复：记作 world_restore；完成后说原存档进了回收站，原来没有这个存档时不说", async () => {

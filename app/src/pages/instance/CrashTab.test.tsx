@@ -9,19 +9,23 @@ import { ICON_PATHS } from "../../art/icon-paths";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { SLOW_LOADING_HINT } from "../../copy/flows";
 import { getConfig, updateConfig } from "../../ipc/config";
+import { CRASH_BISECT_EVENT } from "../../ipc/crash-bisect";
 import { lastCrash, type CrashClueDto, type CrashReportDto } from "../../ipc/diagnostics";
 import { IpcError } from "../../ipc/errors";
 import type { InstanceDto } from "../../ipc/instances";
 import { GAME_EXIT_EVENT, launchGame } from "../../ipc/launch";
 import type { DependencyRepairPlan, InstalledMod } from "../../ipc/mods";
 import { mockInvoke, resetMocks } from "../../ipc/mock";
+import { setMockInstanceVersion } from "../../ipc/mock/handlers/instances";
 import { setMockGpuAdapters } from "../../ipc/mock/handlers/java";
 import { endMockGame, mockCrashReport, setMockLaunchWarnings } from "../../ipc/mock/handlers/launch";
+import { MOCK_MOD_INSTANCE } from "../../ipc/mock/handlers/mods";
 import { APP_NAME_EN } from "../../lib/app-info";
 import { OverlayRoot } from "../../shell/overlay";
 import { pickSaveFile } from "../../shell/platform";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
+import { disposeCrashBisect } from "../../state/crash-bisect";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import { routeKey, type InstanceTab } from "../../state/route";
 import { sessionOf } from "../../state/selectors";
@@ -29,6 +33,7 @@ import { render, stubMatchMedia, stubResizeObserver, stubSpanAnimations, type Re
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { callsOf, deferred, emit, memoryAdviceDto, resetRecorder, settle } from "../../test/launcher";
 import { RemoteImageProvider } from "../../ui/remote-image";
+import { BISECT_COPY, CRASH_PAGE_COPY, MODS_COPY, SETTINGS_COPY } from "./copy";
 import InstancePage from "./index";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -154,9 +159,42 @@ beforeEach(() => {
 afterEach(() => {
   view?.unmount();
   view = undefined;
+  disposeCrashBisect();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+describe(BISECT_COPY.title, () => {
+  it(`${CRASH_PAGE_COPY.emptyTitle} · ${BISECT_COPY.start}`, async () => {
+    await open("crash", MOCK_MOD_INSTANCE);
+    expect(text()).toContain(CRASH_PAGE_COPY.emptyTitle);
+    expect(text()).toContain(MODS_COPY.bisectWithoutReport);
+    expect(text()).toContain(BISECT_COPY.estimate(3, 7));
+    expect(text()).not.toContain(BISECT_COPY.lateCrash);
+    click(button(BISECT_COPY.start));
+    await flush();
+    expect(text()).toContain(BISECT_COPY.confirmCopy);
+    expect(callsOf(ipc, "start_crash_bisect")).toEqual([]);
+  });
+
+  it(`vanilla · ${BISECT_COPY.notReproducedTitle}`, async () => {
+    await open("crash");
+    expect(text()).not.toContain(BISECT_COPY.title);
+    const finished = (dir: string) => act(() => emit(CRASH_BISECT_EVENT, {
+      state: "finished",
+      task_id: "bisect-finished",
+      report: {
+        game_dir: dir, version_id: ID, candidates: 2, trials: [],
+        conclusion: { kind: "not_reproduced" }, logs_dir: `${dir}/.petalfall/bisect/trials`,
+      },
+    }));
+    finished("D:/Other/.minecraft");
+    expect(text()).not.toContain(BISECT_COPY.title);
+    finished((await getConfig()).game_dir);
+    await flush();
+    expect(text()).toContain(BISECT_COPY.notReproducedTitle);
+  });
 });
 
 describe("崩溃诊断：停在本页重新运行", () => {
@@ -429,6 +467,25 @@ describe("崩溃诊断：处理办法、完成态与「已停用」的进出", (
     expect(rule(":global([data-sk-reduced]) .stepsToggle > svg")).toMatch(/transition:\s*none/);
   });
 
+  it("内存不足而全局参数里写了 -Xmx：不建议调内存，写明由全局参数决定并带去全局设置", async () => {
+    await mockInvoke("update_config", { globalJvmArgs: ["-Xmx2G"] });
+    await crashWith(1);
+    ipc.overrides.set("last_crash", (args) => {
+      const base = mockCrashReport(String(args.versionId));
+      if (base === null) throw new Error("mock 里应有崩溃报告");
+      const report: CrashReportDto = {
+        ...base,
+        diagnoses: [{ category: "out_of_memory", summary: "", advice: "", detail: null, matched: "java.lang.OutOfMemoryError: Java heap space", line: 1, context: [], source: "session_log" }],
+      };
+      return report;
+    });
+    await open("crash");
+    const row = fixRow("「设置 · 游戏」的全局 JVM 参数中含有 -Xmx，内存设置不生效");
+    expect([...row.querySelectorAll("button")].map(textOf)).toEqual(["全局设置"]);
+    click(button("全局设置"));
+    expect(nav.route).toMatchObject({ page: "settings", section: "game" });
+  });
+
   it("一键尝试完成：图标位换成对勾、从 0.6 弹出，原图标原位淡出；颜色过渡到成功色", async () => {
     const waapi = stubSpanAnimations();
     await crashWith(-1073741819);
@@ -589,6 +646,23 @@ describe("崩溃诊断：导出诊断包", () => {
 });
 
 describe("崩溃诊断：退出码兜底", () => {
+  it("崩溃的绝对时刻不占一行，与退出码说明一起写在页头那行的悬停提示里", async () => {
+    await crashWith(-1073741819);
+    await open("crash");
+    expect(text()).not.toContain("11:59:00");
+    const line = [...document.querySelectorAll<HTMLElement>("span[tabindex]")].filter((el) => textOf(el).startsWith("1 分钟前崩溃"));
+    expect(line).toHaveLength(1);
+    act(() => {
+      line[0].dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const tipId = line[0].getAttribute("aria-describedby");
+    if (tipId === null) throw new Error("页头那行悬停后没有关联提示气泡");
+    expect(document.getElementById(tipId)?.textContent).toBe("2026年10月31日 11:59:00游戏进程读写了不允许访问的内存，多见于显卡驱动、Java 本体或带本地库的 Mod。");
+  });
+
   it("访问冲突且日志没有命中：一条进程异常退出线索，页头括注退出码说明，线索卡写退出码而不画日志框", async () => {
     await crashWith(-1073741819);
     await open("crash");
@@ -653,8 +727,8 @@ describe("概览的崩溃横幅", () => {
 describe("崩溃诊断：手动触发的崩溃", () => {
   beforeEach(async () => {
     await crashWith(1);
-    ipc.overrides.set("last_crash", (args) => {
-      const base = mockCrashReport(String(args.versionId));
+    ipc.overrides.set("last_crash", () => {
+      const base = mockCrashReport(ID);
       if (base === null) throw new Error("mock 里应有崩溃报告");
       const report: CrashReportDto = {
         ...base,
@@ -674,6 +748,13 @@ describe("崩溃诊断：手动触发的崩溃", () => {
       };
       return report;
     });
+  });
+
+  it(`F3+C · ${BISECT_COPY.start}`, async () => {
+    await open("crash", MOCK_MOD_INSTANCE);
+    expect(text()).toContain("F3+C");
+    expect(text()).not.toContain(BISECT_COPY.lateCrash);
+    expect(button(BISECT_COPY.start).getAttribute("aria-disabled")).not.toBe("true");
   });
 
   it("页头写彩蛋，不画线索卡和一键尝试", async () => {
@@ -702,7 +783,7 @@ describe("崩溃诊断：手动触发的崩溃", () => {
 });
 
 describe("崩溃诊断：JVM 参数被拒", () => {
-  it("点名被拒的参数，一键尝试把人带到实例设置", async () => {
+  async function crashOnFlag() {
     await crashWith(1);
     ipc.overrides.set("last_crash", (args) => {
       const base = mockCrashReport(String(args.versionId));
@@ -725,11 +806,37 @@ describe("崩溃诊断：JVM 参数被拒", () => {
       return report;
     });
     await open("crash");
+  }
+  function actionsBeside(note: string): string[] {
+    const rows = [...document.querySelectorAll("li")].filter((li) => textOf(li).includes(note));
+    if (rows.length !== 1) throw new Error(`含「${note}」的一键尝试有 ${rows.length} 行`);
+    return [...rows[0].querySelectorAll("button")].map(textOf);
+  }
+
+  it("点名被拒的参数；它写在实例设置里时，一键尝试把人带到实例设置", async () => {
+    await launcher.actions.updateInstanceSettings(ID, { jvmArgs: "-XX:+NotARealFlag" });
+    await crashOnFlag();
     expect(text()).toContain("找到 1 条线索，日志指向 JVM 参数有误");
     expect(text()).toContain("日志指向 JVM 参数 NotARealFlag。Java 无法识别该参数");
+    expect(actionsBeside("自定义 JVM 参数位于实例设置中，请更正或删除有误的一项")).toEqual(["打开实例设置"]);
     click(button("打开实例设置"));
     await flush();
     expect(nav.route).toMatchObject({ page: "instance", id: ID, tab: "settings" });
+  });
+
+  it("写在全局参数里：说明写全局参数，按钮去「设置 · 游戏」，页面上不再提实例设置", async () => {
+    await mockInvoke("update_config", { globalJvmArgs: ["-XX:+NotARealFlag"] });
+    await crashOnFlag();
+    expect(actionsBeside("有误的参数位于「设置 · 游戏」的全局 JVM 参数中，请更正或删除")).toEqual(["全局设置"]);
+    expect(text()).not.toContain("实例设置");
+    click(button("全局设置"));
+    await flush();
+    expect(nav.route).toMatchObject({ page: "settings", section: "game" });
+  });
+
+  it("两处都没有这个参数：不猜，两处的按钮都给", async () => {
+    await crashOnFlag();
+    expect(actionsBeside("请检查实例设置与「设置 · 游戏」中的 JVM 参数，更正或删除有误的一项")).toEqual(["打开实例设置", "全局设置"]);
   });
 });
 
@@ -882,7 +989,17 @@ describe("崩溃诊断：Java 无法建立本机连接", () => {
 });
 
 describe("崩溃诊断：参与扫描的文件", () => {
-  it("两份文件各占一行、各有复制按钮，复制的是对应的完整路径；来源不是会话日志的线索写出来源名", async () => {
+  it("只扫了会话日志：路径只写一处，带复制与打开文件夹，不画扫描列表", async () => {
+    await crashWith(-1073741819);
+    await open("crash");
+    expect([...document.querySelectorAll("code")].filter((c) => c.textContent === LOG_PATH)).toHaveLength(1);
+    expect(document.querySelector('section[aria-label="参与扫描的文件"]')).toBeNull();
+    expect(buttons("复制路径")).toHaveLength(0);
+    expect(buttons("复制日志路径")).toHaveLength(1);
+    expect(document.querySelectorAll(`button[aria-label="${SETTINGS_COPY.open}"]`)).toHaveLength(1);
+  });
+
+  it("两份文件收成一行，展开后各占一行、各有复制按钮，复制的是对应的完整路径；来源不是会话日志的线索写出来源名", async () => {
     await crashWith(-1073741819);
     // mock 不模拟 crash-reports 与 hs_err：在它生成的报告上补一份崩溃报告与一条 JVM 错误日志的线索
     ipc.overrides.set("last_crash", (args) => {
@@ -912,7 +1029,16 @@ describe("崩溃诊断：参与扫描的文件", () => {
     await open("crash");
 
     const scanned = section("参与扫描的文件");
+    const toggle = button("参与扫描的文件 2 个");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(text()).not.toContain(LOG_PATH);
+    expect(text()).not.toContain(CRASH_REPORT_PATH);
+    click(toggle);
+    await flush();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
     const rows = [...scanned.querySelectorAll("li")];
+    // 打开日志文件夹只跟着会话日志那一行
+    expect(rows.map((li) => li.querySelectorAll(`button[aria-label="${SETTINGS_COPY.open}"]`).length)).toEqual([1, 0]);
     expect(rows.map((li) => [textOf(li.querySelector("span") as Element), textOf(li.querySelector("code") as Element)])).toEqual([
       ["会话日志", LOG_PATH],
       ["崩溃报告", CRASH_REPORT_PATH],
@@ -933,16 +1059,33 @@ describe("崩溃诊断：参与扫描的文件", () => {
     expect(text()).toContain("Intel 显卡驱动游戏可能运行在核显上");
   });
 
-  it("对粘贴文本的诊断没有扫描文件：整块不出现", async () => {
+  it("会话日志已被淘汰、也没有别的文件：摘要卡不写路径", async () => {
     await crashWith(-1073741819);
     ipc.overrides.set("last_crash", (args) => {
       const base = mockCrashReport(String(args.versionId));
       if (base === null) throw new Error("mock 里应有崩溃报告");
-      return { ...base, scanned_files: [] };
+      return { ...base, log_path: null, scanned_files: [] };
     });
     await open("crash");
     expect(document.querySelector('section[aria-label="参与扫描的文件"]')).toBeNull();
     expect(buttons("复制路径")).toHaveLength(0);
+    expect(buttons("复制日志路径")).toHaveLength(0);
+    expect(text()).not.toContain(LOG_PATH);
+  });
+
+  it("会话日志已被淘汰、只剩崩溃报告：仍收成可展开的一行，不当成会话日志写出来", async () => {
+    await crashWith(-1073741819);
+    ipc.overrides.set("last_crash", (args) => {
+      const base = mockCrashReport(String(args.versionId));
+      if (base === null) throw new Error("mock 里应有崩溃报告");
+      const report: CrashReportDto = { ...base, log_path: null, scanned_files: [{ kind: "crash_report", path: CRASH_REPORT_PATH }] };
+      return report;
+    });
+    await open("crash");
+    expect(buttons("复制日志路径")).toHaveLength(0);
+    click(button("参与扫描的文件 1 个"));
+    await flush();
+    expect([...section("参与扫描的文件").querySelectorAll("li")].map(textOf)).toEqual([`崩溃报告${CRASH_REPORT_PATH}`]);
   });
 });
 
@@ -990,7 +1133,7 @@ describe("崩溃诊断：本次启动时的提醒", () => {
     expect(textOf(warnings)).toContain("OneDrive 同步时会占用或替换正在读写的文件，存档与 Mod 可能无法完整读取。请更换为不在 OneDrive 中的游戏目录。");
     click(button("更换游戏目录"));
     await flush();
-    expect(nav.route).toEqual({ page: "settings", section: "game" });
+    expect(nav.route).toEqual({ page: "settings", section: "storage" });
   });
 
   it("只有实例名含中文：按钮是「重命名实例」，点了就地改名，不去设置的游戏分区", async () => {
@@ -1053,7 +1196,34 @@ describe("崩溃诊断：本次启动时的提醒", () => {
     expect(launcher.state.tasks.filter((t) => t.spec.command === "repair_instance").map((t) => [t.instanceId, t.status])).toEqual([[ID, "running"]]);
   });
 
+  it("最大内存过低而 -Xmx 写在全局参数里：正文写明位置，按钮去「设置 · 游戏」", async () => {
+    await mockInvoke("update_config", { globalJvmArgs: ["-Xmx256m"] });
+    setMockLaunchWarnings(["jvm_max_too_low"]);
+    await crashWith(-1073741819);
+    await open("crash");
+    const row = section("本次启动时的提醒").querySelector("li") as Element;
+    expect(textOf(row)).toContain("请调高 -Xmx，或删除该参数并改用内存设置。有误的参数位于「设置 · 游戏」的全局 JVM 参数中。");
+    expect([...row.querySelectorAll("button")].map(textOf)).toEqual(["全局设置"]);
+    click(row.querySelector("button") as HTMLButtonElement);
+    await flush();
+    expect(nav.route).toMatchObject({ page: "settings", section: "game" });
+  });
+
+  it("实例设置读不出来就分不清 JVM 参数写在哪：两处都说，两个按钮都给", async () => {
+    await mockInvoke("update_config", { globalJvmArgs: ["-Xmx256m"] });
+    setMockLaunchWarnings(["jvm_max_too_low"]);
+    await crashWith(-1073741819);
+    ipc.overrides.set("get_instance_settings", () => {
+      throw new Error("读不出来");
+    });
+    await open("crash");
+    const row = section("本次启动时的提醒").querySelector("li") as Element;
+    expect(textOf(row)).toContain("请检查实例设置与「设置 · 游戏」中的 JVM 参数。");
+    expect([...row.querySelectorAll("button")].map(textOf)).toEqual(["打开实例设置", "全局设置"]);
+  });
+
   it("角色名过长去账户页，JVM 内存写法去实例的设置标签", async () => {
+    await launcher.actions.updateInstanceSettings(ID, { jvmArgs: "-Xmx256m" });
     setMockLaunchWarnings(["long_player_name", "jvm_max_too_low"]);
     await crashWith(-1073741819);
     await open("crash");
@@ -1106,6 +1276,62 @@ describe("崩溃诊断：本次启动时的提醒", () => {
     await open("crash");
     expect(document.querySelector('section[aria-label="本次启动时的提醒"]')).toBeNull();
     expect(buttons("更换游戏目录")).toHaveLength(0);
+  });
+});
+
+describe("崩溃诊断：改用 OpenGL", () => {
+  async function crashInVulkanDriver() {
+    setMockInstanceVersion(ID, { mc_version: "26.4", loader: null, loader_version: null, optifine: null });
+    await crashWith(-1073741819);
+    ipc.overrides.set("last_crash", (args) => {
+      const base = mockCrashReport(String(args.versionId));
+      if (base === null) throw new Error("mock 里应有崩溃报告");
+      const clue: CrashClueDto = { category: "graphics_driver", summary: "", advice: "", detail: "amdvlk64.dll", matched: "# C  [amdvlk64.dll+0x5d210]", line: 11, context: [], source: "hs_err" };
+      return { ...base, diagnoses: [clue] };
+    });
+    await open("crash");
+  }
+
+  it("线索写明设置位置；点了写进 options.txt 并通知，撤销写回原来的取值", async () => {
+    await crashInVulkanDriver();
+    expect(text()).toContain("日志指向显卡的驱动文件 amdvlk64.dll。请将图形 API 改为 OpenGL 后重试，该设置位于游戏内的「选项 → 视频设置 → 图形 API」。");
+
+    click(button("改用 OpenGL"));
+    await flush();
+    expect(callsOf(ipc, "set_graphics_backend")).toEqual([{ id: ID, backend: "opengl" }]);
+    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["success", `「${ID}」的图形 API 已更改为 OpenGL`, "下次启动生效"]);
+    expect(text()).toContain("已改用 OpenGL，下次启动生效");
+    expect(buttons("改用 OpenGL")).toHaveLength(0);
+
+    click(button("撤销"));
+    await flush();
+    expect(callsOf(ipc, "set_graphics_backend")).toEqual([
+      { id: ID, backend: "opengl" },
+      { id: ID, backend: "default" },
+    ]);
+    expect(buttons("改用 OpenGL")).toHaveLength(1);
+  });
+
+  it("本来就是 OpenGL：说明没有更改，不通知，也没有可撤销的", async () => {
+    await crashInVulkanDriver();
+    await mockInvoke("set_graphics_backend", { id: ID, backend: "opengl" });
+
+    click(button("改用 OpenGL"));
+    await flush();
+    expect(text()).toContain("图形 API 已是 OpenGL，未作更改");
+    expect(launcher.state.toasts.filter((t) => t.tone === "success")).toEqual([]);
+    expect(buttons("撤销")).toHaveLength(0);
+  });
+
+  it("游戏又在运行时不能改：退出时游戏会重写 options.txt", async () => {
+    await crashInVulkanDriver();
+    ipc.overrides.set("launch_game", () => ({ pid: 42 }));
+    await act(async () => {
+      await launcher.actions.launch(ID);
+      await settle(20);
+    });
+    expect(sessionOf(launcher.state, ID)?.phase).toBe("running");
+    expect(button("改用 OpenGL").getAttribute("aria-disabled")).toBe("true");
   });
 });
 

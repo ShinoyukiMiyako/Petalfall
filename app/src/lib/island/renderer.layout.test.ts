@@ -289,6 +289,20 @@ describe("双岛", () => {
     expect(part(r, "task:t1", "extra").style.transform).toBe(`translate3d(${(88 - PADR - w("00.0 MB/s")).toFixed(2)}px,0.00px,0)`);
   });
 
+  it("没有速度的任务面：只画名称与百分比，百分比贴主岛右缘，名称拿到速度让出的宽度", () => {
+    const title = "一个名字很长很长很长很长很长很长很长很长很长很长的存档导出";
+    const r = mount(view("dual", task({ title, speed: () => null }), game()));
+    const extra = part(r, "task:t1", "extra");
+    expect(op(extra)).toBe(0);
+    expect(extra.textContent).toBe("");
+    const value = probe(r, "value:task:t1");
+    expect(op(value)).toBe(1);
+    // 百分比按样串 100% 留宽，右端离主岛右缘一个右内边距
+    expect(value.style.transform).toBe(`translate3d(${(88 - PADR - w("100%")).toFixed(2)}px,0.00px,0)`);
+    // 主岛宽度减去内边距、方块、间距与百分比（和它左边的 16）
+    expect(px(probe(r, "title:task:t1"))).toBe(REGULAR.dualMain - (PADL + LEAD + GAP + 16 + w("100%") + PADR) + 0.5);
+  });
+
   it("方块槽位每面一个，带 inst 或 icon，容器就是该面的方块节点", () => {
     const r = mount(view("dual", task(), game()));
     const slots = r.leads.at(-1)!;

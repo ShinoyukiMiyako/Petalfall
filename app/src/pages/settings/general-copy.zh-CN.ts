@@ -12,6 +12,10 @@ import type { UpdateInfo } from "../../state/updater/machine";
 export const SETTINGS_TITLE = "设置";
 export const SETTINGS_NAV_LABEL = "设置分区";
 export const settingsSubtitle = (section: string) => `${section} · 更改立即生效`;
+/** 卡头上的标签：这张卡有改动还没保存。 */
+export const UNSAVED_LABEL = "未保存";
+/** 「游戏」分区里的启动参数与窗口尺寸要点保存，副标题另写。 */
+export const gameSettingsSubtitle = (section: string) => `${section} · 多数更改立即生效，标有「${UNSAVED_LABEL}」的内容需保存后生效`;
 
 /** 单项写入失败的通知标题；正文由外层给出原因。 */
 export const saveFailed = (name: string) => `无法保存「${name}」`;
@@ -23,8 +27,9 @@ export const saveFailed = (name: string) => `无法保存「${name}」`;
 export const SECTION_HINT: Readonly<Record<Exclude<SettingsSection, "about">, string>> = {
   general: "启动后行为、语言",
   download: "下载源、速度与代理",
-  java: "运行时与自动选择",
-  game: "内存、隔离与目录",
+  java: "运行时与显卡",
+  game: "内存、隔离与启动",
+  storage: "目录、备份与空间",
   appearance: "明暗、强调色、动画",
   plugins: "插件与开发者模式",
 };
@@ -219,12 +224,16 @@ export const ABOUT_COPY = {
   docs: "使用文档",
   docsDesc: `${APP_NAME}官网上的使用说明，将使用系统浏览器打开`,
   docsFailed: "无法打开使用文档",
-  /** 「导出诊断包」一行的按钮字；行标题与说明在 DIAG_BUNDLE_COPY，与崩溃诊断页共用。 */
+  diagnosticsHint: "反馈游戏故障时，请选择对应实例，附带游戏日志、崩溃报告与 Mod 列表。分享前请检查文件内容",
+  diagnosticsScope: "诊断包内容",
+  launcherOnly: `仅${APP_NAME}自身日志`,
+  includeInstance: (name: string) => `附带实例：${name}`,
   exportDiagnostics: "导出",
   openLogs: "打开日志目录",
   openLogsDesc: "原始日志文件，含玩家名与本机路径。反馈问题时请附上诊断包",
   open: "打开",
   openLogsFailed: "无法打开日志目录",
+  legalTitle: "须知与许可",
   licenses: "第三方许可",
   licensesDesc: "随应用分发的字体与依赖，各自的版本与许可证",
   view: "查看",

@@ -26,7 +26,7 @@
   color: var(--sk-text-2);
 }
 
-/* 预检结果：摘要、说明块、拦截项与提醒行 */
+/* 预检结果：拦截项、摘要、说明块与提醒行 */
 .preview {
   display: flex;
   flex-direction: column;
@@ -59,7 +59,7 @@
   overflow-wrap: anywhere;
 }
 
-/* 拦截项逐条列在说明块之后：说明块只容两行，几条原因写不下 */
+/* 拦截项有几条时逐条列在说明块之后：说明块只容两行，几条原因写不下 */
 .blockers {
   display: flex;
   flex-direction: column;

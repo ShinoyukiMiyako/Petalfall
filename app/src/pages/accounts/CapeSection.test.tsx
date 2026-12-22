@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // @module-tag heavy-page
-// 「更换皮肤」弹窗的披风区：从账户页聚光卡打开弹窗，正版列出拥有的披风并点选切换、隐藏；外置登录按服务器是否允许
+// 「皮肤与披风」弹窗的披风区：从账户页聚光卡打开弹窗，正版列出拥有的披风并点选切换、隐藏；外置登录按服务器是否允许
 // 置灰或给出选图、上传、清除；各种结局的通知与分流，以及与换皮肤共用的限流冷却。
 // 披风的五条命令经 vi.mock 桩掉 ipc/capes（不落到假后端），其余命令走可改写的替身桥；系统选择文件对话框照皮肤弹窗的写法桩掉。
 import { act } from "react";
@@ -22,6 +22,7 @@ import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../..
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { accountDto, bootOverrides, callsOf, deferred, resetRecorder, settle } from "../../test/launcher";
 import { capeFileProblem } from "./CapeSection";
+import { SKIN_COPY } from "./copy";
 import AccountsPage from "./index";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -112,8 +113,8 @@ function dialogTitled(title: string): HTMLElement {
   if (found === undefined) throw new Error(`没有开着的弹窗「${title}」，现有：${liveDialogs().map((d) => d.querySelector("h2")?.textContent).join("、")}`);
   return found;
 }
-const skinDialog = () => dialogTitled("更换皮肤");
-const skinDialogOpen = () => liveDialogs().some((d) => d.querySelector("h2")?.textContent === "更换皮肤");
+const skinDialog = () => dialogTitled(SKIN_COPY.title);
+const skinDialogOpen = () => liveDialogs().some((d) => d.querySelector("h2")?.textContent === SKIN_COPY.title);
 
 /** 弹窗里的披风区：标题为「披风」的那一块。 */
 function capeArea(): HTMLElement {
@@ -164,7 +165,7 @@ async function reasonOf(el: HTMLElement): Promise<string | null | undefined> {
 }
 
 async function openFromSpotlight() {
-  await click(buttonIn(spot(), "更换皮肤"));
+  await click(buttonIn(spot(), SKIN_COPY.entry));
   return skinDialog();
 }
 
@@ -221,6 +222,7 @@ describe("披风区：正版账户", () => {
     expect(fetched).toContain(`http://petalfall-tex.localhost/cape/${MIGRATOR_PREVIEW}.png`);
     // 正版不能从这里上传披风，没有选图与上传
     expect(capeArea().textContent).not.toContain("上传披风");
+    expect(capeArea().textContent).toContain("选择后立即生效");
   });
 
   it("点另一件：连点两下也只发一次；进行中那一项转着、别的不能点；换好后皮肤与列表重读、当前标记挪过去，弹通知，弹窗留着", async () => {
@@ -261,7 +263,7 @@ describe("披风区：正版账户", () => {
   it("每次打开弹窗都向服务器现查：关掉再打开时重读一次，列表换成服务器此刻的样子", async () => {
     await mount();
     await openFromSpotlight();
-    await click(buttonIn(skinDialog(), "取消"));
+    await click(buttonIn(skinDialog(), "关闭"));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
@@ -308,6 +310,7 @@ describe("披风区：正版账户", () => {
     await mount();
     await openFromSpotlight();
     expect(capeArea().textContent).toContain("此账户暂无披风");
+    expect(capeArea().textContent).not.toContain("选择后立即生效");
     expect(tileButtons()).toEqual([]);
   });
 
@@ -422,6 +425,8 @@ describe("披风区：外置登录账户", () => {
     const upload = buttonIn(capeArea(), "上传披风");
     expect(await reasonOf(upload)).toBe("请先选择图片");
     expect(capeArea().textContent).toContain("请选择一张 64x32 的 PNG 图片");
+    // 外置登录选图之后还要点「上传披风」，不是选了就生效
+    expect(capeArea().textContent).not.toContain("选择后立即生效");
 
     vi.mocked(pickFile).mockResolvedValueOnce(PATH);
     await click(buttonIn(capeArea(), "选择图片"));

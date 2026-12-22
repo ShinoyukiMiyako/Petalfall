@@ -12,6 +12,7 @@ import { GPU_COPY } from "../settings/copy";
 
 export const LOGS_COPY = {
   consoleTitle: "启动日志",
+  exportHint: "导出此实例的脱敏日志、崩溃报告与 Mod 列表，不受当前筛选条件影响。分享前请检查文件内容。",
   live: (phase: string) => `实时 · ${phase}`,
   sessionEnded: "本次会话 · 已结束",
   lastLaunch: (relative: string) => `最近一次启动 · ${relative}`,
@@ -21,6 +22,7 @@ export const LOGS_COPY = {
   noLatestRecord: "未找到最近一次启动的日志",
   levelFilter: "按级别筛选",
   sourceFilter: "按来源筛选",
+  wrapSaveFailed: "无法保存「自动换行」",
   noLinesForFilter: "当前筛选下暂无日志行",
   emptyTitle: "暂无日志",
   emptyBody: "游戏启动后，此处将实时滚动显示输出，并在游戏结束后保留完整日志。",
@@ -94,6 +96,7 @@ export const CRASH_PAGE_COPY = {
   matchedLineIn: (source: string, line: number) => `命中的日志行 · ${source} 第 ${line} 行`,
   exitCodeLine: (code: number, hex: string) => `退出码 ${code}（${hex}）`,
   scannedTitle: "参与扫描的文件",
+  scannedToggle: (n: number) => `参与扫描的文件 ${n} 个`,
   copyScannedPath: "复制路径",
   warningsTitle: "本次启动时的提醒",
 
@@ -115,9 +118,15 @@ export const CRASH_PAGE_COPY = {
   enabledToast: (names: readonly string[]) => `已启用 ${names.join("、")}`,
   memoryDone: (mb: number) => `已调整为 ${formatMemory(mb)}，下次启动生效`,
   memoryInJvmArgsNote: "本次游戏的最大内存由 JVM 参数中的 -Xmx 指定，不受内存设置控制",
+  memoryInGlobalArgsNote: `「设置 · ${SETTINGS_SECTION_LABEL.game}」的全局 JVM 参数中含有 -Xmx，内存设置不生效`,
   java64Done: "已改为自动选择 Java，下次启动生效",
   java64Note: "本次使用的是 32 位 Java，无法分配这么多内存",
-  jvmArgsNote: "自定义 JVM 参数位于实例设置中，请更正或删除有误的一项",
+  /** 键为被拒参数的出处。 */
+  jvmArgsNote: {
+    instance: "自定义 JVM 参数位于实例设置中，请更正或删除有误的一项",
+    global: `有误的参数位于「设置 · ${SETTINGS_SECTION_LABEL.game}」的全局 JVM 参数中，请更正或删除`,
+    both: `请检查实例设置与「设置 · ${SETTINGS_SECTION_LABEL.game}」中的 JVM 参数，更正或删除有误的一项`,
+  },
   enableMod: (name: string) => `启用 ${name}`,
   enableModNote: "日志指向的前置已安装，但处于停用状态",
   installDependencyNote: "自动查找此实例缺少的前置并安装",
@@ -155,6 +164,12 @@ export const CRASH_PAGE_COPY = {
   gpuToastBody: (highPerformance: string) =>
     // 关掉开关只是以后不再写，已经写进 Windows 的那一条要另外改回，办法写在设置的显卡卡片里
     `下次启动游戏时将使用 ${highPerformance}。如需改回，请查看「设置 · ${SETTINGS_SECTION_LABEL.java}」中的「${GPU_COPY.title}」`,
+  graphicsApi: "图形 API",
+  graphicsApiRunning: "游戏正在运行，结束后才能更改图形 API",
+  useOpengl: "改用 OpenGL",
+  openglNote: "游戏可能运行在 Vulkan 上",
+  openglDone: "已改用 OpenGL，下次启动生效",
+  openglAlready: "图形 API 已是 OpenGL，未作更改",
   memoryItem: "内存",
   javaItem: "Java",
 

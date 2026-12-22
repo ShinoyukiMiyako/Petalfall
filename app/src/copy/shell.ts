@@ -36,6 +36,11 @@ export const SIDEBAR_COPY = { ...copy.SIDEBAR_COPY, waitingInstall: LAUNCH_COPY.
 
 export const PALETTE_COPY = { ...copy.PALETTE_COPY, stopGame: LAUNCH_COPY.stopGame, cancelLaunch: LAUNCH_COPY.cancel } as const;
 
+/** 检索词不受界面语言限制，保留包含空格的完整词组。 */
+export function paletteKeywords(key: keyof typeof PALETTE_COPY.keywords): string[] {
+  return [zhCN, enUS, zhTW].flatMap((table) => table.PALETTE_COPY.keywords[key].split("|"));
+}
+
 /**
  * 本地压缩包不能导入的原因（domain/local-files 列为不能导入的那几种）；能导入的文件没有原因，传进来属调用方用错。
  * place 是写在哪里：通知正文句末不加句号，导入窗口里照常加。

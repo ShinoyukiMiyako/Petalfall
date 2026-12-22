@@ -9,8 +9,13 @@
   list-style: none;
 }
 
+/*
+ * 内嵌列表向两侧外伸出行的左右内边距：行里的文字与图标和卡片头、说明文字起于同一条竖线，悬停与选中底色伸进容器自己的留白里。
+ * 放进自己滚动或裁切的容器时，容器要让出这一截（外边距外伸、内边距补回），否则行首被裁、横向还会冒滚动条
+ */
 .list[data-variant="inset"] {
   gap: var(--sk-space-2);
+  margin-inline: calc(var(--sk-space-10) * -1);
 }
 
 /* 贴边列表：行间分隔线，第一条在场的行无。退场中的行（inert）不算：它一开始淡出，分隔线就交给下一行 */
@@ -113,7 +118,7 @@
 
 /* ---- 状态 ---- */
 /* 悬停底色瞬时跟手：指针扫过一列行时不留拖尾。只有选中底色淡入（过渡写在选中态上，取消选中瞬时）。
-   悬停与按下铺半透明叠层，不铺实色 bg-2：夜樱 bg-2 与卡片底几乎同色，实色悬停看不出来；叠层在卡片、弹窗上都拉得开，
+   悬停与按下铺半透明叠层，不铺实色 bg-2：夜樱 bg-2 与卡片底只差 1.14:1，实色悬停不明显；叠层在卡片、弹窗上都拉得开，
    内嵌与贴边两种列表同一套 */
 .row[data-interactive] {
   cursor: pointer;
@@ -141,27 +146,32 @@
   background: var(--sk-accent-soft-2);
 }
 
+/* 内容失效：标题换成 text-2，与说明同色；不叠透明度，失效的行照样要读、要操作，text-2 再减半只剩约 2:1。
+   写在选中态之前：选中的标题仍取强调色 */
+.row[data-inactive] .title {
+  color: var(--sk-text-2);
+}
+
 .row[data-selected] .title {
   color: var(--sk-accent-strong);
 }
 
-/* 叠层上 text-2 不到 4.5:1（夜樱卡片上悬停约 4.3、按下约 3.5），铺叠层时说明与尾部文字提到 text。
-   选中行铺的是 accent-soft、停用行不铺叠层，都不提；键盘按住按钮时只有 :active 没有 :hover，按下另列 */
-.row[data-interactive]:not([data-selected], [data-disabled]):hover :is(.meta, .trailing),
-.row[data-interactive]:not([data-overlay], [data-selected], [data-disabled]):active :is(.meta, .trailing),
-.row[data-overlay]:not([data-selected]):has(.titleButton:active) :is(.meta, .trailing) {
+/* 叠层上 text-2 不到 4.5:1（夜樱卡片上悬停约 4.3、按下约 3.5），铺叠层时说明、尾部文字与内容失效行的标题提到 text。
+   选中行铺的是 accent-soft、禁用行不铺叠层，都不提；键盘按住按钮时只有 :active 没有 :hover，按下另列 */
+.row[data-interactive]:not([data-selected], [data-disabled]):hover :is(.title, .meta, .trailing),
+.row[data-interactive]:not([data-overlay], [data-selected], [data-disabled]):active :is(.title, .meta, .trailing),
+.row[data-overlay]:not([data-selected]):has(.titleButton:active) :is(.title, .meta, .trailing) {
   color: var(--sk-text);
 }
 
-/* 停用与恢复时淡化走透明度过渡，不是整行一帧变灰 */
-.row > .leading,
-.row > .body {
+/* 内容失效的前导：去色并淡化，取值与缩略图自己的失效态相同；淡化走过渡，不是一帧变灰 */
+.leading {
   transition: opacity var(--sk-dur-hover) var(--sk-ease);
 }
 
-.row[data-inactive] > .leading,
-.row[data-inactive] > .body {
-  opacity: var(--sk-disabled);
+.row[data-inactive] > .leading {
+  filter: grayscale(0.8);
+  opacity: 0.5;
 }
 
 .row[data-disabled] {

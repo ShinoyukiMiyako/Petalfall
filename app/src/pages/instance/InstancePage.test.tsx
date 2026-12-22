@@ -209,13 +209,6 @@ function typeInto(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
   });
 }
 
-/** Mod 标签摘要行里的大号总数（「168」+「个 Mod」）。 */
-function modTotal(): string {
-  const big = [...document.querySelectorAll("b")].find((b) => b.parentElement !== null && b.parentElement.textContent === `${textOf(b)}个 Mod`);
-  if (big === undefined) throw new Error("找不到 Mod 总数");
-  return textOf(big);
-}
-
 function toastTitles(): string[] {
   return launcher.state.toasts.map((t) => t.title);
 }
@@ -302,6 +295,7 @@ beforeEach(() => {
     jvm_args: "",
     resolution: { width: 854, height: 480 },
     fullscreen: false,
+    window_follows_global: null,
   };
   mods = [
     modDto("sodium.jar", "Sodium", { source: { platform: "modrinth", project_id: "AANobbMI", version_id: "v1", version_number: "0.6.0", title: "Sodium", dependency_of: null, installed_at: 1_780_000_000, update_hold: null } }),
@@ -407,6 +401,17 @@ describe("实例详情：头图与标签", () => {
     expect(text()).toContain("1 个有更新");
   });
 
+  it("头图底纹的花瓣全部落在让开左侧文字区的区间里：viewBox 宽 320 里的 [176, 232)", async () => {
+    await open("overview");
+    const scope = document.querySelector("h1")?.closest("section");
+    if (!scope) throw new Error("没有头图");
+    const petals = [...scope.querySelectorAll<SVGElement>("[data-lane] svg[data-glyph]")].map((p) => Number(p.style.getPropertyValue("--px")));
+    expect(petals).toHaveLength(4);
+    expect(Math.min(...petals)).toBeGreaterThanOrEqual(176);
+    // 这个实例不让开时有一片落在 298
+    expect(Math.max(...petals)).toBeLessThan(232);
+  });
+
   it("更新数晚到：Mod 标签原先没有徽标时只由标签条的徽标外壳弹出，里层不再叠一层缩放；原先挂着计数时换上来的「N 更新」由里层弹出", async () => {
     const sodiumUpdate = (): UpdateCandidate => ({
       file_name: "sodium.jar",
@@ -489,7 +494,7 @@ describe("实例详情：头图与标签", () => {
     expect(document.querySelector("h1")?.parentElement?.textContent).toContain("自建 Mod 实例 · 无法读取游玩时长");
     expect(byRole("group", "累计游玩 无法读取").textContent).toBe("累计游玩无法读取");
     expect(byRole("group", "上次游玩 无法读取").textContent).toBe("上次游玩无法读取");
-    expect(text()).toContain("无法读取游玩记录：解析 游玩记录 失败: playtime.json：EOF");
+    expect(text()).toContain("无法读取游玩记录：游玩记录无法解析：playtime.json：EOF");
     expect(text()).not.toContain("尚未游玩");
     expect(text()).not.toContain("启动一次后即开始记录");
     expect(text()).not.toContain("0分钟");
@@ -522,7 +527,7 @@ describe("实例详情：头图与标签", () => {
     await open("overview");
     expect(text()).toContain("无法读取 Mod 数量");
     const lines = [...document.querySelectorAll<HTMLElement>("[class*=statsNotice] div div")].map((line) => line.textContent);
-    expect(lines).toEqual(["无法读取游玩记录：解析 游玩记录 失败: playtime.json：EOF", "无法读取实例目录：文件 IO 失败: mods：拒绝访问"]);
+    expect(lines).toEqual(["无法读取游玩记录：游玩记录无法解析：playtime.json：EOF", "无法读取实例目录：文件 IO 失败: mods：拒绝访问"]);
   });
 
   it("玩过但累计不足一分钟：累计格不写还没开始玩，从没启动过才写", async () => {
@@ -658,9 +663,9 @@ describe("实例详情：后端正在改动实例", () => {
   const reason = (what: string) => `正在改动此实例的 Mod、资源或设置，完成后才能${what}`;
 
   it.each([
-    ["compact", 1024, ["重命名", "固定到侧栏", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "复制实例…", "将游戏设置应用到其他实例…", "升级游戏版本…", "发布为服务器整合包", "创建桌面快捷方式", "补全游戏文件", "删除实例"]],
-    ["regular", 1200, ["重命名", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "复制实例…", "将游戏设置应用到其他实例…", "升级游戏版本…", "发布为服务器整合包", "创建桌面快捷方式", "补全游戏文件", "删除实例"]],
-    ["wide", 1440, ["重命名", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "复制实例…", "将游戏设置应用到其他实例…", "升级游戏版本…", "发布为服务器整合包", "创建桌面快捷方式", "补全游戏文件", "删除实例"]],
+    ["compact", 1024, ["重命名", "固定到侧栏", "打开实例文件夹", "导出整合包…", "移动到其他游戏目录…", "复制实例…", "将游戏设置应用到其他实例…", "升级游戏版本…", "发布为服务器整合包…", "创建桌面快捷方式", "补全游戏文件", "删除实例"]],
+    ["regular", 1200, ["重命名", "打开实例文件夹", "导出整合包…", "移动到其他游戏目录…", "复制实例…", "将游戏设置应用到其他实例…", "升级游戏版本…", "发布为服务器整合包…", "创建桌面快捷方式", "补全游戏文件", "删除实例"]],
+    ["wide", 1440, ["重命名", "打开实例文件夹", "导出整合包…", "移动到其他游戏目录…", "复制实例…", "将游戏设置应用到其他实例…", "升级游戏版本…", "发布为服务器整合包…", "创建桌面快捷方式", "补全游戏文件", "删除实例"]],
   ])("%s 档：头图菜单的重命名、移动、补全与删除提前禁用，每项只写标签、原因放进悬停的提示气泡；F2 不进入改名", async (_tier, width, labels) => {
     vi.stubGlobal("innerWidth", width);
     instances = instances.map((i) => (i.id === ID ? { ...i, activity: "modifying" } : i));
@@ -956,7 +961,7 @@ describe("实例详情：新建还没落盘的实例", () => {
   it("头图菜单的「导出整合包」带原因禁用，点了不读导出预览、不开弹窗", async () => {
     await openPlaceholder("overview");
     click(button("更多操作"));
-    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "导出整合包");
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "导出整合包…");
     if (item === undefined) throw new Error("菜单里没有「导出整合包」");
     expect(item.getAttribute("aria-disabled")).toBe("true");
     expect(await reasonOf(item)).toBe("新建的实例尚未安装完成，完成后才能导出");
@@ -2013,7 +2018,7 @@ describe("实例详情：整合包的更新与回滚借安装中的占用", () =
 
 describe("实例详情：导出整合包入口", () => {
   function exportItem(): HTMLElement {
-    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "导出整合包");
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "导出整合包…");
     if (item === undefined) throw new Error("菜单里没有「导出整合包」");
     return item;
   }
@@ -2034,7 +2039,7 @@ describe("实例详情：导出整合包入口", () => {
     await open("overview");
     click(button("更多操作"));
     const labels = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(textOf);
-    expect(labels.indexOf("导出整合包")).toBe(labels.indexOf("打开实例文件夹") + 1);
+    expect(labels.indexOf("导出整合包…")).toBe(labels.indexOf("打开实例文件夹") + 1);
     expect(exportItem().getAttribute("aria-disabled")).toBeNull();
   });
 
@@ -2343,7 +2348,7 @@ describe("实例详情：整合包没导入完", () => {
     expect(reimportBody()).toBe(NOTE);
     expect(text()).not.toContain("缺少版本 JSON");
     click(button("更多操作"));
-    const exportItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "导出整合包");
+    const exportItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "导出整合包…");
     if (exportItem === undefined) throw new Error("菜单里没有「导出整合包」");
     act(() => {
       exportItem.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
@@ -2425,6 +2430,48 @@ describe("实例详情：补全修不好的损坏实例", () => {
     if (banner === null) throw new Error("损坏横幅的标题不在横幅里");
     expect([...banner.querySelectorAll("button")].map(textOf)).toEqual(["删除实例"]);
     expect(() => button("修复实例")).toThrow("找不到按钮");
+  });
+
+  it("实例信息的加载器写「未识别」，不写原版", async () => {
+    await open("overview");
+    const key = [...document.querySelectorAll("dt")].find((dt) => dt.textContent === "加载器");
+    expect(key?.nextElementSibling?.textContent).toBe("未识别");
+  });
+
+  it("头图与概览的卡片都不按原版说：名称上面写「未识别」，Mod 卡写无法识别加载器，不给安装加载器", async () => {
+    instances = instances.map((i) => (i.id === ID ? { ...i, mod_count: 2 } : i));
+    await open("overview");
+    expect(textOf(document.querySelector<HTMLElement>('[class*="_heroEyebrow_"]') as HTMLElement).startsWith("未识别")).toBe(true);
+    expect(text()).toContain("无法识别加载器，因此无法列出 Mod。");
+    expect(text()).toContain("加载器未识别");
+    expect(text()).not.toContain("原版");
+    expect(() => button("安装加载器")).toThrow("找不到按钮");
+  });
+
+  it("Mod 页说明版本信息读不出来与原因，不说原版；给的「删除实例」与概览横幅同一个动作", async () => {
+    await open("mods");
+    expect(text()).toContain("无法读取此实例的版本信息");
+    expect(text()).toContain(`无法识别加载器，因此无法列出 Mod。${UNREPAIRABLE}。`);
+    expect(text()).not.toContain("原版实例不加载 Mod");
+    expect(() => button("安装加载器")).toThrow("找不到按钮");
+    expect(callsOf(ipc, "list_mods")).toEqual([]);
+    click(button("删除实例"));
+    await flush();
+    expect(callsOf(ipc, "preview_instance_deletion")).toEqual([{ id: ID }]);
+  });
+
+  it("Mod 页：补全修得好的给「修复实例」，点了补全这个实例；补全进行中写正在补全，按钮带原因禁用", async () => {
+    instances = instances.map((i) => (i.id === ID ? { ...i, unrepairable: null } : i));
+    ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+    await open("mods");
+    expect(text()).toContain("无法识别加载器，因此无法列出 Mod。缺少版本 JSON。");
+    expect(() => button("删除实例")).toThrow("找不到按钮");
+    click(button("修复实例"));
+    await flush();
+    expect(callsOf(ipc, "repair_instance")).toHaveLength(1);
+    expect(callsOf(ipc, "repair_instance")[0]).toMatchObject({ id: ID });
+    expect(text()).toContain("无法识别加载器，因此无法列出 Mod。实例正在补全文件。");
+    expect(button("修复实例").getAttribute("aria-disabled")).toBe("true");
   });
 
   it("概览横幅的「删除实例」走删除确认：先问后端删除预览，确认框写着要删的实例，确认后删的就是它，不发补全", async () => {
@@ -2792,7 +2839,7 @@ describe("实例详情：损坏实例上进入存档、导出与移动的原因"
 
     click(button("更多操作"));
     for (const [label, reason] of [
-      ["导出整合包", expected.export],
+      ["导出整合包…", expected.export],
       ["移动到其他游戏目录…", expected.move],
     ]) {
       const item = menuItem(label);
@@ -2848,6 +2895,33 @@ describe("实例详情：概览", () => {
     await open("overview");
     expect(text()).toContain("暂无存档");
     expect(text()).not.toContain("世界 ·");
+  });
+
+  it("存档与截图都没有时：卡头只有标题，说明只在正文写一遍", async () => {
+    ipc.overrides.set("list_instance_content", () => ({ ...contentDto(), worlds: [] }));
+    ipc.overrides.set("list_screenshots", () => []);
+    await open("overview");
+    for (const [title, body] of [
+      ["存档", "启动游戏并创建世界后，存档将显示在此处。"],
+      ["截图", "在游戏中按 F2 截图后，截图将显示在此处。"],
+    ]) {
+      const heading = [...document.querySelectorAll("h3")].find((h) => h.textContent === title);
+      const card = heading?.closest("[data-pad]");
+      if (heading === undefined || card === undefined || card === null) throw new Error(`找不到${title}卡`);
+      expect(heading.parentElement?.childElementCount).toBe(1);
+      expect(textOf(card).split("将显示在此处")).toHaveLength(2);
+      expect(textOf(card)).toContain(body);
+    }
+  });
+
+  it("两列各自往下排：左列存档、Mod，右列实例信息、资源包，每列各自挂让位", async () => {
+    await open("overview");
+    const columns = [...document.querySelectorAll('[class*="_overviewColumn_"]')];
+    expect(columns.map((column) => [...column.children].map((card) => card.querySelector("h3")?.textContent))).toEqual([
+      ["存档", "Mod"],
+      ["实例信息", "资源包与光影"],
+    ]);
+    expect(columns.map((column) => reflowed.get(column))).toEqual(["settle", "settle"]);
   });
 
   it("存档按最近游玩排序，极限模式标红；资源包与「资源」标签同序，启用的越优先越靠上，未启用的在后", async () => {
@@ -3264,6 +3338,8 @@ describe("实例详情：概览", () => {
     const empty = card().querySelector("[aria-busy='true'] > [data-pending]");
     expect(empty?.querySelectorAll('[class*="_emptySkeleton_"]')).toHaveLength(1);
     expect(empty?.querySelectorAll('[class*="_row_"]')).toHaveLength(0);
+    // 读到后也没有副标题，不先占一行再收回去
+    expect(card().querySelector("[data-reserve]")).toBeNull();
   });
 
   it("资源包与光影读到之前按实例列表里的资源包数占位：光影一行加每个资源包一行，读到之后行数不变；没有资源包或数不出来时占两行", async () => {
@@ -3772,8 +3848,7 @@ describe("实例详情：Mod 管理", () => {
   it("自建实例的列表就是全部：摘要数与列表对不上时以列表为准，不说「其余由整合包统一管理」", async () => {
     instances = instances.map((i) => (i.id === ID ? { ...i, mod_count: 12 } : i));
     await open("mods");
-    expect(modTotal()).toBe("2");
-    expect(text()).toContain("已启用 2 个，停用 0 个。");
+    expect(nameOf(byRole("radio", /^全部，/))).toBe("全部，2 个");
     expect(text()).not.toContain("其余由整合包统一管理");
     click(byRole("tab", "概览"));
     await flush();
@@ -3786,7 +3861,6 @@ describe("实例详情：Mod 管理", () => {
       i.id === ID ? { ...i, mod_count: 12, modpack: { platform: "modrinth", project_id: "rlc", version_id: "v1", name: "RLCraft", version: "2.9.3" } } : i,
     );
     await open("mods");
-    expect(modTotal()).toBe("12");
     expect(text()).toContain("整合包「RLCraft」共 12 个 Mod，此处列出 2 个代表。其余由整合包统一管理、随整合包版本更新。");
     click(byRole("tab", "概览"));
     await flush();
@@ -3956,21 +4030,21 @@ describe("实例详情：设置", () => {
     expect(area?.value).toBe("-XX:+UseZGC -XX:+ZGenerational");
   });
 
-  it("整页一个加载门：等待期七张卡照常画骨架占位、只是看不见；本机内存读得慢时 300 ms 后一起显出骨架，读到后一起换成内容", async () => {
+  it("整页一个加载门：等待期八块骨架照常占位、只是看不见；本机内存读得慢时 300 ms 后一起显出骨架，读到后一起换成内容", async () => {
     const advice = deferred<MemoryAdviceDto>();
     ipc.overrides.set("memory_advice", () => advice.promise);
     await open("settings");
     // 加载中的卡体：外层 aria-busy，骨架层是它的直接子项；等待期骨架层带 data-pending（占着尺寸、不可见）
     const layers = () => [...document.querySelectorAll<HTMLElement>('[aria-busy="true"] > [aria-hidden="true"]')];
     const hidden = () => layers().filter((layer) => layer.hasAttribute("data-pending")).length;
-    expect(layers()).toHaveLength(7);
-    expect(hidden()).toBe(7);
+    expect(layers()).toHaveLength(8);
+    expect(hidden()).toBe(8);
     expect(layers().every((layer) => layer.querySelector('[class*="_skeleton_"]') !== null)).toBe(true);
     expect(document.querySelector('textarea[aria-label="JVM 参数"]')).toBeNull();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(300);
     });
-    expect(layers()).toHaveLength(7);
+    expect(layers()).toHaveLength(8);
     expect(hidden()).toBe(0);
     await act(async () => {
       advice.resolve(memoryAdviceDto({ version_id: ID }));
@@ -5705,10 +5779,10 @@ describe("实例详情：存档备份", () => {
     bootOverrides(ipc, { instances, config: configDto({ memory: { max_mb: 4096, min_mb: null, auto: false }, world_backup: { auto: false, keep_per_world: 5, max_total_gb: 20 } }) });
     ipc.overrides.set("list_instances", () => instances);
     await openBackups();
-    expect(backupsDialog().textContent).toContain("自动备份已关闭，可在「设置 · 游戏」中开启。");
+    expect(backupsDialog().textContent).toContain("自动备份已关闭，可在「设置 · 存储与目录」中开启。");
     click(button("去设置", backupsDialog()));
     await flush();
-    expect(nav.route).toEqual({ page: "settings", section: "game" });
+    expect(nav.route).toEqual({ page: "settings", section: "storage" });
   });
 
   it("导出：弹系统保存对话框（默认文件名是存档文件夹名），选定后入队导出；取消对话框什么都不做", async () => {
@@ -5756,8 +5830,6 @@ describe("实例详情：存档备份", () => {
     await flush();
     expect(dialog().textContent).toContain(`这些存档已有 4 份备份，保留在 D:/Games/.minecraft/.petalfall/backups/instances/${ID}，不会随实例删除。`);
     expect(dialog().textContent).not.toContain("如需保留存档");
-    const path = [...dialog().querySelectorAll<HTMLElement>("[title]")].find((el) => el.getAttribute("title") === `D:/Games/.minecraft/.petalfall/backups/instances/${ID}`);
-    expect(path).toBeDefined();
     click(button("取消", dialog()));
     await flush();
 
@@ -5769,17 +5841,15 @@ describe("实例详情：存档备份", () => {
     click(button("取消", dialog()));
     await flush();
 
-    // 路径太长时从中间省略，盘符与实例名都留着，悬停看全文
-    const long = `D:/Users/player/Games/Minecraft/.minecraft/.petalfall/backups/instances/${ID}`;
+    // 路径再长也写全文，换行点只在两级目录之间
+    const long = `D:\\Users\\player\\Games\\Minecraft\\.minecraft\\.petalfall\\backups\\instances\\${ID}`;
     ipc.overrides.set("preview_instance_deletion", () => ({ ...preview(2)(), backups_dir: long }));
     click(button("删除实例"));
     await flush();
-    const shown = [...dialog().querySelectorAll<HTMLElement>("[title]")].find((el) => el.getAttribute("title") === long);
-    if (shown === undefined) throw new Error("备份目录没有带全文的悬停提示");
-    expect([...textOf(shown)].length).toBe(56);
-    expect(textOf(shown).startsWith("D:/Users/player/Games/")).toBe(true);
-    expect(textOf(shown).endsWith(`instances/${ID}`)).toBe(true);
-    expect(textOf(shown)).toContain("…");
+    expect(dialog().textContent).toContain(`这些存档已有 2 份备份，保留在 ${long}，不会随实例删除。`);
+    const shown = dialog().querySelector("wbr")?.parentElement;
+    if (!shown) throw new Error("备份目录里没有换行点");
+    expect(shown.innerHTML.split("<wbr>")).toEqual(["D:\\", "Users\\", "player\\", "Games\\", "Minecraft\\", ".minecraft\\", ".petalfall\\", "backups\\", "instances\\", ID]);
     click(button("取消", dialog()));
     await flush();
 

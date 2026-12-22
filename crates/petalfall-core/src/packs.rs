@@ -148,7 +148,8 @@ impl Petalfall {
     }
 
     /// 把一个资源包或光影包（文件或文件夹）交给 `disposer`（生产是系统回收站）。游戏设置里指着它的那一项不改：游戏读设置时
-    /// 自己去掉已经不在的包，光影 Mod 找不到光影时不加载光影。文件正被别的程序占用时报 `mod_file_busy` 那一类错误。
+    /// 自己去掉已经不在的包，光影 Mod 找不到光影时不加载光影。文件正被别的程序占用时报 `mod_file_busy` 那一类错误；
+    /// 包文件夹就是共享池时报 [`CoreError::PackFolderIsPool`]，不动文件。
     pub async fn remove_pack(
         &self,
         version_id: &str,
@@ -163,6 +164,12 @@ impl Petalfall {
         }
         self.guard_game_dir(GuardMode::Use).await?;
         let working_dir = self.resolve_working_dir(version_id).await?.working_dir;
+        if self.pack_folder_is_pool(&working_dir, kind).await? {
+            return Err(CoreError::PackFolderIsPool {
+                instances: vec![version_id.to_owned()],
+                kind,
+            });
+        }
         let path = working_dir.join(pack_folder(kind)).join(file_name);
         let _settings = SETTINGS_LOCKS.slot(&working_dir).lock_owned().await;
         let meta = tokio::fs::symlink_metadata(&path).await.map_err(|source| {

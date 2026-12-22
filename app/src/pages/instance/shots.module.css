@@ -65,6 +65,12 @@
   pointer-events: none;
 }
 
+.canvasStill {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 .canvas {
   display: block;
   width: 100%;
@@ -153,7 +159,7 @@
 }
 
 .dayCount {
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
   font-size: var(--sk-fs-small);
   line-height: var(--sk-lh-small);
   font-variant-numeric: tabular-nums;

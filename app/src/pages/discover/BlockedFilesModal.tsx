@@ -9,8 +9,10 @@
 
 import { AnimatePresence, motion, useIsPresent } from "framer-motion";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { ACTION_ERROR } from "../../copy/flows";
 import { PACK_UPDATE_BLOCKED_COPY } from "../../copy/pack-source";
 import { fade } from "../../lib/motion";
+import { useReflow } from "../../lib/reflow";
 import { cx } from "../../lib/util";
 import { useRunner } from "../../shell/useRunner";
 import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
@@ -145,6 +147,9 @@ export function BlockedFilesModal({ open, files, origin, onClose, onAllFound }: 
   const actions = useLauncherActions();
   const run = useRunner();
   const pickFolder = usePickFolder();
+  const reflow = useReflow<HTMLDivElement>();
+  const [saving, setSaving] = useState<"download" | "watch" | null>(null);
+  const pending = useRef<object | null>(null);
   // 设置还没读到时拿不准开关开没开，两种说法都可能是错的，这条提示就不出
   const restricted = useLauncherSelector((s) => (s.settings === null ? null : s.settings.downloadRestrictedCurseforgeFiles));
   // 设置还没读到时不自动查：读的是用户的下载文件夹，拿不准开没开就按关着算
@@ -170,10 +175,14 @@ export function BlockedFilesModal({ open, files, origin, onClose, onAllFound }: 
       setChecking(false);
       setFolderError(null);
       setWatchFailed(false);
+      setSaving(null);
     }
   }
   useEffect(() => {
-    if (!open) live.current = null;
+    return () => {
+      live.current = null;
+      pending.current = null;
+    };
   }, [open]);
 
   // 找到的文件那一行，「打开网页」随旧标签一起淡出、不可交互（inert），淡完才移除；全部找到时底栏的次要「重新安装」
@@ -254,7 +263,26 @@ export function BlockedFilesModal({ open, files, origin, onClose, onAllFound }: 
     );
   };
 
+  const enable = async (kind: "download" | "watch") => {
+    if (pending.current !== null || live.current !== null) return;
+    const token = {};
+    pending.current = token;
+    setSaving(kind);
+    const patch = kind === "download" ? { downloadRestrictedCurseforgeFiles: true } : { watchDownloadsForCurseforgeFiles: true };
+    const result = await run(() => actions.updateSettings(patch), ACTION_ERROR.settings);
+    if (pending.current !== token) return;
+    pending.current = null;
+    setSaving(null);
+    if (!result.ok || kind === "watch") return;
+    // 预览只会重读清单或返回安装面板，仍由用户确认安装，不能把这次操作说成已提交。
+    if (origin === "import") actions.toast("success", BLOCKED_COPY.autoEnabled, BLOCKED_COPY.retryHint);
+    onAllFound();
+  };
+
+  const openDownloads = () => void run(() => actions.openFolder("downloads_dir"), ACTION_ERROR.openFolder);
+
   const close = () => {
+    pending.current = null;
     live.current = null;
     onClose();
   };
@@ -274,6 +302,7 @@ export function BlockedFilesModal({ open, files, origin, onClose, onAllFound }: 
       ref={primaryRef}
       variant="primary"
       icon={allFound ? (origin === "import" ? "arrow-right" : "refresh") : "folder-open"}
+      disabled={saving !== null}
       loading={!allFound && checking}
       onClick={allFound ? onAllFound : check}
     >
@@ -296,7 +325,7 @@ export function BlockedFilesModal({ open, files, origin, onClose, onAllFound }: 
           {/* 排在「关闭」前面：全部找到时它让给主按钮、当场拿掉，「关闭」与主按钮都不挪位置，只有左边的说明多出一截。
               检查进行中与「打开网页」一样不可用、保持可聚焦：认领还没把文件放进暂存位，这时重排的任务用不上它们 */}
           {retryEarly && (
-            <Button disabled={checking} focusableWhenDisabled onClick={onAllFound}>
+            <Button disabled={checking || saving !== null} focusableWhenDisabled onClick={onAllFound}>
               {finalLabel}
             </Button>
           )}
@@ -307,7 +336,7 @@ export function BlockedFilesModal({ open, files, origin, onClose, onAllFound }: 
         </>
       }
     >
-      <div className={styles.blocked}>
+      <div ref={reflow} className={styles.blocked}>
         <p className={styles.blockedIntro}>{watch ? BLOCKED_COPY.introWatching(files.length) : BLOCKED_COPY.intro(files.length)}</p>
         {restricted !== null && (
           <p className={styles.blockedIntro}>
@@ -322,6 +351,21 @@ export function BlockedFilesModal({ open, files, origin, onClose, onAllFound }: 
                   : BLOCKED_COPY.restrictedSetting.off}
           </p>
         )}
+        <div className={styles.packTags}>
+          {restricted === false && (
+            <Button size="sm" disabled={checking || saving !== null} loading={saving === "download"} onClick={() => void enable("download")}>
+              {BLOCKED_COPY.enableRetry}
+            </Button>
+          )}
+          {restricted !== null && !watch && (
+            <Button size="sm" disabled={checking || saving !== null} loading={saving === "watch"} onClick={() => void enable("watch")}>
+              {BLOCKED_COPY.enableWatch}
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" icon="folder-open" onClick={openDownloads}>
+            {BLOCKED_COPY.openDownloads}
+          </Button>
+        </div>
         <div className={styles.blockedList}>
           <List aria-label={BLOCKED_COPY.title}>
             {files.map((file) => {
