@@ -210,7 +210,6 @@ export const EXPORT_COPY = {
   fileStat: (files, bytes) => `${count(files, "file", "files")} · ${formatBytes(bytes)}`,
   disabledMods: (n) => `Include ${count(n, "disabled mod", "disabled mods")}`,
   disabledHint: "Still disabled after import",
-  statsLabel: "Export preview",
   indexedLabel: "From Modrinth on import",
   indexedValue: (n) => count(n, "mod", "mods"),
   bundledLabel: "Bundled in the file",
