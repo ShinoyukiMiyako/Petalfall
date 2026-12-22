@@ -776,6 +776,23 @@ describe("工具条不随数据到达变宽", () => {
     // 吸住时它的位置随滚动变：不参与所在栈的让位
     expect(holder.hasAttribute("data-reflow-skip")).toBe(true);
   });
+
+  // 两条互换时表格不上下跳，靠的是同一行里的控件都取同一档高度
+  it("工具条与批量条里的控件都是 sm 高", async () => {
+    await open();
+    const row = () => {
+      const found = document.querySelector<HTMLElement>('[class*="toolbarRow"]');
+      if (found === null) throw new Error("没有工具条");
+      return found;
+    };
+    const sizes = () => [...row().querySelectorAll<HTMLElement>("[data-size]:not([data-size] [data-size])")].map((el) => el.dataset.size);
+    // 搜索框、筛选分段、排查、文件夹、检查更新、添加 Mod
+    expect(sizes()).toEqual(Array(6).fill("sm"));
+    click(find("checkbox", "选择 Sodium"));
+    expect(row().hasAttribute("data-batch")).toBe(true);
+    // 六个批量动作与「取消选择」
+    expect(sizes()).toEqual(Array(7).fill("sm"));
+  });
 });
 
 describe("摘要行与锁定横幅的出入场", () => {

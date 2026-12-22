@@ -189,13 +189,14 @@ export function ModsToolbar({ id, queryId, ops, list, report, openPreview }: Mod
             <LabelSlot current={batchLabel} options={[batchLabel, MODS_COPY.batchSelected(BATCH_COUNT_WIDEST)]} align="start" />
           </span>
           <div className={styles.batchActions}>
-            <Button disabled={batchBlocked("enable")} focusableWhenDisabled disabledReason={batch.enable} loading={batchBusy === "enable"} onClick={() => batchToggle(true)}>
+            <Button size="sm" disabled={batchBlocked("enable")} focusableWhenDisabled disabledReason={batch.enable} loading={batchBusy === "enable"} onClick={() => batchToggle(true)}>
               {MODS_COPY.batchEnable}
             </Button>
-            <Button disabled={batchBlocked("disable")} focusableWhenDisabled disabledReason={batch.disable} loading={batchBusy === "disable"} onClick={() => batchToggle(false)}>
+            <Button size="sm" disabled={batchBlocked("disable")} focusableWhenDisabled disabledReason={batch.disable} loading={batchBusy === "disable"} onClick={() => batchToggle(false)}>
               {MODS_COPY.batchDisable}
             </Button>
             <Button
+              size="sm"
               icon="download"
               disabled={batchBlocked("update")}
               focusableWhenDisabled
@@ -206,23 +207,23 @@ export function ModsToolbar({ id, queryId, ops, list, report, openPreview }: Mod
             >
               {MODS_COPY.batchUpdate}
             </Button>
-            <Button disabled={batchBlocked("lock")} focusableWhenDisabled disabledReason={batch.lock} loading={batchBusy === "lock"} onClick={() => batchSetLocked(true)}>
+            <Button size="sm" disabled={batchBlocked("lock")} focusableWhenDisabled disabledReason={batch.lock} loading={batchBusy === "lock"} onClick={() => batchSetLocked(true)}>
               {MODS_COPY.batchLock}
             </Button>
-            <Button disabled={batchBlocked("unlock")} focusableWhenDisabled disabledReason={batch.unlock} loading={batchBusy === "unlock"} onClick={() => batchSetLocked(false)}>
+            <Button size="sm" disabled={batchBlocked("unlock")} focusableWhenDisabled disabledReason={batch.unlock} loading={batchBusy === "unlock"} onClick={() => batchSetLocked(false)}>
               {MODS_COPY.batchUnlock}
             </Button>
-            <Button variant="danger" icon="trash" disabled={batchBlocked("remove")} focusableWhenDisabled disabledReason={batch.remove} loading={batchBusy === "remove"} onClick={batchRemove}>
+            <Button size="sm" variant="danger" icon="trash" disabled={batchBlocked("remove")} focusableWhenDisabled disabledReason={batch.remove} loading={batchBusy === "remove"} onClick={batchRemove}>
               {MODS_COPY.batchRemove}
             </Button>
           </div>
-          <Button variant="ghost" className={styles.batchClear} onClick={() => setSelected(new Set())}>
+          <Button size="sm" variant="ghost" className={styles.batchClear} onClick={() => setSelected(new Set())}>
             {MODS_COPY.clearSelection}
           </Button>
         </motion.div>
       ) : (
         <motion.div key="tools" className={styles.toolbarRow} initial={barFade} animate={{ opacity: 1, transition: fade.in }}>
-          <SearchInput ref={searchRef} value={query} onChange={setQuery} placeholder={MODS_COPY.search} shortcut={["Ctrl", "F"]} size="md" className={styles.toolSearch} />
+          <SearchInput ref={searchRef} value={query} onChange={setQuery} placeholder={MODS_COPY.search} shortcut={["Ctrl", "F"]} size="sm" className={styles.toolSearch} />
           {/* 「不提示更新」常驻：它随忽略、锁定、恢复或列表晚到来去的话，整段插进拔出会把搜索框挤窄、分段左移 */}
           <SegmentedControl
             size="sm"
@@ -239,10 +240,11 @@ export function ModsToolbar({ id, queryId, ops, list, report, openPreview }: Mod
             ]}
           />
           <div className={styles.toolRight}>
-            <IconButton icon="bug" variant="secondary" label={MODS_COPY.bisect} disabledReason={bisectReason} onClick={() => go({ page: "instance", id, tab: "crash" })} />
-            <FolderButton ops={ops} target="mods" label={MODS_COPY.openFolder} variant="secondary" />
+            <IconButton icon="bug" size="sm" variant="secondary" label={MODS_COPY.bisect} disabledReason={bisectReason} onClick={() => go({ page: "instance", id, tab: "crash" })} />
+            <FolderButton ops={ops} target="mods" label={MODS_COPY.openFolder} size="sm" variant="secondary" />
             {/* 「检查更新」与「全部更新 · N」是同一个按钮换文案：按两位数留宽，查到更新时左边的文件夹按钮不被挤动；名称直接给当前这条 */}
             <Button
+              size="sm"
               icon="refresh"
               aria-label={updateLabel}
               loading={counts.outdated > 0 ? pending.size > 0 || updatingNames.length > 0 : checkLoading}
@@ -254,7 +256,7 @@ export function ModsToolbar({ id, queryId, ops, list, report, openPreview }: Mod
                 <LabelSlot current={updateLabel} options={[MODS_COPY.checkUpdates, updateLabel, MODS_COPY.updateAll(UPDATE_COUNT_WIDEST)]} />
               </span>
             </Button>
-            <Button icon="plus" onClick={() => go({ page: "discover", kind: "mod", forInstance: id })}>
+            <Button size="sm" icon="plus" onClick={() => go({ page: "discover", kind: "mod", forInstance: id })}>
               {MODS_COPY.addMod}
             </Button>
           </div>
