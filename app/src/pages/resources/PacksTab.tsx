@@ -141,46 +141,44 @@ export function PacksTab({ kind }: { kind: PackKindDto }) {
         )}
       </Appear>
 
-      <Card>
-        <div className={styles.toolbar}>
-          <div className={styles.toolbarLeft}>
-            <SearchInput
-              ref={searchRef}
-              size="sm"
-              className={styles.searchInput}
-              value={query}
-              placeholder={kindCopy.searchPlaceholder}
-              aria-label={kindCopy.searchLabel}
-              shortcut={["Ctrl", "F"]}
-              onChange={setQuery}
-            />
-            <SegmentedControl<PackScope>
-              size="sm"
-              ariaLabel={GLOBAL_PACKS_COPY.scopeLabel}
-              value={scope}
-              options={scopeOptions}
-              onChange={setScope}
-            />
-          </div>
-          <div className={styles.toolbarRight}>
-            <Button size="sm" icon="plus" onClick={() => void onImportClick()}>
-              {kindCopy.importButton}
-            </Button>
-            <Button size="sm" variant="secondary" icon="compass" onClick={() => go({ page: "discover", kind: discoverKind })}>
-              {kindCopy.discoverButton}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              icon="refresh"
-              loading={catalogQuery.status === "loading" || catalogQuery.refreshing}
-              onClick={() => catalogQuery.reload()}
-            >
-              {GLOBAL_PACKS_COPY.refresh}
-            </Button>
-          </div>
+      <div className={styles.toolbar}>
+        <div className={styles.toolbarLeft}>
+          <SearchInput
+            ref={searchRef}
+            size="sm"
+            className={styles.searchInput}
+            value={query}
+            placeholder={kindCopy.searchPlaceholder}
+            aria-label={kindCopy.searchLabel}
+            shortcut={["Ctrl", "F"]}
+            onChange={setQuery}
+          />
+          <SegmentedControl<PackScope>
+            size="sm"
+            ariaLabel={GLOBAL_PACKS_COPY.scopeLabel}
+            value={scope}
+            options={scopeOptions}
+            onChange={setScope}
+          />
         </div>
-      </Card>
+        <div className={styles.toolbarRight}>
+          <Button size="sm" icon="plus" onClick={() => void onImportClick()}>
+            {kindCopy.importButton}
+          </Button>
+          <Button size="sm" variant="secondary" icon="compass" onClick={() => go({ page: "discover", kind: discoverKind })}>
+            {kindCopy.discoverButton}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            icon="refresh"
+            loading={catalogQuery.status === "loading" || catalogQuery.refreshing}
+            onClick={() => catalogQuery.reload()}
+          >
+            {GLOBAL_PACKS_COPY.refresh}
+          </Button>
+        </div>
+      </div>
 
       <Card>
         <Loadable view={gate.view} skeleton={<PacksSkeleton />}>
