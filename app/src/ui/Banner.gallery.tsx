@@ -49,6 +49,17 @@ function Dismissible() {
   );
 }
 
+function Expandable() {
+  const [open, setOpen] = useState(false);
+  return (
+    <Banner tone="warn" icon="wrench" title="2 个实例无法启动" actions={<Button size="sm">重新扫描</Button>} details={open && <div key="details">「旧档」缺少版本 JSON，且未记录原先安装的内容。</div>}>
+      <Button size="sm" variant="ghost" iconRight="chevron-down" iconRightFlipped={open} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        明细
+      </Button>
+    </Banner>
+  );
+}
+
 export const gallery: GalleryEntry = {
   title: "Banner",
   group: "反馈",
@@ -71,6 +82,7 @@ export const gallery: GalleryEntry = {
         58 个 Mod 全部就绪。
       </Banner>
       <Banner tone="info" title="游戏正在运行，Mod 文件被占用。结束游戏后再启用、停用、更新或移除。" />
+      <Expandable />
       <Dismissible />
       <Slotted />
     </div>

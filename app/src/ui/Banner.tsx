@@ -41,6 +41,11 @@ export interface BannerProps {
   icon?: IconName;
   /** 至多 2 个次按钮（md）。 */
   actions?: ReactNode;
+  /**
+   * 可展开的明细，整行排在标题与操作下方，与标题左对齐。展开时给一个带 key 的元素，收起时给假值，进出带动效；展开按钮由调用方放在正文里。
+   * 不能展开的横幅不传。
+   */
+  details?: ReactNode;
   /** 只给 info 型：关闭后本次运行期间不再出现。 */
   onClose?: () => void;
   /** 操作后动态出现时为真。 */
@@ -48,10 +53,10 @@ export interface BannerProps {
   className?: string;
 }
 
-export function Banner({ tone, title, children, icon, actions, onClose, announce = false, className }: BannerProps) {
+export function Banner({ tone, title, children, icon, actions, details, onClose, announce = false, className }: BannerProps) {
   if (onClose !== undefined && tone !== "info") throw new Error("只有 info 横幅可以关闭：条件型横幅在条件成立期间必须一直显示");
   return (
-    <EntranceBlock className={cx(styles.banner, className)} data-tone={tone} role={announceRole(tone, announce)}>
+    <EntranceBlock className={cx(styles.banner, className)} data-tone={tone} data-expandable={details === undefined ? undefined : ""} role={announceRole(tone, announce)}>
       <span className={styles.icon}>
         <Icon name={icon === undefined ? FEEDBACK_ICON[tone] : icon} size={20} />
       </span>
@@ -64,6 +69,12 @@ export function Banner({ tone, title, children, icon, actions, onClose, announce
           {actions}
           {onClose !== undefined && <IconButton icon="x" label={CONTROL_COPY.closeBanner} size="sm" onClick={onClose} />}
         </div>
+      )}
+      {/* 收起时占着位置淡完再让出：横幅先缩回去的话，淡出中的明细会落在底色外面，压在滑上来的内容上 */}
+      {details !== undefined && (
+        <Appear itemClassName={styles.details} exitInLayout>
+          {details}
+        </Appear>
       )}
     </EntranceBlock>
   );

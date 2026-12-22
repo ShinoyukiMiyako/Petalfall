@@ -33,6 +33,7 @@ import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
 import { Card } from "../../ui/Card";
 import { EmptyState } from "../../ui/EmptyState";
+import { LabelSlot } from "../../ui/LabelSlot";
 import { Loadable } from "../../ui/Loadable";
 import { EntranceBlock, Page } from "../../ui/Page";
 import { PageHeader } from "../../ui/PageHeader";
@@ -48,7 +49,7 @@ import { switchSuggestion } from "../shared/switch-suggestion";
 import { isSignedSubscriptionLink } from "../shared/subscribe-signed/model";
 import { SubscribeSigned } from "../shared/subscribe-signed/SubscribeSigned";
 import { useSwitchDirectory } from "../shared/useSwitchDirectory";
-import { LIBRARY_COPY, type UnrepairableLine } from "./copy";
+import { LIBRARY_COPY } from "./copy";
 import { ImportLauncherDialog } from "./ImportLauncherDialog";
 import { SubscribeDialog } from "./SubscribeDialog";
 import { CARD_COVER_HEIGHT, InstanceCard } from "./InstanceCard";
@@ -59,10 +60,13 @@ import {
   crowdedChange,
   directoryOptions,
   FILTER_LOADERS,
+  hasRepairDetails,
   isFiltered,
   loaderCounts,
   normalizedQuery,
   repairBannerTitle,
+  repairDetails,
+  repairSummary,
   SORT_KEYS,
   totalPlaytime,
   visibleInstances,
@@ -120,6 +124,7 @@ export default function LibraryPage({ route }: Partial<PageProps<"library">> = {
   const { shape, report } = useUiShape();
   const [rescanning, setRescanning] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [importingLauncher, setImportingLauncher] = useState(false);
   const [readingSettings, setReadingSettings] = useState(false);
   const showSettings = () => {
@@ -197,8 +202,9 @@ export default function LibraryPage({ route }: Partial<PageProps<"library">> = {
   const broken = useMemo(() => brokenInstances(all), [all]);
   // 改名校验要全部实例名，与状态容器发请求前校验用的是同一张列表
   const ids = useMemo(() => all.map((inst) => inst.id), [all]);
-  // 补全修不好的也进横幅：它们同样启动不了，横幅写明修不好的原因
+  // 补全修不好的也进横幅：它们同样启动不了，横幅的明细写明修不好的原因
   const brokenCount = broken.repairable.length + broken.unrepairable.length;
+  const detailed = hasRepairDetails(broken);
   const filtered = isFiltered(view);
 
   // 横幅在不在：读完以后看有没有损坏实例；还在读时按上次读完时记下的。占位与真实横幅同一个 key、同一个外框，
@@ -306,8 +312,10 @@ export default function LibraryPage({ route }: Partial<PageProps<"library">> = {
   const pickDirectory = knownDirs.length > 1;
   const toolSlide = { layout: "position", layoutDependency: pickDirectory, transition: { layout: springs.settle } } as const;
 
-  // 与网格同一个加载门：网格还在等的时候这里也不先给结论（目录列表没回来时不先说「还没有实例」）。读取失败时空着
-  const subtitle = () => (!ready ? null : all.length === 0 ? LIBRARY_COPY.subtitleEmpty : LIBRARY_COPY.subtitle(all.length, pinCount, totalPlaytime(all)));
+  // 与网格同一个加载门：网格还在等的时候这里也不先给结论（目录列表没回来时不先说「还没有实例」）。读取失败时空着。
+  // compact 档右侧四个按钮占去大半行，三段写全会折出一两个字到第二行，把下面整页推低一行：这一档不写固定数
+  const subtitle = () =>
+    !ready ? null : all.length === 0 ? LIBRARY_COPY.subtitleEmpty : LIBRARY_COPY.subtitle(all.length, tier === "compact" ? null : pinCount, totalPlaytime(all));
 
   return (
     <Page aria-labelledby={titleId}>
@@ -393,16 +401,35 @@ export default function LibraryPage({ route }: Partial<PageProps<"library">> = {
                 </Loadable>
               )
             }
+            details={
+              gate.view === "content" &&
+              detailed &&
+              detailsOpen && (
+                <ul key="details" className={styles.repairDetails}>
+                  {repairDetails(broken).map(({ id, name, text }) => (
+                    <li key={id}>
+                      <span className={styles.repairName}>{name}</span>
+                      <span>{text}</span>
+                    </li>
+                  ))}
+                </ul>
+              )
+            }
           >
             <Loadable view={gate.view} skeleton={<Skeleton shape="text" width={REPAIR_SKELETON.body} />}>
-              {() =>
-                LIBRARY_COPY.repairBody(
-                  broken.repairable.map((inst) => inst.name),
-                  broken.unrepairable.map(({ inst, reason, exit, pending }): UnrepairableLine =>
-                    exit.kind === "rescan" ? { name: inst.name, reason, exit: exit.kind, pending } : { name: inst.name, reason, exit: exit.kind },
-                  ),
-                )
-              }
+              {() => (
+                <div className={styles.repairSummary}>
+                  <span>{repairSummary(broken)}</span>
+                  {detailed && (
+                    <Button variant="ghost" size="sm" iconRight="chevron-down" iconRightFlipped={detailsOpen} aria-expanded={detailsOpen} onClick={() => setDetailsOpen((v) => !v)}>
+                      <LabelSlot
+                        current={detailsOpen ? LIBRARY_COPY.hideRepairDetails : LIBRARY_COPY.showRepairDetails}
+                        options={[LIBRARY_COPY.showRepairDetails, LIBRARY_COPY.hideRepairDetails]}
+                      />
+                    </Button>
+                  )}
+                </div>
+              )}
             </Loadable>
           </Banner>
         )}

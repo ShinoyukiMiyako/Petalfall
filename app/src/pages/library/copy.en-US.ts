@@ -11,8 +11,8 @@ import type * as zh from "./copy.zh-CN";
 const instances = (count: number) => (count === 1 ? "1 instance" : `${count} instances`);
 
 export const LIBRARY_COPY = {
-  subtitle: (count: number, pinned: number, minutes: number | null) =>
-    `${instances(count)} · ${pinned} pinned · ${minutes === null ? "total playtime unavailable" : `${formatPlaytime(minutes)} played`}`,
+  subtitle: (count: number, pinned: number | null, minutes: number | null) =>
+    [instances(count), ...(pinned === null ? [] : [`${pinned} pinned`]), minutes === null ? "total playtime unavailable" : `${formatPlaytime(minutes)} played`].join(" · "),
   subtitleEmpty: "No instances yet",
   importModpack: "Import modpack",
   settingsAvailable: (count: number) => `PCL or HMCL settings, such as memory and Java, are available for ${formatCount(count)} ${count === 1 ? "instance" : "instances"} in this directory.`,
@@ -31,11 +31,14 @@ export const LIBRARY_COPY = {
   dirVersionsUnknown: "Couldn't read the number of versions",
 
   repairTitle: (count: number) => `${instances(count)} ${count === 1 ? "needs" : "need"} repair`,
+  partlyRepairableTitle: (count: number, repairable: number) => `${instances(count)} can't be launched, ${repairable} can be repaired`,
   unrepairableTitle: (count: number) => `${instances(count)} can't be repaired by downloading missing files`,
   unreadableTitle: (count: number) => `${instances(count)} can't be launched for now`,
   mixedTitle: (count: number) => `${instances(count)} can't be launched`,
   repairOne: "Repair now",
   repairAll: "Repair all",
+  showRepairDetails: "Show details",
+  hideRepairDetails: "Hide details",
 
   current: "Current",
   signedPackTag: "Self-hosted",
@@ -108,14 +111,17 @@ export const LIBRARY_COPY = {
   loadingLabel: "Loading the instance list",
 } satisfies Copy<typeof zh.LIBRARY_COPY>;
 
-const LIST = new Intl.ListFormat("en-US", { type: "conjunction" });
-
-/** “A”, “B”, and “C”. */
-const quoted = (names: readonly string[]) => LIST.format(names.map((name) => `“${name}”`));
-
 export const REPAIR_BODY_COPY = {
-  repairable: (names: readonly string[]) => `${quoted(names)} ${names.length === 1 ? "is" : "are"} missing game files and can be launched once they're downloaded.`,
-  unrepairable: (names: readonly string[], reason: string) => sentence(`${quoted(names)} can't be repaired by downloading missing files: ${reason}`),
-  unreadable: (name: string, reason: string) => `${quoted([name])} can't be launched for now: ${sentence(reason)}`,
-  paragraph: (sentences: readonly string[]) => sentences.join(" "),
+  // 类名在前、个数在后：写成「2 with …」的整句在最窄的窗口里三类排不进一行
+  kind: {
+    repairable: "Missing files",
+    lost: "No valid version JSON",
+    unreadable: "Unreadable version JSON",
+  },
+  summary: (parts: readonly { count: number; kind: string }[]) => parts.map(({ count, kind }) => `${kind}: ${count}`).join(" · "),
+  summaryOne: (name: string, kind: string) => `“${name}”: ${kind}`,
+
+  repairable: "Game files are missing. This instance can be launched once they're downloaded.",
+  unrepairable: (reason: string) => sentence(`Can't be repaired by downloading missing files: ${reason}`),
+  unreadable: (reason: string, hint: string) => `Can't be launched for now: ${sentence(reason)} ${hint}`,
 } satisfies Copy<typeof zh.REPAIR_BODY_COPY>;

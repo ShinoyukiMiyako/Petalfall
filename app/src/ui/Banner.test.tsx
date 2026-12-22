@@ -77,6 +77,30 @@ describe("Banner", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("明细：展开时出现在操作之后，收起时淡完才移除；不传明细的横幅不换行", async () => {
+    const banner = (details?: ReactNode) => (
+      <OverlayProvider>
+        <Banner tone="warn" title="2 个实例无法启动" actions={<Button>重新扫描</Button>} details={details} />
+        <OverlayRoot />
+      </OverlayProvider>
+    );
+    const list = () => view?.container.querySelector("ul") ?? null;
+    const root = () => view?.container.firstElementChild as HTMLElement;
+    view = render(banner(false));
+    expect(root().hasAttribute("data-expandable")).toBe(true);
+    expect(list()).toBeNull();
+
+    view.rerender(banner(<ul key="details">「旧档」缺少版本 JSON</ul>));
+    expect(root().textContent).toBe("2 个实例无法启动重新扫描「旧档」缺少版本 JSON");
+
+    view.rerender(banner(false));
+    expect(list()).not.toBeNull();
+    await waitForFrames(() => expect(list()).toBeNull());
+
+    view.rerender(banner());
+    expect(root().hasAttribute("data-expandable")).toBe(false);
+  });
+
   it.each(["ok", "warn", "danger"] as const)("%s 横幅不允许关闭：条件型横幅在条件成立期间一直显示", (tone) => {
     expect(() => mount(<Banner tone={tone} title="x" onClose={() => undefined} />)).toThrow(/只有 info/);
   });
