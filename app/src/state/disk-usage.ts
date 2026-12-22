@@ -10,7 +10,7 @@ import {
 } from "../ipc/disk-usage";
 import { invalidate, useResource, type ResourceResult } from "./resource";
 
-export type { CleanCacheResultDto, CleanupOutcomeDto, DiskUsageDto, UnresolvedVersionDto } from "../ipc/disk-usage";
+export type { CleanCacheResultDto, CleanupOutcomeDto, DiskUsageDto, SkippedCacheDto, UnresolvedVersionDto } from "../ipc/disk-usage";
 
 /** 缓存键前缀；键带上游戏目录。 */
 export const DISK_USAGE_RESOURCE = "disk-usage";

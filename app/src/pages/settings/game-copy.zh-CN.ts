@@ -262,6 +262,11 @@ export const DISK_USAGE_TEXT = {
   cacheTitle: `清理${APP_NAME}缓存？`,
   cacheConfirm: "清理缓存",
   cacheDone: `已清理${APP_NAME}缓存`,
+  cacheSkipped: (count: number) => `${count} 处缓存未清理`,
+  cacheSkippedLine: {
+    linked: (path: string) => `${path}：是目录联接或符号链接`,
+    protected: (path: string) => `${path}：与实例、存档等文件夹重叠`,
+  },
   cacheFailed: `无法清理${APP_NAME}缓存`,
   cacheBody: (bytes: number) => `将直接删除约 ${formatBytes(bytes)} 的缓存文件，不移至回收站。之后使用时将按需重新下载。`,
   unusedTitle: "不再使用的文件",

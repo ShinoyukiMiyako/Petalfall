@@ -16,7 +16,7 @@
 //! 上万，逐个交给回收站要很久，超过回收站容量的系统也会直接删除。
 
 use std::collections::{BTreeSet, HashSet};
-use std::fs::{File, OpenOptions};
+use std::fs::{File, FileType, OpenOptions};
 use std::path::{Component, Path, PathBuf};
 
 use petalfall_base::error_with_causes;
@@ -29,7 +29,7 @@ use petalfall_java::managed_runtime_root;
 use petalfall_version::RuntimeContext;
 
 use crate::base_versions::is_removable;
-use crate::blocked::PACK_CACHE_DIR;
+use crate::blocked::{CLAIMS_DIR, PACK_CACHE_DIR};
 use crate::data_format::{GameDirCheck, GuardMode};
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
@@ -68,7 +68,8 @@ pub struct DiskUsage {
     pub java_bytes: u64,
     /// 游戏目录里的存档备份。
     pub world_backups_bytes: u64,
-    /// 数据目录下的缓存，设了缓存目录时加上放在那里的整合包与元数据缓存，以及游戏目录元数据区里的整合包重试位。
+    /// 数据目录下的缓存，设了缓存目录时加上放在那里的整合包与元数据缓存，以及游戏目录元数据区里的整合包重试位。不含
+    /// 清理时留下的：玩家认领的受限文件与手动下载的原版材质。
     pub cache_bytes: u64,
     pub unused: UnusedFiles,
 }
@@ -125,11 +126,45 @@ pub enum UnresolvedReason {
     Files,
 }
 
-/// 实际删除的缓存文件数与字节数。
+/// 实际删除的缓存文件数与字节数，以及没有清理的目录。
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct CleanCacheOutcome {
     pub files: u64,
     pub bytes: u64,
+    pub skipped: Vec<SkippedCacheDir>,
+}
+
+impl CleanCacheOutcome {
+    fn skip(&mut self, path: &Path, reason: CacheSkipReason) {
+        tracing::warn!(path = %path.display(), ?reason, "缓存目录跳过清理");
+        self.skipped.push(SkippedCacheDir {
+            path: path.to_owned(),
+            reason,
+        });
+    }
+}
+
+/// 清理缓存时跳过的一个目录。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedCacheDir {
+    pub path: PathBuf,
+    pub reason: CacheSkipReason,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CacheSkipReason {
+    /// 是目录联接或符号链接：指向的地方可能还有别的程序在用。
+    Linked,
+    /// 与实例、存档、备份、账户等目录互相包含。
+    Protected,
+}
+
+/// 要清理的一处缓存目录。
+struct CacheRoot {
+    dir: PathBuf,
+    /// 玩家选定的位置（数据目录、自定义的缓存目录或游戏目录）。它与它的上级可以是联接，玩家常这样把整个目录搬到别的
+    /// 盘；它以下各级由落樱自己建，是联接就不清理。
+    base: PathBuf,
 }
 
 /// 一次清理的结果。
@@ -239,16 +274,19 @@ impl Petalfall {
         })
     }
 
-    /// 清理磁盘占用列出的缓存，保留缓存根目录。调用方先占住整个游戏目录。
+    /// 清理磁盘占用列出的缓存，保留缓存根目录；跳过的目录随结果交回。调用方先占住整个游戏目录。
     pub async fn clean_launcher_cache(&self) -> Result<CleanCacheOutcome> {
         let mut roots = self.launcher_cache_dirs();
         if self.guard_game_dir(GuardMode::Use).await? != GameDirCheck::Absent {
-            roots.push(
-                self.game_dir()
+            roots.push(CacheRoot {
+                dir: self
+                    .game_dir()
                     .join(PETALFALL_META_DIR)
                     .join(PACK_CACHE_DIR),
-            );
+                base: self.game_dir().to_owned(),
+            });
         }
+        let keep = self.kept_cache_dirs();
         let data = self.data_dir().to_owned();
         let mut games = vec![self.game_dir().to_owned()];
         games.extend(
@@ -273,36 +311,63 @@ impl Petalfall {
                     game.join("logs"),
                 ]);
             }
-            let mut outcome = CleanCacheOutcome::default();
-            for root in roots {
-                // 游戏目录和缓存目录都能由玩家指定，不能假设它们互不包含。
-                let under = |a: &Path, b: &Path| a.ancestors().any(|p| same_path(p, b));
-                if under(&data, &root)
-                    || games.iter().any(|game| under(game, &root))
+            // 游戏目录和缓存目录都能由玩家指定，不能假设它们互不包含；两边又都可能在联接后面，写法不同的还要按实际
+            // 位置比。解析不出实际位置的（目录还没建、盘已拔掉）里面没有东西可删，只按写法比。
+            let within = |a: &Path, b: &Path| a.ancestors().any(|p| same_path(p, b));
+            let under = |a: &Path, b: &Path| {
+                within(a, b)
+                    || matches!(
+                        (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+                        (Ok(a), Ok(b)) if within(&a, &b)
+                    )
+            };
+            let is_protected = |root: &Path| {
+                under(&data, root)
+                    || games.iter().any(|game| under(game, root))
                     || protected
                         .iter()
-                        .any(|dir| under(&root, dir) || under(dir, &root))
-                {
-                    tracing::warn!(path = %root.display(), "缓存目录与受保护目录重叠，跳过清理");
-                    continue;
-                }
-                clear_cache_dir(&root, &mut outcome)?;
+                        .any(|dir| under(root, dir) || under(dir, root))
+            };
+            let mut outcome = CleanCacheOutcome::default();
+            for root in &roots {
+                clear_cache_dir(root, &keep, is_protected, &mut outcome)?;
             }
             Ok(outcome)
         })
         .await?
     }
 
-    fn launcher_cache_dirs(&self) -> Vec<PathBuf> {
+    fn launcher_cache_dirs(&self) -> Vec<CacheRoot> {
         let default_cache = self.data_dir().join("cache");
-        let mut roots = vec![default_cache.clone()];
+        let mut roots = vec![CacheRoot {
+            dir: default_cache.clone(),
+            base: self.data_dir().to_owned(),
+        }];
         if let Some(custom) = &self.config().cache_directory
             && !same_path(custom, &default_cache)
         {
             // 玩家指定的目录还可能存有其他文件，只统计和清理这两处。
-            roots.extend([custom.join(PACK_CACHE_DIR), self.meta_cache_dir()]);
+            roots.extend(
+                [custom.join(PACK_CACHE_DIR), self.meta_cache_dir()].map(|dir| CacheRoot {
+                    dir,
+                    base: custom.clone(),
+                }),
+            );
         }
         roots
+    }
+
+    /// 缓存目录里要留下的：玩家在网页上手动下载后认领的受限文件，以及手动下载的原版材质。落樱不会自己重新下载它们，
+    /// 清掉就得再手动下一次。设了缓存目录后，数据目录下原来认领的那些也留着：改回默认位置时还用得上。
+    fn kept_cache_dirs(&self) -> Vec<PathBuf> {
+        vec![
+            self.data_dir()
+                .join("cache")
+                .join(PACK_CACHE_DIR)
+                .join(CLAIMS_DIR),
+            self.blocked_claims_dir(),
+            self.downloaded_art_dir(),
+        ]
     }
 
     /// 托管 Java 与缓存的字节数。
@@ -310,33 +375,68 @@ impl Petalfall {
         let data_dir = self.data_dir();
         let java = footprint(&managed_runtime_root(data_dir)).await?
             + footprint(&data_dir.join(RUNTIME_UPDATE_DIR)).await?;
-        let mut cache = 0;
-        for dir in self.launcher_cache_dirs() {
-            cache += footprint(&dir).await?;
-        }
+        let roots = self.launcher_cache_dirs();
+        let keep = self.kept_cache_dirs();
+        let cache = tokio::task::spawn_blocking(move || {
+            let mut bytes = 0;
+            for root in roots {
+                // 缓存目录本身是联接时也计入它指向的内容：量成 0 的话「清理」不可用，玩家看不到没清理的原因
+                let files = walk_tree(&root.dir, |dir, _| !keep.iter().any(|kept| kept == dir))?;
+                bytes += files.iter().map(|(_, size)| size).sum::<u64>();
+            }
+            Ok::<_, CoreError>(bytes)
+        })
+        .await??;
         Ok((java, cache))
     }
 }
 
-fn clear_cache_dir(root: &Path, outcome: &mut CleanCacheOutcome) -> Result<()> {
+/// 清空一个缓存目录，目录本身与 `keep` 里的留着。是联接的、`is_protected` 认出的都不清理，记进 `outcome`。阻塞函数。
+fn clear_cache_dir(
+    root: &CacheRoot,
+    keep: &[PathBuf],
+    is_protected: impl Fn(&Path) -> bool,
+    outcome: &mut CleanCacheOutcome,
+) -> Result<()> {
     let io = |path: &Path, source| petalfall_base::Error::Io {
         path: path.to_owned(),
         source,
     };
-    // 只检查末级会漏掉联接到别处的 .petalfall 或自定义缓存目录。
+    let CacheRoot { dir: root, base } = root;
     if !root.is_absolute() || root.components().any(|part| part == Component::ParentDir) {
         return Err(io(root, std::io::Error::other("缓存目录路径不安全")).into());
     }
-    for path in root.ancestors() {
+    // 只检查末级会漏掉联接到别处的 .petalfall。
+    let mut linked = None;
+    for path in root.ancestors().take_while(|path| path != base) {
         match std::fs::symlink_metadata(path) {
-            Ok(meta) if meta.is_symlink() => return Ok(()),
+            Ok(meta) if meta.is_symlink() => linked = Some(path),
             Ok(_) => {}
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(err) => return Err(io(path, err).into()),
         }
     }
+    if let Some(path) = linked {
+        outcome.skip(path, CacheSkipReason::Linked);
+        return Ok(());
+    }
+    if is_protected(root) {
+        outcome.skip(root, CacheSkipReason::Protected);
+        return Ok(());
+    }
     let mut dirs = Vec::new();
-    for (path, size) in walk_files(root, |dir| dirs.push(dir.to_owned()))? {
+    let files = walk_files(root, |path, kind| {
+        if keep.iter().any(|kept| kept == path) {
+            return false;
+        }
+        if kind.is_dir() {
+            dirs.push(path.to_owned());
+        } else if path.is_dir() {
+            outcome.skip(path, CacheSkipReason::Linked);
+        }
+        true
+    })?;
+    for (path, size) in files {
         match std::fs::remove_file(&path) {
             Ok(()) => {
                 outcome.files += 1;
@@ -346,7 +446,7 @@ fn clear_cache_dir(root: &Path, outcome: &mut CleanCacheOutcome) -> Result<()> {
             Err(err) => return Err(io(&path, err).into()),
         }
     }
-    // 子目录先删，遇到链接或并发生成的新缓存保留目录。
+    // 子目录先删，里面有留下的、链接或并发生成的新缓存时保留目录。
     for dir in dirs.into_iter().rev() {
         match std::fs::remove_dir(&dir) {
             Ok(()) => {}
@@ -460,7 +560,7 @@ fn entries(dir: &Path) -> Result<Vec<(String, PathBuf, bool)>> {
 /// 途中消失的算 0。阻塞函数。
 fn entry_bytes(path: &Path, is_dir: bool, counted: &mut HashSet<FileId>) -> Result<u64> {
     if is_dir {
-        return Ok(walk_files(path, |_| {})?
+        return Ok(walk_files(path, |_, _| true)?
             .iter()
             .map(|(path, size)| file_bytes(path, *size, counted))
             .sum());
@@ -714,7 +814,7 @@ fn walk_shared(game_dir: &Path, in_use: Option<&InUse>) -> Result<SharedWalk> {
         ("libraries", &mut walked.libraries),
         ("assets", &mut walked.assets),
     ] {
-        for (path, size) in walk_files(&game_dir.join(top), |_| {})? {
+        for (path, size) in walk_files(&game_dir.join(top), |_, _| true)? {
             *total += size;
             let Some(in_use) = in_use else { continue };
             // 算不出键的不碰：只会是走到了游戏目录外面，按理不会发生。
@@ -734,8 +834,29 @@ fn walk_shared(game_dir: &Path, in_use: Option<&InUse>) -> Result<SharedWalk> {
 }
 
 /// 目录下（递归）的普通文件与大小。不顺着符号链接与目录联接走，链接本身也不列；目录不存在为空，统计途中消失的
-/// 项跳过（安装正往里写临时文件）。阻塞函数。
-fn walk_files(dir: &Path, mut subdir: impl FnMut(&Path)) -> Result<Vec<(PathBuf, u64)>> {
+/// 项跳过（安装正往里写临时文件）。普通文件以外的项（子目录与链接）先交给 `enter`，子目录返回 false 的不进去。阻塞
+/// 函数。
+fn walk_files(
+    dir: &Path,
+    enter: impl FnMut(&Path, FileType) -> bool,
+) -> Result<Vec<(PathBuf, u64)>> {
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) if meta.is_dir() => walk_tree(dir, enter),
+        Ok(_) => Ok(Vec::new()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(source) => Err(petalfall_base::Error::Io {
+            path: dir.to_path_buf(),
+            source,
+        }
+        .into()),
+    }
+}
+
+/// 同 [`walk_files`]，只是 `dir` 本身是链接时照样进去。
+fn walk_tree(
+    dir: &Path,
+    mut enter: impl FnMut(&Path, FileType) -> bool,
+) -> Result<Vec<(PathBuf, u64)>> {
     let io = |path: &Path, source: std::io::Error| -> CoreError {
         petalfall_base::Error::Io {
             path: path.to_path_buf(),
@@ -743,12 +864,6 @@ fn walk_files(dir: &Path, mut subdir: impl FnMut(&Path)) -> Result<Vec<(PathBuf,
         }
         .into()
     };
-    match std::fs::symlink_metadata(dir) {
-        Ok(meta) if meta.is_dir() => {}
-        Ok(_) => return Ok(Vec::new()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(source) => return Err(io(dir, source)),
-    }
     let mut files = Vec::new();
     let mut pending = vec![dir.to_path_buf()];
     while let Some(current) = pending.pop() {
@@ -765,15 +880,14 @@ fn walk_files(dir: &Path, mut subdir: impl FnMut(&Path)) -> Result<Vec<(PathBuf,
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(source) => return Err(io(&path, source)),
             };
-            if file_type.is_dir() {
-                subdir(&path);
-                pending.push(path);
-            } else if file_type.is_file() {
+            if file_type.is_file() {
                 match entry.metadata() {
                     Ok(meta) => files.push((path, meta.len())),
                     Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
                     Err(source) => return Err(io(&path, source)),
                 }
+            } else if enter(&path, file_type) && file_type.is_dir() {
+                pending.push(path);
             }
         }
     }
@@ -1438,6 +1552,15 @@ mod tests {
         assert_eq!(usage.other_bytes, 200 + marks);
     }
 
+    /// 没有跳过任何目录的清理结果。
+    fn cleaned(files: u64, bytes: u64) -> CleanCacheOutcome {
+        CleanCacheOutcome {
+            files,
+            bytes,
+            skipped: Vec::new(),
+        }
+    }
+
     #[tokio::test]
     async fn cleanup_matches_cache_usage_and_keeps_unrelated_files() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1469,10 +1592,7 @@ mod tests {
         assert_eq!(petalfall.disk_usage().await.unwrap().cache_bytes, 15);
         assert_eq!(
             petalfall.clean_launcher_cache().await.unwrap(),
-            CleanCacheOutcome {
-                files: 5,
-                bytes: 15
-            }
+            cleaned(5, 15)
         );
         assert_eq!(petalfall.disk_usage().await.unwrap().cache_bytes, 0);
         assert!(!at(data, "cache/empty").exists());
@@ -1486,6 +1606,51 @@ mod tests {
         );
     }
 
+    /// 认领的受限文件与手动下载的原版材质落樱不会自己重新下载：清理时留着，缓存大小也不计。设了缓存目录后，默认
+    /// 位置里原来认领的同样留着。
+    #[tokio::test]
+    async fn cleanup_keeps_what_the_player_downloaded_by_hand() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path();
+        let mut petalfall = petalfall_at(data);
+        let keep = [
+            "cache/modpacks/claims/curseforge-1/a.jar",
+            "cache/vanilla-art/.download-cache/textures/block/stone.png",
+        ];
+        let cached = [
+            "cache/modpacks/pack-retry/pack.zip",
+            "cache/vanilla-art/1.21.1/manifest.json",
+        ];
+        for file in keep {
+            put(&at(data, file), b"keep");
+        }
+        for file in cached {
+            put(&at(data, file), b"abc");
+        }
+        assert_eq!(petalfall.disk_usage().await.unwrap().cache_bytes, 6);
+        assert_eq!(
+            petalfall.clean_launcher_cache().await.unwrap(),
+            cleaned(2, 6)
+        );
+        for file in cached {
+            assert!(!at(data, file).parent().unwrap().exists(), "{file}");
+        }
+
+        petalfall.set_cache_directory(Some(data.join("custom")));
+        let claimed = "custom/modpacks/claims/curseforge-2/b.jar";
+        put(&at(data, claimed), b"keep");
+        put(&at(data, "custom/modpacks/pack-retry/pack.zip"), b"abc");
+        assert_eq!(petalfall.disk_usage().await.unwrap().cache_bytes, 3);
+        assert_eq!(
+            petalfall.clean_launcher_cache().await.unwrap(),
+            cleaned(1, 3)
+        );
+        for file in keep.into_iter().chain([claimed]) {
+            assert_eq!(std::fs::read(at(data, file)).unwrap(), b"keep");
+        }
+        assert_eq!(petalfall.disk_usage().await.unwrap().cache_bytes, 0);
+    }
+
     #[tokio::test]
     async fn cleanup_skips_links_and_custom_cache_inside_an_instance() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1497,12 +1662,97 @@ mod tests {
         let cache = tmp.path().join("cache");
         std::fs::create_dir_all(&cache).unwrap();
         link_dir(&cache.join("link"), &instance);
+        let outcome = petalfall.clean_launcher_cache().await.unwrap();
+        assert_eq!((outcome.files, outcome.bytes), (0, 0));
         assert_eq!(
-            petalfall.clean_launcher_cache().await.unwrap(),
-            CleanCacheOutcome::default()
+            outcome.skipped,
+            vec![
+                SkippedCacheDir {
+                    path: cache.join("link"),
+                    reason: CacheSkipReason::Linked,
+                },
+                SkippedCacheDir {
+                    path: instance.join("meta"),
+                    reason: CacheSkipReason::Protected,
+                },
+            ]
         );
         assert_eq!(std::fs::read(keep).unwrap(), b"keep");
         assert!(cache.join("link").is_symlink());
+    }
+
+    /// 数据目录在联接后面、自定义的缓存目录本身是联接：都是玩家把目录搬到了别处，照常清理。
+    #[tokio::test]
+    async fn cleanup_works_when_the_chosen_directories_are_behind_links() {
+        let tmp = tempfile::tempdir().unwrap();
+        let moved = tmp.path().join("moved");
+        std::fs::create_dir_all(&moved).unwrap();
+        link_dir(&tmp.path().join("appdata"), &moved);
+        let data = at(tmp.path(), "appdata/Petalfall");
+        let mut petalfall = petalfall_at(&data);
+        put(&at(&moved, "Petalfall/cache/art/image"), b"abc");
+        put(
+            &at(
+                &moved,
+                "Petalfall/.minecraft/.petalfall/modpacks/retry/file",
+            ),
+            b"abc",
+        );
+        let elsewhere = tmp.path().join("elsewhere");
+        put(&elsewhere.join("meta").join("index"), b"abc");
+        let custom = tmp.path().join("custom");
+        link_dir(&custom, &elsewhere);
+        petalfall.set_cache_directory(Some(custom));
+
+        assert_eq!(petalfall.disk_usage().await.unwrap().cache_bytes, 9);
+        assert_eq!(
+            petalfall.clean_launcher_cache().await.unwrap(),
+            cleaned(3, 9)
+        );
+        assert_eq!(petalfall.disk_usage().await.unwrap().cache_bytes, 0);
+    }
+
+    /// 落樱自己建的那几级是联接时不进去删，交回是哪一处；自定义的缓存目录经联接指进实例里，按写法看不出重叠，仍要
+    /// 认出来。
+    #[tokio::test]
+    async fn cleanup_reports_linked_levels_and_a_link_into_an_instance() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut petalfall = petalfall_at(tmp.path());
+        let game = petalfall.game_dir().to_path_buf();
+        let instance = game.join("versions").join("a");
+        let kept = [
+            at(&instance, "meta/config"),
+            at(tmp.path(), "elsewhere/modpacks/retry/file"),
+        ];
+        for file in &kept {
+            put(file, b"keep");
+        }
+        let meta = game.join(PETALFALL_META_DIR);
+        link_dir(&meta, &tmp.path().join("elsewhere"));
+        let custom = tmp.path().join("custom");
+        link_dir(&custom, &instance);
+        petalfall.set_cache_directory(Some(custom.clone()));
+        put(&at(tmp.path(), "cache/art/image"), b"abc");
+
+        let outcome = petalfall.clean_launcher_cache().await.unwrap();
+
+        assert_eq!((outcome.files, outcome.bytes), (1, 3));
+        assert_eq!(
+            outcome.skipped,
+            vec![
+                SkippedCacheDir {
+                    path: custom.join("meta"),
+                    reason: CacheSkipReason::Protected,
+                },
+                SkippedCacheDir {
+                    path: meta,
+                    reason: CacheSkipReason::Linked,
+                },
+            ]
+        );
+        for file in &kept {
+            assert_eq!(std::fs::read(file).unwrap(), b"keep");
+        }
     }
 
     #[tokio::test]

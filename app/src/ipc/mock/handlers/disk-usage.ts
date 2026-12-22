@@ -1,4 +1,4 @@
-import type { CleanCacheResultDto, CleanupOutcomeDto, DiskUsageDto, UnresolvedVersionDto } from "../../disk-usage";
+import type { CleanCacheResultDto, CleanupOutcomeDto, DiskUsageDto, SkippedCacheDto, UnresolvedVersionDto } from "../../disk-usage";
 import type { MockHandlers } from "../types";
 import { assertMockSweepAllowed, mockInstanceSizes } from "./instances";
 
@@ -32,6 +32,13 @@ let unresolved: UnresolvedVersionDto[] = [];
 
 export function setMockUnresolvedVersions(versions: UnresolvedVersionDto[]): void {
   unresolved = versions.map((version) => ({ ...version }));
+}
+
+/** 清理缓存时跳过的文件夹；经 setMockSkippedCache 设。 */
+let skippedCache: SkippedCacheDto[] = [];
+
+export function setMockSkippedCache(dirs: SkippedCacheDto[]): void {
+  skippedCache = dirs.map((dir) => ({ ...dir }));
 }
 
 export const handlers: MockHandlers = {
@@ -75,11 +82,12 @@ export const handlers: MockHandlers = {
     assertMockSweepAllowed();
     const { cacheFiles, cacheBytes } = shared;
     shared = { ...shared, cacheFiles: 0, cacheBytes: 0 };
-    return { files: cacheFiles, bytes: cacheBytes };
+    return { files: cacheFiles, bytes: cacheBytes, skipped: skippedCache.map((dir) => ({ ...dir })) };
   },
 };
 
 export function reset(): void {
   shared = seedShared();
   unresolved = [];
+  skippedCache = [];
 }

@@ -6,7 +6,7 @@ import { useLoadingGate } from "../../../lib/loading-gate";
 import { useReflow } from "../../../lib/reflow";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
-import { cleanLauncherCache, cleanUnusedFiles, useDiskUsage, type DiskUsageDto, type UnresolvedVersionDto } from "../../../state/disk-usage";
+import { cleanLauncherCache, cleanUnusedFiles, useDiskUsage, type DiskUsageDto, type SkippedCacheDto, type UnresolvedVersionDto } from "../../../state/disk-usage";
 import { errorText } from "../../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
 import { unusedCleanupBusy } from "../../../state/selectors";
@@ -94,7 +94,27 @@ function UnresolvedCallout({ versions }: { versions: readonly UnresolvedVersionD
   );
 }
 
-function UsageBody({ usage, cleanButton, cacheButton }: { usage: DiskUsageDto; cleanButton: ReactNode; cacheButton: ReactNode }) {
+function SkippedCacheCallout({ skipped }: { skipped: readonly SkippedCacheDto[] }) {
+  return (
+    <Callout tone="warn" fullText>
+      <span className={s.calloutTitle}>{c.cacheSkipped(skipped.length)}</span>
+      {skipped.map((dir) => (
+        <span key={dir.path} className={styles.line}>
+          {c.cacheSkippedLine[dir.reason](dir.path)}
+        </span>
+      ))}
+    </Callout>
+  );
+}
+
+interface UsageBodyProps {
+  usage: DiskUsageDto;
+  cleanButton: ReactNode;
+  cacheButton: ReactNode;
+  skippedCache: readonly SkippedCacheDto[];
+}
+
+function UsageBody({ usage, cleanButton, cacheButton, skippedCache }: UsageBodyProps) {
   const instancesBytes = sum(usage.instances.map((instance) => instance.bytes));
   const gameDirRows: KVRow[] = [
     { label: c.instances(usage.instances.length), value: formatBytes(instancesBytes) },
@@ -126,6 +146,7 @@ function UsageBody({ usage, cleanButton, cacheButton }: { usage: DiskUsageDto; c
           </span>
           {cacheButton}
         </div>
+        {skippedCache.length > 0 && <SkippedCacheCallout skipped={skippedCache} />}
       </Group>
       <div className={styles.group}>
         <div className={s.subsectionHead}>
@@ -171,6 +192,8 @@ export function DiskUsageCard(): ReactNode {
   const actions = useLauncherActions();
   const { confirm } = useShell();
   const [cleaning, setCleaning] = useState<"cache" | "unused" | null>(null);
+  /** 上一次清理缓存跳过的文件夹。路径常常很长，通知里放不下，留在卡片里列出。 */
+  const [skippedCache, setSkippedCache] = useState<readonly SkippedCacheDto[]>([]);
 
   const cleanCache = async (bytes: number) => {
     const ok = await confirm({ title: c.cacheTitle, body: c.cacheBody(bytes), confirmLabel: c.cacheConfirm, tone: "danger" });
@@ -179,7 +202,11 @@ export function DiskUsageCard(): ReactNode {
     const result = await run(cleanLauncherCache, c.cacheFailed);
     reload();
     setCleaning(null);
-    if (result.ok) actions.toast("success", c.cacheDone, c.cleanedBody(result.value.bytes));
+    if (!result.ok) return;
+    const { bytes: freed, skipped } = result.value;
+    setSkippedCache(skipped);
+    if (skipped.length > 0) actions.toast("warning", c.cacheSkipped(skipped.length), c.cleanedBody(freed));
+    else actions.toast("success", c.cacheDone, c.cleanedBody(freed));
   };
 
   const clean = async (files: number, bytes: number) => {
@@ -236,7 +263,7 @@ export function DiskUsageCard(): ReactNode {
         {c.cleanCache}
       </Button>
     );
-    return <UsageBody usage={usage.data} cleanButton={cleanButton(usage.data)} cacheButton={cacheButton} />;
+    return <UsageBody usage={usage.data} cleanButton={cleanButton(usage.data)} cacheButton={cacheButton} skippedCache={skippedCache} />;
   };
 
   return (

@@ -58,9 +58,17 @@ export interface CleanupOutcomeDto {
   unresolved: UnresolvedVersionDto[];
 }
 
+export interface SkippedCacheDto {
+  path: string;
+  /** linked：是目录联接或符号链接；protected：与实例、存档、备份、账户等文件夹重叠。 */
+  reason: "linked" | "protected";
+}
+
 export interface CleanCacheResultDto {
   files: number;
   bytes: number;
+  /** 没有清理的文件夹。 */
+  skipped: SkippedCacheDto[];
 }
 
 /** 统计当前游戏目录与落樱自己的文件的占用；要遍历整个游戏目录，大的目录需要几秒。 */

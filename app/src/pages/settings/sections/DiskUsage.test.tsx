@@ -5,7 +5,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../../art/illustrations/test-canvas";
-import type { CleanupOutcomeDto, DiskUsageDto } from "../../../ipc/disk-usage";
+import type { CleanupOutcomeDto, DiskUsageDto, SkippedCacheDto } from "../../../ipc/disk-usage";
 import { IpcError } from "../../../ipc/errors";
 import { resetMocks } from "../../../ipc/mock";
 import { APP_NAME } from "../../../lib/app-info";
@@ -211,7 +211,7 @@ describe("设置 · 存储与目录：磁盘占用", () => {
   it("清理缓存须先确认，重读占用后禁用按钮，按实际释放量通知", async () => {
     ipc.overrides.set("clean_launcher_cache", () => {
       usage = usageOf({ cache_bytes: 0 });
-      return { files: 2, bytes: 11 * MB };
+      return { files: 2, bytes: 11 * MB, skipped: [] };
     });
     await mountStorage();
     await click(buttonIn(card(), c.cleanCache));
@@ -243,12 +243,33 @@ describe("设置 · 存储与目录：磁盘占用", () => {
     await load();
     expect(read).toHaveBeenCalledTimes(2);
 
-    ipc.overrides.set("clean_launcher_cache", () => ({ files: 2, bytes: 11 * MB }));
+    ipc.overrides.set("clean_launcher_cache", () => ({ files: 2, bytes: 11 * MB, skipped: [] }));
     await click(buttonIn(card(), c.cleanCache));
     await click(buttonIn(dialog(), c.cacheConfirm));
     expect(callsOf(ipc, "clean_launcher_cache")).toHaveLength(2);
     await load();
     expect(read).toHaveBeenCalledTimes(4);
+  });
+
+  it("有缓存文件夹跳过没清理：不报已清理，卡片列出各处与原因；再清理一次都清了就收起", async () => {
+    let skipped: SkippedCacheDto[] = [
+      { path: "D:\\缓存\\modpacks", reason: "linked" },
+      { path: "D:\\游戏\\meta", reason: "protected" },
+    ];
+    ipc.overrides.set("clean_launcher_cache", () => ({ files: 2, bytes: 11 * MB, skipped }));
+    const cleanCache = async () => {
+      await click(buttonIn(card(), c.cleanCache));
+      await click(buttonIn(dialog(), c.cacheConfirm));
+    };
+    const lines = () => [...card().querySelectorAll('[data-tone="warn"] span')].map((line) => line.textContent).filter((text) => text !== "");
+    await mountStorage();
+    await cleanCache();
+    expect(toasts()).toEqual([["warning", "2 处缓存未清理", "已释放 11.0 MB"]]);
+    expect(lines()).toEqual(["2 处缓存未清理", "D:\\缓存\\modpacks：是目录联接或符号链接", "D:\\游戏\\meta：与实例、存档等文件夹重叠"]);
+    skipped = [];
+    await cleanCache();
+    expect(toasts()).toContainEqual(["success", c.cacheDone, "已释放 11.0 MB"]);
+    expect(lines()).toEqual([]);
   });
 
   it("确认框写出个数、大小、不经回收站与联接共用的目录同样受影响；确认后清理、重新计算，通知写出清理了几个、释放多少", async () => {

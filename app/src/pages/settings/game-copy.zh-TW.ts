@@ -254,6 +254,11 @@ export const DISK_USAGE_TEXT = {
   cacheTitle: `要清除${APP_NAME_ZH_TW}快取嗎？`,
   cacheConfirm: "清除快取",
   cacheDone: `已清除${APP_NAME_ZH_TW}快取`,
+  cacheSkipped: (count: number) => `${count} 處快取未清除`,
+  cacheSkippedLine: {
+    linked: (path: string) => `${path}：是目錄連接點或符號連結`,
+    protected: (path: string) => `${path}：與實例、存檔等資料夾重疊`,
+  },
   cacheFailed: `無法清除${APP_NAME_ZH_TW}快取`,
   cacheBody: (bytes: number) => `將直接刪除約 ${formatBytes(bytes)} 的快取檔案，不移至資源回收筒。之後會視需要重新下載。`,
   unusedTitle: "不再使用的檔案",
