@@ -31,7 +31,7 @@ import { TextInput } from "../../../ui/TextInput";
 import { Toggle } from "../../../ui/Toggle";
 import { Tooltip } from "../../../ui/Tooltip";
 import { UnsavedMark } from "../../../ui/UnsavedMark";
-import { parseDimension, RESOLUTION_PRESETS } from "../../instance/model";
+import { parseDimension, RESOLUTION_LIMITS, RESOLUTION_PRESETS } from "../../instance/model";
 import { brokenBlockReason, useInstanceOps } from "../../instance/ops";
 import { RestoreSettingsDialog } from "../../instance/RestoreSettingsDialog";
 import { SHARE_SETTINGS_COPY } from "../../instance/share-settings-copy";
@@ -467,7 +467,6 @@ function SyncSettings({ inst }: { inst: InstanceSummary }) {
   );
 }
 
-const DIMENSION_LIMITS = { min: 1, max: 16384 };
 const presets = RESOLUTION_PRESETS.map(({ width, height }) => ({ value: `${width}x${height}`, label: `${width} × ${height}`, width, height }));
 
 function DefaultWindowCard() {
@@ -484,8 +483,8 @@ function DefaultWindowCard() {
   const preset = presets.find((p) => p.width === current?.width && p.height === current.height);
   const width = draft?.width ?? String(current?.width ?? 1280);
   const height = draft?.height ?? String(current?.height ?? 720);
-  const w = parseDimension(width, DIMENSION_LIMITS);
-  const h = parseDimension(height, DIMENSION_LIMITS);
+  const w = parseDimension(width, RESOLUTION_LIMITS.width);
+  const h = parseDimension(height, RESOLUTION_LIMITS.height);
   // 和已保存的比，不和 resolution 正在写入的比：写完之前仍算未保存
   const saved = settings.defaultResolution;
   const dirty = draft !== null && (saved === null || w !== saved.width || h !== saved.height);

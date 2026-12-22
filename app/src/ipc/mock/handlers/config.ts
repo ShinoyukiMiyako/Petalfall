@@ -545,8 +545,9 @@ function parseDefaultResolution(raw: unknown): DefaultResolutionDto {
   if (typeof width !== "number" || !Number.isInteger(width) || typeof height !== "number" || !Number.isInteger(height)) {
     throw tauriArgError("update_config", "defaultResolution", "width 与 height 须为整数");
   }
-  if (width < 1 || width > 16384 || height < 1 || height > 16384) {
-    throw new IpcError("invalid_argument", `默认窗口尺寸须在 1 到 16384 之间，收到 ${width}x${height}`, { field: "default_resolution" });
+  if (width < 320 || width > 7680 || height < 240 || height > 4320) {
+    const reason = `宽应在 320-7680、高应在 240-4320 之间，收到 ${width}×${height}`;
+    throw new IpcError("invalid_argument", reason, { field: "default_resolution", reason });
   }
   return { width, height };
 }

@@ -333,7 +333,7 @@ export const LAUNCH_DEFAULTS_COPY = {
   custom: "Custom",
   width: "Window width",
   height: "Window height",
-  invalidSize: "Width and height must be whole numbers from 1 to 16384",
+  invalidSize: "Enter whole numbers: width 320–7680, height 240–4320",
   saveSize: "Save size",
   launch: "Global launch defaults",
   jvm: "Additional JVM arguments",
