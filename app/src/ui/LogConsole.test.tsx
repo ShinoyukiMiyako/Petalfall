@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MotionConfig } from "framer-motion";
-import { act, type ReactNode } from "react";
+import { act, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LogLine } from "../domain/types";
 import { APP_NAME } from "../lib/app-info";
@@ -111,6 +111,8 @@ const base: LogConsoleProps = {
   lines: [],
   dropped: 0,
   live: false,
+  wrap: false,
+  onWrapChange: () => undefined,
   level: "all",
   source: "all",
   query: "",
@@ -119,9 +121,15 @@ const base: LogConsoleProps = {
   copyFeedbackMs: 2000,
 };
 
+/** 与页面一样持有换行开关：点头部的按钮，控制台随之换行或不换行。 */
+function WrapHolder(props: LogConsoleProps) {
+  const [wrap, setWrap] = useState(props.wrap);
+  return <LogConsole {...props} wrap={wrap} onWrapChange={setWrap} />;
+}
+
 const ui = (props: Partial<LogConsoleProps>): ReactNode => (
   <OverlayProvider>
-    <LogConsole {...base} {...props} />
+    <WrapHolder {...base} {...props} />
     <OverlayRoot />
   </OverlayProvider>
 );
@@ -948,6 +956,27 @@ describe("实时状态点", () => {
     view.rerender(reducedUi(true));
     expect(dot()?.style.opacity).toBe("0");
     expect(dot()?.style.transform).toBe("");
+  });
+});
+
+describe("LogConsole 自动换行由页面持有", () => {
+  it("点按钮只把想要的状态报给页面，画成什么样听 wrap", () => {
+    const onWrapChange = vi.fn<(wrap: boolean) => void>();
+    const tree = (wrap: boolean) => (
+      <OverlayProvider>
+        <LogConsole {...base} lines={[line(1)]} wrap={wrap} onWrapChange={onWrapChange} />
+        <OverlayRoot />
+      </OverlayProvider>
+    );
+    const button = () => document.querySelector<HTMLButtonElement>('button[aria-label="自动换行"]');
+    view = render(tree(false));
+    act(() => button()?.click());
+    expect(onWrapChange.mock.calls).toEqual([[true]]);
+    expect(button()?.getAttribute("aria-pressed")).toBe("false");
+    view.rerender(tree(true));
+    expect(button()?.getAttribute("aria-pressed")).toBe("true");
+    act(() => button()?.click());
+    expect(onWrapChange.mock.calls).toEqual([[true], [false]]);
   });
 });
 

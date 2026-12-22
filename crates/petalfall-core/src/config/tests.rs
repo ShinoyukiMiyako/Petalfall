@@ -632,6 +632,7 @@ async fn appearance_roundtrips_through_store_and_defaults_when_absent() {
             cover_background: crate::appearance::CoverStyle::Art,
             performance_mode: true,
             ui_scale: crate::appearance::UiScale::P125,
+            log_wrap: true,
         },
         ..PetalfallConfig::default()
     };
@@ -1198,6 +1199,7 @@ async fn unrecognized_nested_keys_survive_saves() {
             "reduce_motion": false,
             "performance_mode": false,
             "ui_scale": "100",
+            "log_wrap": false,
             "glow": glow,
             "petal_density": 0,
             "": ""
@@ -1329,6 +1331,7 @@ async fn unrecognized_nested_keys_stay_out_of_section_values() {
     let appearance_keys = [
         "accent",
         "cover_background",
+        "log_wrap",
         "mode",
         "panorama",
         "performance_mode",
@@ -1585,6 +1588,7 @@ async fn new_fields_unknown_keys_and_enum_originals_coexist() {
             "reduce_motion": false,
             "performance_mode": false,
             "ui_scale": "100",
+            "log_wrap": false,
             "glow": true
         })
     );

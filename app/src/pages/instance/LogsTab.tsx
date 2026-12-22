@@ -15,6 +15,7 @@ import { useReflow } from "../../lib/reflow";
 import { useMounted } from "../../lib/useMounted";
 import { useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
+import { useAppearance } from "../../state/appearance";
 import { useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
 import {
   revealLaunchLog,
@@ -92,6 +93,8 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
   const [level, setLevel] = useState<LogLevelFilter>("all");
   const [source, setSource] = useState<LogSourceFilter>("all");
   const [query, setQuery] = useState("");
+  // 换行开关是阅读习惯，不分实例：跟外观偏好一起存，换实例、重开后还是上次选的那样
+  const { appearance, setAppearance } = useAppearance();
   const searchRef = useRef<HTMLInputElement>(null);
   // 控制台没画出来（加载中、空状态）时搜索框不在，Ctrl+F 什么也不做
   useEffect(
@@ -108,7 +111,7 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
   // 会话一离开实时就去读留底（后端推送退出事件之前已经写好）：停留期满会话清空时留底多半已经在手，直接换数据
   const lastLog = useLastLaunchLog(live ? null : queryId);
   // 会话清空了、留底还没读回（读得慢，或在状态岛里提前收起了会话）：接着画刚结束的这一局，两者是同一份输出。
-  // 不在中间换成骨架：那会让整卡闪一次、控制台重挂，换行开关与滚动位置都丢掉
+  // 不在中间换成骨架：那会让整卡闪一次、控制台重挂，滚动位置丢掉
   const [ended, setEnded] = useState<SessionState | null>(null);
   if (session !== null && !live && ended !== session) setEnded(session);
   else if (session === null && ended !== null && lastLog.status !== "loading") setEnded(null);
@@ -274,6 +277,8 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
         dropped={dropped}
         live={isLive}
         viewKey={viewKey}
+        wrap={appearance.logWrap}
+        onWrapChange={(logWrap) => void run(() => setAppearance({ logWrap }), LOGS_COPY.wrapSaveFailed)}
         level={level}
         source={source}
         query={query}

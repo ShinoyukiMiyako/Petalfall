@@ -21,6 +21,7 @@ export const LOGS_COPY = {
   noLatestRecord: "找不到最近一次啟動的記錄檔",
   levelFilter: "依層級篩選",
   sourceFilter: "依來源篩選",
+  wrapSaveFailed: "無法儲存「自動換行」",
   noLinesForFilter: "沒有符合篩選條件的記錄",
   emptyTitle: "尚無記錄檔",
   emptyBody: "遊戲啟動後，此處將即時捲動顯示輸出，並在遊戲結束後保留完整記錄檔。",

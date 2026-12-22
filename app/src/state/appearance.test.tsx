@@ -25,7 +25,7 @@ import {
 vi.mock("../ipc/appearance", () => ({ getAppearance: vi.fn(), setAppearance: vi.fn() }));
 
 const html = document.documentElement;
-const DAY_DTO: AppearanceDto = { mode: "day", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture", performance_mode: false, ui_scale: "100" };
+const DAY_DTO: AppearanceDto = { mode: "day", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture", performance_mode: false, ui_scale: "100", log_wrap: false };
 /** 系统浅色、没开减少动态效果。 */
 const LIGHT_SYSTEM: SystemPreferences = { reducedMotion: false, dark: false };
 const REDUCED = "(prefers-reduced-motion: reduce)";
@@ -70,7 +70,7 @@ afterEach(() => {
 describe("DTO 转换", () => {
   it("snake_case 转成领域字段", () => {
     expect(
-      appearanceFromDto({ mode: "night", accent: "moss", petals: false, panorama: true, reduce_motion: true, cover_background: "art", performance_mode: true, ui_scale: "125" }),
+      appearanceFromDto({ mode: "night", accent: "moss", petals: false, panorama: true, reduce_motion: true, cover_background: "art", performance_mode: true, ui_scale: "125", log_wrap: true }),
     ).toEqual({
       mode: "night",
       accent: "moss",
@@ -80,6 +80,7 @@ describe("DTO 转换", () => {
       coverBackground: "art",
       performanceMode: true,
       uiScale: "125",
+      logWrap: true,
     });
   });
 
@@ -100,6 +101,7 @@ describe("DTO 转换", () => {
     expect(appearancePatchToDto({ coverBackground: "art" })).toEqual({ cover_background: "art" });
     expect(appearancePatchToDto({ performanceMode: true })).toEqual({ performance_mode: true });
     expect(appearancePatchToDto({ uiScale: "150" })).toEqual({ ui_scale: "150" });
+    expect(appearancePatchToDto({ logWrap: true })).toEqual({ log_wrap: true });
     expect(() => appearancePatchToDto({ accent: "teal" as never })).toThrow("未知的强调色：teal");
     expect(() => appearancePatchToDto({ uiScale: "P125" as never })).toThrow("未知的界面缩放：P125");
   });

@@ -1,4 +1,4 @@
-// 外观偏好：明暗、强调色、花瓣、全景、减少动画、实例卡面的默认背景、性能模式与界面缩放。偏好持久化在后端配置，
+// 外观偏好：明暗、强调色、花瓣、全景、减少动画、实例卡面的默认背景、性能模式、界面缩放与启动日志的自动换行。偏好持久化在后端配置，
 // 不用 localStorage。界面缩放不在前端应用，由后端在写入成功后设到 WebView。
 //
 // 切换时先改 <html> 上的属性（同一帧生效，颜色不做过渡），再写后端；写入失败把属性还原成后端最后确认的值，
@@ -17,7 +17,7 @@ import { ACCENT_NAMES, APPEARANCE_MODES, COVER_STYLES, UI_SCALES, type AccentNam
 import { getAppearance, setAppearance as persistAppearance, type AppearanceDto, type AppearancePatchDto } from "../ipc/appearance";
 import { rootTransition } from "../lib/motion";
 
-export const DEFAULT_APPEARANCE: Appearance = { mode: "day", accent: "sakura", petals: true, panorama: false, reduceMotion: false, coverBackground: "texture", performanceMode: false, uiScale: "100" };
+export const DEFAULT_APPEARANCE: Appearance = { mode: "day", accent: "sakura", petals: true, panorama: false, reduceMotion: false, coverBackground: "texture", performanceMode: false, uiScale: "100", logWrap: false };
 
 /** 性能模式挂在 <html> 上的属性：styles/tokens.css 的 :root[data-sk-lite] 块据此换掉阴影与半透明底。 */
 export const LITE_ATTR = "data-sk-lite";
@@ -68,6 +68,7 @@ export function appearanceFromDto(dto: AppearanceDto): Appearance {
     coverBackground: assertCoverStyle(dto.cover_background),
     performanceMode: assertBoolean("performance_mode", dto.performance_mode),
     uiScale: assertUiScale(dto.ui_scale),
+    logWrap: assertBoolean("log_wrap", dto.log_wrap),
   };
 }
 
@@ -82,6 +83,7 @@ export function appearancePatchToDto(patch: Partial<Appearance>): AppearancePatc
   if ("coverBackground" in patch) dto.cover_background = assertCoverStyle(patch.coverBackground);
   if ("performanceMode" in patch) dto.performance_mode = assertBoolean("performance_mode", patch.performanceMode);
   if ("uiScale" in patch) dto.ui_scale = assertUiScale(patch.uiScale);
+  if ("logWrap" in patch) dto.log_wrap = assertBoolean("log_wrap", patch.logWrap);
   return dto;
 }
 

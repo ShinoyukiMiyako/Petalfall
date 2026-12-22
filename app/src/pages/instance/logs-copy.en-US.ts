@@ -26,6 +26,7 @@ export const LOGS_COPY = {
   noLatestRecord: "No log found for the last launch",
   levelFilter: "Filter by level",
   sourceFilter: "Filter by source",
+  wrapSaveFailed: "Couldn't save “Wrap lines”",
   noLinesForFilter: "No log lines match the current filters",
   emptyTitle: "No log yet",
   emptyBody: "Once the game starts, its output appears here in real time. The full log is kept after the game exits.",

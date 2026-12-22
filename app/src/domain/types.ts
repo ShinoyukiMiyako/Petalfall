@@ -43,6 +43,8 @@ export interface Appearance {
   performanceMode: boolean;
   /** 界面缩放档位。缩放由后端设到 WebView 上，前端只显示与写回。 */
   uiScale: UiScale;
+  /** 启动日志自动换行；开关在日志控制台的头部，对所有实例生效。 */
+  logWrap: boolean;
 }
 
 // ---------------------------------------------------------------- 资源与账户

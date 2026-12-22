@@ -22,6 +22,7 @@ export const LOGS_COPY = {
   noLatestRecord: "未找到最近一次启动的日志",
   levelFilter: "按级别筛选",
   sourceFilter: "按来源筛选",
+  wrapSaveFailed: "无法保存「自动换行」",
   noLinesForFilter: "当前筛选下暂无日志行",
   emptyTitle: "暂无日志",
   emptyBody: "游戏启动后，此处将实时滚动显示输出，并在游戏结束后保留完整日志。",
