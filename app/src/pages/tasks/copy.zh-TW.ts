@@ -37,6 +37,7 @@ export const TASKS_COPY = {
     idle: "閒置",
     queued: (count) => `另有 ${count} 個任務排隊中，通道空出後依加入順序開始`,
     none: "目前沒有排隊中的任務",
+    usage: (busy, queued) => `${busy}/${MAX_PARALLEL_TASKS} 通道使用中${queued > 0 ? `，${queued} 個排隊中` : ""}`,
     progressLabel: (title) => joinMixed(title, "的進度"),
     pausedProgressLabel: (title) => `${joinMixed(title, "的進度")}，已暫停`,
   },

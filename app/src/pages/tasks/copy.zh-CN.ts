@@ -40,6 +40,8 @@ export const TASKS_COPY = {
     idle: "空闲",
     queued: (count: number) => `另有 ${count} 个任务在排队，通道空闲后按加入顺序开始`,
     none: "暂无排队的任务",
+    /** 窄窗口里通道卡收成的一行：占了几条通道、还有几个在排队。 */
+    usage: (busy: number, queued: number) => `${busy}/${MAX_PARALLEL_TASKS} 通道占用${queued > 0 ? `，${queued} 个排队` : ""}`,
     progressLabel: (title: string) => joinMixed(title, "的进度"),
     /** 暂停着的通道：读屏名称带上状态，不只靠色调区分。 */
     pausedProgressLabel: (title: string) => `${joinMixed(title, "的进度")}，已暂停`,

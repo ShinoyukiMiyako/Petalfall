@@ -139,8 +139,12 @@ const radio = (label: string) => {
 
 const headings = () => [...page().querySelectorAll("section h2")].filter(live).map((h) => h.textContent);
 
-/** 吞吐卡总速度上方的那一行。 */
-const flowLabel = () => [...page().querySelectorAll(`.${styles.flowLabel}`)].find(live)?.textContent;
+/** 总览里在场部分的文字；换下的那份还在原处淡出，不算。 */
+function overviewText(): string {
+  const el = page().querySelector(`.${styles.overview}`);
+  if (el === null) throw new Error("页面没有总览");
+  return liveText(el);
+}
 
 /** 吞吐卡的总进度环：有进度时是 progressbar，没有可算的进度时是带说明的图形，名称都以 ringLabel 开头。 */
 function totalRing(): HTMLElement {
@@ -209,6 +213,8 @@ let javaRuns: Map<string, Deferred<unknown>>;
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(T0);
+  // 并行通道卡只在 regular 以上的档里画，jsdom 默认的窗口宽落在 compact
+  vi.stubGlobal("innerWidth", 1200);
   resetRecorder(ipc);
   stubResizeObserver();
   bootOverrides(ipc);
@@ -265,18 +271,8 @@ describe("下载任务页：历史", () => {
     // 新建被取消，实例已经不在了
     expect(hasButton(cancelled, "查看实例")).toBe(false);
 
-    // 没有活动任务：总进度环是 84 档的空环，圆心写「--」，不报一个没有意义的百分数；
-    // 读屏不把它当成不定进度，念名称加一句「暂无进行中的下载」
-    expect(totalRing().dataset.size).toBe("84");
-    expect(totalRing().dataset.tone).toBe("muted");
-    expect(totalRing().getAttribute("role")).toBe("img");
-    expect(totalRing().getAttribute("aria-label")).toBe("全部活动任务的总进度：暂无进行中的下载");
-    expect(totalRing().hasAttribute("aria-valuetext")).toBe(false);
-    expect(totalRing().hasAttribute("aria-valuenow")).toBe(false);
-    expect(totalRing().textContent).toBe("--");
-    // 有失败与取消的任务，吞吐卡不能说全部完成
-    expect(flowLabel()).toBe("暂无进行中的任务");
-    expect(page().textContent).not.toContain("全部下载已完成");
+    // 没有活动任务：总览只有一行，吞吐卡与通道卡都不画；有失败与取消的任务，不能说全部完成
+    expect(overviewText()).toBe("暂无进行中的任务新任务开始后，此处将显示吞吐曲线");
 
     const done = row("下载 Java done-java");
     expect(done.textContent).toContain("50.0 MB · 用时 50 秒");
@@ -930,6 +926,58 @@ describe("下载任务页：进行中", () => {
     expect(figures()).toEqual(["曲线", "峰值 12.0 MB/s", "最近 48 秒"]);
   });
 
+  it("总览空闲时是一行，任务开始展开成两张卡；最后一个任务完成先留收尾那一拍，再收回一行", async () => {
+    const IDLE = "暂无进行中的任务新任务开始后，此处将显示吞吐曲线";
+    bootOverrides(ipc, { journal: [HISTORY[1]] });
+    await mount();
+    expect(overviewText()).toBe(IDLE);
+
+    await act(() => launcher.actions.installJava(8));
+    await flush();
+    expect(overviewText()).toContain("当前总速度");
+    expect(overviewText()).toContain("并行通道");
+    expect(overviewText()).not.toContain("暂无进行中的任务");
+
+    const id = launcher.state.tasks.find((t) => t.status === "running")?.id;
+    javaRuns.get(`${id}#1`)?.resolve(JAVA_8);
+    await flush();
+    // 收尾：通道里那条先推到满格，总览还不收；已经没有活动任务，总进度环是空环，读屏不把它当成不定进度
+    expect(progressOf(page().querySelectorAll("ol > li")[0])).toBe("100");
+    expect(overviewText()).toContain("并行通道");
+    expect(totalRing().getAttribute("role")).toBe("img");
+    expect(totalRing().getAttribute("aria-label")).toBe("全部活动任务的总进度：暂无进行中的下载");
+    expect(totalRing().textContent).toBe("--");
+    await advance(COMPLETION_HOLD_S * 1000);
+    expect(overviewText()).toBe(IDLE);
+  });
+
+  it("减少动画时最后一个任务完成：总览立即收成一行，淡出的通道卡停在满格", async () => {
+    await mount(undefined, { reduced: true });
+    await act(() => launcher.actions.installJava(8));
+    await flush();
+    const [id] = launcher.state.tasks.map((t) => t.id);
+    act(() => emit(CORE_EVENT, { kind: "download", task_id: `${id}#1`, total: 10, finished: 6, bytes: 60 * MB, total_bytes: 100 * MB, speed: 5 * MB }));
+    const lane = page().querySelectorAll("ol > li")[0];
+    expect(progressOf(lane)).toBe("60");
+    javaRuns.get(`${id}#1`)?.resolve(JAVA_8);
+    await flush();
+    expect(overviewText()).toBe("暂无进行中的任务新任务开始后，此处将显示吞吐曲线");
+    expect(live(lane)).toBe(false);
+    expect(progressOf(lane)).toBe("100");
+  });
+
+  it("compact 档不画通道卡，占用与排队数在吞吐卡里写成一行；没有排队的只写占用", async () => {
+    vi.stubGlobal("innerWidth", 1024);
+    await fourJavaTasks();
+    expect(overviewText()).not.toContain("并行通道");
+    expect(page().querySelectorAll("ol > li")).toHaveLength(0);
+    const usage = () => page().querySelector(`.${styles.flow} .${styles.lanesUsage}`)?.textContent;
+    expect(usage()).toBe("3/3 通道占用，1 个排队");
+    act(() => row("Java 25").querySelector<HTMLButtonElement>('button[aria-label="取消任务"]')?.click());
+    await flush();
+    expect(usage()).toBe("3/3 通道占用");
+  });
+
   it("完成行：写几批的实际传输量累计，用时从开始运行算起，排队等待不算", async () => {
     const ids = await fourJavaTasks();
     // 第四个任务排队 30 秒后才轮到
@@ -1210,7 +1258,7 @@ describe("下载任务页：进行中", () => {
     for (const id of ids.slice(0, 3)) javaRuns.get(`${id}#1`)?.reject(cancelledError());
     await flush();
     expect(headings()).toEqual(["已结束 · 4"]);
-    expect(flowLabel()).toBe("暂无进行中的任务");
+    expect(overviewText()).toBe("暂无进行中的任务新任务开始后，此处将显示吞吐曲线");
   });
 
   it("运行中的新建实例取消前确认：继续下载保留任务，确认后以这一次尝试的 taskId 取消", async () => {

@@ -1,6 +1,6 @@
 // 吞吐卡：总进度环、当前总速度、剩余字节与时间、两枚小统计，以及卡片下部标着峰值与时间范围的最近 N 秒吞吐曲线。
 
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import { formatBytes, formatSpeed } from "../../domain/format";
 import { useDisplayCount, useDisplaySpeed } from "../../lib/progress-display";
 import { cssVars } from "../../lib/util";
@@ -29,6 +29,8 @@ export interface ThroughputCardProps {
   history: readonly ThroughputSample[];
   /** 曲线的逐采样状态（useChartFrame）：纵轴上限与滑动的起步序号。 */
   frame: ChartFrame;
+  /** compact 档没有通道卡，占用与排队数写在这张卡的右下角。 */
+  usage?: ReactNode;
 }
 
 /**
@@ -61,7 +63,7 @@ function FlowFigures({ overview, history }: Pick<ThroughputCardProps, "overview"
   );
 }
 
-export function ThroughputCard({ overview, track, history, frame }: ThroughputCardProps) {
+export function ThroughputCard({ overview, track, history, frame, usage }: ThroughputCardProps) {
   // 渐变要按 id 引用；useId 的结果带冒号一类字符，在 url(#…) 里不合法
   const gradientId = `tasks-flow-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const chart = chartGeometry(history.map((s) => s.total), frame.ceiling);
@@ -99,6 +101,7 @@ export function ThroughputCard({ overview, track, history, frame }: ThroughputCa
       )}
       {drawn && chart.peak > 0 && <span className={styles.chartPeak}>{TASKS_COPY.flow.chartPeak(formatSpeed(chart.peak))}</span>}
       {(drawn || chart.idle) && <span className={styles.chartRange}>{chart.idle ? TASKS_COPY.flow.chartIdle : TASKS_COPY.flow.chartRange}</span>}
+      {usage}
     </Card>
   );
 }

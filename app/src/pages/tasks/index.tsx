@@ -10,6 +10,7 @@
 
 import { useReducedMotionConfig } from "framer-motion";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Icon } from "../../art/Icon";
 import { ACTION_ERROR, BOOT_SLICE_ERROR, PAGE_LABEL, SLOW_LOADING_HINT } from "../../copy/flows";
 import { TASK_HISTORY_LIMIT } from "../../domain/limits";
 import type { Task } from "../../domain/types";
@@ -42,10 +43,10 @@ import { PageHeader } from "../../ui/PageHeader";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { Skeleton } from "../../ui/Skeleton";
 import { BlockedFilesModal, type BlockedOrigin } from "../discover/BlockedFilesModal";
-import { FILTER_SKELETON_WIDTH, LIST_SKELETON_ROWS, OVERVIEW_HEIGHT, RELATIVE_TIME_REFRESH_MS } from "./constants";
+import { FILTER_SKELETON_WIDTH, LIST_SKELETON_ROWS, OVERVIEW_IDLE_HEIGHT, RELATIVE_TIME_REFRESH_MS } from "./constants";
 import { TASKS_COPY } from "./copy";
 import { useChartFrame } from "./hooks";
-import { LanesCard } from "./LanesCard";
+import { LanesCard, LanesUsage } from "./LanesCard";
 import {
   bucketTasks,
   cancelAllConfirm,
@@ -73,8 +74,8 @@ import { ThroughputCard } from "./ThroughputCard";
 /** 计数按几位数字定宽：已结束的任务最多留 TASK_HISTORY_LIMIT 条，计数到得了三位，跨位数时筛选与按钮都不变宽。 */
 const COUNT_DIGITS = String(TASK_HISTORY_LIMIT).length;
 
-/** 总览行至少与骨架一样高：骨架换成内容时下面的筛选与列表不动。 */
-const OVERVIEW_STYLE = cssVars({ "--tasks-overview-h": `${OVERVIEW_HEIGHT}px` });
+/** 空闲的那一行与骨架一样高：骨架换成内容时下面的筛选与列表不动。 */
+const OVERVIEW_STYLE = cssVars({ "--tasks-overview-idle-h": `${OVERVIEW_IDLE_HEIGHT}px` });
 
 /**
  * 换组的行的飞行与分组之间的让位共用这条弹簧。最后一个进行中的任务完成时，进行中那组整块退场、已结束组被让位带上去，
@@ -324,8 +325,12 @@ function TasksContent({ finishing, children }: { finishing: ReadonlySet<string>;
 
 // ---------------------------------------------------------------- 总览
 
-/** 吞吐卡与通道卡：读活动任务（连同还在收尾的）的实时进度与速度，每次进度更新都重渲染。 */
+/**
+ * 吞吐卡与通道卡：读活动任务（连同还在收尾的）的实时进度与速度，每次进度更新都重渲染。
+ * 一个任务都没有时收成一行，把高度让给下面的列表；收起与展开由 Appear 交叉淡化，筛选与列表由内容区的让位滑过去。
+ */
 function TasksOverview({ finishing }: { finishing: ReadonlySet<string> }) {
+  const compact = useShell().tier === "compact";
   const shown = useLauncherSelector((s) => s.tasks.filter((t) => isActiveTask(t) || finishing.has(t.id)), shallowArrayEqual);
   const active = shown.filter(isActiveTask);
   const history = readThroughputHistory();
@@ -334,8 +339,28 @@ function TasksOverview({ finishing }: { finishing: ReadonlySet<string> }) {
   const overview = overviewOf(buckets);
   return (
     <EntranceBlock className={styles.overview} style={OVERVIEW_STYLE}>
-      <ThroughputCard overview={overview} track={overviewTrack(active)} history={history} frame={frame} />
-      <LanesCard running={buckets.running} finishing={shown.filter((t) => !isActiveTask(t))} queued={buckets.queued} />
+      <Appear>
+        {shown.length === 0 ? (
+          <Card key="idle" padding="none">
+            <p className={styles.overviewIdle}>
+              <Icon name="check-circle" size={16} />
+              <span className={styles.overviewIdleTitle}>{TASKS_COPY.flow.idle}</span>
+              <span className={styles.overviewIdleSub}>{TASKS_COPY.flow.idleSub}</span>
+            </p>
+          </Card>
+        ) : (
+          <div key="busy" className={styles.overviewCards}>
+            <ThroughputCard
+              overview={overview}
+              track={overviewTrack(active)}
+              history={history}
+              frame={frame}
+              usage={compact ? <LanesUsage running={buckets.running.length} queued={buckets.queued.length} /> : undefined}
+            />
+            {!compact && <LanesCard running={buckets.running} finishing={shown.filter((t) => !isActiveTask(t))} queued={buckets.queued} />}
+          </div>
+        )}
+      </Appear>
     </EntranceBlock>
   );
 }
@@ -541,17 +566,14 @@ function FilterEmpty({ filter }: { filter: Exclude<TaskFilter, "all"> }) {
 // ---------------------------------------------------------------- 骨架
 
 /**
- * 形状照有任务时的内容画：总览两张卡（与总览行同高）、筛选条、带组标题的几行任务。
+ * 形状照只有历史任务时的内容画：总览收成的一行、筛选条、带组标题的几行任务。
  * 它自己不参与页面入场：等待期它透明占位，到点由加载容器淡入。
  */
 function TasksSkeleton() {
   return (
     <EntranceBoundary>
       <div className={styles.content}>
-        <div className={styles.overview} style={OVERVIEW_STYLE}>
-          <Skeleton shape="block" width="100%" height={OVERVIEW_HEIGHT} radius="lg" />
-          <Skeleton shape="block" width="100%" height={OVERVIEW_HEIGHT} radius="lg" />
-        </div>
+        <Skeleton shape="block" width="100%" height={OVERVIEW_IDLE_HEIGHT} radius="lg" />
         <div className={styles.listHead}>
           <Skeleton shape="block" width={FILTER_SKELETON_WIDTH} height={36} radius="sm" />
         </div>

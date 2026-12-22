@@ -2,6 +2,7 @@
 //
 // 通道粘住任务（model 的 laneSlots）：别的任务结束不会让它换道。通道里换了人（空闲换成任务、任务收尾后让给下一个）时，
 // 旧内容原地淡出、新内容从下方落进同一格，两者叠在一起交接，通道不变高。
+// compact 档不画这张卡，只留占用与排队数一行（LanesUsage），写在吞吐卡里：各通道在下什么、下到哪，下面的列表行都有，还能暂停与取消。
 
 import { AnimatePresence, motion, useIsPresent, useReducedMotionConfig, type Variants } from "framer-motion";
 import { useState, type ReactNode } from "react";
@@ -42,9 +43,11 @@ function LaneFace({ variants, enter, children }: { variants: Variants; enter: bo
  * 通道里的一个任务。退场中的那份 props 停在离开前的那次渲染（AnimatePresence 冻结）。减少动画时没有收尾这一拍
  * （useCompletionHold 为 0），任务完成的那一刻就让出通道，冻结下来的是完成前最后一次上报的进度，淡出时停在不满的格上。
  * 所以退场中按任务 id 读实时任务，已完成就按 1 画，与有收尾这一拍时让出前的样子相同。在场的不读：页面每次都给最新的任务。
+ * 最后一个任务结束时退场的是整张卡（cardLeaving），通道自己没有换人，冻结的样子一样要这样补。
  */
-function LaneTask({ task: placed }: { task: Task }) {
-  const leaving = !useIsPresent();
+function LaneTask({ task: placed, cardLeaving }: { task: Task; cardLeaving: boolean }) {
+  const present = useIsPresent();
+  const leaving = cardLeaving || !present;
   // 读不到时沿用上一次读到的：淡出途中任务被「清除已结束」拿掉，照拿掉前的样子淡完，不倒回完成前的进度
   const live = useLauncherSelector(
     (s) => (leaving ? s.tasks.find((t) => t.id === placed.id) : undefined),
@@ -82,6 +85,16 @@ function LaneTask({ task: placed }: { task: Task }) {
   );
 }
 
+/** compact 档的一行：占了几条通道、还有几个在排队。暂停着的也占着通道，与页头的数对得上。 */
+export function LanesUsage({ running, queued }: { running: number; queued: number }) {
+  return (
+    <span className={styles.lanesUsage}>
+      <Icon name="layers" size={14} />
+      {TASKS_COPY.lanes.usage(running, queued)}
+    </span>
+  );
+}
+
 const laneIds = (lanes: readonly (Task | null)[]) => lanes.map((t) => (t === null ? null : t.id));
 const sameIds = (a: readonly (string | null)[], b: readonly (string | null)[]) => a.every((id, i) => id === b[i]);
 
@@ -94,6 +107,7 @@ export function LanesCard({ running, finishing, queued }: LanesCardProps) {
   const mounted = useMounted();
   // 减少动画时通道换人只交叉淡化：位移在那里一步到位，旧行会先跳一下再淡出
   const swap = useReducedMotionConfig() === true ? lineSwapFade : lineSwap;
+  const leaving = !useIsPresent();
   const queuedText = TASKS_COPY.lanes.queued(queued.length);
 
   return (
@@ -109,7 +123,7 @@ export function LanesCard({ running, finishing, queued }: LanesCardProps) {
             <div className={styles.laneSlot}>
               <AnimatePresence>
                 <LaneFace key={task === null ? "idle" : task.id} variants={swap} enter={mounted.current}>
-                  {task === null ? <span className={styles.laneIdle}>{TASKS_COPY.lanes.idle}</span> : <LaneTask task={task} />}
+                  {task === null ? <span className={styles.laneIdle}>{TASKS_COPY.lanes.idle}</span> : <LaneTask task={task} cardLeaving={leaving} />}
                 </LaneFace>
               </AnimatePresence>
             </div>
