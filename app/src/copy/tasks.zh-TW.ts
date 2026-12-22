@@ -101,6 +101,7 @@ export const TASK_TEXT = {
   copyWorldsDetail: (from, to) => (from === to ? instanceMention(from) : `${instanceMention(from)} → ${instanceMention(to)}`),
   switchIsolationTitle: "切換版本隔離",
   backupDetail: instanceMention,
+  sharedSavesDetail: "共用存檔",
   exportTitle: (name) => `匯出整合包 ${name}`,
   exportDetail: (version, instance) => `${version} · ${instanceMention(instance)}`,
   moveTitle: (instance) => `移動${instanceMention(instance)}`,

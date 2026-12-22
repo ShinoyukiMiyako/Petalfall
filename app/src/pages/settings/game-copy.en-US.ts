@@ -360,7 +360,6 @@ export const GLOBAL_BACKUPS_COPY = {
   manage: "Manage all backups…",
   empty: "No world backups in this game folder",
   export: "Export ZIP…",
-  exported: "Backup exported",
   target: "Restore to instance",
   targetSource: "Source instance",
   restore: "Restore…",

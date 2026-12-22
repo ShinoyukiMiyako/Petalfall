@@ -126,6 +126,8 @@ export const TASK_TEXT = {
   switchIsolationTitle: "切换版本隔离",
   /** 备份、导出与恢复任务的详情：存档属于哪个实例。 */
   backupDetail: instanceMention,
+  /** 导出共用存档的备份：不属于哪一个实例。 */
+  sharedSavesDetail: "共用存档",
   exportTitle: (name: string) => `导出整合包 ${name}`,
   exportDetail: (version: string, instance: string) => `${version} · ${instanceMention(instance)}`,
   moveTitle: (instance: string) => `移动${instanceMention(instance)}`,

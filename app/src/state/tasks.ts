@@ -335,6 +335,13 @@ export const SWITCH_ISOLATION_COMMAND = "switch_isolation";
  */
 export const WORLD_TASK_COMMANDS: ReadonlySet<string> = new Set(["backup_world", "export_world", "restore_world_backup", IMPORT_WORLDS_COMMAND, COPY_WORLDS_COMMAND, SWITCH_ISOLATION_COMMAND]);
 
+/**
+ * 把一份已有的存档备份另存到玩家选的位置的任务命令，带着 source（备份的来源：某个实例名下，或共用存档）、world、file 与
+ * destination。只读备份区，不碰现在的存档，所以不在 WORLD_TASK_COMMANDS 里：后端记为 modifying，来源实例的游戏照常能启动，
+ * 只挡它的改名、移动与删除。来源是共用存档时不挂在实例上。
+ */
+export const EXPORT_WORLD_BACKUP_COMMAND = "export_world_backup_archive";
+
 /** 复制存档到别的实例时目标实例的 id；别的任务、或目标就是源实例（不分大小写）时为 null。 */
 export function copyWorldsTarget(task: Pick<Task, "id" | "instanceId" | "spec">): string | null {
   if (task.spec.command !== COPY_WORLDS_COMMAND) return null;
@@ -1148,7 +1155,7 @@ export function exportDestination(spec: TaskSpec): string | null {
   const dest =
     command === "export_world"
       ? args.dest
-      : command === PUBLISH_PACK_COMMAND
+      : command === PUBLISH_PACK_COMMAND || command === EXPORT_WORLD_BACKUP_COMMAND
         ? args.destination
         : command === "export_modpack" && typeof args.options === "object" && args.options !== null
           ? (args.options as Record<string, unknown>).destination

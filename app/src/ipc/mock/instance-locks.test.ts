@@ -11,6 +11,7 @@ import {
   backupWorld,
   deleteInstance,
   exportWorld,
+  exportWorldBackupArchive,
   getInstanceSettings,
   getSidebarPins,
   installVersion,
@@ -100,11 +101,12 @@ describe("mock 的任务命令与后端一样核对发起时的游戏目录", ()
     ["backup_world", (t, d) => backupWorld(t, d, FABRIC, "新的世界")],
     ["restore_world_backup", (t, d) => restoreWorldBackup(t, d, FABRIC, "新的世界", "1.zip")],
     ["export_world", (t, d) => exportWorld(t, d, FABRIC, "新的世界", "D:\\导出\\a.zip")],
+    ["export_world_backup_archive", (t, d) => exportWorldBackupArchive(t, d, { scope: "instance", id: FABRIC }, "新的世界", "1.zip", "D:\\导出\\a.zip")],
     ["install_modpack", (t, d) => installModpack(t, d, { kind: "file", path: "D:\\a.mrpack" }, null, [])],
     ["export_modpack", (t, d) => exportModpack(t, d, FABRIC, exportOptions)],
   ];
 
-  it("gameDir 不是当前目录：十条命令都报 game_dir_changed，detail 带两个目录；实例没被占住，任务 id 也没登记", async () => {
+  it("gameDir 不是当前目录：十一条命令都报 game_dir_changed，detail 带两个目录；实例没被占住，任务 id 也没登记", async () => {
     for (const [cmd, call] of COMMANDS) {
       const error = await rejection(call(`t-${cmd}`, STALE));
       expect([cmd, error.code, error.detail]).toEqual([cmd, "game_dir_changed", { expected: STALE, current: mockGameDir() }]);

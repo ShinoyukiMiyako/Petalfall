@@ -723,14 +723,19 @@ export const listAllWorldBackups = (): Promise<AllWorldBackupsDto> =>
 export const openWorldBackupsDir = (): Promise<void> =>
   invoke<void>("open_world_backups_dir");
 
-/** 直接把某份存档备份压缩包原样导出到 destination（系统保存对话框选定的 .zip 路径），无需存在可用实例。 */
+/**
+ * 长任务：把某份存档备份压缩包原样导出到 destination（系统保存对话框选定的 .zip 路径），无需存在可用实例。来源是实例时以
+ * modifying 占住它的名字，不挡它的游戏；取消或失败时不留半截文件。
+ */
 export const exportWorldBackupArchive = (
+  taskId: string,
+  gameDir: string,
   source: WorldSourceDto,
   world: string,
   file: string,
   destination: string,
 ): Promise<ExportResultDto> =>
-  invoke<ExportResultDto>("export_world_backup_archive", { source, world, file, destination });
+  invoke<ExportResultDto>("export_world_backup_archive", { taskId, gameDir, source, world, file, destination });
 
 /** 按来源把某份存档备份移至系统回收站并更新对应清单，无需原实例仍存在。 */
 export const deleteSourceWorldBackup = (source: WorldSourceDto, world: string, file: string): Promise<void> =>
