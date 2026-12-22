@@ -12,7 +12,6 @@ import {
   type GlobalPackItemDto,
   type PackKindDto,
 } from "../../state/queries/resource-hub";
-import { activeSession } from "../../state/selectors";
 import { Button } from "../../ui/Button";
 import { Checkbox } from "../../ui/Checkbox";
 import { List, ListRow } from "../../ui/ListRow";
@@ -20,12 +19,13 @@ import { Modal } from "../../ui/Modal";
 import { Tag } from "../../ui/Tag";
 import { InstanceCheckRow } from "../shared/InstanceCheckRow";
 import { GLOBAL_PACKS_COPY } from "./copy";
-import { applySelection, folderGroupOf, initialFirst, lockWithGroup, mountableInstances, type FolderGroups } from "./mount-selection";
+import { applySelection, folderGroupOf, inGameInstances, initialFirst, lockWithGroup, mountableInstances, type FolderGroups } from "./mount-selection";
 import styles from "./resources.module.css";
 
 export type MountDialogMode =
   | { mode: "import"; paths: readonly string[] }
-  | { mode: "promote"; item: GlobalPackItemDto; sourceInstance: string }
+  // 同一项按内容归并，各实例里的文件名可以不同，来源的文件名要单独带上
+  | { mode: "promote"; item: GlobalPackItemDto; sourceInstance: string; sourceFile: string }
   | { mode: "manage"; item: GlobalPackItemDto };
 
 function instanceSubline(inst: InstanceSummary): string {
@@ -47,15 +47,7 @@ export function PackMountModal({
   const copy = GLOBAL_PACKS_COPY.importModal;
   const noun = kind === "resource_pack" ? GLOBAL_PACKS_COPY.resourcePack.noun : GLOBAL_PACKS_COPY.shader.noun;
   const instances = useLauncherSelector((s) => s.instances);
-  const runningIds = useLauncherSelector((s) => {
-    const set = new Set<string>();
-    for (const inst of s.instances) {
-      if (activeSession(s, inst.id) !== null || inst.activity === "running" || inst.activity === "launching") {
-        set.add(inst.id);
-      }
-    }
-    return set;
-  });
+  const runningIds = useLauncherSelector(inGameInstances);
   const actions = useLauncherActions();
   const run = useRunner();
 
@@ -98,7 +90,7 @@ export function PackMountModal({
     }
     if (dialog.mode === "promote") {
       const res = await run(
-        () => promotePackToShared(kind, dialog.sourceInstance, dialog.item.file_name, chosen),
+        () => promotePackToShared(kind, dialog.sourceInstance, dialog.sourceFile, chosen),
         copy.promoteFailed,
       );
       setSaving(false);

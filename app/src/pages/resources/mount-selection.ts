@@ -2,6 +2,9 @@
 // 其中有一个勾选就整组保留，因此勾选与锁定都以整组为单位。分组由后端给出，界面看不出文件夹是不是联接。
 
 import type { InstanceSummary } from "../../domain/adapt";
+import type { GlobalPackMountDto } from "../../state/queries/resource-hub";
+import { activeSession } from "../../state/selectors";
+import type { LauncherState } from "../../state/store";
 
 /** 共用包文件夹的实例分组，每组至少两个；没有共用的实例不在其中。 */
 export type FolderGroups = readonly (readonly string[])[];
@@ -9,6 +12,15 @@ export type FolderGroups = readonly (readonly string[])[];
 /** 列在弹窗里、可以勾选的实例。 */
 export function mountableInstances(instances: readonly InstanceSummary[]): InstanceSummary[] {
   return instances.filter((i) => i.status === "ready" && !i.placeholder);
+}
+
+/** 有游戏在启动或运行的实例。 */
+export function inGameInstances(state: Pick<LauncherState, "instances" | "sessions">): Set<string> {
+  const set = new Set<string>();
+  for (const inst of state.instances) {
+    if (activeSession(state, inst.id) !== null || inst.activity === "running" || inst.activity === "launching") set.add(inst.id);
+  }
+  return set;
 }
 
 /** 与这个实例共用包文件夹的一组，含它自己；没有共用为 null。 */
@@ -29,6 +41,19 @@ export function lockWithGroup(locked: ReadonlySet<string>, groups: FolderGroups)
     if (group.some((id) => locked.has(id))) for (const id of group) next.add(id);
   }
   return next;
+}
+
+/**
+ * 加入共享池时从哪个实例取文件；没有实例持有这个包为 null。来源的包文件夹有游戏在用时后端整次拒绝，因此先取空闲的；
+ * 全都在用时仍取第一个，由后端给出原因。
+ */
+export function promoteSource(
+  mounts: readonly GlobalPackMountDto[],
+  inGame: ReadonlySet<string>,
+  groups: FolderGroups,
+): GlobalPackMountDto | null {
+  const busy = lockWithGroup(inGame, groups);
+  return mounts.find((m) => !busy.has(m.instance_id)) ?? mounts[0] ?? null;
 }
 
 /**
