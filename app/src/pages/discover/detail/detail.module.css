@@ -170,10 +170,6 @@
   border-bottom: 1px solid var(--sk-line);
 }
 
-:global(:root[data-sk-tier="compact"]) .stats {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
 .stat {
   display: flex;
   flex-direction: column;
@@ -210,8 +206,9 @@
   padding: var(--sk-space-18) var(--sk-space-24) var(--sk-space-24);
 }
 
+/* 窄窗口也保留两栏：叠成一列时安装面板落到介绍全文之后，打开后看不到可勾选的实例。右栏收窄一点，左栏与常规档差不多宽 */
 :global(:root[data-sk-tier="compact"]) .bodyGrid {
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 300px;
 }
 
 .mainColumn {
@@ -225,10 +222,6 @@
   position: sticky;
   top: var(--sk-space-14);
   min-width: 0;
-}
-
-:global(:root[data-sk-tier="compact"]) .sideColumn {
-  position: static;
 }
 
 .tabsRow {
