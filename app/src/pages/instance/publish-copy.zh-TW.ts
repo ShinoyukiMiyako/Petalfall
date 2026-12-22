@@ -5,7 +5,7 @@ import type { Copy } from "../../lib/i18n";
 import type * as zh from "./publish-copy.zh-CN";
 
 export const PUBLISH_MENU_COPY = {
-  menuLabel: "發布為伺服器整合包",
+  menuLabel: "發布為伺服器整合包…",
 } satisfies Copy<typeof zh.PUBLISH_MENU_COPY>;
 
 export const PUBLISH_LOCK_REASON = {

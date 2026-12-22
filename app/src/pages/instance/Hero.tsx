@@ -22,7 +22,7 @@ import type { LaunchView } from "../../launch/launchView";
 import { useMounted } from "../../lib/useMounted";
 import { useNav, useShell } from "../../shell/shell";
 import { useLauncherSelector } from "../../state/launcher";
-import { useModpackUpdate } from "../../state/queries/modpack-follow";
+import { useKnownModpackUpdate, useModpackSyncStatus, useModpackUpdate } from "../../state/queries/modpack-follow";
 import { reimportRoute } from "../../state/route";
 import { canPinMore, installTask } from "../../state/selectors";
 import { addsLoaderTask } from "../../state/store";
@@ -42,6 +42,7 @@ import { HERO_COPY, SOURCE_LABEL } from "./copy";
 import { ExportModpackModal } from "./ExportModpackModal";
 import styles from "./instance.module.css";
 import { CREATE_COMMANDS } from "./model";
+import { packAlert } from "./modpack/card-model";
 import { MODPACK_CARD_COPY } from "./modpack/copy";
 import { MoveInstanceModal } from "./MoveInstanceModal";
 import type { InstanceOps } from "./ops";
@@ -58,6 +59,8 @@ const NAME_MAX = 32;
 
 export interface HeroProps {
   inst: InstanceSummary;
+  /** 按需查询用的实例 id：新建或导入还没装好时为 null，不发查询。 */
+  queryId: string | null;
   ops: InstanceOps;
   view: LaunchView;
   crashActive: boolean;
@@ -65,7 +68,7 @@ export interface HeroProps {
   onRenamingChange(renaming: boolean): void;
 }
 
-export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange }: HeroProps) {
+export function Hero({ inst, queryId, ops, view, crashActive, renaming, onRenamingChange }: HeroProps) {
   const { tier } = useShell();
   const { go } = useNav();
   const cover = useInstanceCover(inst);
@@ -103,6 +106,11 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
   // 概览的整合包卡订阅同一个 key，不再另发。只认这一次查到的结果：重查失败时不拿上一次的结论接着亮
   const modpackUpdate = useModpackUpdate(inst);
   const modpackNewer = modpackUpdate.status === "ready" && modpackUpdate.data.kind === "checked" && modpackUpdate.data.newer !== null;
+  // 撤下与恶意的警示相反：重查期间与重查失败时照留上一次的结论。取的是此刻已知的那份检查结果，
+  // 「不跟随」的实例在整合包卡上点「检查更新」查到的也算
+  const packStatus = useModpackSyncStatus(inst.modpack !== null && inst.modpack.platform !== null ? queryId : null);
+  const knownCheck = useKnownModpackUpdate(inst.id);
+  const packRisk = packStatus.data === undefined ? null : packAlert(packStatus.data, knownCheck);
 
   // 侧栏满了：点了由状态层弹上限提示，所以图钉只标 aria-disabled、名称换成上限那一句
   const pinLabel = pinBlocked ? TOAST_COPY.pinLimit : inst.pinned ? HERO_COPY.unpin : HERO_COPY.pin;
@@ -182,6 +190,13 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
                 {inst.modpack !== null && <Tag icon="layers">{modpackLabel(inst.modpack)}</Tag>}
                 {/* 随状态出现、消失的标签：消失时立即让出位置、原地淡出，后面的标签与（折行变化时）整个文字列滑到新位置 */}
                 <AnimatePresence mode="popLayout">
+                  {packRisk !== null && (
+                    <StatusChip key={`pack-${packRisk}`} appear={mounted.current}>
+                      <Tag tone="danger" icon="alert">
+                        {packRisk === "malware" ? HERO_COPY.packMalware : HERO_COPY.packTakenDown}
+                      </Tag>
+                    </StatusChip>
+                  )}
                   {modpackNewer && (
                     <StatusChip key="modpack-newer" appear={mounted.current}>
                       <Tag tone="accent" icon="sparkle">

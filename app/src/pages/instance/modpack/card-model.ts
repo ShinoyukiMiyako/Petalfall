@@ -399,3 +399,15 @@ export function unfinishedBody(pending: PendingApplyDto): string {
   if (pending.kind === "adopt") return MODPACK_CARD_COPY.unfinishedAdoptBody;
   return MODPACK_CARD_COPY.unfinishedBody(versionName(pending.from), versionName(pending.to));
 }
+
+// ---------------------------------------------------------------- 头图标签
+
+/**
+ * 头图上当前版本的警示标签：被平台标记为恶意代码优先于被撤下，都没有为 null。换了版本而重查失败时，check 还是换之前那一版的
+ * 结果：恶意要核对版本；撤下只认状态里记着的信号（检查时查不到当前版本就会记下），不看不带版本的 current_missing。
+ */
+export function packAlert(status: ModpackSyncStatusDto, check: ModpackUpdateCheckDto | undefined): "malware" | "taken_down" | null {
+  const current = status.current;
+  if (check !== undefined && check.kind === "platform_malware" && (current === null || check.version_id === current.version_id)) return "malware";
+  return takenDown(status, undefined) ? "taken_down" : null;
+}

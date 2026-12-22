@@ -184,7 +184,7 @@ export default function InstancePage({ route }: PageProps<"instance">) {
 
   return (
     <Page className={styles.page}>
-      <Hero inst={inst} ops={ops} view={view} crashActive={crashActive} renaming={renaming} onRenamingChange={setRenaming} />
+      <Hero inst={inst} queryId={queryId} ops={ops} view={view} crashActive={crashActive} renaming={renaming} onRenamingChange={setRenaming} />
       {/* 标签条这一行是一级区块，和头图、面板一起按序号入场；也是换标签时外壳滚回的锚点 */}
       <EntranceBlock className={styles.tabBar} {...{ [NAV_ANCHOR_ATTR]: "" }}>
         <Tabs id={tabsId} value={tab} onChange={onTab} items={items} ariaLabel={PAGE_COPY.tabsLabel} />

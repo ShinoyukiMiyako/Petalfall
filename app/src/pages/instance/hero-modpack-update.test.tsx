@@ -2,6 +2,7 @@
 // @module-tag heavy-page
 // 实例详情头图的「有新版本」标签：打开页面时由头图发起整合包的新版本检查，查到同一条版本线上的新版本才亮；
 // 已是最新、只有别的版本线上有新版本、检查失败时不亮；不检查的实例（CurseForge、本地文件、非整合包）一次都不问。
+// 「版本已撤下」「版本已标记为恶意」标签：每个标签页下都亮，重查失败时照留。
 import { act, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
@@ -20,6 +21,7 @@ import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../..
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, instanceDto, memoryAdviceDto, resetRecorder, settle } from "../../test/launcher";
 import { RemoteImageProvider } from "../../ui/remote-image";
+import { HERO_COPY } from "./copy";
 import InstancePage from "./index";
 import { MODPACK_CARD_COPY } from "./modpack/copy";
 
@@ -45,6 +47,7 @@ const SETTINGS: InstanceSettingsDto = {
 const MODRINTH_PACK: InstanceModpackDto = { platform: "modrinth", project_id: "1KVo5zza", version_id: "fo-620", name: "Fabulously Optimized", version: "6.2.0" };
 /** 检查要先读到跟随级别；用例默认「提示」。 */
 let followLevel: FollowLevel;
+let delisted: ModpackSyncStatusDto["delisted"];
 function syncStatus(): ModpackSyncStatusDto {
   return {
     ledger: "import",
@@ -56,7 +59,7 @@ function syncStatus(): ModpackSyncStatusDto {
     pack_sha512_known: true,
     level: followLevel,
     paused: null,
-    delisted: null,
+    delisted,
     modified_versions: [],
     pending: null,
     backups: { pack: [], player_bytes: 0, total_bytes: 0 },
@@ -137,6 +140,11 @@ function newerTags(): HTMLElement[] {
   return [...heroText().querySelectorAll<HTMLElement>("[data-tone]")].filter((el) => el.textContent === MODPACK_CARD_COPY.newerTag && el.closest("[inert]") === null);
 }
 
+/** 头图标签行里在场的危险色标签文字。 */
+function dangerTags(): (string | null)[] {
+  return [...heroText().querySelectorAll<HTMLElement>('[data-tone="danger"]')].filter((el) => el.closest("[inert]") === null).map((el) => el.textContent);
+}
+
 const checks = () => callsOf(ipc, "check_modpack_update");
 
 beforeEach(() => {
@@ -155,6 +163,7 @@ beforeEach(() => {
   instance = instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], modpack: MODRINTH_PACK });
   outcomes = [];
   followLevel = "prompt";
+  delisted = null;
   bootOverrides(ipc, { instances: [instance] });
   ipc.overrides.set("list_instances", () => [instance]);
   ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
@@ -265,5 +274,48 @@ describe("头图的「有新版本」标签", () => {
     expect(heroText().textContent).toContain(ID);
     expect(checks()).toEqual([]);
     expect(newerTags()).toEqual([]);
+  });
+});
+
+describe("头图的「版本已撤下」与「版本已标记为恶意」标签", () => {
+  const signal = { kind: "version", version_id: "fo-620", seen_at: NOW } as const;
+
+  it("检查时查不到当前版本并记下信号：标签亮出，不在概览页也亮", async () => {
+    outcomes = [{ kind: "current_missing", checked_at_ms: NOW }];
+    ipc.overrides.set("check_modpack_update", () => {
+      delisted = signal;
+      return outcomes.shift();
+    });
+    await open("mods");
+    expect(checks()).toEqual([{ versionId: ID }]);
+    expect(dangerTags()).toEqual([HERO_COPY.packTakenDown]);
+  });
+
+  it("「不跟随」的实例不发检查，之前记下的撤下信号照样亮标签", async () => {
+    followLevel = "none";
+    delisted = signal;
+    await open();
+    expect(checks()).toEqual([]);
+    expect(dangerTags()).toEqual([HERO_COPY.packTakenDown]);
+  });
+
+  it("平台标记为恶意：只写恶意，重查失败时照留", async () => {
+    delisted = signal;
+    outcomes = [
+      { kind: "platform_malware", checked_at_ms: NOW, version_id: "fo-620" },
+      new IpcError("network_failed", "请求 Modrinth 失败：连接超时", { network: "timeout" }),
+    ];
+    await open();
+    expect(dangerTags()).toEqual([HERO_COPY.packMalware]);
+    act(() => resources.reload(modpackUpdateKey(ID)));
+    await flush();
+    expect(checks()).toHaveLength(2);
+    expect(dangerTags()).toEqual([HERO_COPY.packMalware]);
+  });
+
+  it("当前版本仍在平台上：不亮", async () => {
+    outcomes = [{ kind: "checked", checked_at_ms: NOW, newer: null, other_line: null, current_listed: true }];
+    await open();
+    expect(dangerTags()).toEqual([]);
   });
 });

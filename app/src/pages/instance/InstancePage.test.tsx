@@ -659,9 +659,9 @@ describe("实例详情：后端正在改动实例", () => {
   const reason = (what: string) => `正在改动此实例的 Mod、资源或设置，完成后才能${what}`;
 
   it.each([
-    ["compact", 1024, ["重命名", "固定到侧栏", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "复制实例…", "将游戏设置应用到其他实例…", "升级游戏版本…", "发布为服务器整合包", "创建桌面快捷方式", "补全游戏文件", "删除实例"]],
-    ["regular", 1200, ["重命名", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "复制实例…", "将游戏设置应用到其他实例…", "升级游戏版本…", "发布为服务器整合包", "创建桌面快捷方式", "补全游戏文件", "删除实例"]],
-    ["wide", 1440, ["重命名", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "复制实例…", "将游戏设置应用到其他实例…", "升级游戏版本…", "发布为服务器整合包", "创建桌面快捷方式", "补全游戏文件", "删除实例"]],
+    ["compact", 1024, ["重命名", "固定到侧栏", "打开实例文件夹", "导出整合包…", "移动到其他游戏目录…", "复制实例…", "将游戏设置应用到其他实例…", "升级游戏版本…", "发布为服务器整合包…", "创建桌面快捷方式", "补全游戏文件", "删除实例"]],
+    ["regular", 1200, ["重命名", "打开实例文件夹", "导出整合包…", "移动到其他游戏目录…", "复制实例…", "将游戏设置应用到其他实例…", "升级游戏版本…", "发布为服务器整合包…", "创建桌面快捷方式", "补全游戏文件", "删除实例"]],
+    ["wide", 1440, ["重命名", "打开实例文件夹", "导出整合包…", "移动到其他游戏目录…", "复制实例…", "将游戏设置应用到其他实例…", "升级游戏版本…", "发布为服务器整合包…", "创建桌面快捷方式", "补全游戏文件", "删除实例"]],
   ])("%s 档：头图菜单的重命名、移动、补全与删除提前禁用，每项只写标签、原因放进悬停的提示气泡；F2 不进入改名", async (_tier, width, labels) => {
     vi.stubGlobal("innerWidth", width);
     instances = instances.map((i) => (i.id === ID ? { ...i, activity: "modifying" } : i));
@@ -957,7 +957,7 @@ describe("实例详情：新建还没落盘的实例", () => {
   it("头图菜单的「导出整合包」带原因禁用，点了不读导出预览、不开弹窗", async () => {
     await openPlaceholder("overview");
     click(button("更多操作"));
-    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "导出整合包");
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "导出整合包…");
     if (item === undefined) throw new Error("菜单里没有「导出整合包」");
     expect(item.getAttribute("aria-disabled")).toBe("true");
     expect(await reasonOf(item)).toBe("新建的实例尚未安装完成，完成后才能导出");
@@ -2014,7 +2014,7 @@ describe("实例详情：整合包的更新与回滚借安装中的占用", () =
 
 describe("实例详情：导出整合包入口", () => {
   function exportItem(): HTMLElement {
-    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "导出整合包");
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "导出整合包…");
     if (item === undefined) throw new Error("菜单里没有「导出整合包」");
     return item;
   }
@@ -2035,7 +2035,7 @@ describe("实例详情：导出整合包入口", () => {
     await open("overview");
     click(button("更多操作"));
     const labels = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(textOf);
-    expect(labels.indexOf("导出整合包")).toBe(labels.indexOf("打开实例文件夹") + 1);
+    expect(labels.indexOf("导出整合包…")).toBe(labels.indexOf("打开实例文件夹") + 1);
     expect(exportItem().getAttribute("aria-disabled")).toBeNull();
   });
 
@@ -2344,7 +2344,7 @@ describe("实例详情：整合包没导入完", () => {
     expect(reimportBody()).toBe(NOTE);
     expect(text()).not.toContain("缺少版本 JSON");
     click(button("更多操作"));
-    const exportItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "导出整合包");
+    const exportItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "导出整合包…");
     if (exportItem === undefined) throw new Error("菜单里没有「导出整合包」");
     act(() => {
       exportItem.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
@@ -2799,7 +2799,7 @@ describe("实例详情：损坏实例上进入存档、导出与移动的原因"
 
     click(button("更多操作"));
     for (const [label, reason] of [
-      ["导出整合包", expected.export],
+      ["导出整合包…", expected.export],
       ["移动到其他游戏目录…", expected.move],
     ]) {
       const item = menuItem(label);

@@ -54,10 +54,13 @@ export const HERO_COPY = {
   /** 升级游戏版本进行中，安装标签换成这一句。 */
   upgrading: (pct: string) => `升级中 ${pct}`,
   lastCrash: "上次崩溃",
+  /** 整合包的当前版本已被平台撤下，或被平台标记为恶意代码；详情在概览的整合包卡。 */
+  packTakenDown: "版本已撤下",
+  packMalware: "版本已标记为恶意",
   pin: "固定到侧栏",
   unpin: "从侧栏取消固定",
   openFolder: "打开实例文件夹",
-  exportModpack: "导出整合包",
+  exportModpack: "导出整合包…",
   moveInstance: "移动到其他游戏目录…",
   cloneInstance: "复制实例…",
   upgradeInstance: "升级游戏版本…",
