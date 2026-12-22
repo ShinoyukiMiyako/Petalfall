@@ -97,6 +97,11 @@
   opacity: 1;
 }
 
+/* 只给占位文字：已有的内容被省略号截掉尾巴，会看成内容就到这里 */
+.input:placeholder-shown:not(:focus) {
+  text-overflow: ellipsis;
+}
+
 .input:disabled {
   cursor: not-allowed;
 }

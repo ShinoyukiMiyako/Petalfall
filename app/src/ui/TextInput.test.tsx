@@ -223,6 +223,12 @@ describe("TextInput", () => {
     expect(css).toMatch(/:global\(\[data-sk-reduced\]\) \.clear:active > svg\s*\{\s*opacity:\s*0\.85;\s*\}/);
   });
 
+  it("省略号只给没聚焦时的占位文字，已有的内容不截出省略号", () => {
+    const css = readFileSync(resolve(__dirname, "TextInput.module.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const rules = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter(([, , body]) => body.includes("text-overflow"));
+    expect(rules.map(([, selector, body]) => [selector.trim(), body.trim()])).toEqual([[".input:placeholder-shown:not(:focus)", "text-overflow: ellipsis;"]]);
+  });
+
   it("只读与禁用时不出现清空按钮", () => {
     mount(
       <>
