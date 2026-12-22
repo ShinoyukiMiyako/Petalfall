@@ -612,11 +612,11 @@ describe("SegmentedControl", () => {
     expect(/--sk-r-xs: (\d+)px;/.exec(tokens)?.[1]).toBe(String(SEGMENT_THUMB_RADIUS));
   });
 
-  it("计数槽按位数定宽、右对齐；计数未到时传 null 先占住槽位，名称里不带计数", () => {
+  it("计数槽按位数定宽，数字左对齐紧跟标签；计数未到时传 null 先占住槽位，名称里不带计数", () => {
     const css = cssOf("SegmentedControl.module.css");
     const count = ruleOf(css, ".count");
     expect(count).toContain("min-width: calc(var(--segment-count-digits) * 1ch);");
-    expect(count).toContain("text-align: end;");
+    expect(count).toContain("text-align: start;");
     expect(count).toContain("font-variant-numeric: tabular-nums;");
 
     function Library({ counts, digits }: { counts: number[] | null; digits?: number }) {

@@ -243,7 +243,7 @@ describe("行内元信息", () => {
     expect(() => rowMeta(task("q"), ctx())).toThrow("没有队列位次");
   });
 
-  it("已完成：写这一次尝试跨批次的实际传输量，用时从开始运行算起、不含排队等待；右侧相对时间", () => {
+  it("已完成：写这一次尝试跨批次的实际传输量，用时从开始运行算起、不含排队等待；结束时刻写相对时间", () => {
     // 加入队列 90 秒后才开始跑，跑了 20 秒；最后一批只有 2 MB，累计传了 50 MB
     const done = task("d", { status: "done", createdAt: T0, startedAt: T0 + 90_000, finishedAt: T0 + 110_000, bytes: 2 * MB, totalBytes: 2 * MB, doneBytes: 52_400_000, transferredBytes: 52_400_000 });
     expect(rowMeta(done, ctx({ now: T0 + 5 * 60_000 + 110_000 }))).toEqual({ left: "50.0 MB · 用时 20 秒", right: "5 分钟前", danger: false });

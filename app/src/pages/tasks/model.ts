@@ -257,6 +257,7 @@ export function totalEtaSpeed(history: readonly ThroughputSample[], current: num
 
 export interface RowMeta {
   left: string;
+  /** 进行中的行靠右；已结束的行是结束时刻，接在左侧后面。 */
   right: string;
   /** 左侧是失败原因，用危险色。 */
   danger: boolean;

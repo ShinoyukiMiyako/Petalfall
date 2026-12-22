@@ -287,6 +287,20 @@ describe("下载任务页：历史", () => {
     expect(nav.route).toEqual({ page: "instance", id: "生存", tab: "overview" });
   });
 
+  it("结束时刻接在左侧内容后面、单独成段，失败原因的危险色与截断都不带上它；行尾有没有按钮写法相同", async () => {
+    bootOverrides(ipc, { journal: HISTORY });
+    await mount();
+    const meta = (title: string) => {
+      const line = row(title).querySelector<HTMLElement>(`.${styles.rowMeta}`);
+      if (line === null) throw new Error(`「${title}」没有元信息行`);
+      return { ended: line.hasAttribute("data-ended"), parts: [...line.children].map((c) => c.textContent) };
+    };
+    // 失败行带「重试」与「查看实例」，已取消与 Java 两行没有按钮
+    expect(meta("安装 1.21.1")).toEqual({ ended: true, parts: ["失败：网络连接失败", " · 30 秒前"] });
+    expect(meta("安装 1.20.1").parts[0]).toBe("取消于 37%");
+    expect(meta("下载 Java done-java")).toEqual({ ended: true, parts: ["50.0 MB · 用时 50 秒", " · 4 分钟前"] });
+  });
+
   it("清除已结束：不确认，记录全部清掉回到空状态，并写回任务日志", async () => {
     bootOverrides(ipc, { journal: HISTORY });
     await mount();
@@ -1126,6 +1140,8 @@ describe("下载任务页：进行中", () => {
 
     // 从 0 开始传：第一条事件的已下大小立即换上，不停在 0 B；剩余时间按这一刻的速度估（剩 90 MB / 4 MB/s）
     progress(10 * MB, 4 * MB);
+    // 进行中的行速度与剩余时间仍靠右，不接在已下大小后面
+    expect(row("Java 8").querySelector(`.${styles.rowMeta}`)?.hasAttribute("data-ended")).toBe(false);
     expect(shown()).toEqual(["10.0 MB / 100 MB4.0 MB/s · 约 25 秒", "10.0 MB", "剩余 90.0 MB · 约 25 秒"]);
     // 窗口里还没有采到这一次的速度，估速跟着瞬时速度走：已下大小没换字，剩余时间也不跟着跳（照算会是约 45 秒）
     await advance(100);
