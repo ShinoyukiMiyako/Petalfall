@@ -30,14 +30,16 @@ import { Textarea } from "../../../ui/Textarea";
 import { TextInput } from "../../../ui/TextInput";
 import { Toggle } from "../../../ui/Toggle";
 import { Tooltip } from "../../../ui/Tooltip";
+import { UnsavedMark } from "../../../ui/UnsavedMark";
 import { parseDimension, RESOLUTION_PRESETS } from "../../instance/model";
 import { brokenBlockReason, useInstanceOps } from "../../instance/ops";
 import { RestoreSettingsDialog } from "../../instance/RestoreSettingsDialog";
 import { SHARE_SETTINGS_COPY } from "../../instance/share-settings-copy";
 import { ShareSettingsModal } from "../../instance/ShareSettingsModal";
-import { LAUNCH_DEFAULTS_COPY as c, saveFailed, ISOLATION_COPY, ISOLATION_OPTIONS, isolationConfirmBody, LOAD_COPY, MEMORY_COPY, NEW_INSTANCE_COPY, RECOMMENDED_ISOLATION } from "../copy";
+import { LAUNCH_DEFAULTS_COPY as c, saveFailed, ISOLATION_COPY, ISOLATION_OPTIONS, isolationConfirmBody, LOAD_COPY, MEMORY_COPY, NEW_INSTANCE_COPY, RECOMMENDED_ISOLATION, UNSAVED_LABEL } from "../copy";
 import { isolationLeavers, isolationMovers, overAvailable, sharedSavesPath } from "../game-model";
 import { InstanceStack } from "../InstanceStack";
+import { dropSavedDraft, useLaunchDraft } from "../launch-drafts";
 import { useLoadedSettings } from "../SettingsGate";
 import { useSettingWrite, type SettingWrite } from "../write";
 import s from "../settings.module.css";
@@ -472,20 +474,25 @@ function DefaultWindowCard() {
   const settings = useLoadedSettings();
   const actions = useLauncherActions();
   const fullscreen = useSettingWrite(settings.defaultFullscreen, c.fullscreen, (defaultFullscreen) => actions.updateSettings({ defaultFullscreen }));
-  const resolution = useSettingWrite(settings.defaultResolution, c.size, (defaultResolution) =>
-    actions.updateSettings(defaultResolution === null ? { clearDefaultResolution: true } : { defaultResolution }),
-  );
+  const [draft, setDraft] = useLaunchDraft("windowSize");
+  const resolution = useSettingWrite(settings.defaultResolution, c.size, async (defaultResolution) => {
+    await actions.updateSettings(defaultResolution === null ? { clearDefaultResolution: true } : { defaultResolution });
+    // 写入失败时上一行抛出，草稿留着
+    dropSavedDraft("windowSize", draft);
+  });
   const current = resolution.value;
   const preset = presets.find((p) => p.width === current?.width && p.height === current.height);
-  const [draft, setDraft] = useState<{ width: string; height: string } | null>(null);
   const width = draft?.width ?? String(current?.width ?? 1280);
   const height = draft?.height ?? String(current?.height ?? 720);
   const w = parseDimension(width, DIMENSION_LIMITS);
   const h = parseDimension(height, DIMENSION_LIMITS);
+  // 和已保存的比，不和 resolution 正在写入的比：写完之前仍算未保存
+  const saved = settings.defaultResolution;
+  const dirty = draft !== null && (saved === null || w !== saved.width || h !== saved.height);
   const save = () => {
-    if (w === null || h === null) return;
+    // 输入框里按 Enter 也走这里：没有改动时与保存按钮一样不动作
+    if (w === null || h === null || !dirty || resolution.pending) return;
     resolution.set({ width: w, height: h });
-    setDraft(null);
   };
   const change = (key: string) => {
     if (key === "custom") {
@@ -504,7 +511,7 @@ function DefaultWindowCard() {
 
   return (
     <Card>
-      <CardHeader title={c.window} subtitle={c.priority} icon="monitor" />
+      <CardHeader title={c.window} subtitle={c.priority} icon="monitor" actions={<UnsavedMark dirty={dirty} label={UNSAVED_LABEL} />} />
       <SettingRow title={c.fullscreen}>
         <Toggle ariaLabel={c.fullscreen} checked={fullscreen.value} onChange={fullscreen.set} />
       </SettingRow>
@@ -521,7 +528,7 @@ function DefaultWindowCard() {
             <TextInput className={s.dimension} size="sm" inputMode="numeric" aria-label={c.width} value={width} invalid={w === null} onChange={(width) => setDraft({ width, height })} onEnter={save} />
             <span aria-hidden>×</span>
             <TextInput className={s.dimension} size="sm" inputMode="numeric" aria-label={c.height} value={height} invalid={h === null} onChange={(height) => setDraft({ width, height })} onEnter={save} />
-            <Button size="sm" disabledReason={w === null || h === null ? c.invalidSize : undefined} loading={resolution.pending} onClick={save}>
+            <Button size="sm" disabled={!dirty} focusableWhenDisabled disabledReason={w === null || h === null ? c.invalidSize : undefined} loading={resolution.pending} onClick={save}>
               {c.saveSize}
             </Button>
           </div>
@@ -565,15 +572,18 @@ function GlobalLaunchArgsCard() {
   const actions = useLauncherActions();
   const run = useRunner();
   const stack = useReflow<HTMLDivElement>();
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useLaunchDraft("jvmArgs");
   const [saving, setSaving] = useState(false);
-  const text = draft ?? globalJvmArgs.map(argumentText).join("\n");
+  const savedText = globalJvmArgs.map(argumentText).join("\n");
+  const text = draft ?? savedText;
   const parsed = parseArguments(text);
+  // 两边都按解析后的参数比：只差空白、换行不算改动
+  const dirty = draft !== null && (parsed === null || JSON.stringify(parsed) !== JSON.stringify(parseArguments(savedText)));
   const save = async () => {
-    if (parsed === null) return;
+    if (parsed === null || !dirty) return;
     setSaving(true);
     const result = await run(() => actions.updateSettings({ globalJvmArgs: parsed }), saveFailed(c.jvm));
-    if (result.ok) setDraft(null);
+    if (result.ok) dropSavedDraft("jvmArgs", draft);
     setSaving(false);
   };
 
@@ -600,13 +610,13 @@ function GlobalLaunchArgsCard() {
 
   return (
     <Card>
-      <CardHeader title={c.launch} icon="terminal" />
+      <CardHeader title={c.launch} icon="terminal" actions={<UnsavedMark dirty={dirty} label={UNSAVED_LABEL} />} />
       <div className={s.cardBody}>
         <span className={s.subheading}>{c.jvm}</span>
         <span className={s.mutedText}>{c.argsDesc}</span>
         <Textarea mono aria-label={c.jvm} value={text} invalid={parsed === null} disabled={saving} onChange={setDraft} />
         <div className={s.inlineActions}>
-          <Button size="sm" loading={saving} disabledReason={parsed === null ? c.invalidArgs : undefined} onClick={() => void save()}>{c.saveArgs}</Button>
+          <Button size="sm" loading={saving} disabled={!dirty} focusableWhenDisabled disabledReason={parsed === null ? c.invalidArgs : undefined} onClick={() => void save()}>{c.saveArgs}</Button>
           <Button size="sm" variant="ghost" disabled={saving || draft === null} onClick={() => setDraft(null)}>{c.reset}</Button>
         </div>
       </div>

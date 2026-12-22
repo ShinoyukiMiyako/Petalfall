@@ -11,7 +11,7 @@ import { useNav } from "../../shell/shell";
 import { SETTINGS_SECTIONS, type PageProps, type SettingsSection } from "../../state/route";
 import { EntranceBlock, NAV_ANCHOR_ATTR, Page } from "../../ui/Page";
 import { PageHeader } from "../../ui/PageHeader";
-import { settingsSubtitle, SETTINGS_TITLE } from "./copy";
+import { gameSettingsSubtitle, settingsSubtitle, SETTINGS_TITLE } from "./copy";
 import { SettingsNav } from "./SettingsNav";
 import { AboutSection } from "./sections/About";
 import { AppearanceSection } from "./sections/Appearance";
@@ -47,6 +47,7 @@ export default function SettingsPage({ route }: PageProps<"settings">) {
   // 不含插件系统的构建（测试版、正式版）没有「插件」分区：路由指到它时按常规显示
   const section: SettingsSection = requested === "plugins" && !pluginsAvailable(buildInfo()) ? "general" : requested;
   const Body = SECTION_BODY[section];
+  const subtitle = section === "game" ? gameSettingsSubtitle : settingsSubtitle;
   // 配置的加载门放在按分区换掉的面板外面：换分区时面板重挂，门不跟着从头计时
   const load = useSettingsLoad();
 
@@ -63,7 +64,7 @@ export default function SettingsPage({ route }: PageProps<"settings">) {
 
   return (
     <Page aria-labelledby="settings-title">
-      <PageHeader title={SETTINGS_TITLE} titleId="settings-title" subtitle={settingsSubtitle(SETTINGS_SECTION_LABEL[section])} />
+      <PageHeader title={SETTINGS_TITLE} titleId="settings-title" subtitle={subtitle(SETTINGS_SECTION_LABEL[section])} />
       <EntranceBlock className={s.layout} {...{ [NAV_ANCHOR_ATTR]: "" }}>
         <SettingsNav section={section} onSelect={select} />
         {/*

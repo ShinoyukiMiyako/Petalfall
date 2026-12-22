@@ -2,12 +2,10 @@
 // 写到一半的命令不该被存下来，更不该在下一次启动时被执行。
 // 两张卡读写同一份文件、各自只提交自己那几项；一张保存后整份重读，另一张没保存的草稿不能被冲掉，所以草稿只跟着自己那几项的值换。
 
-import { AnimatePresence, motion, useReducedMotionConfig } from "framer-motion";
 import { useState, type KeyboardEvent } from "react";
 import { ACTION_ERROR } from "../../copy/flows";
 import { commandValue, envText, parseEnvText, type EnvProblem } from "../../domain/launch-hooks";
 import type { LoadingView } from "../../lib/loading-gate";
-import { popMark } from "../../lib/motion";
 import { useReflow } from "../../lib/reflow";
 import { useRunner } from "../../shell/useRunner";
 import { useLauncherActions } from "../../state/launcher";
@@ -22,9 +20,9 @@ import { Checkbox } from "../../ui/Checkbox";
 import { Field } from "../../ui/Field";
 import { Loadable } from "../../ui/Loadable";
 import { Skeleton } from "../../ui/Skeleton";
-import { Tag } from "../../ui/Tag";
 import { Textarea } from "../../ui/Textarea";
 import { TextInput } from "../../ui/TextInput";
+import { UnsavedMark } from "../../ui/UnsavedMark";
 import { LAUNCH_HOOKS_COPY, SETTINGS_COPY } from "./copy";
 import shared from "./instance.module.css";
 import styles from "./LaunchHooksCards.module.css";
@@ -52,22 +50,6 @@ export function LaunchHooksCards({ id, hooks, locked, view }: LaunchHooksCardsPr
       <CommandsCard id={id} saved={saved} locked={locked} view={view} />
       <EnvCard id={id} saved={saved} locked={locked} view={view} />
     </>
-  );
-}
-
-/** 卡头右侧的「未保存」标签：改出未保存的内容时弹出，保存或放弃后淡出。 */
-function UnsavedMark({ dirty }: { dirty: boolean }) {
-  const reduced = useReducedMotionConfig() === true;
-  return (
-    <AnimatePresence>
-      {dirty && (
-        <motion.span key="unsaved" {...(reduced ? popMark.reduced : popMark.tag)}>
-          <Tag tone="warn" size="sm">
-            {SETTINGS_COPY.unsaved}
-          </Tag>
-        </motion.span>
-      )}
-    </AnimatePresence>
   );
 }
 
@@ -116,7 +98,7 @@ function CommandsCard({ id, saved, locked, view }: { id: string; saved: LaunchHo
 
   return (
     <Card padding="lg">
-      <CardHeader icon="zap" title={LAUNCH_HOOKS_COPY.commandsTitle} subtitle={LAUNCH_HOOKS_COPY.commandsSubtitle} actions={<UnsavedMark dirty={dirty} />} />
+      <CardHeader icon="zap" title={LAUNCH_HOOKS_COPY.commandsTitle} subtitle={LAUNCH_HOOKS_COPY.commandsSubtitle} actions={<UnsavedMark dirty={dirty} label={SETTINGS_COPY.unsaved} />} />
       <Loadable view={view} skeleton={<CommandsSkeleton />}>
         {() => {
           if (draft === null || saved === null) throw new Error("命令卡：读到启动前后命令的那一次渲染里草稿必定已就位");
@@ -218,7 +200,7 @@ function EnvCard({ id, saved, locked, view }: { id: string; saved: LaunchHooksDt
 
   return (
     <Card padding="lg">
-      <CardHeader icon="sliders" title={LAUNCH_HOOKS_COPY.envTitle} subtitle={LAUNCH_HOOKS_COPY.envSubtitle} actions={<UnsavedMark dirty={dirty} />} />
+      <CardHeader icon="sliders" title={LAUNCH_HOOKS_COPY.envTitle} subtitle={LAUNCH_HOOKS_COPY.envSubtitle} actions={<UnsavedMark dirty={dirty} label={SETTINGS_COPY.unsaved} />} />
       <Loadable view={view} skeleton={<EnvSkeleton />}>
         {() => {
           if (draft === null || parsed === null || base === null) throw new Error("环境变量卡：读到启动前后命令的那一次渲染里草稿必定已就位");

@@ -9,6 +9,8 @@ import type * as zh from "./general-copy.zh-CN";
 export const SETTINGS_TITLE = "Settings";
 export const SETTINGS_NAV_LABEL = "Settings sections";
 export const settingsSubtitle = (section: string) => `${section} · Changes apply immediately`;
+export const UNSAVED_LABEL = "Unsaved";
+export const gameSettingsSubtitle = (section: string) => `${section} · Most changes apply immediately; items marked “${UNSAVED_LABEL}” apply once saved`;
 
 export const saveFailed = (name: string) => `Couldn't save “${name}”`;
 

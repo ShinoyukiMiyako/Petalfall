@@ -12,6 +12,10 @@ import type { UpdateInfo } from "../../state/updater/machine";
 export const SETTINGS_TITLE = "设置";
 export const SETTINGS_NAV_LABEL = "设置分区";
 export const settingsSubtitle = (section: string) => `${section} · 更改立即生效`;
+/** 卡头上的标签：这张卡有改动还没保存。 */
+export const UNSAVED_LABEL = "未保存";
+/** 「游戏」分区里的启动参数与窗口尺寸要点保存，副标题另写。 */
+export const gameSettingsSubtitle = (section: string) => `${section} · 多数更改立即生效，标有「${UNSAVED_LABEL}」的内容需保存后生效`;
 
 /** 单项写入失败的通知标题；正文由外层给出原因。 */
 export const saveFailed = (name: string) => `无法保存「${name}」`;

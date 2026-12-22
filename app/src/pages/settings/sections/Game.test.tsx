@@ -24,7 +24,9 @@ import { render, stepFrames, stubMatchMedia, stubResizeObserver } from "../../..
 import type { IpcRecorder } from "../../../test/fake-bridge";
 import { callsOf, deferred, memoryAdviceDto, resetRecorder, settle } from "../../../test/launcher";
 import { SETTINGS_COMMANDS, SettingsCommandsProvider, type SettingsCommands } from "../commands";
+import { LAUNCH_DEFAULTS_COPY as launchCopy } from "../copy";
 import SettingsPage from "../index";
+import { resetLaunchDrafts } from "../launch-drafts";
 import s from "../settings.module.css";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -106,6 +108,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   resetMocks();
   resetRecorder(ipc);
+  resetLaunchDrafts();
   stubResizeObserver();
   stubMatchMedia(false);
   stubCanvas();
@@ -550,6 +553,150 @@ describe("游戏 · 新实例默认设置管理", () => {
     await wait(LOADING_DELAY_MS);
     expect(newInst.querySelector('[aria-busy="true"]')).toBeNull();
     expect(newInst.textContent).toContain("暂无默认设置，可从已有实例提取保存。");
+  });
+});
+
+describe("游戏 · 要点保存的启动参数与窗口尺寸", () => {
+  const argsCard = () => card(launchCopy.launch);
+  const windowCard = () => card(launchCopy.window);
+  const marked = (root: HTMLElement) => root.textContent?.includes("未保存") === true;
+  const saveDisabled = (root: HTMLElement, label: string) => buttonIn(root, label).getAttribute("aria-disabled") === "true";
+
+  function field(label: string): HTMLInputElement | HTMLTextAreaElement {
+    const found = [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")].find((el) => el.getAttribute("aria-label") === label);
+    if (found === undefined) throw new Error(`找不到输入框「${label}」`);
+    return found;
+  }
+
+  function type(label: string, value: string) {
+    const input = field(label);
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")?.set;
+    if (setter === undefined) throw new Error("输入框没有赋值方法");
+    act(() => {
+      setter.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  async function pressEnter(label: string) {
+    act(() => {
+      field(label).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await flush();
+  }
+
+  const sizeSelect = () => {
+    const found = windowCard().querySelector<HTMLButtonElement>(`button[aria-label="${launchCopy.size}"]`);
+    if (found === null) throw new Error("找不到窗口尺寸下拉框");
+    return found;
+  };
+
+  async function pickSize(label: string) {
+    await click(sizeSelect());
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) => el.textContent?.trim() === label);
+    if (option === undefined) throw new Error(`找不到窗口尺寸「${label}」`);
+    await click(option);
+  }
+
+  async function goTo(route: Parameters<NavApi["go"]>[0]) {
+    act(() => nav.go(route));
+    await flush();
+  }
+
+  /** 标签淡出走完。 */
+  const settleMark = () => stepFrames(30);
+
+  it("副标题说明有内容要保存后才生效，其他分区仍写更改立即生效", async () => {
+    await mountGame();
+    expect(document.querySelector("header p")?.textContent).toBe("游戏 · 多数更改立即生效，标有「未保存」的内容需保存后生效");
+    await goTo({ page: "settings", section: "storage" });
+    expect(document.querySelector("header p")?.textContent).toMatch(/ · 更改立即生效$/);
+  });
+
+  it("JVM 参数：没有改动时不能保存；改了之后换分区再回来，内容与标签都在；保存写入解析后的参数，标签消失", async () => {
+    await mountGame();
+    expect([marked(argsCard()), saveDisabled(argsCard(), launchCopy.saveArgs)]).toEqual([false, true]);
+
+    type(launchCopy.jvm, '-Xms1G "-Da=one two"');
+    expect([marked(argsCard()), saveDisabled(argsCard(), launchCopy.saveArgs)]).toEqual([true, false]);
+    expect(marked(windowCard())).toBe(false);
+
+    await goTo({ page: "settings", section: "storage" });
+    await goTo({ page: "settings", section: "game" });
+    expect(field(launchCopy.jvm).value).toBe('-Xms1G "-Da=one two"');
+    expect(marked(argsCard())).toBe(true);
+
+    await click(buttonIn(argsCard(), launchCopy.saveArgs));
+    await settleMark();
+    expect(callsOf(ipc, "update_config")).toEqual([{ globalJvmArgs: ["-Xms1G", "-Da=one two"] }]);
+    expect([marked(argsCard()), saveDisabled(argsCard(), launchCopy.saveArgs)]).toEqual([false, true]);
+
+    // 只把空格换成换行，解析出来的参数不变
+    type(launchCopy.jvm, '-Xms1G\n"-Da=one two"\n');
+    expect([marked(argsCard()), saveDisabled(argsCard(), launchCopy.saveArgs)]).toEqual([false, true]);
+  });
+
+  it("JVM 参数：引号没配对时算未保存、不能保存；重置后回到已保存的值，换分区再回来也不再出现", async () => {
+    await mountGame();
+    type(launchCopy.jvm, '"-Da=one');
+    expect([marked(argsCard()), saveDisabled(argsCard(), launchCopy.saveArgs)]).toEqual([true, true]);
+
+    await click(buttonIn(argsCard(), launchCopy.reset));
+    await settleMark();
+    expect([field(launchCopy.jvm).value, marked(argsCard())]).toEqual(["", false]);
+
+    await goTo({ page: "settings", section: "storage" });
+    await goTo({ page: "settings", section: "game" });
+    expect([field(launchCopy.jvm).value, marked(argsCard())]).toEqual(["", false]);
+    expect(callsOf(ipc, "update_config")).toEqual([]);
+  });
+
+  it("窗口尺寸：没有改动时按 Enter 不写入；选了自定义就算未保存，离开设置页再回来仍在；按 Enter 保存后标签消失", async () => {
+    await mountGame();
+    await pressEnter(launchCopy.width);
+    expect(callsOf(ipc, "update_config")).toEqual([]);
+    expect([marked(windowCard()), saveDisabled(windowCard(), launchCopy.saveSize)]).toEqual([false, true]);
+
+    await pickSize(launchCopy.custom);
+    expect([marked(windowCard()), saveDisabled(windowCard(), launchCopy.saveSize)]).toEqual([true, false]);
+    type(launchCopy.width, "1000");
+
+    await goTo({ page: "home" });
+    expect(document.querySelector("textarea")).toBeNull();
+    await goTo({ page: "settings", section: "game" });
+    expect([field(launchCopy.width).value, field(launchCopy.height).value, sizeSelect().textContent?.trim()]).toEqual(["1000", "720", launchCopy.custom]);
+    expect(marked(windowCard())).toBe(true);
+
+    await pressEnter(launchCopy.width);
+    await settleMark();
+    expect(callsOf(ipc, "update_config")).toEqual([{ defaultResolution: { width: 1000, height: 720 } }]);
+    expect([marked(windowCard()), saveDisabled(windowCard(), launchCopy.saveSize)]).toEqual([false, true]);
+
+    await pressEnter(launchCopy.width);
+    expect(callsOf(ipc, "update_config")).toHaveLength(1);
+  });
+
+  it("窗口尺寸：改到一半选了预设，草稿丢掉，写入的是预设", async () => {
+    await mountGame();
+    type(launchCopy.width, "1000");
+    await pickSize("1920 × 1080");
+    await settleMark();
+    expect(callsOf(ipc, "update_config")).toEqual([{ defaultResolution: { width: 1920, height: 1080 } }]);
+    expect([field(launchCopy.width).value, field(launchCopy.height).value, marked(windowCard())]).toEqual(["1920", "1080", false]);
+  });
+
+  it("保存失败：两张卡的草稿与标签都留着，可以再存", async () => {
+    await mountGame();
+    ipc.overrides.set("update_config", () => {
+      throw new IpcError("io", "配置写入失败");
+    });
+    type(launchCopy.width, "1000");
+    type(launchCopy.jvm, "-Xms1G");
+    await click(buttonIn(windowCard(), launchCopy.saveSize));
+    await click(buttonIn(argsCard(), launchCopy.saveArgs));
+    await settleMark();
+    expect([field(launchCopy.width).value, marked(windowCard()), saveDisabled(windowCard(), launchCopy.saveSize)]).toEqual(["1000", true, false]);
+    expect([field(launchCopy.jvm).value, marked(argsCard()), saveDisabled(argsCard(), launchCopy.saveArgs)]).toEqual(["-Xms1G", true, false]);
   });
 });
 

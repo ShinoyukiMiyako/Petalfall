@@ -16,6 +16,8 @@ export const {
   SETTINGS_TITLE,
   SETTINGS_NAV_LABEL,
   settingsSubtitle,
+  UNSAVED_LABEL,
+  gameSettingsSubtitle,
   saveFailed,
   aboutHint,
   aboutUpdateHint,
