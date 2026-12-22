@@ -270,6 +270,11 @@ export const DISK_USAGE_TEXT = {
   cacheTitle: `Clear ${APP_NAME_EN} cache?`,
   cacheConfirm: "Clear cache",
   cacheDone: `${APP_NAME_EN} cache cleared`,
+  cacheSkipped: (count: number) => (count === 1 ? "1 cache folder wasn't cleared" : `${count} cache folders weren't cleared`),
+  cacheSkippedLine: {
+    linked: (path: string) => `${path}: this folder is a directory junction or symbolic link`,
+    protected: (path: string) => `${path}: this folder overlaps with instance, world, or similar folders`,
+  },
   cacheFailed: `Couldn't clear ${APP_NAME_EN} cache`,
   cacheBody: (bytes: number) => `About ${formatBytes(bytes)} of cached files will be deleted permanently. Files will be downloaded again as needed.`,
   unusedTitle: "Unused files",

@@ -4,6 +4,7 @@
 //! （[`crate::commands::instances::ScopedLocks::sweep`]）：目录里有安装、补全、启动、运行中的游戏等在做时报
 //! `instance_busy`，清理期间这些事报 `game_dir_cleaning`；门面在占住之后按此刻的盘面重算哪些文件没人用。
 
+use petalfall_core::disk_usage::{CacheSkipReason, CleanCacheOutcome, SkippedCacheDir};
 use petalfall_core::{
     CleanupOutcome, DiskUsage, InstanceUsage, UnresolvedKind, UnresolvedReason, UnresolvedVersion,
     UnusedFiles,
@@ -81,6 +82,15 @@ pub(crate) async fn disk_usage_with(facade: &Facade) -> Result<DiskUsageDto, Com
 pub struct CleanCacheResultDto {
     pub files: u64,
     pub bytes: u64,
+    /// 没有清理的目录。
+    pub skipped: Vec<SkippedCacheDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SkippedCacheDto {
+    pub path: String,
+    /// `linked`：是目录联接或符号链接；`protected`：与实例、存档、备份、账户等目录互相包含。
+    pub reason: &'static str,
 }
 
 /// 清理后重选材质源：从本机版本抽出来的材质也在缓存里，要重新抽一份。
@@ -101,11 +111,25 @@ async fn clean_launcher_cache_with(
 ) -> Result<CleanCacheResultDto, CommandError> {
     let snapshot = facade.snapshot().await;
     let _sweep = locks.in_dir(snapshot.game_dir()).sweep()?;
-    let result = snapshot.clean_launcher_cache().await?;
-    Ok(CleanCacheResultDto {
-        files: result.files,
-        bytes: result.bytes,
-    })
+    Ok(clean_cache_dto(snapshot.clean_launcher_cache().await?))
+}
+
+fn clean_cache_dto(outcome: CleanCacheOutcome) -> CleanCacheResultDto {
+    CleanCacheResultDto {
+        files: outcome.files,
+        bytes: outcome.bytes,
+        skipped: outcome
+            .skipped
+            .into_iter()
+            .map(|SkippedCacheDir { path, reason }| SkippedCacheDto {
+                path: path.display().to_string(),
+                reason: match reason {
+                    CacheSkipReason::Linked => "linked",
+                    CacheSkipReason::Protected => "protected",
+                },
+            })
+            .collect(),
+    }
 }
 
 /// 删除当前游戏目录里没有任何版本在用的库文件与资源文件。
@@ -277,9 +301,32 @@ mod tests {
             .unwrap();
         assert_eq!(
             serde_json::to_value(done).unwrap(),
-            json!({"files": 1, "bytes": 3})
+            json!({"files": 1, "bytes": 3, "skipped": []})
         );
         assert!(!exists(&retry));
+    }
+
+    #[test]
+    fn skipped_cache_directories_carry_their_reason() {
+        let skipped = |path: &str, reason| SkippedCacheDir {
+            path: PathBuf::from(path),
+            reason,
+        };
+        let dto = clean_cache_dto(CleanCacheOutcome {
+            files: 0,
+            bytes: 0,
+            skipped: vec![
+                skipped("modpacks", CacheSkipReason::Linked),
+                skipped("meta", CacheSkipReason::Protected),
+            ],
+        });
+        assert_eq!(
+            serde_json::to_value(dto).unwrap()["skipped"],
+            json!([
+                {"path": "modpacks", "reason": "linked"},
+                {"path": "meta", "reason": "protected"},
+            ])
+        );
     }
 
     /// 界面拿到的形状：实例、各项字节数与可清理的文件；有版本推不出用到的文件时可清理为 null、列出这些版本。
