@@ -655,6 +655,30 @@ async fn unmounting_from_a_folder_linked_to_the_pool_is_refused_and_keeps_every_
     }
 }
 
+/// 实例页上的移除走的是另一条路，同样不能碰池里的主文件；只挂载了这个包的实例照常移除自己的那一份。
+#[tokio::test]
+async fn removing_on_the_instance_page_keeps_the_pool_file() {
+    for kind in [PackKind::ResourcePack, PackKind::Shader] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (pf, pool) = folder_linked_to_the_pool(tmp.path(), kind).await;
+        let Err(CoreError::PackFolderIsPool { instances, .. }) =
+            pf.remove_pack("a", kind, "p.zip", Remove).await
+        else {
+            panic!("没有拒绝移除池里的主文件");
+        };
+        assert_eq!(instances, ["a"]);
+        assert_eq!(fs::read(&pool).unwrap(), b"pack");
+
+        pf.remove_pack("b", kind, "p.zip", Remove).await.unwrap();
+        let own = pf
+            .version_dir("b")
+            .join(crate::pack_folder(kind))
+            .join("p.zip");
+        assert!(!own.exists());
+        assert_eq!(fs::read(&pool).unwrap(), b"pack");
+    }
+}
+
 /// 点名了实例还是只从共享池移除，文件都只有一份，移走后实例里也不再有，启用项一起清理。
 #[tokio::test]
 async fn removing_from_the_pool_reaches_the_folder_linked_to_it() {

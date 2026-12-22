@@ -97,6 +97,17 @@ async fn canonical(path: &Path) -> Result<PathBuf> {
 }
 
 impl Petalfall {
+    /// 这个工作目录的包文件夹就是共享池：玩家把它联接到了池里，移走其中的文件就是移走池里的主文件。
+    pub(crate) async fn pack_folder_is_pool(
+        &self,
+        working_dir: &Path,
+        kind: petalfall_instance::PackKind,
+    ) -> Result<bool> {
+        let folder = crate::pack_folder(kind);
+        let own = canonical(&working_dir.join(folder)).await?;
+        Ok(own == canonical(&catalog::pool_root(self.game_dir()).join(folder)).await?)
+    }
+
     async fn inspect_resources(&self) -> Result<()> {
         match self.guard_game_dir(GuardMode::Inspect).await? {
             GameDirCheck::Ready | GameDirCheck::Absent => Ok(()),
