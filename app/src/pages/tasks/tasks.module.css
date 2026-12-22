@@ -417,6 +417,17 @@
   white-space: nowrap;
 }
 
+/* 已结束的行：结束时刻接在左侧内容后面，不靠右。这些行尾部的按钮有无、宽窄不一，靠右时每行的时刻停在不同的位置 */
+.rowMeta[data-ended] {
+  justify-content: flex-start;
+  gap: 0;
+}
+
+/* 分隔号前后的空格在元素边上，要照原样留着 */
+.rowMeta[data-ended] .rowMetaRight {
+  white-space: pre;
+}
+
 .tile {
   position: relative;
   display: grid;
