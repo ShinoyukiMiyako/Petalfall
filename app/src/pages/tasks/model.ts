@@ -424,8 +424,11 @@ export function overviewRemaining(o: Overview, downloaded: number, speedForEta: 
 // ---------------------------------------------------------------- 吞吐曲线
 
 export interface ChartGeometry {
+  /** 还没有采样时两条路径都是空串，什么也不画。 */
   line: string;
   area: string;
+  /** 窗口里最大的一个采样，标在曲线右上。不取纵轴上限：上限至少有 CHART_MIN_CEILING_BPS，峰值滑出后又是慢慢回落的，两者都没有真的跑到过。 */
+  peak: number;
   /** 采满一个窗口且全部为 0：曲线贴底，改为显示「最近 N 秒没有下载流量」。 */
   idle: boolean;
 }
@@ -440,20 +443,21 @@ export function chartCeiling(previous: number | null, totals: readonly number[])
 }
 
 /**
- * 最近的总速度曲线：画 THROUGHPUT_KEPT 个点，不足时左侧补 0，点距 CHART_STEP。最新的一个在视图右缘外一格，最旧的一个在左缘：
+ * 最近的总速度曲线：最多画 THROUGHPUT_KEPT 个点，点距 CHART_STEP，靠右排。最新的一个在视图右缘外一格，采满时最旧的一个在左缘：
  * 调用方让整条曲线在一个采样间隔里向左滑一格、新采样到时复位，最新的那个就从右缘外滑进来，曲线连续地走，不是每秒整条跳一格。
- * 补的 0 只是画图用的：采样从进页才开始，更早有没有流量不知道，窗口没采满就不能说这段时间没有流量。
+ * 没采满时左侧空着不画：采样从进页才开始，更早有没有流量不知道，补成 0 看起来就像那段时间没有流量。
  */
 export function chartGeometry(totals: readonly number[], ceiling: number): ChartGeometry {
   const drawn = totals.slice(-THROUGHPUT_KEPT);
   if (drawn.some((v) => v > ceiling)) throw new Error(`纵轴上限 ${ceiling} 低于要画的采样，曲线会画出视图`);
-  const padded = [...Array<number>(THROUGHPUT_KEPT - drawn.length).fill(0), ...drawn];
+  if (drawn.length === 0) return { line: "", area: "", peak: 0, idle: false };
+  const first = THROUGHPUT_KEPT - drawn.length;
+  const x = (i: number) => (i * CHART_STEP).toFixed(2);
   const { height, peak } = CHART_VIEW;
-  const points = padded.map((v, i) => `${(i * CHART_STEP).toFixed(2)},${(height - (v / ceiling) * peak).toFixed(2)}`);
-  const line = points.map((p, i) => `${i === 0 ? "M" : "L"}${p}`).join(" ");
-  const right = ((THROUGHPUT_KEPT - 1) * CHART_STEP).toFixed(2);
+  const line = drawn.map((v, i) => `${i === 0 ? "M" : "L"}${x(first + i)},${(height - (v / ceiling) * peak).toFixed(2)}`).join(" ");
   const visible = totals.slice(-THROUGHPUT_SAMPLES);
-  return { line, area: `${line} L${right},${height} L0,${height} Z`, idle: visible.length === THROUGHPUT_SAMPLES && visible.every((v) => v === 0) };
+  const highest = Math.max(...visible);
+  return { line, area: `${line} L${x(THROUGHPUT_KEPT - 1)},${height} L${x(first)},${height} Z`, peak: highest, idle: visible.length === THROUGHPUT_SAMPLES && highest === 0 };
 }
 
 // ---------------------------------------------------------------- 取消前的确认

@@ -28,6 +28,10 @@ export const TASKS_COPY = {
     processed: "已处理",
     batchTotal: "本批合计",
     chartIdle: `最近 ${THROUGHPUT_SAMPLES} 秒无下载流量`,
+    /** 曲线左下：横轴的时间范围。 */
+    chartRange: `最近 ${THROUGHPUT_SAMPLES} 秒`,
+    /** 曲线右上：这段时间里的最高速度。 */
+    chartPeak: (speed: string) => `峰值 ${speed}`,
   },
 
   lanes: {

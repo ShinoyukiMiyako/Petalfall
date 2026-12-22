@@ -119,13 +119,14 @@
   white-space: nowrap;
 }
 
+/* 曲线下面留一行写时间范围：贴到卡底的话，这行字会压在低速时的曲线上。填充往下渐隐到全透明，底缘看不出断口 */
 .chart {
   position: absolute;
   right: 0;
-  bottom: 0;
+  bottom: 30px;
   left: 0;
   width: 100%;
-  height: 86px;
+  height: 72px;
   overflow: hidden;
   pointer-events: none;
 }
@@ -175,13 +176,24 @@
   vector-effect: non-scaling-stroke;
 }
 
-.chartIdle {
+.chartRange,
+.chartPeak {
   position: absolute;
-  bottom: var(--sk-space-14);
-  left: var(--sk-space-18);
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
   color: var(--sk-text-2);
+}
+
+.chartRange {
+  bottom: var(--sk-space-8);
+  left: var(--sk-space-18);
+}
+
+/* 落在曲线能画到的最高处之上，速度再高也不与线相叠 */
+.chartPeak {
+  right: var(--sk-space-18);
+  bottom: 96px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---------------------------------------------------------------- 并行通道 */
