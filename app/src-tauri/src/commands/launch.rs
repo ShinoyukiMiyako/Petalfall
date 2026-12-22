@@ -219,6 +219,9 @@ pub struct LaunchedDto {
     /// 启动前没能补全、先放过的资源文件让这一局变成什么样；没有波及整局时不带这个键。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub asset_effects: Vec<AssetEffect>,
+    /// 开着共用截图文件夹但没用上，截图仍保存在实例自己的文件夹里；用上了或没开时不带这个键。
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub screenshots_not_shared: bool,
 }
 
 /// 阶段 4 的下载进度。字段与 core-event 的下载进度一致，只少传输量：启动过程不报它。
@@ -848,6 +851,7 @@ pub async fn launch_game(
         pid: run.pid(),
         offline: run.offline(),
         asset_effects: run.asset_effects().to_vec(),
+        screenshots_not_shared: run.screenshots_not_shared(),
     };
     let ticket = reservation.occupy(run.kill_switch(), run.snapshot());
     instance.set_activity(InstanceActivity::Running);

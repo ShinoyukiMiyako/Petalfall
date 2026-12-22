@@ -54,6 +54,8 @@ pub(crate) struct RunInfo {
     pub warnings: Vec<LaunchWarning>,
     /// 先放过的资源文件让这一局变成什么样。只在启动那一刻告诉玩家，不进记录，接回的一局为空。
     pub asset_effects: Vec<AssetEffect>,
+    /// 开着共用截图文件夹，但这一局没用上，截图仍在实例自己的文件夹里。同样只在启动那一刻告诉玩家。
+    pub screenshots_not_shared: bool,
     pub pid: Option<u32>,
     /// 这一局以离线方式进单人，没有经过账户验证。
     pub offline: bool,
@@ -165,6 +167,11 @@ impl GameRun {
     /// 启动时先放过的资源文件让这一局变成什么样，没有波及整局的为空。
     pub fn asset_effects(&self) -> &[AssetEffect] {
         &self.info.asset_effects
+    }
+
+    /// 开着共用截图文件夹，但这一局的截图仍保存在实例自己的文件夹里。
+    pub fn screenshots_not_shared(&self) -> bool {
+        self.info.screenshots_not_shared
     }
 
     pub fn running_since(&self) -> u64 {
@@ -1064,6 +1071,7 @@ mod tests {
             max_memory_mb: 4096,
             warnings: Vec::new(),
             asset_effects: Vec::new(),
+            screenshots_not_shared: false,
             pid: session.id(),
             offline: false,
             session_log: Some(logs_dir(&version_dir).join(LATEST_LOG)),
@@ -1620,6 +1628,7 @@ mod tests {
             max_memory_mb: 4096,
             warnings: Vec::new(),
             asset_effects: Vec::new(),
+            screenshots_not_shared: false,
             pid: None,
             offline: false,
             session_log: Some(log_path.clone()),

@@ -906,12 +906,13 @@ fn service_down_failure_carries_account_status_and_causes() {
 }
 
 #[test]
-fn launched_payload_says_whether_the_run_is_offline_and_what_the_missing_assets_do() {
+fn launched_payload_says_whether_the_run_is_offline_and_what_did_not_take_effect() {
     assert_eq!(
         serde_json::to_value(LaunchedDto {
             pid: Some(4242),
             offline: true,
             asset_effects: Vec::new(),
+            screenshots_not_shared: false,
         })
         .unwrap(),
         json!({ "pid": 4242, "offline": true })
@@ -925,9 +926,15 @@ fn launched_payload_says_whether_the_run_is_offline_and_what_the_missing_assets_
                 AssetEffect::Language,
                 AssetEffect::Sound
             ],
+            screenshots_not_shared: true,
         })
         .unwrap(),
-        json!({ "pid": null, "offline": false, "asset_effects": ["glyphs", "language", "sound"] })
+        json!({
+            "pid": null,
+            "offline": false,
+            "asset_effects": ["glyphs", "language", "sound"],
+            "screenshots_not_shared": true
+        })
     );
 }
 

@@ -12,18 +12,11 @@ use petalfall_instance::SCREENSHOTS_DIR;
 use crate::error::CoreError;
 use crate::move_copy::{CopyControl, copy_file, remove_tree, rename_no_replace};
 
-pub(super) async fn prepare(game_dir: &Path, working_dir: &Path, enabled: bool) {
+/// 失败不必挡住启动，由调用方告诉玩家截图仍在实例自己的文件夹里。
+pub(super) async fn prepare(game_dir: &Path, working_dir: &Path, enabled: bool) -> io::Result<()> {
     let shared = game_dir.join(SCREENSHOTS_DIR);
     let local = working_dir.join(SCREENSHOTS_DIR);
-    match tokio::task::spawn_blocking(move || switch(&local, &shared, enabled)).await {
-        Ok(Ok(())) => {}
-        Ok(Err(err)) => {
-            tracing::warn!(path = %working_dir.display(), error = %err, "切换截图目录失败，继续启动")
-        }
-        Err(err) => {
-            tracing::warn!(path = %working_dir.display(), error = %err, "切换截图目录的任务失败，继续启动")
-        }
-    }
+    tokio::task::spawn_blocking(move || switch(&local, &shared, enabled)).await?
 }
 
 fn switch(local: &Path, shared: &Path, enabled: bool) -> io::Result<()> {
@@ -169,9 +162,11 @@ fn junction(link: &Path, target: &Path) -> io::Result<()> {
         .creation_flags(CREATE_NO_WINDOW)
         .output()?;
     if !output.status.success() {
-        return Err(io::Error::other(format!(
-            "创建截图目录联接失败：{output:?}"
-        )));
+        // 输出是系统代码页的字节，只留给诊断日志；返回的这句会写进启动日志给玩家看。
+        tracing::warn!(link = %link.display(), ?output, "mklink 失败");
+        return Err(io::Error::other(
+            "无法创建文件夹联接，联接只能建在本机的 NTFS 磁盘上",
+        ));
     }
     Ok(())
 }
@@ -351,16 +346,5 @@ mod tests {
         );
         assert_eq!(fs::read(to.join("shot.png")).unwrap(), b"shot");
         assert_eq!(fs::read(other).unwrap(), b"other");
-    }
-
-    #[tokio::test]
-    async fn failure_preserves_the_instance_file_and_does_not_abort_launch() {
-        let tmp = tempfile::tempdir().unwrap();
-        let instance = tmp.path().join("instance");
-        fs::create_dir(&instance).unwrap();
-        let file = instance.join(SCREENSHOTS_DIR);
-        fs::write(&file, b"file").unwrap();
-        prepare(tmp.path(), &instance, true).await;
-        assert_eq!(fs::read(file).unwrap(), b"file");
     }
 }
