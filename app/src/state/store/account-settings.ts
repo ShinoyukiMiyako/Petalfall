@@ -311,6 +311,12 @@ export function createSettingsActions(store: StoreRuntime) {
         invalidateResources(GLOBAL_SCREENSHOTS_RESOURCE);
         invalidateResources("screenshots");
       }
+      if ("isolationPolicy" in patch) {
+        // 跟随全局的实例随档位换工作目录，列表里的隔离生效值与 Mod、存档数也跟着变。设置已经保存，重扫失败不算保存失败
+        const following = store.getState().instances.filter((i) => i.isolationSetting === "follow_global");
+        store.instances.workingDirsChanged(following.map((i) => i.id));
+        store.background(ACTION_ERROR.refreshInstances, store.fetchInstances());
+      }
       await store.fetchSettings();
     },
     async addJavaPath(path) {
@@ -404,11 +410,14 @@ export function createSettingsActions(store: StoreRuntime) {
       } catch (error) {
         // 后端逐个写入、遇错即停并保留已落盘的实例：失败时不知道停在哪一个，提交过的实例设置、预览与实例列表一并按盘面重读
         for (const id of ids) invalidateResources(`settings:${id}`);
+        store.instances.workingDirsChanged(ids);
         invalidateResources(LAUNCHER_SETTINGS_RESOURCE);
         await store.fetchInstances().catch((refreshError: unknown) => store.report(ACTION_ERROR.refreshInstances, refreshError));
         throw error;
       }
       for (const id of applied) invalidateResources(`settings:${id}`);
+      // 带过来的设置里可能有版本隔离
+      store.instances.workingDirsChanged(applied);
       invalidateResources(LAUNCHER_SETTINGS_RESOURCE);
       await store.fetchInstances();
       return applied;

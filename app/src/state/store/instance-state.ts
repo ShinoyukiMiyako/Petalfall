@@ -10,6 +10,7 @@ import { itemFailureReason } from "../errors";
 import type { LoginState } from "../login";
 import { renamePackGatePrompt } from "../pack-gate";
 import { LAUNCHER_SETTINGS_RESOURCE } from "../queries/foreign";
+import { GAME_SETTINGS_BACKUP_KEY } from "../queries/game-settings";
 import { MODPACK_ADOPTABLE_RESOURCE, MODPACK_HISTORY_RESOURCE, MODPACK_PLAN_RESOURCE, MODPACK_VERSIONS_RESOURCE } from "../queries/modpack";
 import { MODPACK_SYNC_STATUS_RESOURCE, MODPACK_UPDATE_RESOURCE } from "../queries/modpack-follow";
 import { SIGNED_STATUS_RESOURCE } from "../queries/pack-signed-card";
@@ -165,6 +166,9 @@ export const INSTANCE_SCOPED_RESOURCES = [
   UPGRADE_PREVIEW_RESOURCE,
   UPGRADE_RECORD_RESOURCE,
 ] as const;
+
+/** 按实例的 Mod 算出来的按需数据（<前缀>:<实例 id>…）：Mod 变了、mods 目录换了都要重读。 */
+const MOD_RESOURCES = ["mods", "history", "mod-updates", "plan", "memory-advice", MODPACK_SYNC_STATUS_RESOURCE, SIGNED_STATUS_RESOURCE] as const;
 
 /** 批量动作里失败几项的通知正文：后端给的原因只有一种时照写原文，不止一种时不挑一条代表全部。 */
 export function batchFailureReason(errors: readonly { code: string; message: string; detail?: unknown }[]): string {
@@ -348,10 +352,25 @@ export function createInstanceState(store: StoreRuntime) {
   function modsChanged(instanceId: string): void {
     const listed = store.getState().instances.some((i) => i.id === instanceId);
     for (const id of listed ? sharingPackFolders(instanceId) : [instanceId]) {
-      for (const prefix of ["mods", "history", "mod-updates", "plan", "memory-advice", MODPACK_SYNC_STATUS_RESOURCE, SIGNED_STATUS_RESOURCE]) invalidateResources(`${prefix}:${id}`);
+      for (const prefix of MOD_RESOURCES) invalidateResources(`${prefix}:${id}`);
     }
     invalidateResources("match");
     invalidateResources("installed-sources");
+  }
+
+  /**
+   * 实例的版本隔离变了，工作目录可能换到另一个文件夹：文件没有动，但 Mod、资源包、光影、存档、截图与按它们算的结论从此读的都是
+   * 新位置，存档备份与应用游戏设置前的备份也按工作目录分开记。只失效这些实例自己的，留在原处的实例看到的不变；按全部实例
+   * 汇总的（发现页的判定、资源库）整份重读。
+   */
+  function workingDirsChanged(instanceIds: readonly string[]): void {
+    if (instanceIds.length === 0) return;
+    for (const id of instanceIds) {
+      for (const prefix of [...MOD_RESOURCES, "content", "pack-updates", GAME_SETTINGS_BACKUP_KEY, WORLD_BACKUPS_RESOURCE]) invalidateResources(`${prefix}:${id}`);
+    }
+    invalidateResources("match");
+    invalidateResources("installed-sources");
+    invalidateResources(RESOURCE_HUB_RESOURCE);
   }
 
   /**
@@ -552,6 +571,7 @@ export function createInstanceState(store: StoreRuntime) {
     movingInstances,
     sessionActiveFor,
     modsChanged,
+    workingDirsChanged,
     packsChanged,
     packFilesChanged,
     sharingPackFolders,
