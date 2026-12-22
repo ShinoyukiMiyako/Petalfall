@@ -407,7 +407,21 @@ describe("移动到其他游戏目录：弹窗", () => {
     expect(kv("需写入目标盘")).toBe(formatBytes(1100 * MB));
   });
 
-  it("有拦截项：逐条写原因、主按钮禁用；同名时给「重命名实例」，点了关上弹窗、在头图上就地改名", async () => {
+  it("只有同名一条拦截：原因直接写在红色提示里、旁边是「重命名实例」，不另列一遍", async () => {
+    await openPage();
+    await openMove();
+    click(option("HMCL"));
+    await flush();
+    await answer(HMCL, previewDto(HMCL, { blockers: [{ kind: "name_taken" }] }));
+    const callouts = [...dialog().querySelectorAll<HTMLElement>('[data-tone="danger"]')];
+    expect(callouts.map(textOf)).toEqual(["目标游戏目录中已存在同名版本，请先重命名此实例再移动重命名实例"]);
+    expect(button("重命名实例", callouts[0])).toBeDefined();
+    expect(dialog().querySelector('ul[aria-label="当前无法移动"]')).toBeNull();
+    expect(textOf(dialog())).not.toContain("当前无法移动");
+    expect(button("移动实例", dialog()).getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("有几条拦截：红色提示只写「当前无法移动」、逐条列出原因、主按钮禁用；同名时给「重命名实例」，点了关上弹窗、在头图上就地改名", async () => {
     await openPage();
     await openMove();
     click(option("HMCL"));
@@ -415,6 +429,7 @@ describe("移动到其他游戏目录：弹窗", () => {
     await answer(HMCL, previewDto(HMCL, { blockers: [{ kind: "name_taken" }, { kind: "insufficient_space", needed: 3 * GIB, available: GIB }] }));
     const items = [...dialog().querySelectorAll('ul[aria-label="当前无法移动"] li')].map(textOf);
     expect(items).toEqual(["目标游戏目录中已存在同名版本，请先重命名此实例再移动", `目标磁盘空间不足：需要 ${formatBytes(3 * GIB)}，剩余 ${formatBytes(GIB)}`]);
+    expect([...dialog().querySelectorAll('[data-tone="danger"]')].map(textOf)).toEqual(["当前无法移动重命名实例"]);
     const confirm = button("移动实例", dialog());
     expect(confirm.getAttribute("aria-disabled")).toBe("true");
     expect(await reasonOf(confirm)).toBe("请先解决上方列出的问题");
@@ -440,16 +455,15 @@ describe("移动到其他游戏目录：弹窗", () => {
     ],
     ["被更新的版本用过（版本不可信为空）", { kind: "data_too_new", path: HMCL, found: 2, supported: 1, written_by: null, written_by_channel: null }, `目标游戏目录已被更高版本的${APP_NAME}使用过，此版本无法移入`],
     ["记号读不懂", { kind: "data_format_unreadable", path: HMCL, reason: "expected value at line 1 column 1" }, "目标游戏目录中的格式记录无法解析（expected value at line 1 column 1）。为避免损坏目录中的实例，不移入该目录"],
-  ])("目标的数据格式%s：列在拦截项里、主按钮禁用；预检区照常写出摘要，红色提示只有「当前无法移动」，不是预检失败", async (_case, blocker, reason) => {
+  ])("目标的数据格式%s：红色提示写明原因、主按钮禁用；预检区照常写出摘要，不是预检失败", async (_case, blocker, reason) => {
     await openPage();
     await openMove();
     click(option("HMCL"));
     await flush();
     await answer(HMCL, previewDto(HMCL, { blockers: [blocker] }));
-    expect([...dialog().querySelectorAll('ul[aria-label="当前无法移动"] li')].map(textOf)).toEqual([reason]);
     // 预检本身成功：摘要照常摆出，预检失败那条「无法检查目标位置」与它的「重试」都不出现
     expect(kv("目标盘剩余")).toBe(formatBytes(120 * GIB));
-    expect([...dialog().querySelectorAll('[data-tone="danger"]')].map(textOf)).toEqual(["当前无法移动"]);
+    expect([...dialog().querySelectorAll('[data-tone="danger"]')].map(textOf)).toEqual([reason]);
     expect(textOf(dialog())).not.toContain("无法检查目标位置");
     expect([...dialog().querySelectorAll("button")].map(textOf)).not.toContain("重试");
     const confirm = button("移动实例", dialog());

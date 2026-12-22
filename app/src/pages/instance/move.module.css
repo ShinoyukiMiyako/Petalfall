@@ -59,7 +59,7 @@
   overflow-wrap: anywhere;
 }
 
-/* 拦截项逐条列在说明块之后：说明块只容两行，几条原因写不下 */
+/* 拦截项有几条时逐条列在说明块之后：说明块只容两行，几条原因写不下 */
 .blockers {
   display: flex;
   flex-direction: column;
