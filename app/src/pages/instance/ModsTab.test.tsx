@@ -738,12 +738,20 @@ describe("工具条不随数据到达变宽", () => {
     expect(radioNames()).toEqual(["全部，4 个", "已启用，4 个", "已停用，0 个", "可更新，1 个", "不提示更新，1 个"]);
   });
 
-  it("「检查更新」与「全部更新 · N」是同一个按钮：查到更新只换文案，按两位数留宽，名称取当前这条", async () => {
+  it("「检查更新」与「全部更新 · N」是同一个按钮：查到更新只换文案，留宽到列出来的 Mod 数为止，名称取当前这条", async () => {
     const checking = deferred<ModUpdatesDto>();
     ipc.overrides.set("check_updates", () => checking.promise);
+    const listing = deferred<InstalledMod[]>();
+    ipc.overrides.set("list_mods", () => listing.promise);
     await open();
     const check = button("检查更新");
+    // 列表还没读到：不知道有几个 Mod，按两位数留
     expect(slotOf(check)).toEqual({ options: ["检查更新", "全部更新 · 99"], current: ["检查更新"] });
+    await act(async () => {
+      listing.resolve(mods);
+      await settle(20);
+    });
+    expect(slotOf(check)).toEqual({ options: ["检查更新", "全部更新 · 4"], current: ["检查更新"] });
     // 槽直接作按钮的标签，图标才会与文案成组居中
     expect(check.querySelector("[data-align]")?.parentElement?.parentElement).toBe(check);
 
@@ -753,7 +761,7 @@ describe("工具条不随数据到达变宽", () => {
     });
     const updateAll = button("全部更新 · 2");
     expect(updateAll).toBe(check);
-    expect(slotOf(updateAll)).toEqual({ options: ["检查更新", "全部更新 · 2", "全部更新 · 99"], current: ["全部更新 · 2"] });
+    expect(slotOf(updateAll)).toEqual({ options: ["检查更新", "全部更新 · 2", "全部更新 · 4"], current: ["全部更新 · 2"] });
   });
 
   it("批量条的「已选 N 个」按三位数留宽", async () => {
