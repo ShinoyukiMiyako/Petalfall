@@ -182,6 +182,64 @@ describe("Thumb", () => {
     expect(String(warn.mock.calls.at(-1)?.[1])).toContain("HTTP 404");
   });
 
+  describe("登记过的图取图答 404", () => {
+    const ICON = "https://cdn.modrinth.com/data/x/icon.png";
+    const TARGET = "http://petalfall-tex.localhost/thumb/x";
+    const answer = (status: number) => ({ ok: status === 200, status, blob: async () => new Blob() });
+
+    it("重新登记再取一次，取到就照常显示，不经过回落图形", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const resolve = vi.fn(async () => TARGET);
+      fetchMock.mockResolvedValueOnce(answer(404));
+      view = render(withResolver(resolve, <Thumb url={ICON} kind="mod" hue={1} size={48} />));
+      enterViewport();
+      await settle();
+      expect(resolve.mock.calls).toEqual([
+        [ICON, "thumb"],
+        [ICON, "thumb", true],
+      ]);
+      expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([TARGET, TARGET]);
+      expect(thumb().dataset.view).toBe("image");
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("第二次还是 404 就回落，不再取第三次", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const resolve = vi.fn(async () => TARGET);
+      fetchMock.mockImplementation(async () => answer(404));
+      view = render(withResolver(resolve, <Thumb url={ICON} kind="mod" hue={1} size={48} />));
+      enterViewport();
+      await settle();
+      await settle();
+      expect(resolve).toHaveBeenCalledTimes(2);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(thumb().dataset.view).toBe("fallback");
+      expect(String(warn.mock.calls.at(-1)?.[1])).toContain("HTTP 404");
+    });
+
+    it("别的错误与原样使用的地址不重试", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const resolve = vi.fn(async () => TARGET);
+      fetchMock.mockImplementation(async () => answer(500));
+      view = render(withResolver(resolve, <Thumb url={ICON} kind="mod" hue={1} size={48} />));
+      enterViewport();
+      await settle();
+      expect(resolve).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      view.unmount();
+      resolve.mockClear();
+      fetchMock.mockClear();
+      fetchMock.mockImplementation(async () => answer(404));
+      view = render(withResolver(resolve, <Thumb url={TARGET} kind="mod" hue={1} size={48} />));
+      enterViewport();
+      await settle();
+      expect(resolve).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(thumb().dataset.view).toBe("fallback");
+    });
+  });
+
   it("光带：进入加载态才有；图到了不同帧消失，标成淡出留到 ::before 上的淡出播完才摘掉", async () => {
     view = render(withResolver(async (u) => u, <Thumb url="https://cdn.modrinth.com/data/x/icon.png" kind="mod" hue={1} size={48} />));
     // 视口外的静止占位没有光带

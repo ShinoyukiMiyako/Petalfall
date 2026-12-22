@@ -10,8 +10,8 @@ import { createContext, useContext, useEffect, useState, type ReactNode, type Re
  */
 export type RemoteImageScope = "thumb" | "body";
 
-/** 原始地址 -> 可直接 fetch 的地址；失败时拒绝。 */
-export type RemoteImageResolver = (url: string, scope: RemoteImageScope) => Promise<string>;
+/** 原始地址 -> 可直接 fetch 的地址；失败时拒绝。renew：上次给的地址取图答 404，不用记着的结果，重新登记。 */
+export type RemoteImageResolver = (url: string, scope: RemoteImageScope, renew?: boolean) => Promise<string>;
 
 const RemoteImageContext = createContext<RemoteImageResolver | null>(null);
 
@@ -202,19 +202,28 @@ function createSlots(limit: number): Slots {
 const bodySlots = createSlots(BODY_IMAGE_SLOTS);
 
 /** 经外壳登记，拿到可直接 fetch 的地址。介绍与更新日志里的配图要先排到名额，登记完（不论成败）就归还：取协议地址与解码都在本机。 */
-async function register(resolve: RemoteImageResolver, url: string, scope: RemoteImageScope, signal: AbortSignal): Promise<string> {
-  if (scope === "thumb") return resolve(url, scope);
+async function register(ask: () => Promise<string>, scope: RemoteImageScope, signal: AbortSignal): Promise<string> {
+  if (scope === "thumb") return ask();
   const release = await bodySlots.acquire(signal);
   try {
-    return await resolve(url, scope);
+    return await ask();
   } finally {
     release();
   }
 }
 
-async function decode(src: string, maxEdge: number, signal: AbortSignal) {
+/** 登记并取图。登记过的图答 404 是后端的缓存超过上限、把它删了：重新登记再取一次，还取不到就算失败。 */
+async function request(resolve: RemoteImageResolver, url: string, scope: RemoteImageScope, signal: AbortSignal): Promise<Response> {
   // 带上中止信号：组件卸载或换了参数时还没取完的请求随之撤掉，不在后面占着连接、排着生成缩略图
-  const response = await fetch(src, { mode: "cors", signal });
+  const get = (src: string) => fetch(src, { mode: "cors", signal });
+  const src = await register(() => resolve(url, scope), scope, signal);
+  const response = await get(src);
+  // 原样使用的地址没有登记这一步，再要一次还是它
+  if (response.status !== 404 || src === url) return response;
+  return get(await register(() => resolve(url, scope, true), scope, signal));
+}
+
+async function decode(response: Response, maxEdge: number) {
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const full = await createImageBitmap(await response.blob());
   const naturalWidth = full.width;
@@ -296,8 +305,8 @@ export function useRemoteImage(
     const started = performance.now();
     const keeps = (prev: HeldImageState | null) => prev !== null && prev.url === url && prev.value.status === "ready";
     setState((prev) => (keeps(prev) ? prev : { url, retained: null, owned: false, value: { status: "loading" } }));
-    register(resolve, url, scope, controller.signal)
-      .then((src) => decode(src, maxEdge, controller.signal))
+    request(resolve, url, scope, controller.signal)
+      .then((response) => decode(response, maxEdge))
       .then(
         (result) => {
           if (controller.signal.aborted) {

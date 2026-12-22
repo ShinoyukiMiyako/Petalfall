@@ -259,6 +259,17 @@ describe("createThumbResolver", () => {
     expect(bodyImages.mock.calls).toEqual([[remote], [remote]]);
   });
 
+  it("带 renew 再要时重新登记；几处同时来要只登记一次，之后照常用新的登记", async () => {
+    const register = vi.fn(async () => undefined);
+    const resolve = createThumbResolver(register);
+    const remote = "https://cdn.modrinth.com/data/x/icon.webp";
+    await resolve(remote);
+    await expect(Promise.all([resolve(remote, true), resolve(remote, true), resolve(remote)])).resolves.toEqual([thumbUrl(remote), thumbUrl(remote), thumbUrl(remote)]);
+    expect(register.mock.calls).toEqual([[remote], [remote]]);
+    await resolve(remote);
+    expect(register).toHaveBeenCalledTimes(2);
+  });
+
   it("非 http(s) 地址拒绝且不登记", async () => {
     const register = vi.fn(async () => undefined);
     await expect(createThumbResolver(register)("file:///C:/a.png")).rejects.toThrow("http(s)");
