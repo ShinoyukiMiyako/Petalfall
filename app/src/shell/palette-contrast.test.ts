@@ -43,11 +43,11 @@ describe("命令面板里要被看到的文字与图形", () => {
     expect(SEEN.map(({ selector }) => [selector, declarationOf(css, selector, "color")])).toEqual(SEEN.map(({ selector }) => [selector, "var(--sk-text-2)"]));
   });
 
-  it("实际对比度：面板底日樱 5.63、夜樱 5.73，底栏 4.90、5.94，高亮行最低是日樱樱粉 4.80、夜樱青苔 4.67", () => {
+  it("实际对比度：面板底日樱 5.63、夜樱 5.73，底栏 4.90、5.13，高亮行最低是日樱樱粉 4.80、夜樱青苔 4.67", () => {
     expect(ratio("日樱 · 樱粉", ".input::placeholder", "panel")).toBeCloseTo(5.63, 2);
     expect(ratio("夜樱 · 樱粉", ".input::placeholder", "panel")).toBeCloseTo(5.73, 2);
     expect(ratio("日樱 · 樱粉", ".foot", "foot")).toBeCloseTo(4.9, 2);
-    expect(ratio("夜樱 · 樱粉", ".foot", "foot")).toBeCloseTo(5.94, 2);
+    expect(ratio("夜樱 · 樱粉", ".foot", "foot")).toBeCloseTo(5.13, 2);
     expect(ratio("日樱 · 樱粉", ".optionHint", "active")).toBeCloseTo(4.8, 2);
     expect(ratio("日樱 · 紫水晶", ".optionHint", "active")).toBeCloseTo(4.88, 2);
     expect(ratio("日樱 · 青苔", ".optionHint", "active")).toBeCloseTo(4.89, 2);

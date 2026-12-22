@@ -50,3 +50,25 @@ describe.each(VARIANTS)("%s令牌", (_variant, apply) => {
     expect(shortfalls(apply(tokensOf(appearance)))).toEqual([]);
   });
 });
+
+// 图标底座、备注框、只读框只靠 bg-2 与卡面分出层次，没有描边：两者太近时底就看不见，框里的文字像没对齐。
+describe("凹陷底的层次", () => {
+  it.each(APPEARANCE_NAMES)("%s：bg-2 与卡面至少拉开 1.14，bg-3 比 bg-2 再远一档", (appearance) => {
+    const tokens = tokensOf(appearance);
+    const windowGround = color(tokens, "bg", BLACK);
+    const card = color(tokens, "card", windowGround);
+    const [near, far] = ["bg-2", "bg-3"].map((ground) => contrast(color(tokens, ground, card), card));
+    expect(Number(near.toFixed(2))).toBeGreaterThanOrEqual(1.14);
+    expect(far / near).toBeGreaterThan(1.07);
+  });
+
+  it.each(APPEARANCE_NAMES.filter((name) => name.startsWith("夜樱")))("%s：状态色的字落在 bg-2 上的同色淡底里也不低于 4.5:1", (appearance) => {
+    const tokens = tokensOf(appearance);
+    const recess = color(tokens, "bg-2", BLACK);
+    const failing = STATUSES.map((status) => {
+      const under = color(tokens, `${status}-soft`, recess);
+      return { status, ratio: Number(contrast(color(tokens, status, under), under).toFixed(2)) };
+    }).filter((r) => r.ratio < 4.5);
+    expect(failing).toEqual([]);
+  });
+});

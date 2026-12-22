@@ -458,8 +458,8 @@
 }
 
 /*
- * 悬停与按下铺半透明叠层：实色 bg-2 落在夜樱加载面的 surface 上只差 1.04:1、日樱失败面的 danger-tint 上只差 1.02:1，
- * 看不出悬停
+ * 悬停与按下铺半透明叠层：实色 bg-2 落在夜樱加载面的 surface 上只差 1.12:1、日樱失败面的 danger-tint 上只差 1.02:1，
+ * 悬停不明显或看不出
  */
 .iconAction:hover:not([aria-disabled="true"]) {
   background: var(--sk-fill-hover);
