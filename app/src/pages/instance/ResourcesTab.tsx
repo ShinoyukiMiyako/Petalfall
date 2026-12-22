@@ -26,6 +26,7 @@ import { packIconUrl } from "../../art/iso/catalog";
 import { ACTION_ERROR } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatBytes } from "../../domain/format";
+import { recognizedLoader } from "../../domain/rules";
 import { useReflow } from "../../lib/reflow";
 import { useNav, useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
@@ -783,7 +784,7 @@ function ShaderPackCard({
   const load = useModuleView(packs);
   const data = packs.status === "ready" ? packs.data : null;
   const subtitle = data === null ? null : RESOURCES_COPY.shaderSubtitle(data.shader_packs.length, data.shader_packs.some((p) => p.file_name === active));
-  const settingsReason = data === null || data.shader_settings ? undefined : inst.loader === "vanilla" ? RESOURCES_COPY.shaderVanilla : RESOURCES_COPY.shaderSettingsMissing;
+  const settingsReason = data === null || data.shader_settings ? undefined : recognizedLoader(inst) === "vanilla" ? RESOURCES_COPY.shaderVanilla : RESOURCES_COPY.shaderSettingsMissing;
   const editReason = lock.edit !== undefined ? lock.edit : settingsReason;
   return (
     <Card>

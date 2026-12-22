@@ -56,6 +56,8 @@ export const MODS_COPY = {
   vanillaAction: "建立實例",
   externalTitle: "此實例無法安裝載入器",
   externalBody: (name: string, loader: string) => `「${name}」已安裝 ${loader}，無法再安裝其他載入器。如需使用模組，請建立帶有載入器的實例。`,
+  unrecognizedTitle: "無法讀取此實例的版本資訊",
+  unrecognizedBody: (reason: string) => `無法辨識載入器，因此無法列出模組。${reason}`,
   emptyTitle: "尚未安裝模組",
   emptyBody: "請在探索頁選擇模組，安裝時選擇此實例。前置將自動一併安裝。",
   emptyAction: "前往探索",

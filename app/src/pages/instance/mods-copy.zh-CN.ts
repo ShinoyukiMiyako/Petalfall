@@ -55,6 +55,9 @@ export const MODS_COPY = {
   /** 只装着 OptiFine 或 LiteLoader 的实例：主加载器同样是原版，但装不了别的加载器。 */
   externalTitle: "此实例无法安装加载器",
   externalBody: (name: string, loader: string) => `「${name}」已安装 ${loader}，无法再安装其他加载器。如需使用 Mod，请新建带加载器的实例。`,
+  /** 版本 JSON 缺失、损坏或读不出来的实例；reason 是已补好句末标点的原因，补全进行中时写此刻在做什么。 */
+  unrecognizedTitle: "无法读取此实例的版本信息",
+  unrecognizedBody: (reason: string) => `无法识别加载器，因此无法列出 Mod。${reason}`,
   emptyTitle: "尚未安装 Mod",
   emptyBody: "请在发现页选择 Mod，安装时选择此实例。前置将自动一并安装。",
   emptyAction: "去发现",

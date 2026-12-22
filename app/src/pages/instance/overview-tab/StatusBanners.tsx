@@ -1,13 +1,9 @@
 import { motion, useIsPresent } from "framer-motion";
 import { useRef, useState } from "react";
 import {
-  ACTION_ERROR,
   CRASH_COPY,
   crashCategoryLabel,
-  lockReason,
   MODPACK_REIMPORT_COPY,
-  REINSTALL_LOADER_LABEL,
-  REPAIR_EXIT_COPY,
   sentence,
   TASK_STATUS_LABEL,
   taskPhaseText,
@@ -17,22 +13,22 @@ import { PACK_CHECK_COPY } from "../../../copy/pack-follow";
 import type { InstanceSummary } from "../../../domain/adapt";
 import { formatBytes, formatRelativeLabel, formatSpeed } from "../../../domain/format";
 import type { TaskPhase } from "../../../domain/types";
-import { canReinstallLoader, lostLoaderLibrary, repairRefusal, type RepairExit } from "../../../domain/rules";
+import { repairRefusal, type RepairExit } from "../../../domain/rules";
 import { useLaunch } from "../../../launch/useLaunch";
 import { useCompletionHold, useDisplaySpeed, useFinishing } from "../../../lib/progress-display";
 import { fade } from "../../../lib/motion";
 import { useNav } from "../../../shell/shell";
-import { useRunner } from "../../../shell/useRunner";
-import { useLauncherActions, useLauncherSelector, useNow } from "../../../state/launcher";
+import { useLauncherSelector, useNow } from "../../../state/launcher";
 import type { CrashReportDto } from "../../../state/queries/instance";
-import { reimportRoute, type InstanceTab } from "../../../state/route";
+import type { InstanceTab } from "../../../state/route";
 import { activeInstallTask } from "../../../state/selectors";
 import { isActiveTask, isStartedTask, progressTrack } from "../../../state/tasks";
 import { Banner } from "../../../ui/Banner";
 import { Button } from "../../../ui/Button";
 import { ProgressBar } from "../../../ui/ProgressBar";
 import { SmoothPercent } from "../../../ui/SmoothPercent";
-import { HERO_COPY, OVERVIEW_COPY } from "../copy";
+import { BrokenActions } from "../BrokenActions";
+import { OVERVIEW_COPY } from "../copy";
 import styles from "../instance.module.css";
 import type { InstanceOps } from "../ops";
 
@@ -98,89 +94,27 @@ export function CrashBanner({ at, report, onTab }: { at: number | null; report: 
 
 /** exit：rules 的 repairExit，修得好为 null；整合包没导入完的由 ReimportBanner 画，不进这里。 */
 export function BrokenBanner({ inst, reason, exit, ops }: { inst: InstanceSummary; reason: string; exit: Exclude<RepairExit, { kind: "reimport" }> | null; ops: InstanceOps }) {
-  const actions = useLauncherActions();
-  const run = useRunner();
-  const [rescanning, setRescanning] = useState(false);
-  const [renaming, setRenaming] = useState(false);
-  // 补全修不好：不给修复按钮，正文写补全被拒的那一句，按钮照剩下的出路给。重装加载器走的也是补全，同样会被拒，所以排在它前面判
+  const actions = <BrokenActions inst={inst} ops={ops} />;
+  // 补全修不好：正文写补全被拒的那一句
   if (exit !== null) {
     const refusal = repairRefusal(inst);
     if (refusal === null) throw new Error(`实例 ${inst.id} 补全修不好，却没有被拒的原因`);
     if (exit.kind === "rescan") {
-      // 版本 JSON 读不出来时文件可能完好：放开占用或修好权限后重读列表就读得出来，不在这里引人删除（删除照旧在头图菜单与设置页）。
       // 还带着未完成标记的，重读不动标记，读得出来以后照样判成要修复，提示不能说扫描就恢复
-      const rescan = () => {
-        setRescanning(true);
-        void run(() => actions.refreshInstances(), ACTION_ERROR.refreshInstances).then(() => setRescanning(false));
-      };
       return (
-        <Banner
-          tone="warn"
-          icon="alert"
-          title={OVERVIEW_COPY.unreadableTitle}
-          actions={
-            <Button icon="refresh" loading={rescanning} onClick={rescan}>
-              {REPAIR_EXIT_COPY.rescan}
-            </Button>
-          }
-        >
+        <Banner tone="warn" icon="alert" title={OVERVIEW_COPY.unreadableTitle} actions={actions}>
           {OVERVIEW_COPY.unreadableBody(sentence(refusal), unreadableHint(inst.incomplete !== null))}
         </Banner>
       );
     }
-    // 目录里有一份改个名就认得出的版本 JSON：改名不丢数据，排在前面；删除会把存档一起移进回收站，退到次一级的样式
-    const to = exit.kind === "rename" ? exit.to : null;
-    // 改名目标是后端按盘上的目录查重给的，排队中还没建出目录的新建、导入占位项它看不到：与设置页、头图的改名同一份校验，
-    // 此刻改不成就带原因禁用，不让玩家点了才弹错误。名字校验的原因排在锁前面，与实例库横幅的改名一致：名字是状态容器发请求
-    // 之前先拒的，锁放开了照样改不成，先说锁会让玩家白等
-    const renameLock = lockReason(ops.locks.rename, "rename");
-    const toError = to === null ? null : ops.nameError(to);
-    const renameReason = toError !== null ? toError : renameLock;
-    const rename = (name: string) => {
-      setRenaming(true);
-      void ops.rename(name).then(() => setRenaming(false));
-    };
     return (
-      <Banner
-        tone="warn"
-        icon="alert"
-        title={OVERVIEW_COPY.unrepairableTitle}
-        actions={
-          <>
-            {to !== null && (
-              <Button icon="edit" loading={renaming} disabledReason={renameReason} onClick={() => rename(to)}>
-                {REPAIR_EXIT_COPY.rename(to)}
-              </Button>
-            )}
-            <Button variant={to === null ? "danger" : "ghost"} icon="trash" disabledReason={lockReason(ops.locks.delete, "delete")} onClick={ops.remove}>
-              {HERO_COPY.delete}
-            </Button>
-          </>
-        }
-      >
+      <Banner tone="warn" icon="alert" title={OVERVIEW_COPY.unrepairableTitle} actions={actions}>
         {OVERVIEW_COPY.unrepairableBody(refusal)}
       </Banner>
     );
   }
-  // 原因写着要重新安装加载器时按钮照着说：普通的「修复实例」看上去又是刚失败过的那件事
-  const reinstall = lostLoaderLibrary(inst) && canReinstallLoader(inst);
   return (
-    <Banner
-      tone="warn"
-      icon="alert"
-      title={OVERVIEW_COPY.brokenTitle}
-      actions={
-        reinstall ? (
-          <Button icon="wrench" disabledReason={lockReason(ops.locks.repair, "reinstallLoader")} onClick={ops.reinstallLoader}>
-            {REINSTALL_LOADER_LABEL}
-          </Button>
-        ) : (
-          <Button icon="wrench" disabledReason={ops.repairReason} onClick={ops.repair}>
-            {OVERVIEW_COPY.repair}
-          </Button>
-        )
-      }
-    >
+    <Banner tone="warn" icon="alert" title={OVERVIEW_COPY.brokenTitle} actions={actions}>
       {reason}
     </Banner>
   );
@@ -191,23 +125,8 @@ export function BrokenBanner({ inst, reason, exit, ops }: { inst: InstanceSummar
  * 损坏原因会随版本 JSON 在不在变成「缺少版本 JSON」之类，不提整合包，玩家看不出为什么叫他重新导入。
  */
 export function ReimportBanner({ inst, ops }: { inst: InstanceSummary; ops: InstanceOps }) {
-  const { go } = useNav();
   return (
-    <Banner
-      tone="warn"
-      icon="alert"
-      title={OVERVIEW_COPY.brokenTitle}
-      actions={
-        <>
-          <Button icon="modpack" onClick={() => go(reimportRoute(inst))}>
-            {MODPACK_REIMPORT_COPY.reimport}
-          </Button>
-          <Button variant="danger" icon="trash" disabledReason={lockReason(ops.locks.delete, "delete")} onClick={ops.remove}>
-            {MODPACK_REIMPORT_COPY.deleteInstance}
-          </Button>
-        </>
-      }
-    >
+    <Banner tone="warn" icon="alert" title={OVERVIEW_COPY.brokenTitle} actions={<BrokenActions inst={inst} ops={ops} />}>
       {MODPACK_REIMPORT_COPY.note}
     </Banner>
   );

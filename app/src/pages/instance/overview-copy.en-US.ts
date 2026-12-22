@@ -27,6 +27,8 @@ export const PAGE_COPY = {
 export const HERO_COPY = {
   eyebrowVanilla: "Vanilla instance",
   eyebrowModded: "Modded instance",
+  // 单独一个 Unknown 与下面的「Unknown version」标签分不开，写明是加载器
+  eyebrowUnrecognized: "Unknown loader",
   eyebrowModpack: (source) => `Modpack · ${source}`,
   modpackLocal: "Local file",
   played: (minutes) => `Played for ${formatPlaytime(minutes)}`,
@@ -265,6 +267,7 @@ export const OVERVIEW_COPY = {
   // 标签已经写了在数什么，单位不重复名词，也就不分单复数
   modsUnit: "installed",
   modsVanilla: "Vanilla doesn't load mods",
+  modsUnrecognized: "Unknown loader",
   modsOutdated: (n) => `${count(n, "update", "updates")} available`,
   modsLatest: "No updates found",
   modsUnknown: "Couldn't read mods",
@@ -324,6 +327,7 @@ export const OVERVIEW_COPY = {
   manage: "Manage",
   vanillaPeek: "Vanilla doesn't load mods. To use them, install a loader on this instance.",
   externalPeek: (loader) => `This instance has ${loader} installed, so another loader can't be installed. To use mods, create a new instance with a loader.`,
+  unrecognizedPeek: "The loader is unknown, so mods can't be listed.",
   newInstance: "New instance",
   noModsPeek: "No mods installed yet.",
   findMods: "Find mods in Discover",

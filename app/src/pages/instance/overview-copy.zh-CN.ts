@@ -18,6 +18,8 @@ export const PAGE_COPY = {
 export const HERO_COPY = {
   eyebrowVanilla: "原版实例",
   eyebrowModded: "自建 Mod 实例",
+  /** 版本信息读不出来，说不出是原版还是装了加载器：与实例库的加载器标签同一个说法。 */
+  eyebrowUnrecognized: "未识别",
   eyebrowModpack: (source: string) => `整合包 · ${source}`,
   modpackLocal: "本地文件",
   played: (minutes: number) => `已游玩 ${formatPlaytime(minutes)}`,
@@ -290,6 +292,7 @@ export const OVERVIEW_COPY = {
   dirError: (reason: string) => `无法读取实例目录：${reason}`,
   modsUnit: "个",
   modsVanilla: "原版不加载 Mod",
+  modsUnrecognized: "加载器未识别",
   modsOutdated: (n: number) => `${n} 个有更新`,
   // 认不出来源、设为忽略更新的 Mod 也算查过、只是报不出更新，所以只说没发现，不说都是最新
   modsLatest: "未发现可用更新",
@@ -353,6 +356,8 @@ export const OVERVIEW_COPY = {
   vanillaPeek: "原版实例不加载 Mod。如需安装 Sodium、JEI 等 Mod，请为此实例安装加载器。",
   /** 只装着 OptiFine 或 LiteLoader 的实例：装不了别的加载器。 */
   externalPeek: (loader: string) => `此实例已安装 ${loader}，无法再安装其他加载器。如需安装 Sodium、JEI 等 Mod，请新建带加载器的实例。`,
+  /** 版本信息读不出来的实例：原因与出路在上面的损坏横幅里，这里只说 Mod 为什么列不出来。 */
+  unrecognizedPeek: "无法识别加载器，因此无法列出 Mod。",
   newInstance: "新建实例",
   noModsPeek: "尚未安装任何 Mod。",
   findMods: "去发现查找 Mod",
