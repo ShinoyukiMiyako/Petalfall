@@ -192,7 +192,7 @@ pub enum CoreError {
         source: serde_json::Error,
     },
     /// 游玩记录或崩溃报告的格式版本不认识。
-    #[error("解析 {} 失败: {path}", source.record.name())]
+    #[error("{}无法解析：{path}", source.record.name())]
     RecordFormatUnknown {
         path: PathBuf,
         #[source]

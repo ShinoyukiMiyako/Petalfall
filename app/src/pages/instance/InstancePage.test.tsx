@@ -483,7 +483,7 @@ describe("实例详情：头图与标签", () => {
     expect(document.querySelector("h1")?.parentElement?.textContent).toContain("自建 Mod 实例 · 无法读取游玩时长");
     expect(byRole("group", "累计游玩 无法读取").textContent).toBe("累计游玩无法读取");
     expect(byRole("group", "上次游玩 无法读取").textContent).toBe("上次游玩无法读取");
-    expect(text()).toContain("无法读取游玩记录：解析 游玩记录 失败: playtime.json：EOF");
+    expect(text()).toContain("无法读取游玩记录：游玩记录无法解析：playtime.json：EOF");
     expect(text()).not.toContain("尚未游玩");
     expect(text()).not.toContain("启动一次后即开始记录");
     expect(text()).not.toContain("0分钟");
@@ -516,7 +516,7 @@ describe("实例详情：头图与标签", () => {
     await open("overview");
     expect(text()).toContain("无法读取 Mod 数量");
     const lines = [...document.querySelectorAll<HTMLElement>("[class*=statsNotice] div div")].map((line) => line.textContent);
-    expect(lines).toEqual(["无法读取游玩记录：解析 游玩记录 失败: playtime.json：EOF", "无法读取实例目录：文件 IO 失败: mods：拒绝访问"]);
+    expect(lines).toEqual(["无法读取游玩记录：游玩记录无法解析：playtime.json：EOF", "无法读取实例目录：文件 IO 失败: mods：拒绝访问"]);
   });
 
   it("玩过但累计不足一分钟：累计格不写还没开始玩，从没启动过才写", async () => {

@@ -29,28 +29,28 @@ pub enum FailureReason {
         error: String,
     },
     /// 实例设置文件读不懂。
-    #[error("解析 版本设置 失败: {path}：{error}")]
+    #[error("版本设置无法解析：{path}：{error}")]
     InstanceSettings {
         #[serde(serialize_with = "display_path")]
         path: PathBuf,
         error: String,
     },
     /// 游玩记录读不懂。
-    #[error("解析 游玩记录 失败: {path}：{error}")]
+    #[error("游玩记录无法解析：{path}：{error}")]
     PlayRecords {
         #[serde(serialize_with = "display_path")]
         path: PathBuf,
         error: String,
     },
     /// 崩溃报告文件读不懂。
-    #[error("解析 崩溃报告 失败: {path}：{error}")]
+    #[error("崩溃报告无法解析：{path}：{error}")]
     CrashReport {
         #[serde(serialize_with = "display_path")]
         path: PathBuf,
         error: String,
     },
     /// 游玩记录或崩溃报告的格式版本不认识，多半是更新的版本写的。
-    #[error("解析 {} 失败: {path}：{format}", .format.record.name())]
+    #[error("{}无法解析：{path}：{format}", .format.record.name())]
     RecordFormat {
         #[serde(serialize_with = "display_path")]
         path: PathBuf,
