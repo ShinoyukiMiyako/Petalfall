@@ -23,6 +23,7 @@ import { cancelPackGateFor } from "../pack-gate";
 import { MODPACK_SUMMARY_RESOURCE } from "../queries/discover";
 import { GAME_SETTINGS_BACKUP_KEY } from "../queries/game-settings";
 import { modpackSyncStatusKey } from "../queries/modpack-follow";
+import { RESOURCE_HUB_RESOURCE } from "../queries/resource-hub";
 import { invalidate as invalidateResources } from "../resource";
 import { sessionOf } from "../selectors";
 import {
@@ -313,6 +314,8 @@ export function createInstanceActions(store: StoreRuntime) {
       forgetBisectOutcome(store.queue.currentGameDir(), id);
       await Promise.all([store.fetchInstances(), store.fetchPins(), store.fetchSettings()]);
       for (const prefix of INSTANCE_SCOPED_RESOURCES) invalidateResources(`${prefix}:${id}`);
+      // 资源库的汇总还列着它的截图与包，照旧汇总操作会按不存在的实例被拒
+      invalidateResources(RESOURCE_HUB_RESOURCE);
       // 后端随删除清掉了它的游玩记录，日历与洞察不能还算着它；记住它的固定服务器也一并忘掉了
       invalidateResources("play-stats");
       invalidateResources("servers");

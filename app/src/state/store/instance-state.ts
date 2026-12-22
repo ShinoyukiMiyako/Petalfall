@@ -13,6 +13,7 @@ import { LAUNCHER_SETTINGS_RESOURCE } from "../queries/foreign";
 import { MODPACK_ADOPTABLE_RESOURCE, MODPACK_HISTORY_RESOURCE, MODPACK_PLAN_RESOURCE, MODPACK_VERSIONS_RESOURCE } from "../queries/modpack";
 import { MODPACK_SYNC_STATUS_RESOURCE, MODPACK_UPDATE_RESOURCE } from "../queries/modpack-follow";
 import { SIGNED_STATUS_RESOURCE } from "../queries/pack-signed-card";
+import { RESOURCE_HUB_RESOURCE } from "../queries/resource-hub";
 import { invalidate as invalidateResources, resources } from "../resource";
 import { activeSession } from "../selectors";
 import {
@@ -348,10 +349,11 @@ export function createInstanceState(store: StoreRuntime) {
 
   /**
    * 实例的资源包或光影变了：资源与存档列表失效。不隔离的实例共用同一个工作目录（同一份 options.txt、同一个资源包文件夹），
-   * 别的不隔离实例的列表也跟着变。
+   * 别的不隔离实例的列表也跟着变。资源库汇总了全部实例的包与启用状态，它的保存又按勾选整组写回，留着旧汇总会把刚移除的包装回去。
    */
   function packsChanged(instanceId: string): void {
     for (const id of sharingPackFolders(instanceId)) invalidateResources(`content:${id}`);
+    invalidateResources(`${RESOURCE_HUB_RESOURCE}:packs`);
   }
 
   /**
@@ -372,12 +374,14 @@ export function createInstanceState(store: StoreRuntime) {
   /**
    * 实例升级过、升级被退回或回滚过：游戏版本、加载器、Mod 与历史都可能变了。Mod 一族照 modsChanged 失效，资源与存档列表、
    * 资源包与光影的可更新项（按游戏版本挑）、升级记录与升级预检也一并失效。就地升级开工前给每个存档写了一份手动备份，无论升级
-   * 成败都已在盘上，存档备份列表同样失效。升到按全局档位不再隔离的版本时后端把实例的隔离设为开启，实例设置跟着重读。
+   * 成败都已在盘上，存档备份列表同样失效。升到按全局档位不再隔离的版本时后端把实例的隔离设为开启，实例设置跟着重读，
+   * 按工作目录汇总的资源库也重读。
    */
   function upgradeChanged(instanceId: string): void {
     modsChanged(instanceId);
     for (const prefix of ["content", "pack-updates", "settings", UPGRADE_RECORD_RESOURCE, UPGRADE_PREVIEW_RESOURCE]) invalidateResources(`${prefix}:${instanceId}`);
     invalidateResources(WORLD_BACKUPS_RESOURCE);
+    invalidateResources(RESOURCE_HUB_RESOURCE);
   }
 
   /** 改名已照成功落地，只差存档备份没挪过来：原因留在控制台，提示备份还在哪里，给出打开那个文件夹。 */
@@ -440,9 +444,13 @@ export function createInstanceState(store: StoreRuntime) {
     return run;
   }
 
-  /** 这个 id 落到了一个新实例上：丢掉之前用过这个 id 的实例留下的按需数据（见 INSTANCE_SCOPED_RESOURCES）。 */
+  /**
+   * 这个 id 落到了一个新实例上：丢掉之前用过这个 id 的实例留下的按需数据（见 INSTANCE_SCOPED_RESOURCES）。
+   * 资源库的汇总里记着各实例的 id，多了一个实例或换了名字都要重读。
+   */
   function instanceIdTaken(id: string): void {
     for (const prefix of INSTANCE_SCOPED_RESOURCES) invalidateResources(`${prefix}:${id}`);
+    invalidateResources(RESOURCE_HUB_RESOURCE);
   }
 
   /**
