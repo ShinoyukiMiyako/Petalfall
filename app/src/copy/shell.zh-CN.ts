@@ -174,6 +174,10 @@ export const DROP_COPY = {
   packsHint: "松开以添加资源包或光影",
   /** 正文是这个实例此刻改不了资源包与光影文件夹的原因，与页面上按钮的禁用原因同一条。 */
   packsLocked: "当前无法添加资源包或光影",
+  worldLocked: "当前无法导入存档",
+  dataPacksLocked: "当前无法添加数据包",
+  /** 停在安装中的实例页拖入存档、资源包或光影、数据包时的正文，标题按种类取上面几条。 */
+  installingReason: "安装任务正在写入此实例的文件夹，完成后才能添加文件",
   /** 拖进来的文件分属不止一处：一个都不处理。kinds 取 groupName 里的名称，按拖入的先后。 */
   mixedTitle: "无法同时导入不同种类的文件",
   mixedBody: (kinds: readonly string[]) => `拖入的文件包含${kinds.join("、")}。请按种类分别拖入`,
@@ -183,7 +187,7 @@ export const DROP_COPY = {
   oneAtATimeBody: (name: string) => `整合包与存档每次只能导入一个，已打开「${name}」`,
   refusedOne: (name: string) => `无法导入「${name}」`,
   refusedSome: (count: number) => `${count} 个文件无法导入`,
-  noInstance: { title: "暂无可用的实例", body: "存档、资源包、光影与数据包需要放入实例。请先新建实例" },
+  noInstance: { title: "暂无可用的实例", body: "Mod、存档、资源包、光影与数据包需要放入实例。请先新建实例" },
 } as const;
 
 /**

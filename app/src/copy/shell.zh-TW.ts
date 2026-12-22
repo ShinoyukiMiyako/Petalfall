@@ -153,6 +153,9 @@ export const DROP_COPY = {
   jarsSkippedBody: "請單獨拖入 .jar 檔案",
   packsHint: "放開以新增資源包或光影",
   packsLocked: "目前無法新增資源包或光影",
+  worldLocked: "目前無法匯入存檔",
+  dataPacksLocked: "目前無法新增資料包",
+  installingReason: "安裝任務正在寫入此實例的資料夾，完成後才能新增檔案",
   mixedTitle: "無法同時匯入不同種類的檔案",
   mixedBody: (kinds) => `拖入的檔案包含${kinds.join("、")}。請按種類分別拖入`,
   groupName: { modpack: "整合包", world: "存檔", packs: "資源包或光影", data_packs: "資料包" },
@@ -160,7 +163,7 @@ export const DROP_COPY = {
   oneAtATimeBody: (name) => `整合包與存檔每次只能匯入一個，已開啟「${name}」`,
   refusedOne: (name) => `無法匯入「${name}」`,
   refusedSome: (count) => `${count} 個檔案無法匯入`,
-  noInstance: { title: "沒有可用的實例", body: "存檔、資源包、光影與資料包需要放入實例。請先建立實例" },
+  noInstance: { title: "沒有可用的實例", body: "模組、存檔、資源包、光影與資料包需要放入實例。請先建立實例" },
 } satisfies Copy<typeof zh.DROP_COPY>;
 
 export const LOCAL_FILE_COPY = {

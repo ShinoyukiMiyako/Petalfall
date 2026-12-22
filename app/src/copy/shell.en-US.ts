@@ -153,6 +153,9 @@ export const DROP_COPY = {
   jarsSkippedBody: "Drop .jar files separately",
   packsHint: "Drop to add resource or shader packs",
   packsLocked: "Can't add resource or shader packs right now",
+  worldLocked: "Can't import worlds right now",
+  dataPacksLocked: "Can't add data packs right now",
+  installingReason: "An install is writing to this instance's folder. Files can be added when it's done",
   mixedTitle: "Can't import different kinds of files at once",
   mixedBody: (kinds) => `The dropped files include ${kinds.length === 2 ? kinds.join(" and ") : `${kinds.slice(0, -1).join(", ")}, and ${kinds[kinds.length - 1]}`}. Drop each kind separately`,
   groupName: { modpack: "modpacks", world: "worlds", packs: "resource or shader packs", data_packs: "data packs" },
@@ -160,7 +163,7 @@ export const DROP_COPY = {
   oneAtATimeBody: (name) => `Modpacks and worlds are imported one file at a time. Opened “${name}”`,
   refusedOne: (name) => `Can't import “${name}”`,
   refusedSome: (count) => (count === 1 ? "1 file can't be imported" : `${count} files can't be imported`),
-  noInstance: { title: "No instances available", body: "Worlds, resource packs, shader packs, and data packs go into an instance. Create an instance first" },
+  noInstance: { title: "No instances available", body: "Mods, worlds, resource packs, shader packs, and data packs go into an instance. Create an instance first" },
 } satisfies Copy<typeof zh.DROP_COPY>;
 
 export const LOCAL_FILE_COPY = {

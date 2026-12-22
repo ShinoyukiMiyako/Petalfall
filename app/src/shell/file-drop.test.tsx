@@ -674,12 +674,41 @@ describe("窗口级拖放：.zip 按内容分流", () => {
     expect(nav.route).toEqual({ page: "home" });
   });
 
+  it("停在安装中的实例页：说明它正在安装，留在原处，不换到别的实例；几个存档一起拖入也不说打开了其中一个", async () => {
+    bootOverrides(ipc, { instances: [instanceDto("安装中的", { activity: "installing" }), instanceDto("能放的")] });
+    await mount();
+    act(() => nav.go({ page: "instance", id: "安装中的", tab: "resources" }));
+    const reason = "安装任务正在写入此实例的文件夹，完成后才能添加文件";
+    await drop([RES, SHADER]);
+    await drop([DATA]);
+    await drop([WORLD, WORLD_B]);
+    expect(nav.route).toEqual({ page: "instance", id: "安装中的", tab: "resources" });
+    expect(toastsNow()).toEqual([
+      ["warning", "当前无法添加资源包或光影", reason],
+      ["warning", "当前无法添加数据包", reason],
+      ["warning", "当前无法导入存档", reason],
+    ]);
+
+    // 离开它的页面后照常放进能放的实例
+    act(() => nav.go({ page: "library" }));
+    await drop([RES]);
+    expect(nav.route).toMatchObject({ page: "instance", id: "能放的", tab: "resources", place: { kind: "packs" } });
+  });
+
   it("没有能放的实例时说明要先新建实例，不导航", async () => {
     bootOverrides(ipc, { instances: [] });
     await mount();
     await drop([WORLD]);
     expect(nav.route).toEqual({ page: "home" });
     expect(toastsNow()).toEqual([["warning", DROP_COPY.noInstance.title, DROP_COPY.noInstance.body]]);
+  });
+
+  it("没有能放的实例时拖入 .jar 说的是同一条，正文列着 Mod", async () => {
+    bootOverrides(ipc, { instances: [] });
+    await mount();
+    await drop([JAR]);
+    expect(nav.route).toEqual({ page: "home" });
+    expect(toastsNow()).toEqual([["warning", "暂无可用的实例", "Mod、存档、资源包、光影与数据包需要放入实例。请先新建实例"]]);
   });
 
   it("种类分属不止一处时一个都不处理，写明各是哪种", async () => {
