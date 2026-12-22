@@ -2,6 +2,7 @@
 
 import type { Account, InstanceSummary } from "../domain/adapt";
 import { SIDEBAR_PIN_LIMIT, USED_AUTH_SERVERS_LIMIT } from "../domain/limits";
+import { canPlaceMods } from "../domain/local-files";
 import type { LaunchAdmission, Task } from "../domain/types";
 import { isLoadingPhase, isSessionActive, type SessionState } from "./session";
 import type { LauncherState } from "./store";
@@ -183,7 +184,16 @@ export function getInstance(state: LauncherState, id: string): InstanceSummary {
  * 停在别处、没有指定实例时默认放进第一个。
  */
 export function placeTargetIds(state: LauncherState): string[] {
-  const ids = state.instances.filter((i) => i.status !== "installing").map((i) => i.id);
+  return selectedFirst(state, (i) => i.status !== "installing");
+}
+
+/** 拖进窗口的 Mod 能放进的实例，排法同 placeTargetIds。 */
+export function modPlaceTargetIds(state: LauncherState): string[] {
+  return selectedFirst(state, canPlaceMods);
+}
+
+function selectedFirst(state: LauncherState, accepts: (inst: InstanceSummary) => boolean): string[] {
+  const ids = state.instances.filter(accepts).map((i) => i.id);
   const selected = state.selectedInstanceId;
   return selected !== null && ids.includes(selected) ? [selected, ...ids.filter((id) => id !== selected)] : ids;
 }

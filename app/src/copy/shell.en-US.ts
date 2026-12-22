@@ -147,6 +147,8 @@ export const DROP_COPY = {
   notImportable: { title: "Can't import this file", body: "Only .mrpack and .zip files are supported" },
   jarElsewhere: { title: "Drop mods on an instance's Mods tab", body: "Open the instance, switch to the Mods tab, then drop them there" },
   modsLocked: "Can't add mods right now",
+  jarsSkipped: (count) => (count === 1 ? "1 .jar file wasn't added" : `${count} .jar files weren't added`),
+  jarsSkippedBody: "Drop .jar files separately",
   packsHint: "Drop to add resource or shader packs",
   packsLocked: "Can't add resource or shader packs right now",
   mixedTitle: "Can't import different kinds of files at once",

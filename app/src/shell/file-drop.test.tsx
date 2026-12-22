@@ -8,7 +8,7 @@ import type { LocalFileDto } from "../ipc/local-files";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
 import { render, stubResizeObserver, type Rendered } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
-import { bootOverrides, resetRecorder, settle } from "../test/launcher";
+import { bootOverrides, instanceDto, resetRecorder, settle } from "../test/launcher";
 import { DropHint } from "./DropHint";
 import { fileExtension, importableFiles, isFileOfKind } from "./file-drop";
 import { OverlayRoot } from "./overlay";
@@ -141,27 +141,49 @@ describe("窗口级拖放：外壳自己处理", () => {
     expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toEqual([["warning", DROP_COPY.notImportable.title, DROP_COPY.notImportable.body]]);
   });
 
-  it("没有页面收 .jar 时拖进 .jar：有可用实例时提示添加 Mod，松开后导航到实例页选择目标实例", async () => {
+  it.each([
+    ["选中的实例带加载器：放进它，不是列表里的第一个", "Forge", "Forge"],
+    ["选中的是原版：放进第一个带加载器的", "Vanilla", "Fabric"],
+  ])("没有页面收 .jar 时拖进 .jar：提示添加 Mod，松开后导航到实例页。%s", async (_, selected, target) => {
+    bootOverrides(ipc, {
+      instances: [
+        instanceDto("Vanilla"),
+        instanceDto("Fabric", { loaders: [{ kind: "fabric", version: "0.16.10" }] }),
+        instanceDto("Forge", { loaders: [{ kind: "forge", version: "52.0.1" }] }),
+      ],
+    });
     await mount();
+    await act(async () => {
+      await launcher.actions.selectInstance(selected);
+      await settle();
+    });
     fire({ type: "enter", content: { kind: "files", paths: [JAR] } });
     expect(shell.fileDropHint).toBe("mods");
     fire({ type: "drop", content: { kind: "files", paths: [JAR, JAR_B] } });
     expect(nav.route).toEqual({
       page: "instance",
-      id: expect.any(String),
+      id: target,
       tab: "mods",
       place: { kind: "mods", paths: [JAR, JAR_B] },
     });
     expect(launcher.state.toasts).toEqual([]);
   });
 
-  it("没有页面收 .jar 时 .jar 和整合包一起拖进来：照常导入整合包", async () => {
+  it("没有页面收 .jar 时 .jar 和整合包一起拖进来：照常导入整合包，写明有几个 .jar 没有添加", async () => {
     await mount();
     fire({ type: "enter", content: { kind: "files", paths: [JAR, PACK] } });
     expect(shell.fileDropHint).toBe("import");
-    await drop([JAR, PACK]);
+    await drop([JAR, PACK, JAR_B]);
     expect(nav.route).toEqual({ page: "discover", importFile: PACK });
-    expect(launcher.state.toasts).toEqual([]);
+    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toEqual([["warning", DROP_COPY.jarsSkipped(2), DROP_COPY.jarsSkippedBody]]);
+  });
+
+  it("没有页面收 .jar 时 .jar 和资源包一起拖进来：资源包照常问放进哪个实例，写明 .jar 没有添加", async () => {
+    ipc.overrides.set("identify_local_file", () => ({ kind: "resource_pack", folder: null }));
+    await mount();
+    await drop([JAR, "D:\\Downloads\\Faithful.zip"]);
+    expect(nav.route).toMatchObject({ page: "instance", tab: "resources", place: { kind: "packs", files: [{ path: "D:\\Downloads\\Faithful.zip", kind: "resource_pack" }] } });
+    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toEqual([["warning", DROP_COPY.jarsSkipped(1), DROP_COPY.jarsSkippedBody]]);
   });
 
   it("有浮层打开时外壳不处理：不提示、不导航、不提醒", async () => {

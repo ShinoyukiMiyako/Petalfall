@@ -165,6 +165,9 @@ export const DROP_COPY = {
   jarElsewhere: { title: "Mod 需要拖入实例的 Mod 页", body: "请打开实例，切换到 Mod 标签后再拖入" },
   /** 正文是这个实例此刻改不了 Mod 的原因，与页面上按钮的禁用原因同一条。 */
   modsLocked: "当前无法添加 Mod",
+  /** .jar 与整合包、资源包等一起拖入：其余文件照常处理，.jar 没有添加。 */
+  jarsSkipped: (count: number) => `${count} 个 .jar 文件未添加`,
+  jarsSkippedBody: "请单独拖入 .jar 文件",
   packsHint: "松开以添加资源包或光影",
   /** 正文是这个实例此刻改不了资源包与光影文件夹的原因，与页面上按钮的禁用原因同一条。 */
   packsLocked: "当前无法添加资源包或光影",

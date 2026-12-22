@@ -536,6 +536,25 @@ describe("把 .jar 拖进 Mod 页", () => {
     expect(toasts()).toEqual([["warning", DROP_COPY.modsLocked, "原版实例不加载 Mod"]]);
   });
 
+  it.each<[string, Partial<InstanceDto>, string]>([
+    ["原版", { loaders: [] }, "原版实例不加载 Mod"],
+    ["正在补全", { loaders: [{ kind: "fabric", version: "0.16.10" }], activity: "repairing" }, "实例正在补全文件"],
+    ["版本信息读不出来", { loaders: [], status: "broken", mc_version: null, broken_reason: { kind: "missing_json" } }, "实例需要先修复"],
+  ])("停在%s的实例的别的标签：不提示，松开说明原因，留在这一页，不去别的实例", async (_, over, reason) => {
+    instances = [instanceDto(ID, over), instanceDto("另一个", { loaders: [{ kind: "fabric", version: "0.16.10" }] })];
+    bootOverrides(ipc, { instances, config: configDto() });
+    ipc.overrides.set("list_instances", () => instances);
+    await open("settings");
+
+    dragIn(JAR);
+    expect(shell.fileDropHint).toBeNull();
+    await dropFiles(JAR);
+
+    expect(nav.route).toEqual({ page: "instance", id: ID, tab: "settings" });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(toasts()).toEqual([["warning", DROP_COPY.modsLocked, reason]]);
+  });
+
   it("实例的别的标签：拖入 .jar 转交外壳选实例（不直接写进当前实例）；切走之后 Mod 页也不再直接收", async () => {
     await open("overview");
     dragIn(JAR);

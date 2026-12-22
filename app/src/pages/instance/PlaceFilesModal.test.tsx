@@ -83,6 +83,7 @@ it("窗口没有页面接管时提示添加，松开后仅将 jar 文件交给�
       rejectUnsupported: vi.fn(),
       rejectJars,
       rejectLockedJars: vi.fn(),
+      skipJars: vi.fn(),
       openAuthServer: vi.fn(),
       reportError: vi.fn(),
     });
