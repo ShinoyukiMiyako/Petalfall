@@ -2873,6 +2873,39 @@ async fn data_packs_are_found_in_every_world() {
     assert_eq!(json["world_copies"][1]["world"], "Gamma");
 }
 
+/// 地图只判 MC 版本，不看加载器；导入后认不出来自哪个工程，恒不算已装，也不逐个存档列。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn worlds_match_by_game_version_and_are_never_installed() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/mods/52500/files"))
+        .respond_with(files_page(
+            vec![serde_json::json!({
+                "id": 7, "modId": 52500, "displayName": "SkyBlock 2.1", "fileName": "SkyBlock.zip",
+                "releaseType": 1, "fileDate": "2026-01-01T00:00:00Z", "gameVersions": ["1.20.1"]
+            })],
+            0,
+            1,
+        ))
+        .mount(&server)
+        .await;
+    let (petalfall, tmp) = curseforge_matrix(&server).await;
+    tokio::fs::create_dir_all(tmp.path().join("versions/新整合/saves/SkyBlock"))
+        .await
+        .unwrap();
+
+    let matches = petalfall
+        .match_instances(Platform::CurseForge, "52500", ResourceType::World, None)
+        .await
+        .unwrap();
+    let newer = state_of(&matches, "新整合");
+    assert_eq!(newer.state, MatchState::Compatible);
+    assert_eq!(newer.best_version.as_ref().unwrap().version_id, "7");
+    assert_eq!(newer.installed, None);
+    assert_eq!(newer.world_copies, None);
+    assert_eq!(state_of(&matches, "老整合").state, MatchState::Incompatible);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn modpack_and_plugin_have_no_matrix() {
     let server = MockServer::start().await;

@@ -819,6 +819,9 @@ mod tests {
         assert_eq!(ids(&mods.versions), vec!["both", "jar", "untagged"]);
         let packs = list.clone().of_kind(ResourceType::ResourcePack).unwrap();
         assert_eq!(ids(&packs.versions), vec!["pack", "untagged"]);
+        // CurseForge 的文件不标种类，地图的版本全靠放行没标种类的那一条列出来。
+        let worlds = list.clone().of_kind(ResourceType::World).unwrap();
+        assert_eq!(ids(&worlds.versions), vec!["untagged"]);
 
         for unplaced in [ResourceType::Modpack, ResourceType::Plugin] {
             assert!(matches!(

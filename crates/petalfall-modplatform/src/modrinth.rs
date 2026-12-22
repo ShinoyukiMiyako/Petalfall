@@ -414,7 +414,8 @@ fn build_facets(query: &SearchQuery) -> Result<String> {
         query
             .effective_types()
             .iter()
-            .map(|t| format!("project_type:{}", t.modrinth_project_type()))
+            .filter_map(|t| t.modrinth_project_type())
+            .map(|project_type| format!("project_type:{project_type}"))
             .collect(),
     );
     for category in &query.categories {
@@ -538,7 +539,7 @@ impl ModrinthHit {
             || self
                 .all_project_types
                 .iter()
-                .any(|p| p == primary.modrinth_project_type());
+                .any(|p| Some(p.as_str()) == primary.modrinth_project_type());
         let resource_type = if primary_real && requested.contains(&primary) {
             primary
         } else {
@@ -548,17 +549,15 @@ impl ModrinthHit {
                     requested
                         .iter()
                         .copied()
-                        .find(|t| t.modrinth_project_type() == p)
+                        .find(|t| t.modrinth_project_type() == Some(p.as_str()))
                 })
                 .unwrap_or(primary)
         };
-        let page_url = self.slug.as_ref().map(|slug| {
-            format!(
-                "https://modrinth.com/{}/{}",
-                resource_type.modrinth_project_type(),
-                slug
-            )
-        });
+        let page_url = self
+            .slug
+            .as_ref()
+            .zip(resource_type.modrinth_project_type())
+            .map(|(slug, project_type)| format!("https://modrinth.com/{project_type}/{slug}"));
         let (loaders, categories) = split_modrinth_tags(&self.categories);
         let owner = Some(self.author.clone()).filter(|a| !a.trim().is_empty());
         let organization = self.organization.clone().filter(|o| !o.trim().is_empty());

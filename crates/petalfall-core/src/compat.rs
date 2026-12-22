@@ -858,7 +858,7 @@ impl Petalfall {
     /// `mod_version_id` 给出时整个矩阵只按这一个版本判定（落位层的版本下拉选了具体版本）；
     /// 为 `None` 时每个实例各自挑最合适的版本。
     ///
-    /// `resource_type` 决定判定口径：Mod 看加载器与 MC 版本，资源包、光影、数据包只看 MC 版本。
+    /// `resource_type` 决定判定口径：Mod 看加载器与 MC 版本，资源包、光影、数据包、地图只看 MC 版本。
     /// 整合包与插件不装进已有实例，传入即报 [`CoreError::InvalidResourceTarget`]。
     ///
     /// 工程版本列表整场只拉一次（CurseForge 的列表截断时另按 MC 版本补拉，见 `match_candidates`），之后每个实例都在本地
@@ -1194,6 +1194,8 @@ impl Petalfall {
                 let copies = find_data_packs(&working.join("saves"), known).await?;
                 return Ok((copies.first().cloned(), Some(copies)));
             }
+            // 地图导入后就是普通存档，文件夹名与内容都会变，存档里也不记来自哪个工程，认不出装没装。
+            ResourceType::World => return Ok((None, None)),
             ResourceType::Modpack | ResourceType::Plugin => {
                 return Err(CoreError::InvalidResourceTarget(format!(
                     "{resource_type:?} 不安装到已有实例，没有已安装的文件"

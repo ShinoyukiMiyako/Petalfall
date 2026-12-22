@@ -344,7 +344,10 @@ impl Petalfall {
             }
             (ResourceType::ResourcePack, None) => Dest::Pack(PackKind::ResourcePack),
             (ResourceType::Shader, None) => Dest::Pack(PackKind::Shader),
-            (other @ (ResourceType::Modpack | ResourceType::Plugin), None) => {
+            (
+                other @ (ResourceType::Modpack | ResourceType::Plugin | ResourceType::World),
+                None,
+            ) => {
                 return Err(CoreError::InvalidResourceTarget(format!(
                     "{other:?} 不能作为单个资源安装到实例"
                 )));
