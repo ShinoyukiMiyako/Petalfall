@@ -154,7 +154,7 @@ export interface InstanceSummary {
   name: string;
   /** 识别不出或损坏时为 null。 */
   mcVersion: string | null;
-  /** 按 NeoForge > Forge > Fabric > Quilt 取第一个，都没有为原版。 */
+  /** 按 NeoForge > Forge > Fabric > Quilt 取第一个，都没有为原版。版本 JSON 读不出来时也落在原版：显示、计数与筛选用 rules 的 recognizedLoader。 */
   loader: LoaderKind;
   loaderVersion: string | null;
   /** OptiFine、LiteLoader 作为附加标签。 */

@@ -29,6 +29,7 @@ export const SELECT_COPY = {
 
 export const READOUT_COPY = {
   vanilla: "Vanilla",
+  loaderUnrecognized: "Unknown",
   segment: (label, count) => `${label}, ${count}`,
   stat: (label, amount) => `${label}: ${amount}`,
   statDelta: (label, amount, delta) => `${label}: ${amount}, ${delta}`,

@@ -31,6 +31,8 @@ export const SELECT_COPY = {
 /** 数字与标签的读屏名，以及加载器标签上的「原版」。 */
 export const READOUT_COPY = {
   vanilla: "原版",
+  /** 加载器标签：版本信息读不出来，说不出是哪种加载器。 */
+  loaderUnrecognized: "未识别",
   /** 分段控件带计数的项。 */
   segment: (label: string, count: number) => `${label}，${count} 个`,
   /** 数据块：amount 已带单位（「12.5 小时」）。 */

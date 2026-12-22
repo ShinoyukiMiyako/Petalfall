@@ -1,6 +1,7 @@
 import { modpackLabel } from "../../../copy/flows";
 import type { InstanceSummary } from "../../../domain/adapt";
 import { formatDate, formatMemory, formatRelativeLabel } from "../../../domain/format";
+import { recognizedLoader } from "../../../domain/rules";
 import { useLoadingGate } from "../../../lib/loading-gate";
 import { errorText } from "../../../state/errors";
 import { useLauncherSelector, useNowSince } from "../../../state/launcher";
@@ -212,7 +213,7 @@ export function InfoCard({ inst, queryId, onTab }: { inst: InstanceSummary; quer
       <KV
         rows={[
           { label: OVERVIEW_COPY.kvVersion, value: <span className={styles.num}>{inst.mcVersion === null ? HERO_COPY.versionUnknown : inst.mcVersion}</span> },
-          { label: OVERVIEW_COPY.kvLoader, value: <LoaderTag loader={inst.loader} version={inst.loaderVersion} size="sm" /> },
+          { label: OVERVIEW_COPY.kvLoader, value: <LoaderTag loader={recognizedLoader(inst)} version={inst.loaderVersion} size="sm" /> },
           { label: OVERVIEW_COPY.kvModpack, value: modpackValue },
           {
             label: OVERVIEW_COPY.kvJava,

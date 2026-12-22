@@ -2,6 +2,7 @@
 // play_stats 只列出有游玩的日子；区间内没列出的日子就是这天没玩（0 分钟），不是缺数据。
 
 import type { InstanceSummary } from "../../domain/adapt";
+import { recognizedLoader } from "../../domain/rules";
 import type { LoaderKind } from "../../domain/types";
 import type { PlayDayDto, PlayRangeArgs, PlayStatsDto } from "../../state/queries/home";
 import { addDays, addMonths, monthOf } from "../../ui/CalendarHeatmap";
@@ -157,11 +158,11 @@ export interface LoaderShare {
 }
 
 /**
- * 近 30 天时长最多的加载器。按每天每个实例实际玩的分钟归到它的加载器；已删除的实例（不在列表里）不计，
- * 占比的分母也不含它们。没有可归属的时长时为 null。并列时取先累计到的那个（实例列表顺序）。
+ * 近 30 天时长最多的加载器。按每天每个实例实际玩的分钟归到它的加载器；已删除的实例（不在列表里）与加载器未识别的
+ * 实例不计，占比的分母也不含它们。没有可归属的时长时为 null。并列时取先累计到的那个（实例列表顺序）。
  */
 export function topLoader(activity: PlayActivity, instances: readonly InstanceSummary[]): LoaderShare | null {
-  const loaderOf = new Map(instances.map((i) => [i.id, i.loader]));
+  const loaderOf = new Map(instances.map((i) => [i.id, recognizedLoader(i)]));
   const totals = new Map<LoaderKind, number>();
   let all = 0;
   for (const date of lastDays(activity.today, LOADER_WINDOW_DAYS)) {
@@ -169,7 +170,7 @@ export function topLoader(activity: PlayActivity, instances: readonly InstanceSu
     if (day === undefined) continue;
     for (const entry of day.instances) {
       const loader = loaderOf.get(entry.version_id);
-      if (loader === undefined || entry.minutes <= 0) continue;
+      if (loader === undefined || loader === null || entry.minutes <= 0) continue;
       const before = totals.get(loader);
       totals.set(loader, (before === undefined ? 0 : before) + entry.minutes);
       all += entry.minutes;

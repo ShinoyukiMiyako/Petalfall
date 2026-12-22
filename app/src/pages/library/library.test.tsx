@@ -732,7 +732,18 @@ describe("实例库：筛选、搜索与空状态", () => {
       list.resolve(instances);
       await settle();
     });
-    expect(radios().map((radio) => radio.getAttribute("aria-label"))).toEqual(["全部，4 个", "原版，2 个", "Fabric，1 个", "Forge，1 个", "NeoForge，0 个", "Quilt，0 个"]);
+    expect(radios().map((radio) => radio.getAttribute("aria-label"))).toEqual(["全部，4 个", "原版，1 个", "Fabric，1 个", "Forge，1 个", "NeoForge，0 个", "Quilt，0 个"]);
+  });
+
+  it("卡面的加载器标签：版本 JSON 缺失的写「未识别」、圆点不用原版的识别色，读得出的照写", async () => {
+    await mount();
+    const tagOf = (name: string) => {
+      const dot = byLabel(LIBRARY_COPY.openCard(name)).closest("article")?.querySelector<HTMLElement>("[data-loader]");
+      return [dot?.dataset.loader, dot?.parentElement?.textContent];
+    };
+    expect(tagOf("坏掉的")).toEqual(["unrecognized", "未识别"]);
+    expect(tagOf("原版")).toEqual(["vanilla", "原版"]);
+    expect(tagOf("机械动力")).toEqual(["forge", "Forge47.3.0"]);
   });
 
   it("筛到没有结果时网格不卸载：卡片照常退场，无结果说明淡入；清除筛选时说明退场、卡片回来", async () => {

@@ -3,7 +3,7 @@
 import { gameDirSwitchReason, LOADER_NAME } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import type { LoaderKind } from "../../domain/types";
-import { repairExit, type RepairExit } from "../../domain/rules";
+import { recognizedLoader, repairExit, type RepairExit } from "../../domain/rules";
 import { compareText } from "../../lib/i18n";
 import { REFLOW_MAX_ITEMS } from "../../lib/reflow";
 import type { GameDirectoryDto } from "../../state/queries/catalog";
@@ -26,9 +26,13 @@ export interface LibraryView {
 
 export const DEFAULT_VIEW: LibraryView = { loader: "all", query: "", sort: "recent" };
 
+/** 各加载器的实例数；加载器未识别的不归到任何一种，只计在「全部」里。 */
 export function loaderCounts(list: readonly InstanceSummary[]): Readonly<Record<LoaderKind, number>> {
   const counts: Record<LoaderKind, number> = { vanilla: 0, fabric: 0, quilt: 0, forge: 0, neoforge: 0 };
-  for (const inst of list) counts[inst.loader] += 1;
+  for (const inst of list) {
+    const loader = recognizedLoader(inst);
+    if (loader !== null) counts[loader] += 1;
+  }
   return counts;
 }
 
@@ -46,7 +50,9 @@ export function isFiltered(view: LibraryView): boolean {
  * （建议的实例名不带版本号，玩家常常只记得「那个 1.20.1 的」）。与命令面板实例条目的关键词同一组。
  */
 function searchTerms(inst: InstanceSummary): string[] {
-  const terms = [inst.name, inst.loader, LOADER_NAME[inst.loader]];
+  const terms = [inst.name];
+  const loader = recognizedLoader(inst);
+  if (loader !== null) terms.push(loader, LOADER_NAME[loader]);
   if (inst.modpack !== null) terms.push(inst.modpack.name);
   if (inst.mcVersion !== null) terms.push(inst.mcVersion);
   return terms.map((term) => term.toLowerCase());
@@ -54,7 +60,7 @@ function searchTerms(inst: InstanceSummary): string[] {
 
 /** 搜索词按空白拆开，每一段都要在某一样里出现：「1.20.1 fabric」分别对上版本与加载器。 */
 export function matchesView(inst: InstanceSummary, view: LibraryView): boolean {
-  if (view.loader !== "all" && inst.loader !== view.loader) return false;
+  if (view.loader !== "all" && recognizedLoader(inst) !== view.loader) return false;
   const q = normalizedQuery(view.query);
   if (q === "") return true;
   const terms = searchTerms(inst);

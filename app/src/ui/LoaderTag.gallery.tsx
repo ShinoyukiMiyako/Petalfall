@@ -28,6 +28,10 @@ export const gallery: GalleryEntry = {
           <LoaderTag key={loader} loader={loader} />
         ))}
       </GalleryRow>
+      <GalleryRow label="未识别">
+        <LoaderTag loader={null} />
+        <LoaderTag loader={null} size="sm" />
+      </GalleryRow>
       <GalleryRow label="圆点 7 / 6">
         {SAMPLES.map(({ loader }) => (
           <LoaderDot key={loader} loader={loader} />

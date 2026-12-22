@@ -20,7 +20,8 @@ export const LOADER_LABEL = {
 } as const satisfies Readonly<Record<LoaderTagKind, string>>;
 
 export interface LoaderDotProps {
-  loader: LoaderTagKind;
+  /** null 为未识别，圆点用中性色。 */
+  loader: LoaderTagKind | null;
   /** 标签里 7；空间更紧的角标与筛选项可用 6。 */
   size?: 6 | 7;
   className?: string;
@@ -28,11 +29,12 @@ export interface LoaderDotProps {
 
 /** 加载器识别色圆点。装饰性：加载器名必须由旁边的文字或宿主名称给出。 */
 export function LoaderDot({ loader, size = 7, className }: LoaderDotProps) {
-  return <span className={cx(styles.dot, className)} data-loader={loader} data-size={size} aria-hidden="true" />;
+  return <span className={cx(styles.dot, className)} data-loader={loader === null ? "unrecognized" : loader} data-size={size} aria-hidden="true" />;
 }
 
 export interface LoaderTagProps {
-  loader: LoaderTagKind;
+  /** null 为未识别：名称写「未识别」，圆点用中性色。 */
+  loader: LoaderTagKind | null;
   /** 加载器版本；原版或未知时不传。 */
   version?: string | null;
   size?: TagSize;
@@ -46,7 +48,7 @@ export function LoaderTag({ loader, version, size = "md", className, "aria-descr
   return (
     <Tag tone="outline" size={size} className={className} aria-describedby={describedBy}>
       <LoaderDot loader={loader} />
-      <span className={styles.name}>{LOADER_LABEL[loader]}</span>
+      <span className={styles.name}>{loader === null ? READOUT_COPY.loaderUnrecognized : LOADER_LABEL[loader]}</span>
       {version !== undefined && version !== null && <span className={styles.version}>{version}</span>}
     </Tag>
   );

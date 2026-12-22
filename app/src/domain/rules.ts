@@ -1,4 +1,4 @@
-// 校验与推算：实例名、离线用户名、崩溃一键尝试的内存目标、Java 主版本、本机 Java 的自动挑选、整合包没导入完、跟随全局时的版本隔离、
+// 校验与推算：实例名、离线用户名、崩溃一键尝试的内存目标、Java 主版本、本机 Java 的自动挑选、整合包没导入完、加载器未识别、跟随全局时的版本隔离、
 // 代理服务器的主机与端口。
 // 纯函数，页面、流程、启动入口与状态层共用同一份。
 
@@ -7,6 +7,7 @@ import { checkProxyHost, normalizeProxyHost, PROXY_PORT_RANGE, type ProxyHostRul
 import { checkInstanceName, ILLEGAL_NAME_CHARS, INSTANCE_NAME_MAX_UNITS, unreadableNameChar } from "../ipc/instances";
 import type { JavaInstallationDto } from "../ipc/java";
 import type { ExtraLoaderKind, InstanceSummary, Settings } from "./adapt";
+import type { LoaderKind } from "./types";
 
 // ---------------------------------------------------------------- 实例名
 
@@ -265,6 +266,17 @@ export function repairExit(inst: Pick<InstanceSummary, "status" | "incomplete" |
   if (inst.unrepairableKind === "unreadable") return { kind: "rescan" };
   if (inst.renameTo !== null) return { kind: "rename", to: inst.renameTo };
   return { kind: "delete" };
+}
+
+// ---------------------------------------------------------------- 加载器未识别
+
+/**
+ * 界面上能说出口的主加载器；未识别为 null。版本 JSON 缺失或读不出来时，后端不给加载器也不给游戏版本，摘要里的 loader 落在原版，
+ * 那不是读出来的结论。这样的实例在补全、导入期间状态是安装中，盘上仍没有版本 JSON，同样算未识别。
+ * 版本 JSON 完好、只是没装完的原版实例有游戏版本；就绪的实例读过版本 JSON，认不出游戏版本也还是原版。
+ */
+export function recognizedLoader(inst: Pick<InstanceSummary, "status" | "loader" | "mcVersion">): LoaderKind | null {
+  return inst.status !== "ready" && inst.loader === "vanilla" && inst.mcVersion === null ? null : inst.loader;
 }
 
 // ---------------------------------------------------------------- 重新安装加载器

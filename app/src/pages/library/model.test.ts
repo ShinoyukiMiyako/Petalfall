@@ -77,6 +77,18 @@ describe("loaderCounts", () => {
     expect(loaderCounts(list)).toEqual({ vanilla: 1, fabric: 2, quilt: 0, forge: 1, neoforge: 0 });
     expect(loaderCounts([])).toEqual({ vanilla: 0, fabric: 0, quilt: 0, forge: 0, neoforge: 0 });
   });
+
+  it("版本 JSON 读不出来的不算原版，修复期间也不算；版本 JSON 完好、只是没装完的原版照算", () => {
+    const list = [
+      inst("好的"),
+      inst("没装完的原版", { status: "broken", brokenReason: "安装失败" }),
+      inst("正在装的原版", { status: "installing" }),
+      inst("缺版本 JSON", { status: "broken", brokenReason: "缺少版本 JSON", mcVersion: null }),
+      inst("正在修复", { status: "installing", mcVersion: null }),
+      inst("没装完的 Forge", { status: "broken", brokenReason: "安装失败", loader: "forge" }),
+    ];
+    expect(loaderCounts(list)).toEqual({ vanilla: 3, fabric: 0, quilt: 0, forge: 1, neoforge: 0 });
+  });
 });
 
 describe("筛选与搜索", () => {
@@ -104,6 +116,15 @@ describe("筛选与搜索", () => {
     expect(ids(visibleInstances(more, { ...DEFAULT_VIEW, query: "1.21.4 fabric" }))).toEqual(["建筑创造"]);
     expect(ids(visibleInstances(more, { ...DEFAULT_VIEW, query: "1.20.1 fabric" }))).toEqual([]);
     expect(ids(visibleInstances(more, { ...DEFAULT_VIEW, query: "optimized" }))).toEqual(["建筑创造"]);
+  });
+
+  it("加载器未识别的实例：按原版筛选、搜索「原版」与 vanilla 都不出现，「全部」与按名称搜索照常列出", () => {
+    const mixed = [inst("空岛"), inst("旧电脑拷来的", { status: "broken", brokenReason: "缺少版本 JSON", mcVersion: null })];
+    expect(ids(visibleInstances(mixed, { ...DEFAULT_VIEW, loader: "vanilla" }))).toEqual(["空岛"]);
+    expect(ids(visibleInstances(mixed, { ...DEFAULT_VIEW, query: "原版" }))).toEqual(["空岛"]);
+    expect(ids(visibleInstances(mixed, { ...DEFAULT_VIEW, query: "vanilla" }))).toEqual(["空岛"]);
+    expect(ids(visibleInstances(mixed, DEFAULT_VIEW))).toEqual(["空岛", "旧电脑拷来的"]);
+    expect(ids(visibleInstances(mixed, { ...DEFAULT_VIEW, query: "旧电脑" }))).toEqual(["旧电脑拷来的"]);
   });
 
   it("只有空白的搜索词不算在搜索", () => {

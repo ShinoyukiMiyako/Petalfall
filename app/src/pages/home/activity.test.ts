@@ -197,6 +197,21 @@ describe("常玩加载器", () => {
     expect(topLoader(a, instances)).toEqual({ loader: "forge", share: 1 });
   });
 
+  it("加载器未识别的实例不算成原版，占比分母也不含它", () => {
+    const a = buildActivity(
+      stats([
+        day("2026-10-30", 100, [
+          ["坏掉的", 60],
+          ["机械", 30],
+          ["原版", 10],
+        ]),
+      ]),
+      TODAY,
+    );
+    const broken = inst("坏掉的", { status: "broken", brokenReason: "缺少版本 JSON", mcVersion: null });
+    expect(topLoader(a, [...instances, broken])).toEqual({ loader: "forge", share: 0.75 });
+  });
+
   it("没有可归属的时长（都是已删除的实例或 0 分钟）为 null", () => {
     const a = buildActivity(stats([day("2026-10-30", 30, [["已删除", 30]]), day("2026-10-29", 0, [["生存", 0]])]), TODAY);
     expect(topLoader(a, instances)).toBeNull();

@@ -180,6 +180,19 @@ describe("命令面板", () => {
     expect(nav.route).toEqual({ page: "resources", tab });
   });
 
+  it("搜索「原版」列出原版实例，不列版本 JSON 缺失、加载器未识别的", async () => {
+    const broken = instanceDto("旧电脑拷来的", { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null });
+    bootOverrides(ipc, { config, accounts: [accountDto()], instances: [instanceDto("空岛"), broken] });
+    await mount();
+    act(() => shell.openPalette("原版"));
+    await flush();
+    const listed = (name: string) => options().some((o) => o.textContent?.startsWith(name));
+    expect(listed("空岛")).toBe(true);
+    expect(listed("旧电脑拷来的")).toBe(false);
+    type("旧电脑");
+    expect(listed("旧电脑拷来的")).toBe(true);
+  });
+
   it("资源库的拼音和首字母命中总入口", async () => {
     await mount();
     act(() => shell.openPalette("ziyuanku"));

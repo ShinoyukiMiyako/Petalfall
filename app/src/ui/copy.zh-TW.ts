@@ -28,6 +28,7 @@ export const SELECT_COPY = {
 
 export const READOUT_COPY = {
   vanilla: "原版",
+  loaderUnrecognized: "未辨識",
   segment: (label, count) => `${label}，${count} 個`,
   stat: (label, amount) => `${label} ${amount}`,
   statDelta: (label, amount, delta) => `${label} ${amount}，${delta}`,

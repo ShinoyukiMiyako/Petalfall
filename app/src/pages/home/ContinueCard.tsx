@@ -26,6 +26,7 @@ import type { InstanceCover } from "../../art/iso/covers";
 import { BOOT_SLICE_ERROR, GAME_DIR_SWITCH_COPY, gameDirSwitchReason, SLOW_LOADING_HINT } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatRelative } from "../../domain/format";
+import { recognizedLoader } from "../../domain/rules";
 import { useCoverBackdrop, useInstanceCover, type CoverBackdropProps } from "../../launch/cover";
 import { LaunchCapsule } from "../../launch/LaunchCapsule";
 import { useLoadingGate } from "../../lib/loading-gate";
@@ -319,7 +320,7 @@ function HeroTagView({ tag, inst }: { tag: HeroTag; inst: InstanceSummary }) {
         </Tag>
       );
     case "loader":
-      return <LoaderTag loader={inst.loader} version={inst.loaderVersion} size="sm" />;
+      return <LoaderTag loader={recognizedLoader(inst)} version={inst.loaderVersion} size="sm" />;
     case "modpack":
       return (
         <Tag tone="outline" size="sm" icon="layers" className={s.heroPack}>

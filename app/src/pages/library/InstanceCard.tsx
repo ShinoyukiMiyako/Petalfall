@@ -15,6 +15,7 @@ import { SHORTCUT_COPY } from "../../copy/shortcut";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatPlaytimeShort, formatRelativeLabel } from "../../domain/format";
 import { locksOf } from "../../domain/instance-locks";
+import { recognizedLoader } from "../../domain/rules";
 import { useCoverBackdrop, useInstanceCover } from "../../launch/cover";
 import { InstanceAvatar } from "../../launch/InstanceAvatar";
 import { launchView } from "../../launch/launchView";
@@ -199,7 +200,7 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
         <Cover hue={cover.hue} seed={id} height={CARD_COVER_HEIGHT} {...backdrop} shade="bottom" className={styles.cover} />
         <div className={styles.coverOverlay}>
           <div className={styles.coverTop}>
-            <LoaderTag loader={inst.loader} version={inst.loaderVersion} size="sm" className={styles.chip} />
+            <LoaderTag loader={recognizedLoader(inst)} version={inst.loaderVersion} size="sm" className={styles.chip} />
             {inst.signedPack === true && (
               <span className={styles.markSlot}>
                 <Tag tone="outline" size="sm" className={styles.markTag}>

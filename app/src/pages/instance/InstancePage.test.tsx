@@ -2427,6 +2427,12 @@ describe("实例详情：补全修不好的损坏实例", () => {
     expect(() => button("修复实例")).toThrow("找不到按钮");
   });
 
+  it("实例信息的加载器写「未识别」，不写原版", async () => {
+    await open("overview");
+    const key = [...document.querySelectorAll("dt")].find((dt) => dt.textContent === "加载器");
+    expect(key?.nextElementSibling?.textContent).toBe("未识别");
+  });
+
   it("概览横幅的「删除实例」走删除确认：先问后端删除预览，确认框写着要删的实例，确认后删的就是它，不发补全", async () => {
     await open("overview");
     const title = [...document.querySelectorAll("div")].find((el) => el.childElementCount === 0 && el.textContent === "实例文件不完整，无法通过补全修复" && live(el));

@@ -17,6 +17,7 @@ import { PACK_CHECK_COPY } from "../copy/pack-follow";
 import { PLUGIN_COPY } from "../copy/plugins";
 import type { InstanceSummary } from "../domain/adapt";
 import { pluginsAvailable, runnablePlugins } from "../domain/plugins";
+import { recognizedLoader } from "../domain/rules";
 import { InstanceAvatar } from "../launch/InstanceAvatar";
 import { brokenAction } from "../launch/launchView";
 import { useLaunch, type LaunchEntry } from "../launch/useLaunch";
@@ -327,11 +328,12 @@ function usePaletteEntries(query: string, current: LaunchEntry | null): PaletteE
   for (const inst of instances) {
     if (inst.placeholder) continue;
     const isCurrent = current !== null && current.instance.id === inst.id;
+    const loader = recognizedLoader(inst);
     entries.push({
       id: `instance:${inst.id}`,
       group: "instance",
       label: inst.name,
-      keywords: [inst.id, ...(inst.mcVersion === null ? [] : [inst.mcVersion]), inst.loader, LOADER_NAME[inst.loader]],
+      keywords: [inst.id, ...(inst.mcVersion === null ? [] : [inst.mcVersion]), ...(loader === null ? [] : [loader, LOADER_NAME[loader]])],
       lastPlayedAt: inst.lastPlayedAt,
       icon: null,
       instance: inst,
