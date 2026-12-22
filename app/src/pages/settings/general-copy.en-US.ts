@@ -228,6 +228,7 @@ export const ABOUT_COPY = {
   openLogsDesc: "Raw log files, which contain player names and paths on this computer. Attach a diagnostic bundle when you report a problem",
   open: "Open",
   openLogsFailed: "Couldn't open the log folder",
+  legalTitle: "Notices and licenses",
   licenses: "Third-party licenses",
   licensesDesc: "The fonts and dependencies distributed with the app, with their versions and licenses",
   view: "View",

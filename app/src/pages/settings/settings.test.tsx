@@ -361,7 +361,7 @@ describe("设置页：骨架与分区导航", () => {
     expect(skeleton()?.hasAttribute("data-pending")).toBe(false);
 
     await click(navItem("关于"));
-    expect(shape()).toEqual(["plain", { subtitle: false, rows: 1 }, { subtitle: false, rows: 0 }, { subtitle: false, rows: 10 }, "plain"]);
+    expect(shape()).toEqual(["plain", { subtitle: false, rows: 1 }, { subtitle: false, rows: 0 }, { subtitle: false, rows: 4 }, { subtitle: false, rows: 0 }, "plain"]);
     // 换分区不让加载门从头计时：新面板里的骨架接着显着，不先隐身再等一个出现延迟
     expect([skeleton()?.hasAttribute("data-pending"), skeleton()?.style.opacity]).toEqual([false, "1"]);
     expect(text()).not.toContain("检查更新");
@@ -377,7 +377,7 @@ describe("设置页：骨架与分区导航", () => {
     expect(text()).toContain("检查更新");
     expect(document.querySelector('[role="region"] [aria-busy="true"]')).toBeNull();
     // 支持卡的骨架行数就是读到后真实的设置行数，换上内容时这张卡不变高变矮
-    expect(section("支持").querySelectorAll(':scope > [class*="row"]').length).toBe(10);
+    expect(section("支持").querySelectorAll(':scope > [class*="row"]').length).toBe(4);
     // 「启动」卡的设置行包在让位的 RowFlow 里，不是卡片的直接子元素；读到后的行数同样要等于骨架画的三行
     await click(navItem("常规"));
     const launchRows = [...section("启动").querySelectorAll<HTMLElement>('[class*="flow"] > [class*="row"]')];
@@ -3181,12 +3181,13 @@ describe("设置页：关于与启动器更新", () => {
     ]);
   });
 
-  it("支持卡依次列出使用文档、诊断包、日志目录、使用须知、隐私说明、协议全文、附加条款、素材许可、第三方许可与问题反馈", async () => {
+  it("支持卡里问题反馈紧跟诊断包；六份文本另成一张须知与许可卡，排在支持卡之后", async () => {
     await mount("about");
-    const titles = [...section("支持").querySelectorAll('button:not([role="combobox"])')].map(
-      (b) => b.closest('[class*="row"]')?.firstElementChild?.firstElementChild?.textContent,
-    );
-    expect(titles).toEqual(["使用文档", "导出诊断包", "打开日志目录", "使用须知", "隐私说明", "协议全文", "附加条款", "素材许可", "第三方许可", "问题反馈"]);
+    const titles = (card: string) =>
+      [...section(card).querySelectorAll('button:not([role="combobox"])')].map((b) => b.closest('[class*="row"]')?.firstElementChild?.firstElementChild?.textContent);
+    expect(titles("支持")).toEqual(["使用文档", "导出诊断包", "问题反馈", "打开日志目录"]);
+    expect(titles("须知与许可")).toEqual(["使用须知", "隐私说明", "协议全文", "附加条款", "素材许可", "第三方许可"]);
+    expect(section("支持").compareDocumentPosition(section("须知与许可"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   describe.each([

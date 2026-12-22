@@ -774,7 +774,7 @@ describe("首次启动向导：推进与收尾", () => {
     expect(all('[role="radiogroup"][aria-label="明暗"] [role="radio"]').map((r) => r.textContent)).toEqual([
       "日樱浅粉白底，适合白天",
       "夜樱深紫灰底与紫水晶点缀",
-      "跟随系统随 Windows 的浅色、深色模式切换",
+      "跟随系统随 Windows 的明暗切换",
     ]);
     expect(all('[role="radiogroup"][aria-label="强调色"] [data-tint]').map((p) => p.getAttribute("data-tint"))).toEqual(["sakura", "amethyst", "moss"]);
     const night = all<HTMLButtonElement>('[role="radio"]').find((b) => b.textContent?.startsWith("夜樱"));

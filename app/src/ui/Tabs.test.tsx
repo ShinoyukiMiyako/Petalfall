@@ -603,6 +603,12 @@ describe("SegmentedControl", () => {
     expect(document.querySelector('[role="radiogroup"]')?.getAttribute("aria-label")).toBe("按加载器筛选");
   });
 
+  it("凹槽按内容收宽，放进纵向 flex 的卡片时不被拉满；只有 block 撑满整行", () => {
+    const css = cssOf("SegmentedControl.module.css");
+    expect(ruleOf(css, ".group")).toContain("width: fit-content;");
+    expect(ruleOf(css, ".group[data-block]")).toContain("width: 100%;");
+  });
+
   it("选中块的圆角经 style 传入（类里不再写），与 --sk-r-xs 相同", () => {
     view = render(<LoaderFilter onChange={() => undefined} />);
     const thumb = checked()?.firstElementChild as HTMLElement;

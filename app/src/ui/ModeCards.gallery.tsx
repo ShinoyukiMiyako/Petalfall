@@ -6,7 +6,7 @@ import { ModeCards, type ModeOption, type PreviewAccent, type PreviewMode } from
 const OPTIONS: readonly ModeOption[] = [
   { value: "day", label: "日樱", desc: "浅粉白底，适合白天" },
   { value: "night", label: "夜樱", desc: "深紫灰底与紫水晶点缀" },
-  { value: "system", label: "跟随系统", desc: "随 Windows 的浅色、深色模式切换" },
+  { value: "system", label: "跟随系统", desc: "随 Windows 的明暗切换" },
 ];
 
 const ACCENTS: readonly PreviewAccent[] = ["sakura", "amethyst", "moss"];
