@@ -72,7 +72,7 @@ export const CALENDAR_COPY = {
 
 export const LOG_COPY = {
   level: { all: "全部", warn: "警告及以上", error: "错误" },
-  /** launcher 同时是日志行的来源一栏。 */
+  /** launcher 与 game 同时是日志行的来源一栏，也写进复制出去的文本。 */
   source: { all: "全部来源", launcher: APP_NAME, game: "游戏" },
   copy: "复制当前显示的日志",
   copied: (lines: number) => `已复制 ${lines} 行`,

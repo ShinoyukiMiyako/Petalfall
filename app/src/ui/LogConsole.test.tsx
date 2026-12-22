@@ -164,8 +164,8 @@ describe("纯函数", () => {
     expect(countLogLevels([], "all")).toEqual({ all: 0, warn: 0, error: 0 });
   });
 
-  it("复制格式：[时:分:秒] [来源/级别] 正文，启动器来源写产品名", () => {
-    expect(formatLogLines([line(0, "info", "launcher"), line(1, "error", "game")])).toBe(`[12:03:11] [${APP_NAME}/INFO] 第 0 行\n[12:03:12] [Game/ERROR] 第 1 行`);
+  it("复制格式：[时:分:秒] [来源/级别] 正文，来源与筛选项同一个说法", () => {
+    expect(formatLogLines([line(0, "info", "launcher"), line(1, "error", "game")])).toBe(`[12:03:11] [${APP_NAME}/INFO] 第 0 行\n[12:03:12] [游戏/ERROR] 第 1 行`);
   });
 });
 
@@ -177,8 +177,8 @@ describe("日志行", () => {
     expect(rows.map((r) => r.dataset.level)).toEqual(["info", "warn", "error"]);
     expect(rows.map((r) => [...r.children].map((c) => c.textContent))).toEqual([
       ["12:03:11", "INFO", APP_NAME, "第 0 行"],
-      ["12:03:12", "WARN", "Game", "第 1 行"],
-      ["12:03:13", "ERROR", "Game", "第 2 行"],
+      ["12:03:12", "WARN", "游戏", "第 1 行"],
+      ["12:03:13", "ERROR", "游戏", "第 2 行"],
     ]);
     expect(rows[1].style.transform).toBe(`translateY(${8 + LOG_ROW_HEIGHT}px)`);
   });

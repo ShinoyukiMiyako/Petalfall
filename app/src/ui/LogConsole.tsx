@@ -61,7 +61,7 @@ export const LOG_LEVEL_FILTER_LABEL: Readonly<Record<LogLevelFilter, string>> = 
 export const LOG_SOURCE_FILTER_LABEL: Readonly<Record<LogSourceFilter, string>> = LOG_COPY.source;
 
 const LEVEL_TEXT = { info: "INFO", warn: "WARN", error: "ERROR" } as const satisfies Readonly<Record<LogLevel, string>>;
-const SOURCE_TEXT = { launcher: LOG_COPY.source.launcher, game: "Game" } as const satisfies Readonly<Record<LogSource, string>>;
+const SOURCE_TEXT: Readonly<Record<LogSource, string>> = LOG_COPY.source;
 
 /** 不换行时的固定行高：18 行高 + 上下各 2 内边距。 */
 export const LOG_ROW_HEIGHT = 22;
