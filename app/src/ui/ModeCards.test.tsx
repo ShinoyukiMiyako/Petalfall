@@ -203,6 +203,30 @@ describe("ModeCards", () => {
     expect(onChange.mock.calls).toEqual([["day"]]);
   });
 
+  it("紧凑档不带说明，预览照画；预览矮下来后花枝框往上多挪、文字线只留一条，插画露出的部分不压到文字线", () => {
+    view = render(<ModeCards compact value="day" accent="moss" options={[...OPTIONS, SYSTEM_OPTION]} onChange={vi.fn()} ariaLabel="明暗" />);
+    expect(radios().map((r) => r.textContent)).toEqual(["日樱", "夜樱", "跟随系统"]);
+    expect(document.querySelector('[role="radiogroup"]')?.hasAttribute("data-compact")).toBe(true);
+    expect(minis().map((m) => partsOf(m).pills)).toEqual([[true], [true], [true]]);
+    const px = (selector: string, prop: string) => {
+      const m = new RegExp(`(?:^|[\\s;])${prop}: (-?\\d+)px;`).exec(ruleOf(selector));
+      if (m === null) throw new Error(`${selector} 没有写明 ${prop}`);
+      return Number(m[1]);
+    };
+    const height = px(".modes[data-compact] .mini", "height");
+    expect(height).toBeLessThan(px(".mini", "height"));
+    expect(ruleOf(".modes[data-compact] .copy > i + i")).toMatch(/display: none;/);
+    // 预览下边框 1、内边距 8，往上依次是胶囊、上外边距 2 加间距 4、文字线
+    const lineTop = height - 1 - 8 - px(".copy > b", "height") - 2 - 4 - px(".copy > i", "height");
+    const branchBottom = 1 + px(".modes[data-compact] .branch", "top") + Number.parseInt(partsOf(minis()[0]).frame.style.height, 10);
+    expect(branchBottom).toBeLessThanOrEqual(lineTop);
+  });
+
+  it("不开紧凑档时不带那一档的标记", () => {
+    mount("day", "sakura");
+    expect(document.querySelector('[role="radiogroup"]')?.hasAttribute("data-compact")).toBe(false);
+  });
+
   it("选项重复是调用方的错误", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     expect(() => render(<ModeCards value="day" accent="sakura" options={[OPTIONS[0], OPTIONS[0]]} onChange={() => undefined} ariaLabel="明暗" />)).toThrow("重复的明暗");

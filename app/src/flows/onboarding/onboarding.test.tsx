@@ -770,11 +770,9 @@ describe("首次启动向导：推进与收尾", () => {
       ["day", "sakura"],
       ["night", "sakura"],
     ]);
-    expect(all('[role="radiogroup"][aria-label="明暗"] [role="radio"]').map((r) => r.textContent)).toEqual([
-      "日樱浅粉白底，适合白天",
-      "夜樱深紫灰底与紫水晶点缀",
-      "跟随系统随 Windows 的浅色、深色模式切换",
-    ]);
+    // 紧凑档不带说明，三项选项才能在默认窗口里一屏看全
+    expect(all('[role="radiogroup"][aria-label="明暗"] [role="radio"]').map((r) => r.textContent)).toEqual(["日樱", "夜樱", "跟随系统"]);
+    expect(all('[role="radiogroup"]').map((g) => g.hasAttribute("data-compact"))).toEqual([true, true]);
     expect(all('[role="radiogroup"][aria-label="强调色"] [data-tint]').map((p) => p.getAttribute("data-tint"))).toEqual(["sakura", "amethyst", "moss"]);
     const night = all<HTMLButtonElement>('[role="radio"]').find((b) => b.textContent?.startsWith("夜樱"));
     if (night === undefined) throw new Error("没有夜樱选项");

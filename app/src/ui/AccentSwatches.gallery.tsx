@@ -11,11 +11,11 @@ const OPTIONS: readonly AccentOption[] = [
 ];
 
 /** 陈列里只切这一组色块的选中项，不改整页外观：三枚色块始终画各自的真实颜色。 */
-function Demo({ initial }: { initial: PreviewAccent }) {
+function Demo({ initial, compact }: { initial: PreviewAccent; compact?: boolean }) {
   const [accent, setAccent] = useState<PreviewAccent>(initial);
   return (
     <div style={{ width: 420 }}>
-      <AccentSwatches value={accent} options={OPTIONS} onChange={setAccent} ariaLabel="强调色" />
+      <AccentSwatches compact={compact} value={accent} options={OPTIONS} onChange={setAccent} ariaLabel="强调色" />
     </div>
   );
 }
@@ -31,6 +31,9 @@ export const gallery: GalleryEntry = {
       </GalleryRow>
       <GalleryRow label="选中青苔">
         <Demo initial="moss" />
+      </GalleryRow>
+      <GalleryRow label="紧凑档">
+        <Demo initial="sakura" compact />
       </GalleryRow>
     </>
   ),

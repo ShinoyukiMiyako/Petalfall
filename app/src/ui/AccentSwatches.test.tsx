@@ -138,6 +138,15 @@ describe("AccentSwatches", () => {
     expect(radios().map((r) => r.textContent)).toEqual(["樱粉", "紫水晶", "青苔"]);
   });
 
+  it("紧凑档一行小色块：色块缩小、名称排在右边，内容与选中的对勾不变", () => {
+    view = render(<AccentSwatches compact value="moss" options={OPTIONS} onChange={vi.fn()} ariaLabel="强调色" />);
+    expect(document.querySelector('[role="radiogroup"]')?.hasAttribute("data-compact")).toBe(true);
+    expect(radios().map((r) => r.textContent)).toEqual(["樱粉", "紫水晶", "青苔"]);
+    expect(radios().map((r) => swatchOf(r).querySelectorAll("svg").length)).toEqual([0, 0, 1]);
+    expect(ruleOf(".swatches[data-compact] .card")).toMatch(/flex-direction: row;/);
+    expect(ruleOf(".swatches[data-compact] .swatch")).toMatch(/width: 20px;\s*height: 20px;/);
+  });
+
   it("选项重复是调用方的错误", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     expect(() => render(<AccentSwatches value="moss" options={[OPTIONS[2], OPTIONS[2]]} onChange={() => undefined} ariaLabel="强调色" />)).toThrow("重复的强调色");
