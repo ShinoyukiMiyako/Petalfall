@@ -166,15 +166,24 @@ export function thumbUrl(remoteUrl: string): string {
 
 // ---------------------------------------------------------------- 远程缩略图
 
+/** 各解析函数登记过的地址。 */
+const thumbRegistries = new Set<Map<string, Promise<string>>>();
+
+/** 后端的图片缓存清空之后调用：登记过的图已经删掉，下次取同一地址时重新登记、下载。 */
+export function forgetThumbs(): void {
+  for (const registered of thumbRegistries) registered.clear();
+}
+
 /**
  * 把资源平台、资讯接口给出的图片地址换成可以直接取图的地址：
- * - http(s)：先经后端登记（下载并写入磁盘缓存），再走协议的 /thumb/ 路径；同一地址只登记一次。
+ * - http(s)：先经后端登记（下载并写入磁盘缓存），再走协议的 /thumb/ 路径；同一地址只登记一次，直到 forgetThumbs。
  * - data:image/...：服务器列表协议返回的内嵌图标，不走缓存，原样使用。
  * - 协议自身的地址（例如后端给出的 jar 内 Mod 图标）：原样使用。
  * register 由外壳注入后端的登记命令；登记失败时抛出，并允许下次重试。
  */
 export function createThumbResolver(register: (remoteUrl: string) => Promise<unknown>): (url: string) => Promise<string> {
   const registered = new Map<string, Promise<string>>();
+  thumbRegistries.add(registered);
   // async：非法地址在 thumbUrl 里同步抛出，也统一表现为被拒绝的 Promise
   return async (url) => {
     if (url.startsWith("data:image/")) return url;

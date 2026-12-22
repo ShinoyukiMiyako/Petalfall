@@ -6,12 +6,14 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../../art/illustrations/test-canvas";
 import type { CleanupOutcomeDto, DiskUsageDto } from "../../../ipc/disk-usage";
+import { IpcError } from "../../../ipc/errors";
 import { resetMocks } from "../../../ipc/mock";
 import { APP_NAME } from "../../../lib/app-info";
 import { OverlayRoot } from "../../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../../state/launcher";
+import { resources } from "../../../state/resource";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../../test/dom";
 import type { IpcRecorder } from "../../../test/fake-bridge";
 import { callsOf, resetRecorder, settle } from "../../../test/launcher";
@@ -222,6 +224,31 @@ describe("设置 · 存储与目录：磁盘占用", () => {
     expect(callsOf(ipc, "disk_usage")).toHaveLength(reads + 1);
     expect(toasts()).toContainEqual(["success", c.cacheDone, c.cleanedBody(11 * MB)]);
     expect(await tooltipOf(buttonIn(card(), c.cleanCache))).toBe(c.cacheEmpty);
+  });
+
+  it("缓存清理成功后，皮肤与披风的信息失效重取；没清成时留着", async () => {
+    const read = vi.fn(async () => "读到的信息");
+    const load = async () => {
+      await resources.read("skin:甲", read);
+      await resources.read("capes:甲", read);
+    };
+    ipc.overrides.set("clean_launcher_cache", () => {
+      throw new IpcError("internal", "后端没有应答");
+    });
+    await mountStorage();
+    await load();
+
+    await click(buttonIn(card(), c.cleanCache));
+    await click(buttonIn(dialog(), c.cacheConfirm));
+    await load();
+    expect(read).toHaveBeenCalledTimes(2);
+
+    ipc.overrides.set("clean_launcher_cache", () => ({ files: 2, bytes: 11 * MB }));
+    await click(buttonIn(card(), c.cleanCache));
+    await click(buttonIn(dialog(), c.cacheConfirm));
+    expect(callsOf(ipc, "clean_launcher_cache")).toHaveLength(2);
+    await load();
+    expect(read).toHaveBeenCalledTimes(4);
   });
 
   it("确认框写出个数、大小、不经回收站与联接共用的目录同样受影响；确认后清理、重新计算，通知写出清理了几个、释放多少", async () => {

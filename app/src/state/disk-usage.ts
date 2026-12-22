@@ -8,7 +8,7 @@ import {
   type CleanupOutcomeDto,
   type DiskUsageDto,
 } from "../ipc/disk-usage";
-import { useResource, type ResourceResult } from "./resource";
+import { invalidate, useResource, type ResourceResult } from "./resource";
 
 export type { CleanCacheResultDto, CleanupOutcomeDto, DiskUsageDto, UnresolvedVersionDto } from "../ipc/disk-usage";
 
@@ -25,7 +25,22 @@ export function cleanUnusedFiles(): Promise<CleanupOutcomeDto> {
   return cleanUnusedFilesCommand();
 }
 
-/** 清理启动器自身缓存。 */
-export function cleanLauncherCache(): Promise<CleanCacheResultDto> {
-  return cleanLauncherCacheCommand();
+const cacheCleanedListeners = new Set<() => void>();
+
+/** 启动器缓存清理成功后调用 listener，返回注销。外壳据此作废登记过的图片地址。 */
+export function onLauncherCacheCleaned(listener: () => void): () => void {
+  cacheCleanedListeners.add(listener);
+  return () => cacheCleanedListeners.delete(listener);
+}
+
+/**
+ * 清理启动器自身缓存。下载来的图标、配图、皮肤与披风随之删掉，后端也忘了登记过它们：前端记着的登记一并作废，
+ * 皮肤与披风的信息重取，下次取图时后端重新下载。
+ */
+export async function cleanLauncherCache(): Promise<CleanCacheResultDto> {
+  const result = await cleanLauncherCacheCommand();
+  for (const listener of [...cacheCleanedListeners]) listener();
+  invalidate("skin");
+  invalidate("capes");
+  return result;
 }

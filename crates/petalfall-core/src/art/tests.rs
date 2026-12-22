@@ -1024,6 +1024,65 @@ async fn thumbs_are_limited_to_known_hosts_and_served_from_cache() {
     }
 }
 
+/// 缓存目录清空后忘掉登记：旧键答「没有登记过」，再准备同一张皮肤、披风时重新下载，缩略图重新登记后照常提供。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forgotten_remote_images_are_fetched_again_after_the_cache_is_emptied() {
+    let fx = fixture();
+    let skins = skin_server().await;
+    let capes = cape_server().await;
+    let skin = SkinRef {
+        url: format!("{}/a.png", skins.uri()),
+        model: SkinModel::Wide,
+    };
+    let cape = cape_ref(&format!("{}/cape-a.png", capes.uri()));
+    let thumb_url = "https://cdn.modrinth.com/data/AANobbMI/icon.png";
+    let thumb_file = fx
+        .cache
+        .join("thumbs")
+        .join(remote::sha1_hex(thumb_url.as_bytes()));
+    let put_thumb = || {
+        std::fs::create_dir_all(thumb_file.parent().unwrap()).unwrap();
+        std::fs::write(&thumb_file, png(4, 4, |_, _| PINK)).unwrap();
+    };
+    put_thumb();
+    let paths = [
+        format!(
+            "/skin/{}.png",
+            fx.service.skin_info(&skin).await.unwrap().sha1
+        ),
+        format!(
+            "/cape/{}.png",
+            fx.service.cape_info(&cape).await.unwrap().sha1
+        ),
+        format!(
+            "/thumb/{}",
+            fx.service.thumb_register(thumb_url).await.unwrap()
+        ),
+    ];
+    for path in &paths {
+        assert_eq!(fx.service.respond(path, None).await.status(), 200, "{path}");
+    }
+
+    std::fs::remove_dir_all(&fx.cache).unwrap();
+    fx.service.forget_remote_images();
+    for path in &paths {
+        match fx.service.respond(path, None).await {
+            TexResponse::NotFound(reason) => assert!(reason.contains("没有登记过"), "{reason}"),
+            other => panic!("期望 404，得到 {other:?}"),
+        }
+    }
+
+    put_thumb();
+    fx.service.skin_info(&skin).await.expect("皮肤重新下载");
+    fx.service.cape_info(&cape).await.expect("披风重新下载");
+    fx.service.thumb_register(thumb_url).await.unwrap();
+    for path in &paths {
+        assert_eq!(fx.service.respond(path, None).await.status(), 200, "{path}");
+    }
+    assert_eq!(skins.received_requests().await.unwrap().len(), 2);
+    assert_eq!(capes.received_requests().await.unwrap().len(), 2);
+}
+
 /// 介绍与更新日志里的配图：名单外的主机也下，落进缩略图缓存、经 `/thumb/` 取；SVG 这类认不出的格式不落盘；名单外的 http 不下。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn body_images_from_any_host_share_the_thumb_cache() {

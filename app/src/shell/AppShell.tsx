@@ -13,8 +13,9 @@ import type { PetalDowngrade } from "../art/petals/engine";
 import { Logo } from "../art/Logo";
 import { bodyImageRegister, thumbRegister } from "../ipc/art";
 import { logDiagnostic } from "../ipc/diagnostics";
-import { createThumbResolver } from "../mc/art";
+import { createThumbResolver, forgetThumbs } from "../mc/art";
 import { useAppearance } from "../state/appearance";
+import { onLauncherCacheCleaned } from "../state/disk-usage";
 import type { FlowProps } from "../state/flows";
 import { useLauncherActions, useLauncherSelector } from "../state/launcher";
 import { prefetchGameDirectories } from "../state/queries/catalog";
@@ -66,11 +67,12 @@ export interface AppShellProps {
 /** 预载其余页面的空闲回调最多等这么久：主线程一直忙、空闲时段迟迟不来时也照常开始，不拖到冷启动后点进别的页面的时候。 */
 export const PAGE_PRELOAD_IDLE_TIMEOUT_MS = 500;
 
-// 资源图标、资讯配图、服务器图标，以及介绍与更新日志里的配图，地址都在这里解析：同一地址整个进程只向后端登记一次，所以解析函数只建一份。
+// 资源图标、资讯配图、服务器图标，以及介绍与更新日志里的配图，地址都在这里解析：同一地址只向后端登记一次（清理缓存后重新登记），所以解析函数只建一份。
 // 介绍与更新日志里的配图走另一个命令：后端对它不限主机，只认 https 并守住落点
 const resolveThumb = createThumbResolver(thumbRegister);
 const resolveBodyImage = createThumbResolver(bodyImageRegister);
 const resolveRemoteImage: RemoteImageResolver = (url, scope) => (scope === "body" ? resolveBodyImage(url) : resolveThumb(url));
+onLauncherCacheCleaned(forgetThumbs);
 
 export function AppShell({ pages, flows, startupNotices }: AppShellProps) {
   // 按片订阅：外壳根只随「是否首次启动」变，下载进度与游戏日志不让整棵树跟着重渲染
