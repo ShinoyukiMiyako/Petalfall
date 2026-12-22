@@ -45,6 +45,7 @@ export const CREATE_COPY = {
   previewMeta: (mcVersion, loader, loaderVersion) =>
     loaderVersion === null ? `${mcVersion} · ${LOADER_NAME[loader]}` : `${mcVersion} · ${LOADER_NAME[loader]} ${loaderVersion}`,
 
+  hintName: "輸入名稱後繼續",
   hintEnter: "按",
   hintEnterAfter: "繼續",
   hintEsc: "Esc 可隨時關閉，已填寫的內容將不會儲存",
@@ -62,7 +63,6 @@ export const CREATE_COPY = {
     hint: "建立後可隨時在實例詳細資訊中重新命名",
     ideasLabel: "建議名稱",
     ideas: ["週末生存", "建築創造", "和朋友連線", "模組嚐鮮", "空島挑戰"],
-    roadmap: "接下來選擇遊戲版本、載入器與封面。可隨時從左側跳回已完成的步驟。",
   },
 
   version: {

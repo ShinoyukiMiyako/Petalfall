@@ -183,15 +183,12 @@ export function NameStep({ name, error, onChange, rejected }: NameStepProps) {
         <div className={styles.ideas}>
           <span className={styles.ideasLabel}>{CREATE_COPY.name.ideasLabel}</span>
           {ideas.map((idea) => (
-            <Button key={idea} size="sm" variant="ghost" onClick={() => onChange(idea)}>
+            <Button key={idea} size="sm" variant="ghost" className={styles.idea} onClick={() => onChange(idea)}>
               {idea}
             </Button>
           ))}
         </div>
       )}
-      <Callout tone="info" icon="sparkle" className={styles.pushDown}>
-        {CREATE_COPY.name.roadmap}
-      </Callout>
     </>
   );
 }

@@ -448,7 +448,7 @@ describe.each(MATRIX)("应用冒烟：$tier 档（$width px）· $mode", ({ tier
     expectNoFailures();
   }, 60_000);
 
-  it("首次启动：整窗是向导、没有侧栏；第二步「直接开始」收尾后，向导退场再换成主界面", async () => {
+  it("首次启动：整窗是向导、没有侧栏；第二步「跳过其余设置」收尾后，向导退场再换成主界面", async () => {
     // 不改写 is_first_run：假后端初始就是首次启动，complete_first_run 之后才变成 false
     await prepareApp();
     mount();
@@ -460,7 +460,7 @@ describe.each(MATRIX)("应用冒烟：$tier 档（$width px）· $mode", ({ tier
     await vi.waitFor(() => expect(buttonIn(document, FOOTER_COPY.next).disabled).toBe(false), WAIT);
     click(buttonIn(document, FOOTER_COPY.next));
     await vi.waitFor(() => expect(document.body.textContent).toContain(STEP_COPY.java.title), WAIT);
-    click(buttonIn(document, FOOTER_COPY.startNow));
+    click(buttonIn(document, FOOTER_COPY.skipRest));
 
     await expectPage("home", null);
     expect(document.body.textContent).not.toContain(STEP_COPY.gameDir.title);

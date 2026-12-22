@@ -123,7 +123,7 @@ interface FinishFrame {
   ambience: string;
 }
 
-/** 第二步点「直接开始」收尾，等向导整体退场播完；根、面板、晕染任一写样式时三者此刻的样式各记一行。 */
+/** 第二步点「跳过其余设置」收尾，等向导整体退场播完；根、面板、晕染任一写样式时三者此刻的样式各记一行。 */
 async function finishFromStepTwo(): Promise<FinishFrame[]> {
   act(() => button("下一步").click());
   await waitForFrames(() => expect(presentTitle()).toBe("查看本机的 Java"));
@@ -139,7 +139,7 @@ async function finishFromStepTwo(): Promise<FinishFrame[]> {
   );
   for (const el of [root, panel, ambience]) watcher.observe(el, { attributes: true, attributeFilter: ["style"] });
   try {
-    act(() => button("直接开始").click());
+    act(() => button("跳过其余设置").click());
     await flush();
     await waitForFrames(() => expect(root.isConnected).toBe(false));
     return frames;

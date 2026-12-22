@@ -1546,18 +1546,20 @@ describe("新建实例：占位与换态", () => {
     });
   });
 
-  it("底栏提示：两句叠在同一格，只有当前那句可见", async () => {
+  it("底栏提示：三句叠在同一格，名称为空时要求输入名称、能用了才提示 Enter、之后各步说明 Esc；名称不能用时都不显示", async () => {
     await mount();
     const lines = () => [...dialog().querySelectorAll('[class*="_footHintLine_"]')].map((el) => [el.textContent, el.hasAttribute("data-current"), el.getAttribute("aria-hidden")]);
-    expect(lines()).toEqual([
-      [`${CREATE_COPY.hintEnter}Enter${CREATE_COPY.hintEnterAfter}`, true, null],
-      [CREATE_COPY.hintEsc, false, "true"],
-    ]);
-    await fillName("周末生存");
-    expect(lines()).toEqual([
-      [`${CREATE_COPY.hintEnter}Enter${CREATE_COPY.hintEnterAfter}`, false, "true"],
-      [CREATE_COPY.hintEsc, true, null],
-    ]);
+    const showing = (current: string | null) => ["输入名称后继续", "按Enter继续", CREATE_COPY.hintEsc].map((line) => [line, line === current, line === current ? null : "true"]);
+    expect(lines()).toEqual(showing("输入名称后继续"));
+    setInput(nameInput(), "   ");
+    expect(lines()).toEqual(showing("输入名称后继续"));
+    // 重名：原因写在输入框下，按 Enter 前进不了
+    setInput(nameInput(), "生存");
+    expect(lines()).toEqual(showing(null));
+    setInput(nameInput(), "周末生存");
+    expect(lines()).toEqual(showing("按Enter继续"));
+    await next();
+    expect(lines()).toEqual(showing(CREATE_COPY.hintEsc));
   });
 
   it("名称为空按 Enter：不前进，输入框抖一次后归位", async () => {
