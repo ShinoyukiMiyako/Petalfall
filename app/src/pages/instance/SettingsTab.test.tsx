@@ -876,6 +876,20 @@ describe("实例设置：游戏窗口跟随全局或单独设置", () => {
     expect([...resolution.querySelectorAll("input")].map((i) => i.value)).toEqual(["1600", "900"]);
   });
 
+  it("单独设置时「游戏窗口」与「窗口分辨率」之间有分隔线；跟随全局时下面是一块底色框，不画线", async () => {
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "instance.module.css"), "utf8").replace(/\r\n/g, "\n");
+    expect(css).toContain(".windowOwn {\n  border-top: 1px solid var(--sk-line);\n}");
+    await openSettings();
+    const own = body("custom");
+    if (own === null) throw new Error("应是单独设置");
+    expect(own.matches('[class*="windowOwn"]')).toBe(true);
+    expect(own.previousElementSibling).toBe(row(SETTINGS_COPY.windowMode, windowCard()));
+    expect(own.firstElementChild).toBe(row(SETTINGS_COPY.resolution, windowCard()));
+
+    await pick(SETTINGS_COPY.follow);
+    expect(body("follow")?.matches('[class*="windowOwn"]')).toBe(false);
+  });
+
   it("切回跟随全局：自己的尺寸与全屏回到默认", async () => {
     settings = { ...settings, fullscreen: true, window_follows_global: false };
     await openSettings();

@@ -317,7 +317,13 @@ function GameWindowRows({ editor }: { editor: SettingsEditor }) {
           ]}
         />
       </SettingRow>
-      <motion.div key={mode} data-window-mode={mode} initial={switched ? { opacity: 0 } : false} animate={{ opacity: 1, transition: fade.in }}>
+      <motion.div
+        key={mode}
+        className={mode === "custom" ? styles.windowOwn : undefined}
+        data-window-mode={mode}
+        initial={switched ? { opacity: 0 } : false}
+        animate={{ opacity: 1, transition: fade.in }}
+      >
         {mode === "follow" ? (
           <GlobalWindowBox settings={global} />
         ) : (
