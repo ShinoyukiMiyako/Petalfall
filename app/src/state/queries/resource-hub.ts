@@ -4,6 +4,7 @@ import { globalScreenshotListFromDto, type GlobalScreenshotList } from "../../do
 import * as hubIpc from "../../ipc/resource-hub";
 import { DISK_USAGE_RESOURCE } from "../disk-usage";
 import { invalidate, usePeekResource, useResource, type ResourceResult } from "../resource";
+import { screenshotsKey } from "../screenshots";
 
 export type {
   DeduplicatePacksResultDto,
@@ -38,11 +39,16 @@ export function useKnownGlobalPacks(kind: hubIpc.PackKindDto): hubIpc.GlobalPack
   return usePeekResource<hubIpc.GlobalPackCatalogDto>(`${RESOURCE_HUB_RESOURCE}:packs:${kind}`);
 }
 
-function invalidatePackState(kind: hubIpc.PackKindDto): void {
-  invalidate(`${RESOURCE_HUB_RESOURCE}:packs:${kind}`);
-  invalidate("content");
-  invalidate("pack-updates");
-  invalidate(DISK_USAGE_RESOURCE);
+/** 改包的命令失败时也重读：逐个实例、逐个文件地做，报错之前可能已经落盘了一部分。 */
+async function writePacks<T>(kind: hubIpc.PackKindDto, write: () => Promise<T>): Promise<T> {
+  try {
+    return await write();
+  } finally {
+    invalidate(`${RESOURCE_HUB_RESOURCE}:packs:${kind}`);
+    invalidate("content");
+    invalidate("pack-updates");
+    invalidate(DISK_USAGE_RESOURCE);
+  }
 }
 
 export const revealGlobalScreenshot = (instanceId: string | null, fileName: string): Promise<void> =>
@@ -51,12 +57,16 @@ export const revealGlobalScreenshot = (instanceId: string | null, fileName: stri
 export const copyGlobalScreenshot = (instanceId: string | null, fileName: string): Promise<void> =>
   hubIpc.copyGlobalScreenshot(instanceId, fileName);
 
-export async function trashGlobalScreenshots(items: readonly hubIpc.GlobalScreenshotTargetInput[]): Promise<number> {
-  const count = await hubIpc.trashGlobalScreenshots(items);
-  invalidate(GLOBAL_SCREENSHOTS_RESOURCE);
-  invalidate("screenshots");
-  invalidate(DISK_USAGE_RESOURCE);
-  return count;
+/** 移至回收站，返回实际移走的张数。viewers 是能看到这些截图的全部实例：共用的截图只按一个实例定位，其余实例的列表也要重读。 */
+export async function trashGlobalScreenshots(items: readonly hubIpc.GlobalScreenshotTargetInput[], viewers: readonly string[]): Promise<number> {
+  try {
+    return await hubIpc.trashGlobalScreenshots(items);
+  } finally {
+    // 失败时也可能已经移走了前面几张
+    invalidate(GLOBAL_SCREENSHOTS_RESOURCE);
+    for (const id of new Set(viewers)) invalidate(screenshotsKey(id));
+    invalidate(DISK_USAGE_RESOURCE);
+  }
 }
 
 export async function importSharedPacks(
@@ -64,8 +74,7 @@ export async function importSharedPacks(
   paths: readonly string[],
   instanceIds: readonly string[],
 ): Promise<void> {
-  await hubIpc.importSharedPacks(kind, paths, instanceIds);
-  invalidatePackState(kind);
+  await writePacks(kind, () => hubIpc.importSharedPacks(kind, paths, instanceIds));
 }
 
 export async function promotePackToShared(
@@ -74,8 +83,7 @@ export async function promotePackToShared(
   fileName: string,
   instanceIds: readonly string[],
 ): Promise<void> {
-  await hubIpc.promotePackToShared(kind, sourceInstance, fileName, instanceIds);
-  invalidatePackState(kind);
+  await writePacks(kind, () => hubIpc.promotePackToShared(kind, sourceInstance, fileName, instanceIds));
 }
 
 export async function setSharedPackInstances(
@@ -83,14 +91,11 @@ export async function setSharedPackInstances(
   poolFileName: string,
   instanceIds: readonly string[],
 ): Promise<void> {
-  await hubIpc.setSharedPackInstances(kind, poolFileName, instanceIds);
-  invalidatePackState(kind);
+  await writePacks(kind, () => hubIpc.setSharedPackInstances(kind, poolFileName, instanceIds));
 }
 
 export async function deduplicatePacksToShared(kind: hubIpc.PackKindDto): Promise<hubIpc.DeduplicatePacksResultDto> {
-  const result = await hubIpc.deduplicatePacksToShared(kind);
-  invalidatePackState(kind);
-  return result;
+  return writePacks(kind, () => hubIpc.deduplicatePacksToShared(kind));
 }
 
 export async function removeGlobalPack(
@@ -99,6 +104,5 @@ export async function removeGlobalPack(
   instanceTargets: readonly hubIpc.GlobalPackTargetInput[],
   removeFromPool: boolean,
 ): Promise<void> {
-  await hubIpc.removeGlobalPack(kind, poolFileName, instanceTargets, removeFromPool);
-  invalidatePackState(kind);
+  await writePacks(kind, () => hubIpc.removeGlobalPack(kind, poolFileName, instanceTargets, removeFromPool));
 }

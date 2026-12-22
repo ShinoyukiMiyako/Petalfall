@@ -32,6 +32,7 @@ import { JAVA_UPDATES_RESOURCE } from "../queries/catalog";
 import { GAME_SETTINGS_BACKUP_KEY } from "../queries/game-settings";
 import { MODPACK_ADOPTABLE_RESOURCE, MODPACK_HISTORY_RESOURCE, MODPACK_VERSIONS_RESOURCE, modpackHistoryKey } from "../queries/modpack";
 import { MODPACK_UPDATE_RESOURCE } from "../queries/modpack-follow";
+import { RESOURCE_HUB_RESOURCE } from "../queries/resource-hub";
 import { invalidate as invalidateResources } from "../resource";
 import { activeSession, gameDirInUse, launchAdmission } from "../selectors";
 import {
@@ -222,6 +223,7 @@ export function createTaskResults(store: StoreRuntime) {
       store.instances.modsChanged(before.instanceId);
       invalidateResources(`content:${before.instanceId}`);
       invalidateResources(`pack-updates:${before.instanceId}`);
+      invalidateResources(`${RESOURCE_HUB_RESOURCE}:packs`);
       invalidateResources(modpackHistoryKey(before.instanceId));
     }
     // 组合任务停下之前做完的那几项已经落盘，Mod 列表与数目不能停在任务开始前
@@ -681,6 +683,8 @@ export function createTaskResults(store: StoreRuntime) {
           invalidateResources(`settings:${meta.instanceId}`);
           // 换了工作目录，应用游戏设置前留的备份跟着换成新目录里的那份
           invalidateResources(`${GAME_SETTINGS_BACKUP_KEY}:${meta.instanceId}`);
+          // 资源库按工作目录汇总截图与包
+          invalidateResources(RESOURCE_HUB_RESOURCE);
           const copy = TASK_TOAST.isolationSwitched(meta.names);
           store.pushToast("success", copy.title, "body" in copy ? copy.body : undefined);
           return;
@@ -752,6 +756,7 @@ export function createTaskResults(store: StoreRuntime) {
     // modsChanged 已含整合包状态
     store.instances.modsChanged(meta.instanceId);
     for (const prefix of ["content", "pack-updates", MODPACK_VERSIONS_RESOURCE, MODPACK_HISTORY_RESOURCE, MODPACK_ADOPTABLE_RESOURCE, MODPACK_UPDATE_RESOURCE]) invalidateResources(`${prefix}:${meta.instanceId}`);
+    invalidateResources(`${RESOURCE_HUB_RESOURCE}:packs`);
     const mark = store.renames.length;
     // 启动前自动对齐时，让撤下 landing 与接续启动发生在同一轮，存档入口不会短暂失去直达目标。
     await store.fetchInstances(meta.launchAfter === undefined ? (raw) => withoutLanding(raw, task.id) : undefined);
@@ -793,6 +798,7 @@ export function createTaskResults(store: StoreRuntime) {
     forgetBisectOutcome(store.queue.currentGameDir(), id);
     await Promise.all([store.fetchInstances(() => ({ lastMove: { id, seq } })), store.fetchPins(), store.fetchSettings()]);
     for (const prefix of INSTANCE_SCOPED_RESOURCES) invalidateResources(`${prefix}:${id}`);
+    invalidateResources(RESOURCE_HUB_RESOURCE);
     // 游玩记录随实例挪到了目标目录那本账下，记住它的固定服务器也忘掉了
     invalidateResources("play-stats");
     invalidateResources("servers");

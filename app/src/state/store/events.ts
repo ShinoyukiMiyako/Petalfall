@@ -11,6 +11,7 @@ import type { CoreEvent } from "../../ipc/tasks";
 import { errorRecordText } from "../errors";
 import type { DeviceLogin } from "../login";
 import { invalidatePluginOverview, PLUGIN_PANEL_RESOURCE } from "../queries/plugins";
+import { RESOURCE_HUB_RESOURCE } from "../queries/resource-hub";
 import { invalidate as invalidateResources, resources } from "../resource";
 import { activeSession, sessionById, sessionOf } from "../selectors";
 import {
@@ -266,6 +267,8 @@ export function createEvents(store: StoreRuntime) {
     const listed = store.getState().instances.some((i) => i.id === id);
     if (listed) store.instances.packsChanged(id);
     else invalidateResources(`content:${id}`);
+    // 这一局可能截了图。资源库的包已随 packsChanged 重读，只补截图这一份：扫全部包要算哈希，不重复来一遍
+    invalidateResources(`${RESOURCE_HUB_RESOURCE}:screenshots`);
     // 玩家常常在资源管理器里往 mods 目录放了文件就直接启动：诊断页要拿日志点名的 Mod 对列表，旧列表里没有它，
     // 开关与「停用」就都出不来。自动内存按启用的 Mod 估算，手动放进 mods 目录的文件同样改了它；建议里的空闲内存
     // 也随游戏退出变了。不隔离的实例共用同一个 mods 目录，别的不隔离实例的这两份一并重读

@@ -36,12 +36,13 @@ export function revealScreenshot(id: string, fileName: string): Promise<void> {
   return revealCommand(id, fileName);
 }
 
-/** 移至回收站，返回实际移走的张数；列表随之重读。 */
+/** 移至回收站，返回实际移走的张数；列表与资源库汇总的截图随之重读。 */
 export async function trashScreenshots(id: string, fileNames: readonly string[]): Promise<number> {
   try {
     return await trashCommand(id, fileNames);
   } finally {
     // 失败时也可能已经移走了前面几张
     invalidate(screenshotsKey(id));
+    invalidate("resource-hub:screenshots");
   }
 }

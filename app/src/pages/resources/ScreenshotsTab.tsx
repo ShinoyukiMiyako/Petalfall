@@ -175,7 +175,8 @@ export function ScreenshotsTab() {
     });
     if (!ok) return;
     const payload = targets.map((s) => ({ instance_id: primaryInstanceId(s), file_name: s.fileName }));
-    const res = await run(() => trashGlobalScreenshots(payload), GLOBAL_SHOTS_COPY.trashFailed);
+    const viewers = targets.flatMap((s) => s.instanceIds);
+    const res = await run(() => trashGlobalScreenshots(payload, viewers), GLOBAL_SHOTS_COPY.trashFailed);
     if (!res.ok) return;
     actions.toast("success", GLOBAL_SHOTS_COPY.trashed(res.value));
     if (viewingShot !== null && targets.some((t) => t.key === viewingShot.key)) {
