@@ -253,18 +253,21 @@
 /*
  * 步骤内容在停留期间会从不溢出变成溢出（提示晚到、文件夹列表变长、登录后多出账户区）：滚动条槽常驻，
  * 出现滚动条时内容不收窄。槽伸进右栏的右内边距里，内容右缘仍与标题、底栏对齐。
+ * 纵向滚动会连横向一起裁切：左缘外扩 4px 再用等量内边距补回，贴左缘的卡片画在卡外的选中外环与焦点环留在裁切框里，内容左缘不动。
  */
 .scroll {
   flex: 1;
   min-height: 0;
   margin-right: calc(-1 * var(--sk-scrollbar-size));
+  margin-left: calc(-1 * var(--sk-space-4));
+  padding-left: var(--sk-space-4);
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
 
 /*
  * 下面还有内容时，底栏上沿渐隐一截，提示可以往下滚；滚到底时淡掉。贴在可视区下沿、不占高度，也不盖住滚动条。
- * 深浅由滚动位置驱动：内容不溢出时滚动时间轴不生效，停在 opacity: 0
+ * 深浅由滚动位置驱动：内容不溢出时滚动时间轴不生效，停在 opacity: 0。左边同样外扩，把外环也盖进渐隐里
  */
 .scroll::after {
   content: "";
@@ -274,6 +277,7 @@
   display: block;
   height: var(--sk-space-24);
   margin-top: calc(-1 * var(--sk-space-24));
+  margin-left: calc(-1 * var(--sk-space-4));
   background: var(--sk-surface);
   mask-image: linear-gradient(to bottom, transparent, black);
   opacity: 0;

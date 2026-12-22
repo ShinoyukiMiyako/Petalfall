@@ -34,6 +34,13 @@ describe("步骤内容区", () => {
     expect(scroll).toMatch(/margin-right:\s*calc\(-1 \* var\(--sk-scrollbar-size\)\)/);
   });
 
+  it("左缘外扩一圈焦点环的宽度、再用等量内边距补回：选中外环与焦点环不被裁掉，内容左缘不动；底部渐隐同样外扩", () => {
+    const scroll = declarations(".scroll");
+    expect(scroll).toMatch(/margin-left:\s*calc\(-1 \* var\(--sk-space-4\)\)/);
+    expect(scroll).toMatch(/padding-left:\s*var\(--sk-space-4\)/);
+    expect(declarations(".scroll::after")).toMatch(/margin-left:\s*calc\(-1 \* var\(--sk-space-4\)\)/);
+  });
+
   it("下面还有内容时底栏上沿渐隐：深浅跟着滚动位置走，不溢出或滚到底时为 0；不占高度、不挡点击", () => {
     const more = declarations(".scroll::after");
     expect(more).toMatch(/position:\s*sticky/);
