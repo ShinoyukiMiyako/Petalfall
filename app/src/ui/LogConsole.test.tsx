@@ -997,9 +997,9 @@ describe("LogConsole 样式", () => {
   });
 
   it("日志行与筛选后为空的说明右内边距扣掉滚动条槽，左右留白一样宽；画布的最小宽同样扣掉", () => {
-    expect(rule(".line")).toMatch(/padding: var\(--sk-space-2\) calc\(var\(--sk-space-16\) - var\(--sk-scrollbar-size\)\) var\(--sk-space-2\) var\(--sk-space-16\);/);
-    expect(rule(".filteredEmpty")).toMatch(/padding: var\(--sk-space-8\) calc\(var\(--sk-space-16\) - var\(--sk-scrollbar-size\)\) 0 var\(--sk-space-16\);/);
-    expect(rule(".canvas")).toMatch(/2 \* var\(--sk-space-16\) - var\(--sk-scrollbar-size\)/);
+    expect(rule(".line")).toMatch(/padding: var\(--sk-space-2\) calc\(var\(--sk-space-18\) - var\(--sk-scrollbar-size\)\) var\(--sk-space-2\) var\(--sk-space-18\);/);
+    expect(rule(".filteredEmpty")).toMatch(/padding: var\(--sk-space-8\) calc\(var\(--sk-space-18\) - var\(--sk-scrollbar-size\)\) 0 var\(--sk-space-18\);/);
+    expect(rule(".canvas")).toMatch(/2 \* var\(--sk-space-18\) - var\(--sk-scrollbar-size\)/);
   });
 
   it("实时状态切换时头部图标底座的底色与字色渐变，不一帧跳过去", () => {

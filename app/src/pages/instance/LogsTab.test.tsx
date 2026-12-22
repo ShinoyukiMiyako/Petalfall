@@ -693,6 +693,19 @@ describe("日志控制台：对局选择、搜索与打开日志文件", () => {
 });
 
 describe("日志控制台：加载占位", () => {
+  it("占位卡头的内边距与控制台卡头一致，上与左右同普通卡片：换成控制台时头部不动，标题与旁边的卡片齐平", () => {
+    const paddingOf = (file: string, selector: string) => {
+      const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+      const block = [...source.matchAll(/([^{}]+)\{([^}]*)\}/g)].find((m) => m[1].trim() === selector);
+      if (block === undefined) throw new Error(`${file} 里没有 ${selector}`);
+      return /padding:\s*([^;]+);/.exec(block[2])?.[1];
+    };
+    const head = "var(--sk-space-16) var(--sk-space-18) var(--sk-space-12)";
+    expect(paddingOf("../../ui/LogConsole.module.css", ".header")).toBe(head);
+    expect(paddingOf("instance.module.css", ".consoleSkeletonHead")).toBe(head);
+    expect(paddingOf("instance.module.css", ".consolePad")).toBe("var(--sk-space-16) var(--sk-space-18)");
+  });
+
   it("留底读得慢：卡片从一开始就是控制台的无内边距框架，副标题先占一行；骨架过加载门后换成控制台", async () => {
     const log = deferred<LaunchLogDto>();
     ipc.overrides.set("last_launch_log", () => log.promise);

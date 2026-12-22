@@ -1229,7 +1229,7 @@
 /* 慢提示在占位外面、卡片底部，左右内边距与日志区的骨架行对齐 */
 .consoleSlow {
   flex: none;
-  padding: var(--sk-space-8) var(--sk-space-16);
+  padding: var(--sk-space-8) var(--sk-space-18);
 }
 
 /* 控制台的加载占位照控制台自己的头部画：同样的内边距、分隔线与筛选行，换成控制台时头部不变高 */
@@ -1238,7 +1238,7 @@
   flex: none;
   flex-direction: column;
   gap: var(--sk-space-10);
-  padding: var(--sk-space-14) var(--sk-space-16) var(--sk-space-12);
+  padding: var(--sk-space-16) var(--sk-space-18) var(--sk-space-12);
   border-bottom: 1px solid var(--sk-line);
 }
 
@@ -1272,7 +1272,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-8);
-  padding: var(--sk-space-8) var(--sk-space-16);
+  padding: var(--sk-space-8) var(--sk-space-18);
   line-height: 22px;
 }
 
