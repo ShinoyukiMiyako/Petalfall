@@ -232,8 +232,13 @@ export function FixRow({
       action = button(CRASH_COPY.use64BitJava, () => changeSetting({ java: JAVA_AUTO }, CRASH_PAGE_COPY.javaItem, SETTINGS_COPY.javaAuto, CRASH_PAGE_COPY.java64Done), settingsLock);
       break;
     case "jvm_args":
-      note = CRASH_PAGE_COPY.jvmArgsNote;
-      action = button(CRASH_COPY.openInstanceSettings, () => onTab("settings"));
+      note = CRASH_PAGE_COPY.jvmArgsNote[fix.place];
+      action = (
+        <>
+          {fix.place !== "global" && button(CRASH_COPY.openInstanceSettings, () => onTab("settings"))}
+          {fix.place !== "instance" && button(SETTINGS_COPY.globalSettings, () => go({ page: "settings", section: "game" }))}
+        </>
+      );
       break;
     case "switch_java":
       note = CRASH_PAGE_COPY.javaNote(fix.major);

@@ -121,8 +121,8 @@ export const CRASH_CATEGORY_TEXT = {
   jvm_args_invalid: {
     label: "JVM 參數有誤",
     title: "Java 不接受這些 JVM 參數",
-    explain: "記錄檔指向自訂的 JVM 參數，Java 無法啟動。請在實例設定中更正或刪除有誤的參數後重試。",
-    explainNamed: (arg) => `記錄檔指向 JVM 參數 ${arg}。Java 無法辨識該參數，因此無法啟動。請在實例設定中更正或刪除該參數後重試。`,
+    explain: "記錄檔指向自訂的 JVM 參數，Java 無法啟動。請更正或刪除有誤的參數後重試。",
+    explainNamed: (arg) => `記錄檔指向 JVM 參數 ${arg}。Java 無法辨識該參數，因此無法啟動。請更正或刪除該參數後重試。`,
   },
   native_crash: {
     label: "處理程序異常結束",

@@ -204,6 +204,7 @@ export const LAUNCH_WARNING_ACTION_LABEL = {
   change_game_dir: "更換遊戲目錄",
   rename_instance: "重新命名實例",
   manage_accounts: "管理帳號",
+  global_settings: "全域設定",
   open_mods: "檢視模組",
   repair_instance: "補齊遊戲檔案",
 } satisfies Copy<typeof zh.LAUNCH_WARNING_ACTION_LABEL>;
@@ -266,3 +267,8 @@ export const LAUNCH_WARNING_TEXT = {
     body: "此實例預計所需的記憶體超過本機可配置的上限，或啟動時可用記憶體少於配置量。記憶體不足時可能出現卡頓或崩潰。請關閉部分程式或減少模組。如使用 32 位元 Java，請更換為 64 位元。",
   },
 } satisfies Copy<typeof zh.LAUNCH_WARNING_TEXT>;
+
+export const JVM_WARNING_PLACED = {
+  global: (body) => `${body}有誤的參數位於「設定 > ${SETTINGS_SECTION_LABEL.game}」的全域 JVM 參數中。`,
+  both: (body) => `${body}請檢查實例設定與「設定 > ${SETTINGS_SECTION_LABEL.game}」中的 JVM 參數。`,
+} satisfies Copy<typeof zh.JVM_WARNING_PLACED>;

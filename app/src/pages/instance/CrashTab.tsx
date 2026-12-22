@@ -110,7 +110,7 @@ function ReportView({
           />
         </Card>
       ) : (
-        <SummaryCard inst={inst} ops={ops} view={view} report={report} crashActive={crashActive} onTab={onTab} onRename={onRename} />
+        <SummaryCard inst={inst} queryId={queryId} ops={ops} view={view} report={report} crashActive={crashActive} onTab={onTab} onRename={onRename} />
       )}
       {report === null || isManualCrash(report) ? (
         <StandaloneBisect inst={inst} queryId={queryId} ops={ops} onTab={onTab} />

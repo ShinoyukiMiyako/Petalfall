@@ -1486,8 +1486,12 @@ describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () =
     expect(crashFixes(report([oom]), ctx({ globalJvmArgs: ["-Xms1G", "-Dnote=use -Xmx2G"] }))[0]).toMatchObject({ kind: "raise_memory" });
   });
 
-  it("JVM 参数被拒：一键尝试带去实例设置，不替玩家改参数", () => {
-    expect(crashFixes(report([clue("jvm_args_invalid", { detail: "NotARealFlag" })]), ctx())).toEqual([{ kind: "jvm_args" }, { kind: "compare_log" }]);
+  it("JVM 参数被拒：一键尝试带去写着那个参数的地方，不替玩家改参数", () => {
+    const rejected = report([clue("jvm_args_invalid", { detail: "NotARealFlag" })]);
+    const flag = "-XX:+NotARealFlag";
+    expect(crashFixes(rejected, ctx({ jvmArgs: `-Xmx4G ${flag}` }))).toEqual([{ kind: "jvm_args", place: "instance" }, { kind: "compare_log" }]);
+    expect(crashFixes(rejected, ctx({ globalJvmArgs: [flag], jvmArgs: "-Xmx4G" }))[0]).toEqual({ kind: "jvm_args", place: "global" });
+    expect(crashFixes(rejected, ctx())[0]).toEqual({ kind: "jvm_args", place: "both" });
   });
 
   it("加载器写明要 Java 21：本机有就切过去，没有就下载", () => {

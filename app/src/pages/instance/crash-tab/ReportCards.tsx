@@ -8,9 +8,12 @@ import {
   crashCategoryLabel,
   DIAG_BUNDLE_COPY,
   EXIT_CODE_COPY,
+  isJvmWarning,
+  jvmWarningCopy,
   launchWarningCopy,
   lockReason,
   type CrashCategoryName,
+  type LaunchWarningAction,
   type LaunchWarningActionKind,
 } from "../../../copy/flows";
 import { PACK_CHECK_COPY } from "../../../copy/pack-follow";
@@ -21,8 +24,8 @@ import { hasGraphicsApi, javaMajorFromDetail } from "../../../domain/rules";
 import type { LaunchView } from "../../../launch/launchView";
 import { useReflow } from "../../../lib/reflow";
 import { useNav, useShell } from "../../../shell/shell";
-import { useNow } from "../../../state/launcher";
-import type { CrashClueDto, CrashReportDto } from "../../../state/queries/instance";
+import { useLauncherSelector, useNow } from "../../../state/launcher";
+import { useInstanceSettings, type CrashClueDto, type CrashReportDto } from "../../../state/queries/instance";
 import type { InstanceTab } from "../../../state/route";
 import { Appear } from "../../../ui/Appear";
 import { Button, type ButtonVariant, type ControlSize } from "../../../ui/Button";
@@ -34,6 +37,8 @@ import { Tooltip } from "../../../ui/Tooltip";
 import { useExportDiagnosticBundle } from "../../shared/useExportDiagnosticBundle";
 import { CRASH_PAGE_COPY, matchedLineLabel, SETTINGS_COPY } from "../copy";
 import styles from "../instance.module.css";
+import { jvmWarningPlace } from "../jvm-args-place";
+import { jvmTokens } from "../model";
 import type { InstanceOps } from "../ops";
 import { FolderButton } from "../parts";
 
@@ -43,7 +48,7 @@ export function isManualCrash(report: CrashReportDto): boolean {
 
 // ---------------------------------------------------------------- 摘要
 
-export function SummaryCard({ inst, ops, view, report, crashActive, onTab, onRename }: { inst: InstanceSummary; ops: InstanceOps; view: LaunchView; report: CrashReportDto; crashActive: boolean; onTab(tab: InstanceTab): void; onRename(): void }) {
+export function SummaryCard({ inst, queryId, ops, view, report, crashActive, onTab, onRename }: { inst: InstanceSummary; queryId: string | null; ops: InstanceOps; view: LaunchView; report: CrashReportDto; crashActive: boolean; onTab(tab: InstanceTab): void; onRename(): void }) {
   const now = useNow(30_000);
   const { tier } = useShell();
   const reflow = useReflow<HTMLDivElement>();
@@ -105,7 +110,7 @@ export function SummaryCard({ inst, ops, view, report, crashActive, onTab, onRen
               </h2>
             )}
             <ScannedFiles files={report.scanned_files} logPath={report.log_path} ops={ops} />
-            {report.warnings.length > 0 && <LaunchWarnings warnings={report.warnings} ops={ops} onTab={onTab} onRename={onRename} />}
+            {report.warnings.length > 0 && <LaunchWarnings warnings={report.warnings} queryId={queryId} ops={ops} onTab={onTab} onRename={onRename} />}
           </div>
           <div className={styles.crashActions}>
             <Button variant="ghost" size="sm" icon="terminal" onClick={() => onTab("logs")}>
@@ -193,8 +198,25 @@ function ScannedFiles({ files, logPath, ops }: { files: readonly ScannedFile[]; 
   );
 }
 
-function LaunchWarnings({ warnings, ops, onTab, onRename }: { warnings: CrashReportDto["warnings"]; ops: InstanceOps; onTab(tab: InstanceTab): void; onRename(): void }) {
+/**
+ * JVM 参数的提醒按参数写在哪补上位置与按钮。两处的参数还没读到时出处未知：先只说问题，不给一个随后会换地方的按钮；
+ * 实例设置读不出来就分不清，两处都说。
+ */
+function useWarningCopy(warnings: CrashReportDto["warnings"], queryId: string | null) {
+  const settings = useInstanceSettings(warnings.some(isJvmWarning) ? queryId : null);
+  const globalArgs = useLauncherSelector((s) => (s.settings === null ? null : s.settings.globalJvmArgs));
+  return (code: CrashReportDto["warnings"][number]): { title: string; body: string; actions: readonly LaunchWarningAction[] } => {
+    const { title, body, action } = launchWarningCopy(code);
+    if (!isJvmWarning(code)) return { title, body, actions: [action] };
+    if (settings.status === "error") return { title, ...jvmWarningCopy(code, "both") };
+    if (settings.status === "loading" || globalArgs === null) return { title, body, actions: [] };
+    return { title, ...jvmWarningCopy(code, jvmWarningPlace(code, { instance: jvmTokens(settings.data.jvmArgs), global: globalArgs })) };
+  };
+}
+
+function LaunchWarnings({ warnings, queryId, ops, onTab, onRename }: { warnings: CrashReportDto["warnings"]; queryId: string | null; ops: InstanceOps; onTab(tab: InstanceTab): void; onRename(): void }) {
   const { go } = useNav();
+  const copyOf = useWarningCopy(warnings, queryId);
   const renameLock = lockReason(ops.locks.rename, "rename");
   const act = (kind: LaunchWarningActionKind) => {
     switch (kind) {
@@ -209,6 +231,9 @@ function LaunchWarnings({ warnings, ops, onTab, onRename }: { warnings: CrashRep
         return;
       case "instance_settings":
         onTab("settings");
+        return;
+      case "global_settings":
+        go({ page: "settings", section: "game" });
         return;
       case "open_mods":
         onTab("mods");
@@ -227,7 +252,7 @@ function LaunchWarnings({ warnings, ops, onTab, onRename }: { warnings: CrashRep
       {/* 一张卡片至多一条局部提示，那一条留给过期与再次运行的说明；提醒可能有多条，逐行列出 */}
       <ul className={styles.warnList}>
         {unique.map((code) => {
-          const copy = launchWarningCopy(code);
+          const copy = copyOf(code);
           return (
             <li key={code} className={styles.warnRow}>
               <Icon name="alert" size={16} className={styles.warnIcon} />
@@ -235,9 +260,11 @@ function LaunchWarnings({ warnings, ops, onTab, onRename }: { warnings: CrashRep
                 <span className={styles.warningTitle}>{copy.title}</span>
                 {copy.body}
               </span>
-              <Button size="sm" disabledReason={blocked[copy.action.kind]} onClick={() => act(copy.action.kind)}>
-                {copy.action.label}
-              </Button>
+              {copy.actions.map((action) => (
+                <Button key={action.kind} size="sm" disabledReason={blocked[action.kind]} onClick={() => act(action.kind)}>
+                  {action.label}
+                </Button>
+              ))}
             </li>
           );
         })}

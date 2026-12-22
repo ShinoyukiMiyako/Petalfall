@@ -12,7 +12,9 @@ import {
   crashClueLine,
   EXIT_CODE_COPY,
   isForgeBuiltinProvider,
+  isJvmWarning,
   joinCrashLabels,
+  jvmWarningCopy,
   LAUNCH_WARNING,
   LAUNCH_WARNING_CODES,
   launchWarningCopy,
@@ -73,9 +75,9 @@ describe("崩溃诊断文案", () => {
     expect(CRASH_CATEGORY.native_crash.explain({ ...BLANK, detail: "0xC0000005", exitCode: ACCESS_VIOLATION.code, exitNote: ACCESS_VIOLATION })).toMatch(/^退出码 0xC0000005（访问冲突）/);
   });
 
-  it("JVM 参数被拒：点名那个参数，指向实例设置", () => {
-    expect(CRASH_CATEGORY.jvm_args_invalid.explain({ ...BLANK, detail: "NotARealFlag" })).toBe("日志指向 JVM 参数 NotARealFlag。Java 无法识别该参数，未能启动。请在实例设置中更正或删除该参数后重试。");
-    expect(CRASH_CATEGORY.jvm_args_invalid.explain(BLANK)).toContain("实例设置");
+  it("JVM 参数被拒：点名那个参数；写在哪一处由一键尝试说，这里不提实例设置", () => {
+    expect(CRASH_CATEGORY.jvm_args_invalid.explain({ ...BLANK, detail: "NotARealFlag" })).toBe("日志指向 JVM 参数 NotARealFlag。Java 无法识别该参数，未能启动。请更正或删除该参数后重试。");
+    expect(CRASH_CATEGORY.jvm_args_invalid.explain(BLANK)).toBe("日志指向自定义的 JVM 参数，Java 未能启动。请更正或删除有误的参数后重试。");
   });
 
   it("未知类别直接抛错，不回落成「未知原因」", () => {
@@ -246,6 +248,21 @@ describe("启动提醒", () => {
       title: "自动分配的内存可能不足",
       body: "此实例预计所需的内存超过本机可分配的上限，或启动时空闲内存少于分配量。内存紧张时可能出现卡顿或崩溃。请关闭部分程序或减少 Mod。如使用 32 位 Java，请更换为 64 位。",
       action: { kind: "instance_settings", label: "打开实例设置" },
+    });
+  });
+
+  it("JVM 参数的提醒按参数写在哪补位置、换动作；写在实例里照旧", () => {
+    expect(LAUNCH_WARNING_CODES.filter(isJvmWarning)).toEqual(["jvm_memory_unit", "jvm_min_over_max", "jvm_max_too_low"]);
+    const instance = { kind: "instance_settings", label: "打开实例设置" };
+    const global = { kind: "global_settings", label: "全局设置" };
+    expect(jvmWarningCopy("jvm_min_over_max", "instance")).toEqual({ body: "JVM 参数中 -Xms 大于 -Xmx，Java 将拒绝启动。", actions: [instance] });
+    expect(jvmWarningCopy("jvm_min_over_max", "global")).toEqual({
+      body: "JVM 参数中 -Xms 大于 -Xmx，Java 将拒绝启动。有误的参数位于「设置 · 游戏」的全局 JVM 参数中。",
+      actions: [global],
+    });
+    expect(jvmWarningCopy("jvm_min_over_max", "both")).toEqual({
+      body: "JVM 参数中 -Xms 大于 -Xmx，Java 将拒绝启动。请检查实例设置与「设置 · 游戏」中的 JVM 参数。",
+      actions: [instance, global],
     });
   });
 

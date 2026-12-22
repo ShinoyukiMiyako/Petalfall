@@ -230,7 +230,7 @@ export const SETTINGS_COPY = {
   followAuto: (summary: string) => `自動配置：${summary}`,
   followFixed: "全域固定值",
   globalSettings: "全域設定",
-  globalHeapOverride: `「設定 > ${SETTINGS_SECTION_LABEL.game}」的全域 JVM 引數中含有 -Xmx，此處的記憶體設定不生效`,
+  globalHeapOverride: `「設定 > ${SETTINGS_SECTION_LABEL.game}」的全域 JVM 參數中含有 -Xmx，此處的記憶體設定不生效`,
   belowRecommended: (summary: string) => `${summary}，目前偏少`,
   belowNeed: (mb: number) => `估算需要 ${formatMemory(mb)}，目前仍偏少`,
   enough: (summary: string) => `${summary}，目前足夠`,

@@ -783,7 +783,7 @@ describe("崩溃诊断：手动触发的崩溃", () => {
 });
 
 describe("崩溃诊断：JVM 参数被拒", () => {
-  it("点名被拒的参数，一键尝试把人带到实例设置", async () => {
+  async function crashOnFlag() {
     await crashWith(1);
     ipc.overrides.set("last_crash", (args) => {
       const base = mockCrashReport(String(args.versionId));
@@ -806,11 +806,37 @@ describe("崩溃诊断：JVM 参数被拒", () => {
       return report;
     });
     await open("crash");
+  }
+  function actionsBeside(note: string): string[] {
+    const rows = [...document.querySelectorAll("li")].filter((li) => textOf(li).includes(note));
+    if (rows.length !== 1) throw new Error(`含「${note}」的一键尝试有 ${rows.length} 行`);
+    return [...rows[0].querySelectorAll("button")].map(textOf);
+  }
+
+  it("点名被拒的参数；它写在实例设置里时，一键尝试把人带到实例设置", async () => {
+    await launcher.actions.updateInstanceSettings(ID, { jvmArgs: "-XX:+NotARealFlag" });
+    await crashOnFlag();
     expect(text()).toContain("找到 1 条线索，日志指向 JVM 参数有误");
     expect(text()).toContain("日志指向 JVM 参数 NotARealFlag。Java 无法识别该参数");
+    expect(actionsBeside("自定义 JVM 参数位于实例设置中，请更正或删除有误的一项")).toEqual(["打开实例设置"]);
     click(button("打开实例设置"));
     await flush();
     expect(nav.route).toMatchObject({ page: "instance", id: ID, tab: "settings" });
+  });
+
+  it("写在全局参数里：说明写全局参数，按钮去「设置 · 游戏」，页面上不再提实例设置", async () => {
+    await mockInvoke("update_config", { globalJvmArgs: ["-XX:+NotARealFlag"] });
+    await crashOnFlag();
+    expect(actionsBeside("有误的参数位于「设置 · 游戏」的全局 JVM 参数中，请更正或删除")).toEqual(["全局设置"]);
+    expect(text()).not.toContain("实例设置");
+    click(button("全局设置"));
+    await flush();
+    expect(nav.route).toMatchObject({ page: "settings", section: "game" });
+  });
+
+  it("两处都没有这个参数：不猜，两处的按钮都给", async () => {
+    await crashOnFlag();
+    expect(actionsBeside("请检查实例设置与「设置 · 游戏」中的 JVM 参数，更正或删除有误的一项")).toEqual(["打开实例设置", "全局设置"]);
   });
 });
 
@@ -1170,7 +1196,34 @@ describe("崩溃诊断：本次启动时的提醒", () => {
     expect(launcher.state.tasks.filter((t) => t.spec.command === "repair_instance").map((t) => [t.instanceId, t.status])).toEqual([[ID, "running"]]);
   });
 
+  it("最大内存过低而 -Xmx 写在全局参数里：正文写明位置，按钮去「设置 · 游戏」", async () => {
+    await mockInvoke("update_config", { globalJvmArgs: ["-Xmx256m"] });
+    setMockLaunchWarnings(["jvm_max_too_low"]);
+    await crashWith(-1073741819);
+    await open("crash");
+    const row = section("本次启动时的提醒").querySelector("li") as Element;
+    expect(textOf(row)).toContain("请调高 -Xmx，或删除该参数并改用内存设置。有误的参数位于「设置 · 游戏」的全局 JVM 参数中。");
+    expect([...row.querySelectorAll("button")].map(textOf)).toEqual(["全局设置"]);
+    click(row.querySelector("button") as HTMLButtonElement);
+    await flush();
+    expect(nav.route).toMatchObject({ page: "settings", section: "game" });
+  });
+
+  it("实例设置读不出来就分不清 JVM 参数写在哪：两处都说，两个按钮都给", async () => {
+    await mockInvoke("update_config", { globalJvmArgs: ["-Xmx256m"] });
+    setMockLaunchWarnings(["jvm_max_too_low"]);
+    await crashWith(-1073741819);
+    ipc.overrides.set("get_instance_settings", () => {
+      throw new Error("读不出来");
+    });
+    await open("crash");
+    const row = section("本次启动时的提醒").querySelector("li") as Element;
+    expect(textOf(row)).toContain("请检查实例设置与「设置 · 游戏」中的 JVM 参数。");
+    expect([...row.querySelectorAll("button")].map(textOf)).toEqual(["打开实例设置", "全局设置"]);
+  });
+
   it("角色名过长去账户页，JVM 内存写法去实例的设置标签", async () => {
+    await launcher.actions.updateInstanceSettings(ID, { jvmArgs: "-Xmx256m" });
     setMockLaunchWarnings(["long_player_name", "jvm_max_too_low"]);
     await crashWith(-1073741819);
     await open("crash");
