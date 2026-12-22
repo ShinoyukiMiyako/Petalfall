@@ -49,6 +49,12 @@ describe("StatTile", () => {
     expect(container.querySelectorAll<HTMLElement>("[data-kind]")[2].dataset.kind).toBe("text");
   });
 
+  it("样式：文字型的值由一个数字字号的零宽字符撑行，与同排的数字格同高、同基线", () => {
+    const css = readFileSync(resolve(__dirname, "StatTile.module.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(css).toMatch(/(?:^|\n)\.value\s*\{[^}]*\salign-items:\s*baseline;[^}]*\sfont-size:\s*var\(--sk-fs-title\);\s*line-height:\s*1\.15;/);
+    expect(css).toMatch(/(?:^|\n)\.value\[data-kind="text"\]::before\s*\{\s*content:\s*"\\200b" \/ "";\s*font-size:\s*var\(--sk-fs-title\);\s*\}/);
+  });
+
   describe("环比晚到（delta 为 null）", () => {
     const tile = (delta: StatDelta | null | undefined) => <StatTile icon="box" label="Mod" value="12" unit="个" delta={delta} />;
     const rerender = (ui: ReactNode) =>
