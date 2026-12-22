@@ -229,6 +229,7 @@ fn settings_samples() -> Vec<VersionSettings> {
                 height: 1080,
             },
             fullscreen: true,
+            window_follows_global: Some(false),
         })
         .collect()
 }

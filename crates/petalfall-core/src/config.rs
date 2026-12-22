@@ -215,10 +215,10 @@ pub struct PetalfallConfig {
     pub check_updates: bool,
     /// 全局默认 Java：`None` 为按版本自动选择，否则固定用这个 java 可执行文件。
     pub default_java: Option<PathBuf>,
-    /// 实例沿用默认窗口时的尺寸；未设置时保留原来的游戏窗口大小。
+    /// 实例的窗口跟随全局时的尺寸；未设置时用 [`Resolution::default`]。
     #[serde(default)]
     pub default_resolution: Option<Resolution>,
-    /// 实例沿用默认窗口时是否全屏启动。
+    /// 实例的窗口跟随全局时是否全屏启动。
     #[serde(default)]
     pub default_fullscreen: bool,
     /// 已分好的 JVM 参数，排在实例追加的参数之前。

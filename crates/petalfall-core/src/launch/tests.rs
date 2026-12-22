@@ -1,6 +1,7 @@
 use super::*;
 use crate::config::PetalfallConfig;
 use petalfall_download::CancellationToken;
+use petalfall_instance::Resolution;
 use petalfall_launch::logfile::SessionOutcome;
 use std::sync::Arc;
 
@@ -2397,16 +2398,56 @@ fn launch_defaults_respect_instance_window_and_argument_order() {
                 width: 1920,
                 height: 1080,
             },
-            ..instance
+            ..instance.clone()
         },
         &config,
     );
     assert!(!custom.fullscreen);
     assert_eq!(custom.resolution, Some((1920, 1080)));
+    // 单独设置成默认窗口的实例不受全局全屏与尺寸影响。
+    let own_default = effective_settings(
+        VersionSettings {
+            window_follows_global: Some(false),
+            ..instance
+        },
+        &config,
+    );
+    assert!(!own_default.fullscreen);
+    assert_eq!(own_default.resolution, Some((1280, 720)));
     assert_eq!(
         effective_settings(VersionSettings::default(), &PetalfallConfig::default()).resolution,
         Some((1280, 720))
     );
+}
+
+/// 标记为跟随全局时，实例里留着的尺寸与全屏不生效；全局没有指定尺寸时用默认尺寸，而不是留着的那一个。
+#[test]
+fn following_window_ignores_the_values_left_in_the_instance() {
+    let instance = VersionSettings {
+        resolution: Resolution {
+            width: 1920,
+            height: 1080,
+        },
+        fullscreen: true,
+        window_follows_global: Some(true),
+        ..Default::default()
+    };
+    let unset = effective_settings(instance.clone(), &PetalfallConfig::default());
+    assert!(!unset.fullscreen);
+    assert_eq!(unset.resolution, Some((1280, 720)));
+
+    let sized = effective_settings(
+        instance,
+        &PetalfallConfig {
+            default_resolution: Some(Resolution {
+                width: 1600,
+                height: 900,
+            }),
+            ..Default::default()
+        },
+    );
+    assert!(!sized.fullscreen);
+    assert_eq!(sized.resolution, Some((1600, 900)));
 }
 
 #[test]
@@ -2441,6 +2482,7 @@ fn instance_settings_map_every_launch_field() {
             height: 1080,
         },
         fullscreen: false,
+        window_follows_global: Some(false),
     });
     assert_eq!(
         windowed,

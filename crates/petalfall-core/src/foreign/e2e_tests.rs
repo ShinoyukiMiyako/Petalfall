@@ -517,6 +517,7 @@ async fn launcher_settings_in_the_game_directory_are_previewed_and_written() {
                 width: 854,
                 height: 480,
             },
+            window_follows_global: Some(false),
             isolation: IsolationOverride::Disabled,
             ..VersionSettings::default()
         }

@@ -122,6 +122,8 @@ pub struct VersionSettings {
     pub resolution: Resolution,
     /// 是否全屏启动（开启时忽略分辨率）。
     pub fullscreen: bool,
+    /// 窗口尺寸与全屏是否跟随全局设置。`None` 是没有这一项的旧文件，按 [`Self::follows_global_window`] 推断。
+    pub window_follows_global: Option<bool>,
 }
 
 /// 窗口分辨率。
@@ -276,6 +278,13 @@ impl VersionSettings {
             );
         }
         Ok(())
+    }
+
+    /// 窗口尺寸与全屏是否跟随全局设置。没有标记的旧文件总写着具体尺寸，分不出是否改过：未全屏且尺寸为默认值的
+    /// 视为没改过，跟随全局。
+    pub fn follows_global_window(&self) -> bool {
+        self.window_follows_global
+            .unwrap_or_else(|| !self.fullscreen && self.resolution == Resolution::default())
     }
 
     /// 设置引用着的卡面图片文件名；[`COVER_IMAGE_DIR`] 里不在其中的文件都可以删。
@@ -748,10 +757,40 @@ mod tests {
                 height: 1080,
             },
             fullscreen: true,
+            window_follows_global: Some(false),
         };
         store.save(&settings).await.unwrap();
 
         assert_eq!(store.load().await.unwrap(), settings);
+    }
+
+    /// 旧文件没有跟随标记：只有未全屏的默认尺寸算跟随；有标记的一律以标记为准，与存着的取值无关。
+    #[tokio::test]
+    async fn window_follow_flag_wins_and_legacy_files_are_inferred() {
+        for (raw, follows) in [
+            (serde_json::json!({}), true),
+            (
+                serde_json::json!({ "resolution": { "width": 1280, "height": 720 }, "fullscreen": false }),
+                true,
+            ),
+            (
+                serde_json::json!({ "resolution": { "width": 854, "height": 480 } }),
+                false,
+            ),
+            (serde_json::json!({ "fullscreen": true }), false),
+            (serde_json::json!({ "window_follows_global": false }), false),
+            (
+                serde_json::json!({
+                    "resolution": { "width": 854, "height": 480 },
+                    "fullscreen": true,
+                    "window_follows_global": true
+                }),
+                true,
+            ),
+        ] {
+            let loaded = load_raw(&raw).await.unwrap();
+            assert_eq!(loaded.follows_global_window(), follows, "{raw}");
+        }
     }
 
     /// 旧版本写下的字段（收藏、图标、分类）不认识也照常读出，缺的字段取默认值。
@@ -801,7 +840,8 @@ mod tests {
             "memory_mb": 6144,
             "jvm_args": "-XX:+UseG1GC",
             "resolution": { "width": 1920, "height": 1080 },
-            "fullscreen": true
+            "fullscreen": true,
+            "window_follows_global": false
         }))
         .await
         .unwrap();
@@ -823,6 +863,7 @@ mod tests {
                     height: 1080,
                 },
                 fullscreen: true,
+                window_follows_global: Some(false),
             }
         );
         assert_eq!(loaded.validate(), Ok(()));
