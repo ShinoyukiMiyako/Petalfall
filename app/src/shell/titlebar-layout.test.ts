@@ -9,6 +9,7 @@ import { TIER_REGULAR_MIN } from "./tier";
 
 const stripComments = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "");
 const titleBar = stripComments(readFileSync(new URL("./TitleBar.module.css", import.meta.url), "utf8"));
+const accountCapsule = stripComments(readFileSync(new URL("./AccountCapsule.module.css", import.meta.url), "utf8"));
 const shell = stripComments(readFileSync(new URL("./AppShell.module.css", import.meta.url), "utf8"));
 const logoCss = stripComments(readFileSync(new URL("../art/Logo.module.css", import.meta.url), "utf8"));
 const tokens = readFileSync(new URL("../styles/tokens.css", import.meta.url), "utf8");
@@ -77,14 +78,16 @@ const PLACEHOLDER_WIDTH = [...TITLEBAR_COPY.searchPlaceholder].length * token("f
 /** 左右内边距、边框、放大镜、键帽与两道间距之后，留给占位文字的宽度。 */
 const textRoom = (searchWidth: number) => searchWidth - BORDERS - token("space-10") - token("space-6") - ICON_WIDTH - KEY_HINT_WIDTH - 2 * token("space-8");
 
+/** regular 档账户胶囊的宽度上限：名称长到顶满时右列最宽。 */
+const ACCOUNT_CAPSULE_MAX = requiredLength(accountCapsule, ".capsule", "max-width");
+
 /** 两个历史键连中间的间距。 */
 const HISTORY = 62;
 
 /** 最窄的 regular 窗口里，除去右列与两道间距，左列与状态岛一共能用的宽度。 */
 const START_AND_ISLAND = (() => {
-  const ACCOUNT_CAPSULE = 140;
   const ICON_BUTTON = 34;
-  const right = SEARCH_WIDTH + token("space-8") + ICON_BUTTON + token("space-8") + ACCOUNT_CAPSULE + token("space-4") + 2 * WIN.button + WIN.close;
+  const right = SEARCH_WIDTH + token("space-8") + ICON_BUTTON + token("space-8") + ACCOUNT_CAPSULE_MAX + token("space-4") + 2 * WIN.button + WIN.close;
   return TIER_REGULAR_MIN - SIDEBAR - BAR_PADDING - 2 * token("space-12") - right;
 })();
 
@@ -93,11 +96,22 @@ describe("标题栏搜索入口的宽度", () => {
     expect(textRoom(SEARCH_WIDTH)).toBeGreaterThanOrEqual(PLACEHOLDER_WIDTH);
   });
 
-  it("最窄的 regular 窗口、状态岛开到最宽时，左列放得下两个历史键和四个字的页面名", () => {
-    // 单岛按内容定宽、封顶 singleMax；分成两座时总宽固定是主岛加缝加副岛，比单岛上限还宽
+  it("最窄的 regular 窗口、账户胶囊顶满时，左列留足两个历史键和四个字的页面名，状态岛仍排得开", () => {
     const geo = ISLAND_GEO.regular;
-    const ISLAND_MAX = Math.max(geo.singleMax, geo.dualMain + geo.gap + geo.dualSide);
-    expect(START_AND_ISLAND - ISLAND_MAX).toBeGreaterThanOrEqual(HISTORY + token("space-8") + 4 * token("fs-heading"));
+    const island = START_AND_ISLAND - HISTORY - token("space-8") - 4 * token("fs-heading");
+    expect(island).toBeGreaterThanOrEqual(geo.singleMax);
+    // 分成两座时让位的是主岛，再窄也不窄过 compact 档的主岛
+    expect(island - geo.gap - geo.dualSide).toBeGreaterThanOrEqual(ISLAND_GEO.compact.dualMain);
+  });
+});
+
+describe("账户胶囊的宽度", () => {
+  it("regular 档放得下 16 个字符的名称，这是 Minecraft 名称的长度上限", () => {
+    /** 真机量出来的「xX_DragonSlay_Xx」，字宽中等的 16 字符名称。 */
+    const NAME_WIDTH = 113;
+    const AVATAR = 24;
+    const room = ACCOUNT_CAPSULE_MAX - BORDERS - token("space-4") - token("space-12") - AVATAR - token("space-8");
+    expect(room).toBeGreaterThanOrEqual(NAME_WIDTH);
   });
 });
 

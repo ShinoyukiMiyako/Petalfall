@@ -79,7 +79,7 @@ export const ACCOUNT_COPY = {
   needsRelogin: "需要重新登录",
   menuLabel: "切换账户",
   manage: "管理账户",
-  manageHint: "添加微软、离线或外置登录账户，删除账户",
+  manageHint: "添加或删除账户",
   /** 游戏占着进程时切换账户，通知的正文：切到的是哪一类账户，下一次启动才用上。 */
   switchedNextLaunch: (kind: string) => `${kind}，下次启动生效`,
 } as const;
