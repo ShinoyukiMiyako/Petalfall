@@ -182,6 +182,16 @@ describe("装好资源包、光影、数据包的通知照实际发生的写", (
     expect(store.getState().toasts.filter((t) => t.tone === "success").map((t) => [t.title, t.body])).toEqual([[title, body]]);
   });
 
+  it("装好地图：任务记作地图，通知写导入后的存档文件夹名，该实例的存档列表重取", async () => {
+    ipc.overrides.set("install_resource", () => ({ resource_type: "world", world: null, file_name: "SkyBlock (2)", replaced: [], active: null }));
+    const content = await cached("content:生存");
+    await store.actions.installResource({ resourceType: "world", platform: "curseforge", projectId: "292331", name: "SkyBlock", targets: [{ instanceId: "生存", fileVersionId: "6418803", world: null, optional: [] }] });
+    expect(store.getState().tasks.map((t) => [t.kind, t.title, t.detail])).toEqual([["world", "安装 SkyBlock", "到「生存」"]]);
+    await settle();
+    expect(store.getState().toasts.filter((t) => t.tone === "success").map((t) => [t.title, t.body])).toEqual([["已导入存档「SkyBlock (2)」", "来自地图 SkyBlock，已放入「生存」"]]);
+    expect(await readAgain("content:生存", content)).toBe(2);
+  });
+
   it("数据包的任务详情与完成通知写游戏里的存档名，读不出名字的存档写文件夹名", async () => {
     ipc.overrides.set("list_instance_content", () => worlds(world("New World (2)", "樱花岛"), world("w2", null)));
     ipc.overrides.set("install_resource", (args) => ({ resource_type: "data_pack", world: args.world, file_name: "new.zip", replaced: [], active: null }));

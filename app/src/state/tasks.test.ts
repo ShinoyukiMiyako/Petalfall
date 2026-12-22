@@ -228,6 +228,12 @@ describe("下载队列：纯函数", () => {
       expect(start([resource("d1", "生存", "data_pack"), world("w1", "生存", "restore_world_backup")]).map((t) => t.id)).toEqual(["d1"]);
     });
 
+    it("装地图同样写存档：等备份与导出整合包做完，两张地图一起开始", () => {
+      expect(start([world("w1", "生存", "backup_world", { status: "running" }), resource("m1", "生存", "world")])).toEqual([]);
+      expect(start([pack("p1", "生存", { status: "running" }), resource("m1", "生存", "world")])).toEqual([]);
+      expect(start([resource("m1", "生存", "world"), resource("m2", "生存", "world")]).map((t) => t.id)).toEqual(["m1", "m2"]);
+    });
+
     it("装数据包在共用存档的两个实例之间也排开，隔离的实例照常开始", () => {
       const tasks = [world("w1", "生存", "backup_world", { status: "running" }), resource("d1", "创造", "data_pack")];
       expect(start(tasks, ["生存", "创造"])).toEqual([]);

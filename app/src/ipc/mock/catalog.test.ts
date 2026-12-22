@@ -85,6 +85,7 @@ describe("工程目录：搜得到就打得开、装得上", () => {
             case "resource_pack":
             case "shader":
             case "data_pack":
+            case "world":
               expect(v.file_name, where).toMatch(/\.zip$/);
               expect(v.loaders, where).toEqual([]);
               break;

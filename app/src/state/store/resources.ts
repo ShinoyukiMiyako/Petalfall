@@ -34,6 +34,7 @@ export const RESOURCE_KIND: Readonly<Record<InstallableResourceType, TaskKind>> 
   resource_pack: "resourcepack",
   shader: "shader",
   data_pack: "datapack",
+  world: "world",
 };
 
 export function createResourceActions(store: StoreRuntime) {

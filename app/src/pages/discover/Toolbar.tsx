@@ -35,6 +35,7 @@ import {
   FILTER_LOADERS,
   HOT_CATEGORIES,
   loaderFilterApplies,
+  onlyPlatform,
   popoverFilterCount,
   resetPopoverFilters,
   SORT_FIELDS,
@@ -106,7 +107,7 @@ export function SearchHero({ filters, onFilters, onQuery, onSubmit, onImport, in
             shortcut={["Ctrl", "F"]}
             className={styles.heroSearch}
           />
-          <CategoryPicker filters={filters} onFilters={onFilters} />
+          {HOT_CATEGORIES[filters.kind].length > 0 && <CategoryPicker filters={filters} onFilters={onFilters} />}
         </div>
         <motion.div className={styles.heroArt} variants={sway} style={{ width: size.width, height: size.height }}>
           <BlossomBranch width={size.width} height={size.height} />
@@ -330,21 +331,26 @@ function FilterPanel({ filters, onFilters }: { filters: DiscoverFilters; onFilte
       : [];
   // 当前选中的版本不在列表里（快照被隐藏、清单还没到）时仍列出它，下拉不显示成「未选择」
   const listed = filters.gameVersion !== null && !versions.includes(filters.gameVersion) ? [filters.gameVersion, ...versions] : versions;
+  const only = onlyPlatform(filters.kind);
   return (
     <div className={styles.filterBody}>
       <div className={styles.filterRow}>
         <span className={styles.filterRowLabel}>{SEARCH_COPY.platformRow}</span>
-        <SegmentedControl<Platform | typeof PLATFORM_ANY>
-          size="sm"
-          ariaLabel={SEARCH_COPY.platformRow}
-          value={filters.platform === null ? PLATFORM_ANY : filters.platform}
-          onChange={(v) => onFilters({ ...filters, platform: v === PLATFORM_ANY ? null : v })}
-          options={[
-            { value: PLATFORM_ANY, label: SEARCH_COPY.platformAll },
-            { value: "modrinth", label: PLATFORM_LABEL.modrinth },
-            { value: "curseforge", label: PLATFORM_LABEL.curseforge },
-          ]}
-        />
+        {only === null ? (
+          <SegmentedControl<Platform | typeof PLATFORM_ANY>
+            size="sm"
+            ariaLabel={SEARCH_COPY.platformRow}
+            value={filters.platform === null ? PLATFORM_ANY : filters.platform}
+            onChange={(v) => onFilters({ ...filters, platform: v === PLATFORM_ANY ? null : v })}
+            options={[
+              { value: PLATFORM_ANY, label: SEARCH_COPY.platformAll },
+              { value: "modrinth", label: PLATFORM_LABEL.modrinth },
+              { value: "curseforge", label: PLATFORM_LABEL.curseforge },
+            ]}
+          />
+        ) : (
+          <span className={styles.filterFixed}>{SEARCH_COPY.platformOnly(KIND_TAB_LABEL[filters.kind], PLATFORM_LABEL[only])}</span>
+        )}
       </div>
       <div className={styles.filterRow}>
         <span className={styles.filterRowLabel}>{SEARCH_COPY.gameVersionRow}</span>

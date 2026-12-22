@@ -1,7 +1,7 @@
-// 发现页的假后端：搜索与详情读共用的工程目录（ipc/mock/catalog），五种可搜类型、两个平台（含双平台合并卡与只在
+// 发现页的假后端：搜索与详情读共用的工程目录（ipc/mock/catalog），各种可搜类型、两个平台（含双平台合并卡与只在
 // 单个平台上的工程）都在里面。参数按后端同样的规则校验（任一项非法整体报 invalid_argument），筛选、排序、翻页语义
 // 与后端一致；中文查询按目录里的假中文名表改写，搜索卡与详情按同一张表挂中文名。
-// 装资源包、光影、数据包与另存到文件夹的长任务登记任务、推送带 task_id 的进度事件并响应取消。
+// 装资源包、光影、数据包、地图与另存到文件夹的长任务登记任务、推送带 task_id 的进度事件并响应取消。
 // Mod 走 handlers/mods 里的 install_mod，与实例的 Mod 状态放在一起。
 
 import type {
@@ -45,6 +45,7 @@ import type { MockArgs, MockHandlers, MockPersist } from "../types";
 import { ensureMockGameDir, mockGameDir } from "./config";
 import { acquireMockInstance, ensureMockGameClosed, ensureMockSavesFreeForWriting, markMockSavesWritten, mockInstanceWorlds, mockIsolated, mockPackContent, mockSelectedPacks, recordMockPack } from "./instances";
 import { beginMockTask, endMockTask, isMockTaskCancelled, untilMockTaskResumed } from "./tasks";
+import { placeMockWorlds } from "./worlds";
 
 function gameRoot(): string {
   return mockGameDir().replaceAll("/", "\\").replace(/\\+$/, "");
@@ -60,7 +61,8 @@ export function mockContentDir(id: string): string {
 
 const MAX_SEARCH_LIMIT = 50;
 const PLATFORMS: readonly PlatformId[] = ["modrinth", "curseforge"];
-const RESOURCE_TYPES: readonly ResourceType[] = ["mod", "modpack", "resource_pack", "shader", "data_pack", "plugin"];
+const RESOURCE_TYPES: readonly ResourceType[] = ["mod", "modpack", "resource_pack", "shader", "data_pack", "plugin", "world"];
+/** 不指定类型时搜的几类；地图要单独选，不在其中。 */
 const DISCOVERABLE: readonly DiscoverableType[] = ["mod", "modpack", "resource_pack", "shader", "data_pack"];
 const LOADERS: readonly ModLoader[] = ["fabric", "quilt", "forge", "neoforge", "liteloader"];
 const SORTS: readonly SortField[] = ["relevance", "downloads", "follows", "newest", "updated"];
@@ -77,6 +79,7 @@ const CURSEFORGE_MAPPED_CATEGORIES: Readonly<Record<ResourceType, readonly strin
   shader: ["fantasy", "realistic", "vanilla-like"],
   data_pack: ["adventure", "library", "magic", "technology", "utility"],
   plugin: [],
+  world: [],
 };
 
 function pageUrl(platform: PlatformId, slug: string): string {
@@ -221,7 +224,7 @@ function parseZhMode(raw: string): ZhMode {
   return { mode: "pick", kind: m[1] as ZhKind, mcmodId };
 }
 
-/** 模组与数据包在模组表里找，整合包在整合包表里找，资源包、光影不找。 */
+/** 模组与数据包在模组表里找，整合包在整合包表里找，资源包、光影、地图不找。 */
 function zhKinds(types: readonly ResourceType[]): ZhKind[] {
   const kinds: ZhKind[] = [];
   if (types.some((t) => t === "mod" || t === "data_pack")) kinds.push("mod");
@@ -305,7 +308,8 @@ function searchResources(args: MockArgs): SearchResultDto {
   // 与后端同序：先记用户筛掉的平台，CurseForge 参与时才换算分类。带分类时 CurseForge 只按第一种类型搜，
   // 有键换算不到就整次不发往它，按查询里的顺序列出这几个键
   const skipped: SkippedPlatform[] = [];
-  if (only === "curseforge") skipped.push({ platform: "modrinth", reason: "filtered", categories: [] });
+  // Modrinth 没有地图：只搜地图时不发往它，同样记作筛掉
+  if (only === "curseforge" || wanted.every((t) => t === "world")) skipped.push({ platform: "modrinth", reason: "filtered", categories: [] });
   if (only === "modrinth") {
     skipped.push({ platform: "curseforge", reason: "filtered", categories: [] });
   } else {
@@ -475,7 +479,7 @@ function requireInstalled(versionId: string): string[] {
   return worlds;
 }
 
-const RESOURCE_DIRS: Record<Exclude<InstallableResourceType, "mod">, string> = {
+const RESOURCE_DIRS: Record<MockPackFile["type"], string> = {
   resource_pack: "resourcepacks",
   shader: "shaderpacks",
   data_pack: "datapacks",
@@ -483,7 +487,7 @@ const RESOURCE_DIRS: Record<Exclude<InstallableResourceType, "mod">, string> = {
 
 /** 装进实例的资源包、光影、数据包文件。后端的落位矩阵读游戏目录里的文件认已装，这里记下装过的同一批文件。 */
 export interface MockPackFile {
-  type: Exclude<InstallableResourceType, "mod">;
+  type: Exclude<InstallableResourceType, "mod" | "world">;
   /** 数据包所在的存档；其余类型为 null。 */
   world: string | null;
   file_name: string;
@@ -583,13 +587,14 @@ function installResource(args: MockArgs): Promise<ResourceInstallOutcomeDto> {
   // 与后端同序：全部入参解析完先核对游戏目录，再占住实例（modifying），之后登记任务
   ensureMockGameDir(args, "install_resource");
   const hold = acquireMockInstance(versionId, "modifying");
-  // 数据包写进存档目录，与后端一样先记下再查备份、恢复与读存档的导出
-  const unmark = resourceType === "data_pack" ? markMockSavesWritten(versionId) : () => undefined;
+  // 数据包与地图写进存档目录，与后端一样先记下再查备份、恢复与读存档的导出
+  const writesSaves = resourceType === "data_pack" || resourceType === "world";
+  const unmark = writesSaves ? markMockSavesWritten(versionId) : () => undefined;
   const release = () => {
     unmark();
     hold.release();
   };
-  if (resourceType === "data_pack") {
+  if (writesSaves) {
     try {
       ensureMockSavesFreeForWriting(versionId);
     } catch (error) {
@@ -612,6 +617,17 @@ function installResource(args: MockArgs): Promise<ResourceInstallOutcomeDto> {
     }
     const { file_name, file_size } = version.info;
     if (file_size === null) throw new Error(`mock 目录里的版本 ${fileVersionId} 缺少 file_size`);
+    if (resourceType === "world") {
+      await simulateDownload(taskId, file_name, file_size);
+      const { title } = found.project;
+      const [folder] = placeMockWorlds(versionId, [
+        {
+          folder: title,
+          world: { level_status: "ok", level_error: null, name: title, mode: "adventure", last_played: null, game_version: version.info.game_versions[0], size_bytes: file_size, modified_at: Date.now() },
+        },
+      ]);
+      return { file_name: folder, path: `${mockContentDir(versionId)}\\saves\\${folder}`, platform, resource_type: resourceType, world: null, replaced: [], active: null };
+    }
     // 与后端一样在下载前定下要换的旧文件；要换时游戏必须关着，下载完、换之前再查一次
     const replaced = outdatedPacks(versionId, resourceType, world, found.source, file_name);
     if (replaced.length > 0) ensureMockGameClosed(versionId);

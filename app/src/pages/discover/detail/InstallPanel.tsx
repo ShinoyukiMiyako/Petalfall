@@ -84,6 +84,7 @@ export function installableType(detail: ProjectDetail): InstallableResourceType 
     case "resource_pack":
     case "shader":
     case "data_pack":
+    case "world":
       return detail.resource_type;
     case "modpack":
     case "plugin":
