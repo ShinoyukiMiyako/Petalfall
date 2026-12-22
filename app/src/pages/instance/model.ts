@@ -954,7 +954,7 @@ export interface DedicatedGpuOffer {
   powerSaving: string;
 }
 
-/** 直接指向显卡的线索：游戏没能用上 OpenGL，或死在 Intel 核显的驱动里。本地崩溃只是没找到原因的兜底，不算。 */
+/** 直接指向显卡的线索：游戏没能用上图形 API，或死在显卡的驱动里。本地崩溃只是没找到原因的兜底，不算。 */
 const GRAPHICS_CATEGORIES: readonly CrashClueDto["category"][] = ["graphics_driver", "intel_graphics_driver"];
 
 /** 报告里有直接指向显卡的线索：只有这时才要读本机显卡，推「改用独立显卡」。 */
@@ -1182,50 +1182,6 @@ export function crashFixes(report: CrashReportDto, ctx: CrashFixContext): CrashF
   }
   fixes.push({ kind: "compare_log" });
   return fixes;
-}
-
-/**
- * 一键尝试推出来之前大约有几行，给加载骨架定行数：同一类别只出一行，显卡驱动、Intel 显卡驱动与本地崩溃共用一行处理办法，
- * 手动崩溃与本机连接没有可做的，末尾恒有「对照完整日志」。个别类别要看已装 Mod、本机 Java 才知道出不出行，这里按出算，
- * 差的一两行由骨架所在容器的让位接住。与 crashFixes 的分支一一对应：新增类别时 fixRowOf 的穷尽检查编译不过，改合并规则时两处一起改。
- */
-export function crashFixRowEstimate(report: CrashReportDto): number {
-  const rows = new Set<string>();
-  for (const clue of report.diagnoses) {
-    const row = fixRowOf(clue.category);
-    if (row !== null) rows.add(row);
-  }
-  return rows.size + 1;
-}
-
-/** 这一类线索在一键尝试里占哪一行；不出行为 null。 */
-function fixRowOf(category: CrashClueDto["category"]): string | null {
-  switch (category) {
-    case "manual_debug_crash":
-    case "loopback_unavailable":
-      return null;
-    case "graphics_driver":
-    case "intel_graphics_driver":
-    case "native_crash":
-      return "driver_steps";
-    case "out_of_memory":
-    case "jvm_args_invalid":
-    case "java_version_mismatch":
-    case "missing_dependency":
-    case "missing_language_provider":
-    case "game_version_mismatch":
-    case "dependency_version_mismatch":
-    case "optifine_incompatible":
-    case "mixin_failure":
-    case "duplicate_mod":
-    case "native_library_missing":
-    case "corrupted_jar":
-      return category;
-    default: {
-      const unknown: never = category;
-      throw new Error(`未知的崩溃诊断类别：${String(unknown)}`);
-    }
-  }
 }
 
 /** 一键尝试条目的稳定键：完成态与撤销按它记。 */
