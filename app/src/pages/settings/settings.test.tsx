@@ -255,7 +255,7 @@ describe("设置页：骨架与分区导航", () => {
   it("分区导航每项写名称与一行说明，「常规」的说明涵盖启动后行为与语言", async () => {
     await mount();
     const items = all<HTMLButtonElement>('nav[aria-label="设置分区"] button').slice(0, 6);
-    expect(items.map((b) => b.textContent)).toEqual(["常规启动后行为、语言", "下载下载源、速度与代理", "Java运行时与自动选择", SETTINGS_SECTION_LABEL.game + SECTION_META.game.hint, SETTINGS_SECTION_LABEL.storage + SECTION_META.storage.hint, "外观明暗、强调色、动画"]);
+    expect(items.map((b) => b.textContent)).toEqual(["常规启动后行为、语言", "下载下载源、速度与代理", "Java运行时与显卡", SETTINGS_SECTION_LABEL.game + SECTION_META.game.hint, SETTINGS_SECTION_LABEL.storage + SECTION_META.storage.hint, "外观明暗、强调色、动画"]);
   });
 
   it("卡头下挂着让位列、行会变高变矮的卡片，外框下沿跟着让位走：常规「启动」、外观「背景与动效」、关于「更新」；别的卡片不开", async () => {
@@ -1232,8 +1232,8 @@ describe("设置页：Java", () => {
       source: "registry",
       missing_files: [],
     };
-    /** 说明块带色调，提醒行没有；两者都要播报。 */
-    const callouts = () => live('[role="alert"][data-tone]');
+    /** 说明块带色调，提醒行没有；两者都要播报，信息色调的说明块用礼貌式。 */
+    const callouts = () => live(':is([role="alert"], [role="status"])[data-tone]');
     const reminderRows = () => live('[role="alert"]:not([data-tone])').map((el) => el.textContent);
     const missingPinned = "缺少 Java 25、Java 21。默认 Java 固定后不会自动下载。请在下方手动下载，再到实例设置中单独指定。";
     const bits32 = "32 位 Java 最多只能使用约 1.5 GB 内存，已安装 Mod 的实例很容易内存不足。";
@@ -1264,7 +1264,7 @@ describe("设置页：Java", () => {
       await mockInvoke("update_config", { defaultJava: X86 });
       await mount("java");
       await click(radio("自动选择"));
-      expect(callouts().map((el) => el.textContent)).toEqual(["缺少 Java 25、Java 21，首次启动对应实例时将自动下载。"]);
+      expect(callouts().map((el) => [el.dataset.tone, el.textContent])).toEqual([["info", "缺少 Java 25、Java 21，首次启动对应实例时将自动下载。"]]);
       expect(reminderRows()).toEqual([]);
     });
   });

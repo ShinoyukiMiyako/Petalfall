@@ -27,7 +27,7 @@ export const saveFailed = (name: string) => `无法保存「${name}」`;
 export const SECTION_HINT: Readonly<Record<Exclude<SettingsSection, "about">, string>> = {
   general: "启动后行为、语言",
   download: "下载源、速度与代理",
-  java: "运行时与自动选择",
+  java: "运行时与显卡",
   game: "内存、隔离与启动",
   storage: "目录、备份与空间",
   appearance: "明暗、强调色、动画",
