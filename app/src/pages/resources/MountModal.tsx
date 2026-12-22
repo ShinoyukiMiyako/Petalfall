@@ -2,7 +2,6 @@ import { useState } from "react";
 import { LOADER_NAME } from "../../copy/common";
 import type { InstanceSummary } from "../../domain/adapt";
 import { lastSegment } from "../../domain/paths";
-import { InstanceAvatar } from "../../launch/InstanceAvatar";
 import { useRunner } from "../../shell/useRunner";
 import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import {
@@ -19,6 +18,7 @@ import { Checkbox } from "../../ui/Checkbox";
 import { List, ListRow } from "../../ui/ListRow";
 import { Modal } from "../../ui/Modal";
 import { Tag } from "../../ui/Tag";
+import { InstanceCheckRow } from "../shared/InstanceCheckRow";
 import { GLOBAL_PACKS_COPY } from "./copy";
 import { applySelection, lockWithGroup, mountableInstances, sharedWorkdirIds } from "./mount-selection";
 import styles from "./resources.module.css";
@@ -73,6 +73,7 @@ export function PackMountModal({
   const lockedSelf = new Set<string>(runningIds);
   if (dialog.mode === "promote") lockedSelf.add(dialog.sourceInstance);
   const lockedIds = lockWithGroup(lockedSelf, shared);
+  const runningLocked = lockWithGroup(runningIds, shared);
   const runningInShared = [...shared].find((id) => runningIds.has(id));
 
   const setSelected = (ids: readonly string[], on: boolean) => {
@@ -130,8 +131,7 @@ export function PackMountModal({
 
   const mountLookup = new Map(mounts.map((m) => [m.instance_id, m]));
 
-  const sublineOf = (inst: InstanceSummary): string => {
-    if (!shared.has(inst.id)) return instanceSubline(inst);
+  const sharedSubline = (inst: InstanceSummary): string => {
     const note =
       runningInShared !== undefined && !runningIds.has(inst.id)
         ? copy.sharedWorkdirRunning(runningInShared)
@@ -186,47 +186,46 @@ export function PackMountModal({
         {candidates.length === 0 ? (
           <p className={styles.modalHint}>{copy.noInstances}</p>
         ) : (
-          <div className={styles.instanceChecklist}>
+          <List>
             {candidates.map((inst) => {
               const isSource = dialog.mode === "promote" && inst.id === dialog.sourceInstance;
+              const isActive = mountLookup.get(inst.id)?.active === true;
               const isRunning = runningIds.has(inst.id);
-              const mount = mountLookup.get(inst.id);
               return (
-                <div key={inst.id} className={styles.instanceCheckRow}>
-                  <div className={styles.instanceCheckLeft}>
-                    <Checkbox
-                      checked={checked.has(inst.id)}
-                      disabled={lockedIds.has(inst.id)}
-                      ariaLabel={inst.name}
-                      onChange={(on) => setSelected([inst.id], on)}
-                    />
-                    <InstanceAvatar instance={inst} size={24} status={false} lift={false} />
-                    <div className={styles.instanceCheckMeta}>
-                      <span className={styles.instanceCheckName}>{inst.name}</span>
-                      <span className={styles.instanceCheckSub}>{sublineOf(inst)}</span>
-                    </div>
-                  </div>
-                  <div className={styles.instanceCheckTags}>
-                    {isSource && (
-                      <Tag size="sm" tone="accent">
-                        {copy.sourceBadge}
-                      </Tag>
-                    )}
-                    {mount?.active === true && (
-                      <Tag size="sm" tone="ok">
-                        {copy.activeInGame}
-                      </Tag>
-                    )}
-                    {isRunning && (
-                      <Tag size="sm" tone="warn">
-                        {copy.runningLocked}
-                      </Tag>
-                    )}
-                  </div>
-                </div>
+                <InstanceCheckRow
+                  key={inst.id}
+                  inst={inst}
+                  meta={shared.has(inst.id) ? <span className={styles.sharedNote}>{sharedSubline(inst)}</span> : instanceSubline(inst)}
+                  checked={checked.has(inst.id)}
+                  onToggle={(on) => setSelected([inst.id], on)}
+                  ariaLabel={inst.name}
+                  locked={lockedIds.has(inst.id)}
+                  inactive={runningLocked.has(inst.id)}
+                  trailing={
+                    isSource || isActive || isRunning ? (
+                      <>
+                        {isSource && (
+                          <Tag size="sm" tone="accent">
+                            {copy.sourceBadge}
+                          </Tag>
+                        )}
+                        {isActive && (
+                          <Tag size="sm" tone="ok">
+                            {copy.activeInGame}
+                          </Tag>
+                        )}
+                        {isRunning && (
+                          <Tag size="sm" tone="warn">
+                            {copy.runningLocked}
+                          </Tag>
+                        )}
+                      </>
+                    ) : undefined
+                  }
+                />
               );
             })}
-          </div>
+          </List>
         )}
       </div>
     </Modal>

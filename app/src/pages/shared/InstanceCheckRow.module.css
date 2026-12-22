@@ -1,0 +1,21 @@
+.lead {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-10);
+}
+
+/* 列表行只有最小高度、上下不留白：说明折成两行时文字会贴住选中底色的边，这里补上；单行时不改变行高 */
+.name,
+.meta {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.name {
+  padding-top: var(--sk-space-4);
+}
+
+.meta {
+  padding-bottom: var(--sk-space-4);
+}

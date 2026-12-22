@@ -8,12 +8,6 @@
   min-width: 0;
 }
 
-.lead {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sk-space-10);
-}
-
 .reason[data-tone="warn"] {
   color: var(--sk-warn);
 }
