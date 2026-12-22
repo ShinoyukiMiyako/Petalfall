@@ -10,10 +10,10 @@ use crate::error::Result;
 use crate::move_copy::{CopyControl, copy_file};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct FileId(pub u64, pub u64);
+pub(crate) struct FileId(pub u64, pub u64);
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Identity {
+pub(crate) struct Identity {
     pub id: FileId,
     pub links: u64,
     pub len: u64,
@@ -44,7 +44,7 @@ impl PackDigests {
 }
 
 #[cfg(windows)]
-fn identity(file: &File) -> std::io::Result<Identity> {
+pub(crate) fn identity(file: &File) -> std::io::Result<Identity> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
@@ -67,7 +67,7 @@ fn identity(file: &File) -> std::io::Result<Identity> {
 }
 
 #[cfg(unix)]
-fn identity(file: &File) -> std::io::Result<Identity> {
+pub(crate) fn identity(file: &File) -> std::io::Result<Identity> {
     use std::os::unix::fs::MetadataExt;
     let meta = file.metadata()?;
     Ok(Identity {

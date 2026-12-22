@@ -1,4 +1,4 @@
-//! 设置页的磁盘占用：当前游戏目录里各实例、依赖版本、库文件、资源文件与其他文件，以及落樱自己的 Java、存档备份与
+//! 设置页的磁盘占用：当前游戏目录里各实例、依赖版本、库文件、资源文件、存档备份与其他文件，以及落樱自己的 Java 与
 //! 缓存各占多少；另算出没有任何版本在用的库文件与资源文件，玩家确认后清理。
 //!
 //! 「在用」与启动、补全、移动实例算文件是同一份规则（[`crate::version_files`]）：`versions/` 下每个读得出版本 JSON
@@ -16,6 +16,7 @@
 //! 上万，逐个交给回收站要很久，超过回收站容量的系统也会直接删除。
 
 use std::collections::{BTreeSet, HashSet};
+use std::fs::{File, OpenOptions};
 use std::path::{Component, Path, PathBuf};
 
 use petalfall_base::error_with_causes;
@@ -35,6 +36,7 @@ use crate::facade::Petalfall;
 use crate::folders::same_path;
 use crate::instances::{hidden_base_version_ids, read_base_versions};
 use crate::java::RUNTIME_UPDATE_DIR;
+use crate::resource_hub::storage::{FileId, identity};
 use crate::version_files::{SharedFiles, VersionChain, read_chain, shared_files};
 
 /// 清理范围在游戏目录下的几处根，相对路径以 `/` 分隔、小写，与 [`path_key`] 同一写法。
@@ -49,17 +51,18 @@ const SWEPT_ROOTS: [&str; 5] = [
 /// 删除失败时逐条记进日志的个数；再多只记总数，免得一个整体没有权限的目录刷出几千行。
 const LOGGED_FAILURES: u64 = 10;
 
-/// 当前游戏目录与落樱数据目录的占用，字节数的口径同 `dir_footprint`（不顺着符号链接与目录联接）。
+/// 当前游戏目录与落樱数据目录的占用，字节数的口径同 `dir_footprint`（不顺着符号链接与目录联接）。实例、依赖版本、
+/// 存档备份与其他文件里互为硬链接的几个文件只占一份空间，只计一次。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiskUsage {
     /// 实例库列出的实例（含版本 JSON 用不了的）各自的版本文件夹，按占用从大到小，一样大时按 id 不分大小写升序。
-    /// 不隔离的实例共用游戏目录里的存档与 Mod，那部分算在 `other_bytes`。
+    /// 不隔离的实例共用游戏目录里的存档与 Mod，那部分算在 `other_bytes`；与共享池同一份的资源包、光影包也算在那里。
     pub instances: Vec<InstanceUsage>,
     /// 实例库不列出的依赖版本文件夹合计，判据同依赖版本卡。
     pub base_versions_bytes: u64,
     pub libraries_bytes: u64,
     pub assets_bytes: u64,
-    /// 游戏目录里其余的文件：不隔离的实例共用的存档、Mod、资源包与配置，游戏日志、截图，启动器的元数据等。
+    /// 游戏目录里其余的文件：不隔离的实例共用的存档、Mod、资源包与配置，游戏日志、截图，共享池与启动器的元数据等。
     pub other_bytes: u64,
     /// 落樱下载的托管 Java，含换新版本时的暂存。
     pub java_bytes: u64,
@@ -211,11 +214,12 @@ impl Petalfall {
         let game_dir = self.game_dir().to_path_buf();
         let versions = Versions::discover(&game_dir).await?;
         let layout = self.layout();
+        let (root, hidden) = (game_dir.clone(), versions.hidden.clone());
         let (in_use, rest) = tokio::join!(
             files_in_use(&layout, self.runtime(), &versions),
-            measure_rest(&game_dir, &versions.hidden)
+            tokio::task::spawn_blocking(move || measure_rest(&root, &hidden))
         );
-        let rest = rest?;
+        let rest = rest??;
         let (shared, unused) = tokio::task::spawn_blocking(move || {
             let walked = walk_shared(&game_dir, in_use.as_ref().ok())?;
             let unused = match in_use {
@@ -374,29 +378,33 @@ struct RestUsage {
 }
 
 /// 按顶层的项归类：`versions/` 下的版本文件夹按实例库列不列分成实例与依赖版本，元数据区里的存档备份与整合包重试位
-/// 另记，其余都算其他文件。`libraries/` 与 `assets/` 由 [`walk_shared`] 量。
-async fn measure_rest(game_dir: &Path, hidden: &HashSet<String>) -> Result<RestUsage> {
+/// 另记，其余都算其他文件。`libraries/` 与 `assets/` 由 [`walk_shared`] 量。阻塞函数。
+///
+/// 资源库合并重复包、把包共享给实例之后，各实例与共享池里的几份是同一个文件的硬链接，只在先走到的那一项里计入。
+/// 各层按名字先后走，点开头的元数据区排在 `versions/` 前面：共享池里有的归其他文件，删掉哪个实例都腾不出这部分空间。
+fn measure_rest(game_dir: &Path, hidden: &HashSet<String>) -> Result<RestUsage> {
     let mut rest = RestUsage::default();
-    for (name, path, is_dir) in entries(game_dir).await? {
+    let mut counted = HashSet::new();
+    for (name, path, is_dir) in entries(game_dir)? {
         if is_dir && (name.eq_ignore_ascii_case("libraries") || name.eq_ignore_ascii_case("assets"))
         {
             continue;
         }
         if is_dir && name.eq_ignore_ascii_case(VERSIONS_DIR) {
-            for (id, path, is_dir) in entries(&path).await? {
+            for (id, path, is_dir) in entries(&path)? {
+                let bytes = entry_bytes(&path, is_dir, &mut counted)?;
                 // 点开头的是启动器自己的元数据目录，不是版本，同 `list_version_dirs`。
                 if !is_dir || id.starts_with('.') {
-                    rest.other += entry_bytes(&path, is_dir).await?;
+                    rest.other += bytes;
                 } else if hidden.contains(&id) {
-                    rest.base_versions += footprint(&path).await?;
+                    rest.base_versions += bytes;
                 } else {
-                    let bytes = footprint(&path).await?;
                     rest.instances.push(InstanceUsage { id, bytes });
                 }
             }
         } else if is_dir && name.eq_ignore_ascii_case(PETALFALL_META_DIR) {
-            for (part, path, is_dir) in entries(&path).await? {
-                let bytes = entry_bytes(&path, is_dir).await?;
+            for (part, path, is_dir) in entries(&path)? {
+                let bytes = entry_bytes(&path, is_dir, &mut counted)?;
                 if is_dir && part.eq_ignore_ascii_case(BACKUPS_DIR) {
                     rest.world_backups += bytes;
                 } else if is_dir && part.eq_ignore_ascii_case(PACK_CACHE_DIR) {
@@ -406,7 +414,7 @@ async fn measure_rest(game_dir: &Path, hidden: &HashSet<String>) -> Result<RestU
                 }
             }
         } else {
-            rest.other += entry_bytes(&path, is_dir).await?;
+            rest.other += entry_bytes(&path, is_dir, &mut counted)?;
         }
     }
     rest.instances.sort_by(|a, b| {
@@ -417,8 +425,9 @@ async fn measure_rest(game_dir: &Path, hidden: &HashSet<String>) -> Result<RestU
     Ok(rest)
 }
 
-/// 目录下的一层：名字、路径与是否是目录（符号链接与目录联接不算目录）。目录不存在时为空，统计途中消失的项跳过。
-async fn entries(dir: &Path) -> Result<Vec<(String, PathBuf, bool)>> {
+/// 目录下的一层，按名字排：名字、路径与是否是目录（符号链接与目录联接不算目录）。目录不存在时为空，统计途中消失的
+/// 项跳过。阻塞函数。
+fn entries(dir: &Path) -> Result<Vec<(String, PathBuf, bool)>> {
     let io = |path: &Path, source: std::io::Error| -> CoreError {
         petalfall_base::Error::Io {
             path: path.to_path_buf(),
@@ -426,15 +435,16 @@ async fn entries(dir: &Path) -> Result<Vec<(String, PathBuf, bool)>> {
         }
         .into()
     };
-    let mut read = match tokio::fs::read_dir(dir).await {
+    let read = match std::fs::read_dir(dir) {
         Ok(read) => read,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(source) => return Err(io(dir, source)),
     };
     let mut listed = Vec::new();
-    while let Some(entry) = read.next_entry().await.map_err(|source| io(dir, source))? {
+    for entry in read {
+        let entry = entry.map_err(|source| io(dir, source))?;
         let path = entry.path();
-        let file_type = match entry.file_type().await {
+        let file_type = match entry.file_type() {
             Ok(file_type) => file_type,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
             Err(source) => return Err(io(&path, source)),
@@ -442,15 +452,21 @@ async fn entries(dir: &Path) -> Result<Vec<(String, PathBuf, bool)>> {
         let name = entry.file_name().to_string_lossy().into_owned();
         listed.push((name, path, file_type.is_dir()));
     }
+    listed.sort();
     Ok(listed)
 }
 
-/// 一项的字节数：目录递归统计，其余取自身大小（符号链接只算链接本身）。统计途中消失的算 0。
-async fn entry_bytes(path: &Path, is_dir: bool) -> Result<u64> {
+/// 一项的字节数：目录递归统计，其余取自身大小（符号链接只算链接本身）。`counted` 里已有的硬链接文件不再计，统计
+/// 途中消失的算 0。阻塞函数。
+fn entry_bytes(path: &Path, is_dir: bool, counted: &mut HashSet<FileId>) -> Result<u64> {
     if is_dir {
-        return footprint(path).await;
+        return Ok(walk_files(path, |_| {})?
+            .iter()
+            .map(|(path, size)| file_bytes(path, *size, counted))
+            .sum());
     }
-    match tokio::fs::symlink_metadata(path).await {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => Ok(file_bytes(path, meta.len(), counted)),
         Ok(meta) => Ok(meta.len()),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(0),
         Err(source) => Err(petalfall_base::Error::Io {
@@ -459,6 +475,32 @@ async fn entry_bytes(path: &Path, is_dir: bool) -> Result<u64> {
         }
         .into()),
     }
+}
+
+/// 一个普通文件计入的字节数：还有别的硬链接时，同一份内容只在第一次遇到时计入。打不开的文件认不出有没有硬链接，按
+/// 列目录得到的 `listed` 计，不为它放弃整次统计。
+fn file_bytes(path: &Path, listed: u64, counted: &mut HashSet<FileId>) -> u64 {
+    let opened =
+        open_attributes(path).and_then(|file| Ok((file.metadata()?.len(), identity(&file)?)));
+    match opened {
+        Ok((_, found)) if found.links > 1 && !counted.insert(found.id) => 0,
+        Ok((size, _)) => size,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(err) => {
+            tracing::debug!(path = %path.display(), error = %err, "读不到文件编号，按没有硬链接计入占用");
+            listed
+        }
+    }
+}
+
+/// 只为读属性打开。Windows 上不要读内容的权限：被别的程序独占的文件也打得开，杀毒软件也不会挨个扫描。
+fn open_attributes(path: &Path) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::access_mode(&mut options, 0);
+    #[cfg(not(windows))]
+    options.read(true);
+    options.open(path)
 }
 
 async fn footprint(dir: &Path) -> Result<u64> {
@@ -1341,6 +1383,59 @@ mod tests {
                 },
             }
         );
+    }
+
+    /// 硬链接到同一份内容的几个文件只计一次：共享池里有的归其他文件，池外两个实例之间的归名字在前的那个；游戏目录外
+    /// 还有链接的照常计一次，内容相同但各占空间的副本各计各的。
+    #[tokio::test]
+    async fn hard_linked_files_count_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let game = petalfall.game_dir().to_path_buf();
+        let first = put_version(&game, "a", &json!({"id": "a"}));
+        let second = put_version(&game, "b", &json!({"id": "b"}));
+        let link = |from: &str, to: &str| {
+            let to = at(&game, to);
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::hard_link(at(&game, from), to).unwrap();
+        };
+        let pool = ".petalfall/shared/resourcepacks/共享.zip";
+        put(&at(&game, pool), &[0; 200]);
+        link(pool, "versions/a/resourcepacks/共享.zip");
+        link(pool, "versions/b/resourcepacks/共享.zip");
+        link(pool, "resourcepacks/共享.zip");
+        let between = "versions/a/shaderpacks/两处.zip";
+        put(&at(&game, between), &[0; 70]);
+        link(between, "versions/b/shaderpacks/两处.zip");
+        let outside = "versions/b/resourcepacks/外面也有.zip";
+        put(&at(&game, outside), &[0; 11]);
+        link(outside, "../外面.zip");
+        put(&at(&game, "versions/a/resourcepacks/副本.zip"), &[1; 30]);
+        put(&at(&game, "versions/b/resourcepacks/副本.zip"), &[1; 30]);
+
+        let usage = petalfall.disk_usage().await.unwrap();
+
+        assert_eq!(
+            usage.instances,
+            [
+                InstanceUsage {
+                    id: "a".to_owned(),
+                    bytes: first + 70 + 30,
+                },
+                InstanceUsage {
+                    id: "b".to_owned(),
+                    bytes: second + 11 + 30,
+                },
+            ]
+        );
+        // 核对时写下的数据格式记号
+        let marks: u64 = std::fs::read_dir(game.join(PETALFALL_META_DIR))
+            .unwrap()
+            .map(|entry| entry.unwrap().metadata().unwrap())
+            .filter(|meta| meta.is_file())
+            .map(|meta| meta.len())
+            .sum();
+        assert_eq!(usage.other_bytes, 200 + marks);
     }
 
     #[tokio::test]

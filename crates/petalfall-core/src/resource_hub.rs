@@ -13,7 +13,7 @@ use crate::{BaseError, Petalfall, TextureService};
 
 mod catalog;
 mod edits;
-mod storage;
+pub(crate) mod storage;
 pub use catalog::{GlobalPackCatalog, GlobalPackItem, GlobalPackMount};
 pub use edits::{DeduplicatePacksResult, GlobalPackTarget, PackPlan};
 pub(crate) use storage::PackDigests;
