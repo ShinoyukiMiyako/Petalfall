@@ -159,12 +159,13 @@ describe("设置 · 存储与目录：磁盘占用", () => {
   it("游戏目录、实例与启动器自身的文件三组，各组写出合计；实例按后端给的顺序列出", async () => {
     await mountStorage();
     expect(group("游戏目录")).toEqual({
-      head: "游戏目录共 2.0 GB",
+      head: "游戏目录共 2.1 GB",
       rows: [
         ["实例（2 个）", "640 MB"],
         ["依赖版本", "30.0 MB"],
         ["库文件", "500 MB"],
         ["资源文件", "800 MB"],
+        ["存档备份", "100 MB"],
         ["其他文件", "30.0 MB"],
       ],
     });
@@ -173,10 +174,9 @@ describe("设置 · 存储与目录：磁盘占用", () => {
       ["生存", "40.0 MB"],
     ]);
     expect(group(`${APP_NAME}的文件`)).toEqual({
-      head: `${APP_NAME}的文件共 312 MB`,
+      head: `${APP_NAME}的文件共 212 MB`,
       rows: [
         ["Java", "200 MB"],
-        ["存档备份", "100 MB"],
         ["缓存", "12.0 MB"],
       ],
     });
@@ -314,6 +314,6 @@ describe("设置 · 存储与目录：磁盘占用", () => {
     if (alert === null) throw new Error("没有说明块");
     await click(buttonIn(alert, "重试"));
     expect(card().querySelector('[data-tone="danger"]')).toBeNull();
-    expect(group("游戏目录").rows).toHaveLength(5);
+    expect(group("游戏目录").rows).toHaveLength(6);
   });
 });

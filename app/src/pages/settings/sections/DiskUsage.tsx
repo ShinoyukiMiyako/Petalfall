@@ -101,14 +101,14 @@ function UsageBody({ usage, cleanButton, cacheButton }: { usage: DiskUsageDto; c
     { label: c.baseVersions, value: formatBytes(usage.base_versions_bytes) },
     { label: c.libraries, value: formatBytes(usage.libraries_bytes) },
     { label: c.assets, value: formatBytes(usage.assets_bytes) },
+    { label: c.worldBackups, value: formatBytes(usage.world_backups_bytes) },
     { label: c.other, value: formatBytes(usage.other_bytes) },
   ];
   const launcherRows: KVRow[] = [
     { label: c.java, value: formatBytes(usage.java_bytes) },
-    { label: c.worldBackups, value: formatBytes(usage.world_backups_bytes) },
     { label: c.cache, value: formatBytes(usage.cache_bytes) },
   ];
-  const gameDirBytes = instancesBytes + usage.base_versions_bytes + usage.libraries_bytes + usage.assets_bytes + usage.other_bytes;
+  const gameDirBytes = instancesBytes + usage.base_versions_bytes + usage.libraries_bytes + usage.assets_bytes + usage.world_backups_bytes + usage.other_bytes;
   const unusedNote = usage.unused === null ? null : usage.unused.files > 0 ? c.unusedSome(usage.unused.files, usage.unused.bytes) : c.unusedNone;
   // 实例一组展开、收起时，下面的组滑过去
   const reflow = useReflow<HTMLDivElement>();
@@ -119,7 +119,7 @@ function UsageBody({ usage, cleanButton, cacheButton }: { usage: DiskUsageDto; c
         <p className={s.mutedText}>{c.otherNote}</p>
       </div>
       {usage.instances.length > 0 && <InstancesGroup instances={usage.instances} />}
-      <Group title={c.launcherTitle} total={usage.java_bytes + usage.world_backups_bytes + usage.cache_bytes} rows={launcherRows}>
+      <Group title={c.launcherTitle} total={usage.java_bytes + usage.cache_bytes} rows={launcherRows}>
         <div className={s.subsectionHead}>
           <span className={s.subsectionText}>
             <span className={s.mutedText}>{c.cacheDesc}</span>
@@ -147,11 +147,11 @@ function DiskUsageSkeleton() {
     <div className={styles.skeleton}>
       <div className={styles.skeletonGroup}>
         <Skeleton shape="text" width="30%" />
-        <Skeleton shape="text" lines={5} />
+        <Skeleton shape="text" lines={6} />
       </div>
       <div className={styles.skeletonGroup}>
         <Skeleton shape="text" width="30%" />
-        <Skeleton shape="text" lines={3} />
+        <Skeleton shape="text" lines={2} />
       </div>
     </div>
   );
