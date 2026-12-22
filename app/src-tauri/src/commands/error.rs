@@ -1569,13 +1569,15 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
             detail.insert("reason".to_owned(), json!("optifine_loader_unsupported"));
             detail.insert("loader".to_owned(), json!(loader));
         }
-        CoreError::Install(InstallError::OptiFineForgeIncompatible {
+        CoreError::Install(InstallError::OptiFineLoaderIncompatible {
             edition,
-            forge_version,
+            loader,
+            loader_version,
         }) => {
-            detail.insert("reason".to_owned(), json!("optifine_forge_incompatible"));
+            detail.insert("reason".to_owned(), json!("optifine_loader_incompatible"));
             detail.insert("edition".to_owned(), json!(edition));
-            detail.insert("forge_version".to_owned(), json!(forge_version));
+            detail.insert("loader".to_owned(), json!(loader));
+            detail.insert("loader_version".to_owned(), json!(loader_version));
         }
         CoreError::Install(InstallError::OptiFineJarMismatch {
             expected, found, ..

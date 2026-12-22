@@ -294,7 +294,7 @@ pub use petalfall_auth::{
     AccountCredentials, AccountStatus, CapeRef, MicrosoftCredentials, MinecraftProfile, OwnedCape,
     ProfileTextures, SkinModel, SkinRef, YggdrasilCredentials,
 };
-pub use petalfall_install::{ForgeFit, LoaderSummary, OptiFineBuild, VanillaSummary};
+pub use petalfall_install::{LoaderFit, LoaderSummary, OptiFineBuild, VanillaSummary};
 pub use petalfall_instance::{
     BackupKind, BrokenReason, BrokenVersion, DiscoveredVersion, FileFault, IsolationPolicy,
     VersionScan, WorldScope,

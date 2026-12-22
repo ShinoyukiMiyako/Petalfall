@@ -505,7 +505,8 @@ fn plans_list_the_steps_each_loader_goes_through() {
     }
 }
 
-/// 单独安装的 OptiFine 与原版文件一起下，下完打补丁，最后整遍校验；与 Forge 一起安装的在 Forge 校验之后放进 mods。
+/// 单独安装的 OptiFine 与原版文件一起下，下完打补丁，最后整遍校验；与 Forge、NeoForge 一起安装的在加载器校验之后
+/// 放进 mods。
 #[test]
 fn optifine_steps_follow_the_vanilla_files_or_the_forge_install() {
     use InstallPhase::*;
@@ -520,23 +521,29 @@ fn optifine_steps_follow_the_vanilla_files_or_the_forge_install() {
         with_optifine(None, None),
         [Metadata, Downloads, OptiFinePatch, Verify, Template]
     );
-    assert_eq!(
-        with_optifine(Some(LoaderChoice::Forge), Some("47.2.18")),
-        [
-            Metadata,
-            Downloads,
-            LoaderQueue,
-            LoaderProcessors,
-            Verify,
-            OptiFineDownload,
-            Template
-        ]
-    );
+    for (choice, version) in [
+        (LoaderChoice::Forge, "47.2.18"),
+        (LoaderChoice::NeoForge, "26.3.0.119"),
+    ] {
+        assert_eq!(
+            with_optifine(Some(choice), Some(version)),
+            [
+                Metadata,
+                Downloads,
+                LoaderQueue,
+                LoaderProcessors,
+                Verify,
+                OptiFineDownload,
+                Template
+            ],
+            "{choice:?}"
+        );
+    }
 }
 
-/// OptiFine 只能单独安装或与 Forge 一起安装；版本号只认字母、数字与下划线。
+/// OptiFine 只能单独安装或与 Forge、NeoForge 一起安装；版本号只认字母、数字与下划线。
 #[test]
-fn optifine_goes_alone_or_with_forge_and_needs_a_plain_edition() {
+fn optifine_goes_alone_or_with_forge_or_neoforge_and_needs_a_plain_edition() {
     let with = |loader, version: Option<&str>, edition: &str| InstanceRequest {
         optifine: Some(edition.to_owned()),
         ..request("1.20.1", loader, version)
@@ -545,10 +552,12 @@ fn optifine_goes_alone_or_with_forge_and_needs_a_plain_edition() {
     with(Some(LoaderChoice::Forge), Some("47.2.18"), "HD_U_I6")
         .validate()
         .unwrap();
+    with(Some(LoaderChoice::NeoForge), Some("26.3.0.119"), "HD_U_K3")
+        .validate()
+        .unwrap();
     for (choice, version) in [
         (LoaderChoice::Fabric, Some("0.16.10")),
         (LoaderChoice::Quilt, None),
-        (LoaderChoice::NeoForge, Some("21.1.77")),
     ] {
         match with(Some(choice), version, "HD_U_I6").validate() {
             Err(CoreError::Install(petalfall_install::Error::OptiFineLoaderUnsupported {

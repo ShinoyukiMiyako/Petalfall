@@ -2271,7 +2271,7 @@ fn put_jar(path: &std::path::Path, entries: &[(&str, &[u8])]) {
 }
 
 /// 光影的矩阵按 mod_id 认能加载光影的 Mod：Forge 上的 Oculus、Fabric 上的 Iris、版本里的 OptiFine 都算，
-/// 停用的不算，没有卷宗也照样认；Forge 的 mods 里放着的 OptiFine 新版按 mods.toml 的 mod_id、老版按 jar 里的版本号认，
+/// 停用的不算，没有卷宗也照样认；Forge 与 NeoForge 的 mods 里放着的 OptiFine 新版按 mods.toml 的 mod_id、老版按 jar 里的版本号认，
 /// Fabric 不加载它，不算；mods 里打不开的 jar 不影响判定。别的资源类型不给这一项。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shader_matrix_recognises_shader_loaders_by_mod_id() {
@@ -2313,6 +2313,13 @@ async fn shader_matrix_recognises_shader_loaders_by_mod_id() {
         "net.minecraftforge:forge:1.12.2-14.23.5.2860",
     )
     .await;
+    put_instance(
+        &mc,
+        "neoforge-optifine",
+        "26.3",
+        "net.neoforged:neoforge:26.3.0.119",
+    )
+    .await;
     let mods = |id: &str| mc.join("versions").join(id).join("mods");
     // 照真实的 OptiFine_1.20.1_HD_U_I6.jar：带一份 mod_id 为 optifine 的 mods.toml，版本号写在 Config 类的常量池里。
     let optifine_toml = b"modLoader=\"javafml\"
@@ -2339,6 +2346,13 @@ displayName=\"OptiFine\"
     put_jar(
         &mods("forge-optifine-legacy").join("OptiFine_1.12.2_HD_U_G5.jar"),
         &[("Config.class", b"\x01\x00\x17OptiFine_1.12.2_HD_U_G5\x01")],
+    );
+    put_jar(
+        &mods("neoforge-optifine").join("OptiFine_26.3_HD_U_K3.jar"),
+        &[(
+            "net/optifine/Config.class",
+            b"\x01\x00\x15OptiFine_26.3_HD_U_K3\x01",
+        )],
     );
     put_file(mods("forge-plain").join("broken.jar"), b"not a zip").await;
     put_descriptor_jar(
@@ -2393,6 +2407,7 @@ version=\"15.0.0\"
         ("optifine", true),
         ("forge-optifine", true),
         ("forge-optifine-legacy", true),
+        ("neoforge-optifine", true),
         ("fabric-optifine", false),
     ] {
         assert_eq!(state_of(&shaders, id).shader_loader, Some(expected), "{id}");

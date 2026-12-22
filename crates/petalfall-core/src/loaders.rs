@@ -911,7 +911,7 @@ mod tests {
         assert_eq!(offline.len(), 1);
         assert_eq!(
             offline[0].forge,
-            petalfall_install::ForgeRequirement::Build(2847)
+            petalfall_install::LoaderRequirement::Build(2847)
         );
     }
 

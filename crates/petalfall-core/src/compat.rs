@@ -132,7 +132,7 @@ pub struct InstanceMatch {
     /// 装没装、要不要更新都要逐个存档看。其他资源类型为 `None`。
     pub world_copies: Option<Vec<InstalledCopy>>,
     /// 只在光影的矩阵里给出：实例能不能加载光影（版本带着 OptiFine，或启用着
-    /// [`SHADER_LOADER_MOD_IDS`] 里的 Mod，或装着 Forge、mods 里启用着 OptiFine）；其他资源类型为 `None`。
+    /// [`SHADER_LOADER_MOD_IDS`] 里的 Mod，或装着 Forge、NeoForge，mods 里启用着 OptiFine）；其他资源类型为 `None`。
     pub shader_loader: Option<bool>,
     /// 只在 Modrinth 上 Mod 的矩阵里给出：原生构建一份都用不上、实例能经 Sinytra Connector 跑这个工程的
     /// Fabric 构建时，经桥接要装的那一份（见 [`crate::connector`]）。判定（`state`、`compatibility`）仍按原生
@@ -156,8 +156,8 @@ pub const SHADER_LOADER_MOD_IDS: [&str; 3] = ["iris", "oculus", "optifabric"];
 /// OptiFine 的 jar 里 mods.toml 写的 mod_id。
 const OPTIFINE_MOD_ID: &str = "optifine";
 
-/// mods 目录里的这个 jar 是不是 OptiFine 本身（与 Forge 一起安装的、手动放进去的）。按 jar 的内容认，改过文件名也认得出：
-/// 1.20.1 这类新版带着 mod_id 为 `optifine` 的 mods.toml；1.12.2 这类老版没有描述文件，读 jar 里 OptiFine 自己写的版本号。
+/// mods 目录里的这个 jar 是不是 OptiFine 本身（与 Forge、NeoForge 一起安装的、手动放进去的）。按 jar 的内容认，改过文件名
+/// 也认得出：1.20.1 这类新版带着 mod_id 为 `optifine` 的 mods.toml；1.12.2 这类老版没有描述文件，读 jar 里 OptiFine 自己写的版本号。
 /// 打不开成 zip 的文件不是 OptiFine；读盘出错照常冒泡。
 pub(crate) async fn is_optifine_jar(jar: &InstalledMod) -> Result<bool> {
     if let Some(meta) = &jar.metadata {
@@ -1134,10 +1134,10 @@ impl Petalfall {
     /// 实例能不能加载光影：版本 JSON 带着 OptiFine，或 mods 目录里启用着能加载光影的 Mod。按 mod_id 认、不按平台
     /// 项目认，从 CurseForge 装的、手动放进来的、整合包自带的都算；Forge 上装的是 Oculus 而不是 Iris。
     ///
-    /// Forge 实例的 mods 里还可能放着 OptiFine 本身（与 Forge 一起安装的、手动放进去的），Forge 会加载它。1.20.1 这类
+    /// Forge 与 NeoForge 实例的 mods 里还可能放着 OptiFine 本身（一起安装的、手动放进去的），加载器会加载它。1.20.1 这类
     /// 新版的 jar 带着 mod_id 为 `optifine` 的 mods.toml；1.12.2 这类老版没有描述文件，只能读 jar 里 OptiFine 自己写的
     /// 版本号认。Fabric 实例读同一个 jar 也会读出这个 mod_id，但 Fabric 不加载它，所以它不进 [`SHADER_LOADER_MOD_IDS`]，
-    /// 只在 Forge 上算。
+    /// 只在 Forge 与 NeoForge 上算。
     async fn has_shader_loader(
         &self,
         discovered: &DiscoveredVersion,
@@ -1157,7 +1157,10 @@ impl Petalfall {
         }) {
             return Ok(true);
         }
-        if !loaders.iter().any(|loader| loader == "forge") {
+        if !loaders
+            .iter()
+            .any(|loader| loader == "forge" || loader == "neoforge")
+        {
             return Ok(false);
         }
         for jar in installed.iter().filter(|installed| installed.enabled) {

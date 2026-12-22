@@ -226,25 +226,25 @@ export function starterSelection(data: StarterModsDto, api: boolean, performance
 
 // ---------------------------------------------------------------- OptiFine
 
-/** 能与 OptiFine 一起安装的只有原版（单独安装）与 Forge（作为 Mod 放进 mods），与后端的判定一致。 */
+/** 能与 OptiFine 一起安装的只有原版（单独安装）、Forge 与 NeoForge（作为 Mod 放进 mods），与后端的判定一致。 */
 export function offersOptiFine(loader: LoaderKind): boolean {
-  return loader === "vanilla" || loader === "forge";
+  return loader === "vanilla" || loader === "forge" || loader === "neoforge";
 }
 
 /** 勾选时要装的那一版：列表里第一个能装的（列表新的在前）；没有为 null。 */
 export function optifineChoice(builds: readonly OptiFineBuildDto[]): OptiFineBuildDto | null {
-  const found = builds.find((b) => b.forge_fit === null || b.forge_fit === "fits");
+  const found = builds.find((b) => b.loader_fit === null || b.loader_fit === "fits");
   return found === undefined ? null : found;
 }
 
-/** 「同时安装 OptiFine」为什么勾不了：查询中、查不到、这个游戏版本没有正式版、都不支持 Forge、都要更新的 Forge。 */
-export type OptiFineBlock = "loading" | "error" | "none" | "forgeUnsupported" | "forgeNewer";
+/** 「同时安装 OptiFine」为什么勾不了：查询中、查不到、这个游戏版本没有正式版、都不支持所选的加载器、都要更新的加载器版本。 */
+export type OptiFineBlock = "loading" | "error" | "none" | "loaderUnsupported" | "loaderNewer";
 
-/** 有一版要更新的 Forge 就说换 Forge 版本：换了就装得上，比「不支持」更有用。 */
+/** 有一版要更新的加载器版本就说换版本：换了就装得上，比「不支持」更有用。 */
 export function optifineBlock(query: QueryState<readonly OptiFineBuildDto[]>): OptiFineBlock | null {
   if (query.status === "loading") return "loading";
   if (query.status === "error") return "error";
   if (query.data.length === 0) return "none";
   if (optifineChoice(query.data) !== null) return null;
-  return query.data.some((b) => b.forge_fit === "needs_newer") ? "forgeNewer" : "forgeUnsupported";
+  return query.data.some((b) => b.loader_fit === "needs_newer") ? "loaderNewer" : "loaderUnsupported";
 }

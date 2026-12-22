@@ -440,15 +440,15 @@ export interface LoaderVersionDto {
   stable: boolean;
 }
 
-/** OptiFine 的一版能否与所选 Forge 一起安装：needs_newer 要求更新的 Forge，unsupported 这一版不支持 Forge。 */
-export type OptiFineForgeFit = "fits" | "needs_newer" | "unsupported";
+/** OptiFine 的一版能否与所选加载器版本一起安装：needs_newer 要求更新的加载器版本，unsupported 这一版不支持这种加载器。 */
+export type OptiFineLoaderFit = "fits" | "needs_newer" | "unsupported";
 
 /** BMCLAPI 收录的一个 OptiFine 正式版。 */
 export interface OptiFineBuildDto {
   /** 版本号，如 HD_U_I6；新建时原样交回。 */
   edition: string;
-  /** 查询时给了 Forge 版本才有。 */
-  forge_fit: OptiFineForgeFit | null;
+  /** 查询时给了加载器与版本才有。 */
+  loader_fit: OptiFineLoaderFit | null;
 }
 
 export interface ManifestVersionDto {
@@ -619,7 +619,7 @@ export const setSidebarPins = (pins: string[]): Promise<string[]> => invoke<stri
  * 原版安装时 loader 与 loaderVersion 都传 null；Forge / NeoForge 必须给 loaderVersion。
  * useTemplate 为 true 时装好后沿用默认设置（只补实例里没有的文件），结果见 InstallResultDto.template；
  * 不传与 false 相同，后端对旧任务表里重放的、没有这个键的新建任务也这样处理。
- * optifine 是 listOptiFineBuilds 给出的版本号：原版时单独安装 OptiFine，Forge 时作为 Mod 放进 mods；其他加载器以 install_failed 拒绝。
+ * optifine 是 listOptiFineBuilds 给出的版本号：原版时单独安装 OptiFine，Forge 与 NeoForge 时作为 Mod 放进 mods；其他加载器以 install_failed 拒绝。
  */
 export const installVersion = (
   taskId: string,
@@ -688,9 +688,9 @@ export const listManifest = (): Promise<ManifestWire> => invoke<ManifestWire>("l
 export const listLoaderVersions = (loader: LoaderChoice, mcVersion: string): Promise<LoaderVersionDto[]> =>
   invoke<LoaderVersionDto[]>("list_loader_versions", { loader, mcVersion });
 
-/** 某游戏版本能安装的 OptiFine 正式版，新的在前；给了 forgeVersion 时每一版带上能否与它一起安装。断网时退回缓存。 */
-export const listOptiFineBuilds = (mcVersion: string, forgeVersion: string | null): Promise<OptiFineBuildDto[]> =>
-  invoke<OptiFineBuildDto[]>("list_optifine_builds", { mcVersion, forgeVersion });
+/** 某游戏版本能安装的 OptiFine 正式版，新的在前；给了加载器与版本时每一版带上能否与它一起安装，原版两项都传 null。断网时退回缓存。 */
+export const listOptiFineBuilds = (mcVersion: string, loader: LoaderChoice | null, loaderVersion: string | null): Promise<OptiFineBuildDto[]> =>
+  invoke<OptiFineBuildDto[]>("list_optifine_builds", { mcVersion, loader, loaderVersion });
 
 /** 新建这个游戏版本的实例需要的 Java 主版本。 */
 export const requiredJava = (mcVersion: string): Promise<number> => invoke<number>("required_java", { mcVersion });

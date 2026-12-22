@@ -181,13 +181,13 @@ export const BACKEND_ERROR_TEXT = {
         ),
         optifine_loader_unsupported: withDetail(
           { loader: "text" },
-          ({ loader }) => `OptiFine 無法與 ${loader} 一起安裝，只能單獨安裝或與 Forge 一起安裝`,
-          "OptiFine 只能單獨安裝或與 Forge 一起安裝",
+          ({ loader }) => `OptiFine 無法與 ${loader} 一起安裝，只能單獨安裝或與 Forge、NeoForge 一起安裝`,
+          "OptiFine 只能單獨安裝或與 Forge、NeoForge 一起安裝",
         ),
-        optifine_forge_incompatible: withDetail(
-          { edition: "text", forge_version: "text" },
-          ({ edition, forge_version }) => `OptiFine ${edition} 不支援 Forge ${forge_version}`,
-          "此 OptiFine 版本不支援所選的 Forge 版本",
+        optifine_loader_incompatible: withDetail(
+          { edition: "text", loader: "text", loader_version: "text" },
+          ({ edition, loader, loader_version }) => `OptiFine ${edition} 不支援 ${loader} ${loader_version}`,
+          "此 OptiFine 版本不支援所選的載入器版本",
         ),
         optifine_jar_mismatch: withDetail(
           { expected: "text", found: "text" },

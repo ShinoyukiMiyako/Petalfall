@@ -259,7 +259,7 @@ const RULES: &[Rule] = &[
         // 版本串取自 jar 名或 OptiFine 自报的版本行，去掉 .jar 后缀。
         extract: Some(r"(?i)\b(optifine_(?:[0-9a-z_]|\.[0-9a-z_])+?)(?:\.jar)?(?:[^0-9a-z_.]|$)"),
         summary: "OptiFine 与当前加载器不兼容",
-        advice: "请更换为与当前 Forge 版本对应的 OptiFine，或先停用 OptiFine。在 Fabric 与 Quilt 上还需另行安装转接 Mod。",
+        advice: "请更换为与当前 Forge 或 NeoForge 版本对应的 OptiFine，或先停用 OptiFine。在 Fabric 与 Quilt 上还需另行安装转接 Mod。",
     },
     Rule {
         category: CrashCategory::MixinFailure,

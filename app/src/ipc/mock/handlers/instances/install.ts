@@ -97,17 +97,18 @@ const LOADER_VERSIONS: Partial<Record<`${LoaderChoice}:${string}`, LoaderVersion
   "neoforge:1.20.1": [{ version: "47.1.106", stable: true }],
 };
 
-/** BMCLAPI 收录的 OptiFine 正式版，新的在前；forgeMin 是它声明需要的最低 Forge 版本，null 为不支持 Forge。 */
-const OPTIFINE_BUILDS: Partial<Record<string, { edition: string; forgeMin: string | null }[]>> = {
-  "1.21.1": [{ edition: "HD_U_J1", forgeMin: "52.0.16" }],
+/** BMCLAPI 收录的 OptiFine 正式版，新的在前；loader 与 min 是它声明支持的加载器与需要的最低版本。 */
+const OPTIFINE_BUILDS: Partial<Record<string, { edition: string; loader: LoaderChoice; min: string }[]>> = {
+  "26.3": [{ edition: "HD_U_K3", loader: "neoforge", min: "26.3.0.119" }],
+  "1.21.1": [{ edition: "HD_U_J1", loader: "forge", min: "52.0.16" }],
   "1.20.1": [
-    { edition: "HD_U_I6", forgeMin: "47.2.18" },
-    { edition: "HD_U_I5", forgeMin: "47.0.35" },
+    { edition: "HD_U_I6", loader: "forge", min: "47.2.18" },
+    { edition: "HD_U_I5", loader: "forge", min: "47.0.35" },
   ],
-  "1.12.2": [{ edition: "HD_U_G5", forgeMin: "14.23.5.2847" }],
+  "1.12.2": [{ edition: "HD_U_G5", loader: "forge", min: "14.23.5.2847" }],
 };
 
-/** 点分数字版本号逐段比较，只给假后端比 Forge 版本用。 */
+/** 点分数字版本号逐段比较，只给假后端比加载器版本用。 */
 function compareDotted(a: string, b: string): number {
   const left = a.split(".").map(Number);
   const right = b.split(".").map(Number);
@@ -118,10 +119,10 @@ function compareDotted(a: string, b: string): number {
   return 0;
 }
 
-function mockOptiFineBuilds(mcVersion: string, forgeVersion: string | null): OptiFineBuildDto[] {
+function mockOptiFineBuilds(mcVersion: string, loader: LoaderChoice | null, loaderVersion: string | null): OptiFineBuildDto[] {
   return (OPTIFINE_BUILDS[mcVersion] ?? []).map((build) => ({
     edition: build.edition,
-    forge_fit: forgeVersion === null ? null : build.forgeMin === null ? "unsupported" : compareDotted(forgeVersion, build.forgeMin) >= 0 ? "fits" : "needs_newer",
+    loader_fit: loader === null || loaderVersion === null ? null : build.loader !== loader ? "unsupported" : compareDotted(loaderVersion, build.min) >= 0 ? "fits" : "needs_newer",
   }));
 }
 
@@ -146,7 +147,7 @@ export function stage(taskId: string, message: string): void {
 /**
  * 与后端 install_plan 同一份步骤表：本体、库、资源、natives、Java 与加载器自带的文件在「下载所需文件」一步里一起下；
  * Forge / NeoForge 下完排到队（同一时刻只装一个）再跑处理器，装好后照合并后的版本 JSON 再校验一遍。
- * 单独安装的 OptiFine 下完打补丁再校验；与 Forge 一起安装的在校验之后放进 mods。
+ * 单独安装的 OptiFine 下完打补丁再校验；与 Forge、NeoForge 一起安装的在校验之后放进 mods。
  */
 export function mockInstallPlan(loader: LoaderChoice | null, useTemplate: boolean, optifine = false): InstallPhase[] {
   const plan: InstallPhase[] = ["metadata", "downloads"];
@@ -268,13 +269,13 @@ async function installVersion(args: MockArgs): Promise<InstallResultDto> {
   if ((loader === "forge" || loader === "neoforge") && loaderVersionArg === null) {
     throw new IpcError("loader_version_not_found", `${LOADER_NAMES[loader]} 暂无适用于 ${mcVersion} 的可用 loader 版本`);
   }
-  if (optifine !== null && loader !== null && loader !== "forge") {
-    throw new IpcError("install_failed", `OptiFine 无法与 ${LOADER_NAMES[loader]} 一起安装，只能单独安装或与 Forge 一起安装`);
+  if (optifine !== null && (loader === "fabric" || loader === "quilt")) {
+    throw new IpcError("install_failed", `OptiFine 无法与 ${LOADER_NAMES[loader]} 一起安装，只能单独安装或与 Forge、NeoForge 一起安装`);
   }
   if (optifine !== null) {
-    const build = mockOptiFineBuilds(mcVersion, loader === "forge" ? loaderVersionArg : null).find((b) => b.edition === optifine);
+    const build = mockOptiFineBuilds(mcVersion, loader, loaderVersionArg).find((b) => b.edition === optifine);
     if (build === undefined) throw new IpcError("install_failed", `未找到适用于 Minecraft ${mcVersion} 的 OptiFine ${optifine}`);
-    if (build.forge_fit !== null && build.forge_fit !== "fits") throw new IpcError("install_failed", `OptiFine ${optifine} 不支持 Forge ${String(loaderVersionArg)}`);
+    if (loader !== null && build.loader_fit !== "fits") throw new IpcError("install_failed", `OptiFine ${optifine} 不支持 ${LOADER_NAMES[loader]} ${String(loaderVersionArg)}`);
   }
   ensureMockGameDir(args, "install_version");
   checkMockName(name, null, null);
@@ -345,7 +346,7 @@ async function installVersion(args: MockArgs): Promise<InstallResultDto> {
     phase(taskId, plan, "downloads");
     await fakeGroupedDownload(taskId, mockLibrariesThenAssets(40, 512 * 1024));
     phasesAfterDownloads(taskId, plan);
-    // 单独安装的 OptiFine 与加载器并列认出；与 Forge 一起安装的只是 mods 里的一个 Mod
+    // 单独安装的 OptiFine 与加载器并列认出；与 Forge、NeoForge 一起安装的只是 mods 里的一个 Mod
     const loaders: InstanceDto["loaders"] =
       loader && loaderVersion ? [{ kind: loader, version: loaderVersion }] : optifine !== null ? [{ kind: "optifine", version: `${mcVersion}_${optifine}` }] : [];
     instance.dto = {
@@ -485,7 +486,7 @@ async function repairInstance(args: MockArgs): Promise<RepairResultDto> {
         instance.dto.incomplete = { kind: "install", outcome: "failed", started_at: startedAt, spec, error: { code: error.code, message: error.message } };
         throw error;
       }
-      // 与新建一样：单独安装的 OptiFine 与加载器并列认出；与 Forge 一起安装的只是 mods 里的一个 Mod
+      // 与新建一样：单独安装的 OptiFine 与加载器并列认出；与 Forge、NeoForge 一起安装的只是 mods 里的一个 Mod
       const loaders: InstanceDto["loaders"] =
         spec.loader && spec.loader_version
           ? [{ kind: spec.loader, version: spec.loader_version }]
@@ -511,7 +512,7 @@ export const installHandlers = {
 export const versionHandlers = {
   list_manifest: () => manifestDto(),
 
-  list_optifine_builds: (args): OptiFineBuildDto[] => mockOptiFineBuilds(str(args, "mcVersion"), optStr(args, "forgeVersion")),
+  list_optifine_builds: (args): OptiFineBuildDto[] => mockOptiFineBuilds(str(args, "mcVersion"), parseLoader(optStr(args, "loader")), optStr(args, "loaderVersion")),
 
   list_loader_versions: (args) => {
     const loader = loaderChoice(str(args, "loader"));

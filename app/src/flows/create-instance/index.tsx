@@ -11,7 +11,7 @@
 //
 // 确认步的开局选项（沿用默认设置、加载器的 API、性能组合、OptiFine）的勾选记在这里而不是确认步里：跳回前面改了加载器或版本
 // 再回来，用户动过的勾选还在。默认设置、开局 Mod 与 OptiFine 从选定加载器起就开始查，到确认步时多半已经查好。
-// OptiFine 只在原版（单独安装）与 Forge（放进 mods）时出现，装的是能装的最新正式版。
+// OptiFine 只在原版（单独安装）、Forge 与 NeoForge（放进 mods）时出现，装的是能装的最新正式版。
 
 import { AnimatePresence, motion, useComposedRefs, useIsPresent, useReducedMotionConfig, type AnimationDefinition } from "framer-motion";
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref } from "react";
@@ -258,9 +258,9 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
   // ---- 开局选项
   const template = useTemplateInfo();
   const starter = useStarterMods(loader, version === null ? null : version.id);
-  // Forge 要等版本号定下来才知道哪一版 OptiFine 合得来
+  // 加载器要等版本号定下来才知道哪一版 OptiFine 合得来
   const optifineOffered = offersOptiFine(loader);
-  const optifineBuilds = useOptiFineBuilds(optifineOffered && version !== null && (loader === "vanilla" || loaderVersion !== null) ? version.id : null, loader === "forge" ? loaderVersion : null);
+  const optifineBuilds = useOptiFineBuilds(optifineOffered && version !== null && (loader === "vanilla" || loaderVersion !== null) ? version.id : null, loader === "vanilla" ? null : loader, loaderVersion);
   const optifineUnavailable = optifineOffered ? optifineBlock(optifineBuilds) : null;
   const optifine = optifineBuilds.status === "ready" ? optifineChoice(optifineBuilds.data) : null;
   const optifineChecked = optifineOffered && optionChecked(optifineUnavailable, picks.optifine, false);
@@ -482,7 +482,7 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
               optifine: optifineBuilds,
               optifineBlock: optifineUnavailable,
               optifineEdition: optifine === null ? null : optifine.edition,
-              forgeVersion: loader === "forge" ? loaderVersion : null,
+              loaderVersion,
               checked,
               onPick: (key, value) => setPicks((p) => ({ ...p, [key]: value })),
               now,
