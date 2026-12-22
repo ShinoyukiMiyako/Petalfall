@@ -879,6 +879,8 @@ button.weekDay:focus-visible {
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-2);
+  /* 与真实的两种列表一样外伸出行的左右内边距 */
+  margin-inline: calc(var(--sk-space-10) * -1);
   padding-top: var(--sk-space-10);
 }
 
@@ -999,7 +1001,8 @@ button.weekDay:focus-visible {
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-2);
-  margin: var(--sk-space-10) 0 0;
+  /* 左右外伸出行的内边距，与旁边资讯卡的内嵌列表（ui/ListRow）同一条起点 */
+  margin: var(--sk-space-10) calc(var(--sk-space-10) * -1) 0;
   padding: 0;
   list-style: none;
 }

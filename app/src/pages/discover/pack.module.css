@@ -296,10 +296,12 @@
   color: var(--sk-text-2);
 }
 
-/* 最多露出 8 行（紧凑行高 44、行距 2），多出来的在列表里滚动，弹窗本身不滚 */
+/* 最多露出 8 行（紧凑行高 44、行距 2），多出来的在列表里滚动，弹窗本身不滚。左右让出内嵌列表外伸的那一截，行首才不被裁 */
 .modList {
   --mod-row: 44px;
   max-height: calc(var(--mod-row) * 8 + var(--sk-space-2) * 7);
+  margin-inline: calc(var(--sk-space-10) * -1);
+  padding-inline: var(--sk-space-10);
   overflow-y: auto;
 }
 
@@ -347,10 +349,12 @@
   color: var(--sk-text-2);
 }
 
-/* 最多露出 6 行（标准行高 56、行距 2），多出来的在列表里滚动 */
+/* 最多露出 6 行（标准行高 56、行距 2），多出来的在列表里滚动。左右让出内嵌列表外伸的那一截，行首才不被裁 */
 .blockedList {
   --blocked-row: 56px;
   max-height: calc(var(--blocked-row) * 6 + var(--sk-space-2) * 5);
+  margin-inline: calc(var(--sk-space-10) * -1);
+  padding-inline: var(--sk-space-10);
   overflow-y: auto;
 }
 
