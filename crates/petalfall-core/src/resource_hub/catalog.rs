@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use petalfall_instance::{PETALFALL_META_DIR, PackEntry, PackInfo, PackKind, read_instance_packs};
 use serde::Serialize;
 
-use super::storage::{FileId, Identity, identify};
+use super::storage::{FileId, Identity, identify, link_volume};
 use super::{Petalfall, Result, TextureService, invalid};
 use crate::pack_folder;
 
@@ -58,6 +58,10 @@ impl Entry {
     }
     pub fn linked(&self, pool: Option<FileId>) -> bool {
         self.file.is_some_and(|f| Some(f.id) == pool)
+    }
+    /// 能否换成指向池的硬链接，`volume` 是池所在的卷。不能的话，挂载给它的是一份独立的复制。
+    pub fn linkable(&self, volume: Option<u64>) -> bool {
+        self.file.is_some_and(|f| Some(f.id.0) == volume)
     }
 }
 
@@ -131,17 +135,25 @@ pub(super) async fn scan(
     Ok(groups)
 }
 
-/// 只计同卷、所有链接都在本次替换范围内的副本。
-pub(super) fn reclaimable(group: &[Entry], size: u64) -> u64 {
-    let Some(first) = group[0].file else { return 0 };
-    if !group[0].pool() && group.iter().all(|e| e.work == group[0].work) {
-        return 0;
+/// 一组里能并成一份的副本，首项作来源；没有可并的为空。别的盘上的副本换不成链接，算进来只会在池所在的盘多占一份。
+pub(super) fn mergeable(group: &[Entry], volume: Option<u64>) -> Vec<&Entry> {
+    let mut found: Vec<_> = group.iter().filter(|e| e.linkable(volume)).collect();
+    if found.iter().all(|e| e.work == found[0].work) {
+        found.clear();
     }
+    found
+}
+
+/// 只计所有链接都在本次替换范围内的副本。
+pub(super) fn reclaimable(group: &[Entry], size: u64, volume: Option<u64>) -> u64 {
+    let group = mergeable(group, volume);
+    let Some(first) = group.first().and_then(|e| e.file) else {
+        return 0;
+    };
     let mut counts = HashMap::new();
     for entry in group.iter().filter(|e| !e.pool()) {
         if let Some(file) = entry.file
             && file.id != first.id
-            && file.id.0 == first.id.0
         {
             let left = counts.entry(file.id).or_insert(file.links);
             *left = left.saturating_sub(1);
@@ -158,14 +170,17 @@ impl Petalfall {
         textures: &TextureService,
     ) -> Result<GlobalPackCatalog> {
         let dirs = self.resource_dirs().await?;
-        let groups = scan(&pool_root(self.game_dir()), &dirs, kind).await?;
+        let pool = pool_root(self.game_dir());
+        let groups = scan(&pool, &dirs, kind).await?;
+        let folder = pool.join(pack_folder(kind));
+        let volume = tokio::task::spawn_blocking(move || link_volume(&folder)).await??;
         let mut items = Vec::new();
         let mut seen = HashSet::new();
         for ((key, size_bytes), mut group) in groups {
             if !seen.insert(key.clone()) {
                 return Err(invalid("包的标识冲突"));
             }
-            let reclaimable_bytes = reclaimable(&group, size_bytes);
+            let reclaimable_bytes = reclaimable(&group, size_bytes, volume);
             let first = &mut group[0];
             let in_pool = first.pool();
             let pool = first.file.filter(|_| in_pool).map(|f| f.id);

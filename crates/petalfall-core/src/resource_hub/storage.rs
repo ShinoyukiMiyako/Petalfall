@@ -57,18 +57,85 @@ pub(super) fn identify(path: &Path) -> Result<Identity> {
         .map_err(|e| io_error(path, e))
 }
 
-/// 新文件只许无覆盖落盘。跨卷时沿用移动实例的同目录暂存、回读校验与原子改名。
+/// 目录所在卷的编号，与 [`FileId`] 的第一项同源；卷不支持硬链接时为 `None`。
+#[cfg(windows)]
+fn volume(dir: &Path) -> std::io::Result<Option<u64>> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, GetVolumeInformationByHandleW,
+    };
+    // winnt.h 里的值。windows-sys 把它放在 SystemServices 下，为一个常量不值得多开一个特性。
+    const FILE_SUPPORTS_HARD_LINKS: u32 = 0x0040_0000;
+
+    // 目录只能带 FILE_FLAG_BACKUP_SEMANTICS 打开。
+    let dir = File::options()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(dir)?;
+    let (mut serial, mut flags) = (0, 0);
+    // 目录在同步调用期间保持打开，两个输出变量独占可写，不要的几项按约定传空指针与零长度。
+    let ok = unsafe {
+        GetVolumeInformationByHandleW(
+            dir.as_raw_handle(),
+            null_mut(),
+            0,
+            &mut serial,
+            null_mut(),
+            &mut flags,
+            null_mut(),
+            0,
+        )
+    };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok((flags & FILE_SUPPORTS_HARD_LINKS != 0).then_some(serial.into()))
+}
+
+#[cfg(unix)]
+fn volume(dir: &Path) -> std::io::Result<Option<u64>> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(Some(fs::metadata(dir)?.dev()))
+}
+
+/// 在 `path` 处建硬链接时，来源必须在哪个卷上；exFAT、FAT32 这类没有硬链接的盘为 `None`。
+/// 共享池可能还没建，从最近一级已有的目录问起。
+pub(super) fn link_volume(path: &Path) -> Result<Option<u64>> {
+    #[cfg(test)]
+    if let Some(volume) = testing::volume(path) {
+        return Ok(volume);
+    }
+    for dir in path.ancestors() {
+        match volume(dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            found => return found.map_err(|e| io_error(dir, e)),
+        }
+    }
+    Ok(None)
+}
+
+fn hard_link(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if testing::volume(to).is_some() {
+        return Err(std::io::ErrorKind::Unsupported.into());
+    }
+    fs::hard_link(from, to)
+}
+
+/// 新文件只许无覆盖落盘。跨卷或这个盘没有硬链接时，沿用移动实例的同目录暂存、回读校验与原子改名。
 pub(super) fn place(from: &Path, to: &Path, copy: bool) -> Result<()> {
-    identify(from)?;
+    let source = identify(from)?.id;
     let parent = to.parent().expect("资源文件必有父目录");
     fs::create_dir_all(parent).map_err(|e| io_error(parent, e))?;
     if !copy {
-        match fs::hard_link(from, to) {
-            Ok(()) => return Ok(()),
-            Err(e)
-                if e.kind() == std::io::ErrorKind::CrossesDevices
-                    || cfg!(windows) && e.raw_os_error() == Some(17) => {}
-            Err(e) => return Err(io_error(to, e)),
+        let Err(e) = hard_link(from, to) else {
+            return Ok(());
+        };
+        // 各文件系统拒绝硬链接时给的错误码不一样，按卷的能力判断；本来建得成的盘上才是真出错。
+        if link_volume(parent)? == Some(source.0) {
+            return Err(io_error(to, e));
         }
     }
     copy_file(from, to, &CopyControl::new(None, &|_, _| {}))
@@ -92,7 +159,7 @@ pub(super) fn replace(pool: &Path, target: &Path, expected: FileId) -> Result<bo
     }
     drop((a, b));
     let temp = target.with_file_name(format!(".{:016x}.tmp", fastrand::u64(..)));
-    fs::hard_link(pool, &temp).map_err(|e| io_error(&temp, e))?;
+    hard_link(pool, &temp).map_err(|e| io_error(&temp, e))?;
     if let Err(e) = fs::rename(&temp, target) {
         if let Err(error) = fs::remove_file(&temp) {
             tracing::warn!(path = %temp.display(), %error, "清理临时硬链接失败");
@@ -118,5 +185,25 @@ fn equal(a: &mut File, b: &mut File) -> std::io::Result<bool> {
         if left[..n] != right[..n] {
             return Ok(false);
         }
+    }
+}
+
+/// 跑测试的机器上不一定有 exFAT 盘或第二块盘，按目录假定它在哪个卷上。
+#[cfg(test)]
+pub(super) mod testing {
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    static VOLUMES: Mutex<BTreeMap<PathBuf, Option<u64>>> = Mutex::new(BTreeMap::new());
+
+    /// 其后在 `dir` 之内一律建不成硬链接；`volume` 是 [`super::link_volume`] 在那里给出的结论。
+    pub fn pretend(dir: &Path, volume: Option<u64>) {
+        VOLUMES.lock().unwrap().insert(dir.to_owned(), volume);
+    }
+
+    pub(super) fn volume(path: &Path) -> Option<Option<u64>> {
+        let volumes = VOLUMES.lock().unwrap();
+        path.ancestors().find_map(|dir| volumes.get(dir).copied())
     }
 }

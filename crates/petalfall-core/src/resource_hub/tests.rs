@@ -469,3 +469,117 @@ async fn already_mounted_instances_are_not_affected_by_mounting_elsewhere() {
         .unwrap();
     assert_eq!(plan.affected_instances().collect::<Vec<_>>(), ["b"]);
 }
+
+/// 目录里已有的文件与池不同盘或无从链接时，去重必须一个字节都不写。
+async fn assert_nothing_to_merge(pf: &Petalfall) {
+    let list = pf
+        .list_global_packs(PACK, &pf.texture_service())
+        .await
+        .unwrap();
+    assert_eq!(list.total_reclaimable_bytes, 0);
+    let plan = pf.deduplicate_packs_to_shared(PACK, &[]).await.unwrap();
+    assert_eq!(plan.affected_instances().count(), 0);
+    let done = plan.apply(Remove).await.unwrap();
+    assert_eq!(
+        (
+            done.merged_packs,
+            done.replaced_copies,
+            done.reclaimed_bytes
+        ),
+        (0, 0, 0)
+    );
+}
+
+#[tokio::test]
+async fn disk_without_hard_links_mounts_by_copy_and_can_unmount() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pf = setup(tmp.path(), true);
+    storage::testing::pretend(pf.game_dir(), None);
+    let external = tmp.path().join("p.zip");
+    put(&external, b"pack");
+    let (a, b) = (pack(&pf, "a", "p.zip"), pack(&pf, "b", "p.zip"));
+    put(&b, b"pack");
+
+    // b 里已有同内容的一份，换不成链接，不必动它。
+    let plan = pf
+        .import_shared_packs(
+            PACK,
+            &[external.display().to_string()],
+            &["a".into(), "b".into()],
+        )
+        .await
+        .unwrap();
+    assert_eq!(plan.affected_instances().collect::<Vec<_>>(), ["a"]);
+    plan.apply(Remove).await.unwrap();
+    let pool = catalog::pool_root(pf.game_dir()).join("resourcepacks");
+    let shared = pool.join("p.zip");
+    assert_eq!(fs::read(&shared).unwrap(), b"pack");
+    assert_eq!(fs::read(&a).unwrap(), b"pack");
+    assert_ne!(identify(&a).unwrap().id, identify(&shared).unwrap().id);
+    assert_nothing_to_merge(&pf).await;
+
+    let plan = pf
+        .set_shared_pack_instances(PACK, "p.zip", &["b".into()])
+        .await
+        .unwrap();
+    assert_eq!(plan.affected_instances().collect::<Vec<_>>(), ["a"]);
+    plan.apply(Remove).await.unwrap();
+    assert!(!a.exists());
+    assert!(b.is_file() && shared.is_file());
+
+    let own = pack(&pf, "a", "own.zip");
+    put(&own, b"own");
+    let plan = pf
+        .promote_pack_to_shared(PACK, "a", "own.zip", &["b".into()])
+        .await
+        .unwrap();
+    assert_eq!(plan.affected_instances().collect::<Vec<_>>(), ["a", "b"]);
+    plan.apply(Remove).await.unwrap();
+    for path in [own, pool.join("own.zip"), pack(&pf, "b", "own.zip")] {
+        assert_eq!(fs::read(path).unwrap(), b"own");
+    }
+}
+
+#[tokio::test]
+async fn dedup_leaves_copies_alone_when_the_pool_is_on_another_disk() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pf = setup(tmp.path(), true);
+    let copies = ["a", "b"].map(|id| pack(&pf, id, "p.zip"));
+    for path in &copies {
+        put(path, b"abc");
+    }
+    let disk = identify(&copies[0]).unwrap().id.0;
+    storage::testing::pretend(pf.game_dir(), Some(disk + 1));
+    assert_nothing_to_merge(&pf).await;
+    assert!(!catalog::pool_root(pf.game_dir()).exists());
+    assert_ne!(
+        identify(&copies[0]).unwrap().id,
+        identify(&copies[1]).unwrap().id
+    );
+}
+
+#[test]
+fn only_copies_on_the_pool_disk_count_as_reclaimable() {
+    let copy = |id: &str, disk, index| catalog::Entry {
+        work: id.into(),
+        ids: vec![id.into()],
+        name: "p.zip".into(),
+        file: Some(storage::Identity {
+            id: storage::FileId(disk, index),
+            links: 1,
+        }),
+        active: false,
+        info: petalfall_instance::PackInfo::default(),
+    };
+    // 首个副本在别的盘上，不能拿它当来源。
+    let mut group = vec![copy("a", 2, 1), copy("b", 1, 1)];
+    assert_eq!(catalog::reclaimable(&group, 3, Some(1)), 0);
+    group.push(copy("c", 1, 2));
+    assert_eq!(catalog::reclaimable(&group, 3, Some(1)), 3);
+    assert_eq!(catalog::reclaimable(&group, 3, None), 0);
+    let merged: Vec<_> = catalog::mergeable(&group, Some(1))
+        .iter()
+        .map(|e| e.ids[0].as_str())
+        .collect();
+    assert_eq!(merged, ["b", "c"]);
+}

@@ -9,8 +9,8 @@ use petalfall_instance::{
 use serde::{Deserialize, Serialize};
 use tokio::sync::OwnedMutexGuard;
 
-use super::catalog::{Entry, Groups, pool_root, scan};
-use super::storage::{FileId, identify, place, replace};
+use super::catalog::{Entry, Groups, mergeable, pool_root, scan};
+use super::storage::{FileId, identify, link_volume, place, replace};
 use super::{GuardMode, Petalfall, Result, invalid, io_error};
 use crate::modfs::{ensure_not_held, is_plain_file_name};
 use crate::pack_folder;
@@ -57,6 +57,8 @@ pub struct PackPlan {
     dirs: BTreeMap<PathBuf, Vec<String>>,
     affected: BTreeSet<String>,
     pool: PathBuf,
+    /// 池所在的卷，见 [`link_volume`]。
+    volume: Option<u64>,
     changes: Vec<Change>,
     merged: HashSet<PathBuf>,
 }
@@ -169,7 +171,7 @@ impl PackPlan {
             let mut found = false;
             for entry in group.iter().filter(|e| e.work == *work) {
                 found = true;
-                if !entry.linked(origin) {
+                if entry.linkable(self.volume) && !entry.linked(origin) {
                     self.link(&pool, entry);
                 }
             }
@@ -188,9 +190,8 @@ impl PackPlan {
                 .iter()
                 .filter(|e| !e.pool() && !selected.contains(&e.work))
             {
-                // 同卷的独立副本没有挂载关系，不能仅因内容碰巧相同就删除。
-                let copied = entry.name == pool_name
-                    && origin.zip(entry.file).is_some_and(|(a, b)| a.0 != b.id.0);
+                // 能建硬链接却是独立副本的没有挂载关系，不能仅因内容碰巧相同就删除。
+                let copied = entry.name == pool_name && !entry.linkable(self.volume);
                 if entry.linked(origin) || copied {
                     self.remove(entry);
                 }
@@ -315,12 +316,15 @@ impl Petalfall {
         }
         let pool = pool_root(self.game_dir()).join(pack_folder(kind));
         let lock = SETTINGS_LOCKS.slot(&pool).lock_owned().await;
+        let folder = pool.clone();
+        let volume = tokio::task::spawn_blocking(move || link_volume(&folder)).await??;
         Ok(PackPlan {
             _lock: lock,
             kind,
             dirs: self.resource_dirs().await?,
             affected: BTreeSet::new(),
             pool,
+            volume,
             changes: Vec::new(),
             merged: HashSet::new(),
         })
@@ -370,7 +374,7 @@ impl Petalfall {
         Ok(plan)
     }
 
-    /// 把来源实例的文件直接链接进共享池，已有相同包时复用池内原名。
+    /// 把来源实例的文件直接链接进共享池，建不成硬链接时复制一份。已有相同包时复用池内原名。
     pub async fn promote_pack_to_shared(
         &self,
         kind: PackKind,
@@ -395,7 +399,10 @@ impl Petalfall {
         let pool_name = if let Some(p) = group.iter().find(|e| e.pool()) {
             &p.name
         } else {
-            let from = plan.work(source)?.join(pack_folder(kind)).join(name);
+            let work = plan.work(source)?.clone();
+            let from = work.join(pack_folder(kind)).join(name);
+            // 复制进池时来源自己没有改动，读完之前仍要占住它。
+            plan.affected.extend(plan.dirs[&work].iter().cloned());
             plan.add(&from, &plan.pool.join(name), false).await?;
             name
         };
@@ -436,12 +443,11 @@ impl Petalfall {
             !ids.iter()
                 .any(|id| skip.iter().any(|s| s.to_lowercase() == id.to_lowercase()))
         });
-        for group in plan.scan().await?.into_values() {
-            let first = &group[0];
-            let Some(origin) = first.file else { continue };
-            if group.iter().all(|e| e.work == first.work) {
+        for copies in plan.scan().await?.into_values() {
+            let group = mergeable(&copies, plan.volume);
+            let Some((first, origin)) = group.first().and_then(|e| Some((e, e.file?))) else {
                 continue;
-            }
+            };
             let mut pool = plan.pool.join(&first.name);
             if !first.pool() {
                 check_zip(&first.name)?;
