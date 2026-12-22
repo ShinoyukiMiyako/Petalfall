@@ -238,12 +238,12 @@ describe("近 7 天时长短写与累计", () => {
 
   it("累计时长按整小时四舍五入，占位项不计", () => {
     const list = [inst("a", { playtimeMin: 90 }), inst("b", { playtimeMin: 29 }), inst("c", { playtimeMin: 600, placeholder: true })];
-    expect(totalPlaytime(list)).toEqual({ hours: 2, count: 2 });
-    expect(totalPlaytime([])).toEqual({ hours: 0, count: 0 });
+    expect(totalPlaytime(list)).toBe(2);
+    expect(totalPlaytime([])).toBe(0);
   });
 
-  it("有实例的游玩记录读不出时小时数为 null，实例数照算；占位项不影响", () => {
-    const list = [inst("a", { playtimeMin: 90 }), inst("b", { playtimeMin: null }), inst("c", { playtimeMin: 0, placeholder: true })];
-    expect(totalPlaytime(list)).toEqual({ hours: null, count: 2 });
+  it("有实例的游玩记录读不出时为 null；占位项读不出不影响", () => {
+    expect(totalPlaytime([inst("a", { playtimeMin: 90 }), inst("b", { playtimeMin: null })])).toBeNull();
+    expect(totalPlaytime([inst("a", { playtimeMin: 90 }), inst("c", { playtimeMin: null, placeholder: true })])).toBe(2);
   });
 });

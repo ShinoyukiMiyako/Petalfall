@@ -261,11 +261,11 @@ function GreetingStatSkeleton() {
 }
 
 function TotalCareerStat({ list }: { list: readonly InstanceSummary[] }) {
-  const total = totalPlaytime(list);
+  const hours = totalPlaytime(list);
   return (
     <span className={s.greetStat}>
-      <b className={s.greetStatValue}>{total.hours === null ? HOME_COPY.totalUnknown : HOME_COPY.totalHours(total.hours)}</b>
-      <span className={s.ellipsis}>{HOME_COPY.totalInstances(total.count)}</span>
+      <b className={s.greetStatValue}>{hours === null ? HOME_COPY.totalUnknown : HOME_COPY.totalHours(hours)}</b>
+      <span className={s.ellipsis}>{HOME_COPY.totalPlayed}</span>
     </span>
   );
 }

@@ -47,7 +47,7 @@ export const HOME_COPY = {
   streak: "Streak",
   days,
   totalHours: (hours: number) => `${formatCount(hours)} ${hours === 1 ? "hr" : "hrs"}`,
-  totalInstances: (n: number) => (n === 1 ? "Total · 1 instance" : `Total · ${n} instances`),
+  totalPlayed: "Total",
 
   // ---- 继续游玩
   continueTag: "Continue playing",

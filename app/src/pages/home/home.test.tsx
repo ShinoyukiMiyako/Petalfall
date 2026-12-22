@@ -252,8 +252,7 @@ describe("主页：问候与继续游玩", () => {
     expect(document.querySelector("h1")?.textContent).toBe("下午好，Steve");
     expect(text()).toContain("10月30日 · 星期五");
     expect(text()).toContain("离线账户");
-    expect(text()).toContain("43 小时");
-    expect(text()).toContain("累计 · 4 个实例");
+    expect(text()).toContain("43 小时累计游玩");
     expect(text()).toContain("1 小时 35 分钟");
     expect(text()).toContain("今天 · 连续 3 天");
     expect(document.querySelector(`.${s.greetBranch}[data-mirror][data-dim]`)).not.toBeNull();
@@ -821,8 +820,7 @@ describe("主页：游玩日历与近 7 天花期", () => {
     const greetCard = document.querySelector("h1")?.closest<HTMLElement>("[data-span]") as HTMLElement;
     const dayDetail = document.querySelector<HTMLElement>(`.${s.dayDetail}`);
     if (dayDetail === null) throw new Error("找不到当日详情");
-    expect(greetCard.textContent).toContain("43 小时");
-    expect(greetCard.textContent).toContain("累计 · 4 个实例");
+    expect(greetCard.textContent).toContain("43 小时累计游玩");
 
     ipc.overrides.set("list_instances", () => {
       throw new IpcError("game_dir_data_too_new", "游戏目录的数据格式 3 比这一版认得的 2 新", { path: "D:\\Games\\.minecraft", found: 3, supported: 2, written_by: "1.1.0-dev.57", written_by_channel: "dev" });
@@ -835,13 +833,13 @@ describe("主页：游玩日历与近 7 天花期", () => {
     expect(launcher.state.instances).toEqual([]);
 
     const leavingStats = [...greetCard.querySelectorAll<HTMLElement>("[inert]")].map((el) => el.textContent);
-    expect(leavingStats.some((t) => t?.includes("43 小时") && t.includes("累计 · 4 个实例"))).toBe(true);
+    expect(leavingStats.some((t) => t?.includes("43 小时累计游玩"))).toBe(true);
     expect(greetCard.textContent).toContain("无法读取实例列表");
     const leavingRows = [...dayDetail.querySelectorAll<HTMLElement>("[inert] [aria-label]")].map((el) => el.getAttribute("aria-label"));
     expect(leavingRows).toEqual(["打开「生存」"]);
     expect(dayDetail.textContent).toContain("无法读取实例列表");
     expect(dayDetail.textContent).not.toContain("当天游玩的实例已被删除");
-    expect(text()).not.toContain("0 个实例");
+    expect(text()).not.toContain("0 小时累计游玩");
   });
 
   it("游戏退出：游玩记录与大卡的存档重取，这一局新建的存档进信息行；单纯重扫实例列表不重取", async () => {
@@ -875,8 +873,7 @@ describe("主页：游玩日历与近 7 天花期", () => {
     expect(text()).not.toContain("尚未游玩");
     expect(text()).not.toContain("累计 0 分钟");
     const greetCard = document.querySelector("h1")?.closest<HTMLElement>("[data-span]") as HTMLElement;
-    expect(greetCard.textContent).toContain("未知");
-    expect(greetCard.textContent).toContain("累计 · 4 个实例");
+    expect(greetCard.textContent).toContain("未知累计游玩");
   });
 
   it("游玩记录读取失败：日历原位报错，重试再请求一次", async () => {
