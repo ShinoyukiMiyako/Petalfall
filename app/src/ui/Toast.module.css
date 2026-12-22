@@ -98,11 +98,19 @@
   line-clamp: 5;
 }
 
+/* 往左挪掉按钮自己的内边距（11 加 1px 透明描边），文字与标题、正文同一条左缘 */
 .action {
   grid-row: 3;
   grid-column: 2;
   justify-self: start;
   margin-top: var(--sk-space-4);
+  margin-inline-start: calc(var(--sk-space-12) * -1);
+}
+
+/* 幽灵按钮的字色与正文同为 text-2，夹在说明文字下面看不出能点：静止时用强调色。最小宽会让短文字居中、左缘偏右，这里不要 */
+.action button[data-variant="ghost"] {
+  min-width: 0;
+  color: var(--sk-accent-strong);
 }
 
 .close {
