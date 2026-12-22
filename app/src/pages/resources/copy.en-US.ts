@@ -58,7 +58,7 @@ export const GLOBAL_SHOTS_COPY = {
   trashFailed: "Couldn't delete screenshots",
   readFailed: "Couldn't read screenshots",
   emptyTitle: "No screenshots yet",
-  emptyBody: "Press F2 in game to take a screenshot and it will show up here automatically.",
+  emptyBody: "Press F2 in the game to take a screenshot, and it will appear here.",
   filteredEmptyTitle: "No screenshots from this source",
   filteredEmptyBody: "Choose another source, or view other screenshots under “All sources”.",
   showAllSources: "Show all sources",
