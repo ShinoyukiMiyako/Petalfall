@@ -155,7 +155,20 @@ async function choose(path: string, prepare: () => SkinDraftDto) {
 }
 
 const stageIn = (slot: "current" | "next") => skinDialog().querySelector<HTMLElement>(`[data-slot="${slot}"]`) as HTMLElement;
-const figureIn = (slot: "current" | "next") => stageIn(slot).querySelector<HTMLElement>('[data-sk-art="skin"]') as HTMLElement;
+/** 这一格里的立绘，退场中的不算；没有时为 null。 */
+const findFigure = (slot: "current" | "next") => [...stageIn(slot).querySelectorAll<HTMLElement>('[data-sk-art="skin"]')].find((el) => el.closest("[inert]") === null) ?? null;
+function figureIn(slot: "current" | "next"): HTMLElement {
+  const figure = findFigure(slot);
+  if (figure === null) throw new Error(`${slot} 这一格里没有立绘`);
+  return figure;
+}
+/** 新皮肤这一格是空状态：没有立绘，写着怎么放图片，「选择图片」就在格里。 */
+function expectNextEmpty() {
+  expect(findFigure("next")).toBeNull();
+  expect(stageIn("next").hasAttribute("data-empty")).toBe(true);
+  expect(stageIn("next").textContent).toContain("拖入皮肤图片，或选择图片");
+  expect(stageIn("next").contains(buttonIn(skinDialog(), "选择图片"))).toBe(true);
+}
 const radios = () => [...skinDialog().querySelectorAll<HTMLButtonElement>('[role="radio"]')].map((r) => [r.textContent, r.getAttribute("aria-checked"), r.disabled]);
 const pickLine = () => skinDialog().querySelector("p[aria-live]")?.textContent;
 const toasts = () => launcher.state.toasts.map((t) => [t.tone, t.title, t.body]);
@@ -202,7 +215,7 @@ afterEach(() => {
 });
 
 describe("更换皮肤弹窗：选图与预览", () => {
-  it("打开时问后端能传什么；没选图时右边仍是当前皮肤、体型不可选，上传说明要先选图", async () => {
+  it("打开时问后端能传什么；没选图时右边是空状态、体型不可选，上传说明要先选图", async () => {
     await mount();
     const dialog = await openFromSpotlight();
     expect(callsOf(ipc, "skin_upload_options")).toEqual([{ accountUuid: hanami.uuid }]);
@@ -215,7 +228,9 @@ describe("更换皮肤弹窗：选图与预览", () => {
     const upload = buttonIn(dialog, "上传");
     expect(upload.getAttribute("aria-disabled")).toBe("true");
     expect(await reasonOf(upload)).toBe("请先选择图片");
-    expect(pickLine()).toBe("请拖入或选择一张 64x64 或 64x32 的 PNG 图片");
+    expect(figureIn("current").dataset.art).toBe("mannequin");
+    expectNextEmpty();
+    expect(pickLine()).toBe("支持 64x64 或 64x32 的 PNG 图片");
     expect(fetched.filter((url) => url.includes("/draft/"))).toEqual([]);
   });
 
@@ -227,6 +242,7 @@ describe("更换皮肤弹窗：选图与预览", () => {
     expect(callsOf(ipc, "prepare_skin_file")).toEqual([{ path: PATH }]);
     expect(fetched).toContain(`http://petalfall-tex.localhost/draft/${KEY}.png`);
     expect([figureIn("current").dataset.art, figureIn("next").dataset.art]).toEqual(["mannequin", "skin"]);
+    expect(stageIn("next").hasAttribute("data-empty")).toBe(false);
     expect(radios()).toEqual([
       ["宽臂（Steve）", "false", false],
       ["细臂（Alex）", "true", false],
@@ -234,6 +250,21 @@ describe("更换皮肤弹窗：选图与预览", () => {
     await click(skinDialog().querySelectorAll<HTMLButtonElement>('[role="radio"]')[0]);
     await click(buttonIn(skinDialog(), "上传"));
     expect(callsOf(ipc, "upload_skin")).toEqual([{ accountUuid: hanami.uuid, draftKey: KEY, model: "wide" }]);
+  });
+
+  it("「选择图片」换位置时焦点跟过去：选好后到立绘下面那一行，下一张不能用时回到空状态里", async () => {
+    await mount();
+    await openFromSpotlight();
+    buttonIn(skinDialog(), "选择图片").focus();
+    await choose(PATH, () => MODERN);
+    const inRow = buttonIn(skinDialog(), "选择图片");
+    expect(stageIn("next").contains(inRow)).toBe(false);
+    expect(document.activeElement).toBe(inRow);
+    await choose(PATH, () => {
+      throw new IpcError("invalid_argument", "后端原文", { field: "path", reason: "decode_failed" });
+    });
+    expectNextEmpty();
+    expect(document.activeElement).toBe(buttonIn(skinDialog(), "选择图片"));
   });
 
   it("64x32 的旧格式：细臂不可选，写明原因", async () => {
@@ -262,7 +293,7 @@ describe("更换皮肤弹窗：选图与预览", () => {
     });
     expect(pickLine()).toBe(text);
     expect(launcher.state.toasts).toEqual([]);
-    expect(figureIn("next").dataset.art).toBe("mannequin");
+    expectNextEmpty();
     expect(buttonIn(skinDialog(), "上传").getAttribute("aria-disabled")).toBe("true");
   });
 
@@ -463,7 +494,7 @@ describe("更换皮肤弹窗：拖放", () => {
     await fire({ type: "drop", content: files("C:\\Skins\\photo.jpg", "C:\\Skins\\skin.webp") });
     expect(callsOf(ipc, "prepare_skin_file")).toEqual([{ path: PATH }]);
     expect(pickLine()).toBe("只支持 PNG 图片");
-    expect(figureIn("next").dataset.art).toBe("mannequin");
+    expectNextEmpty();
     expect(buttonIn(skinDialog(), "上传").getAttribute("aria-disabled")).toBe("true");
   });
 
@@ -477,7 +508,7 @@ describe("更换皮肤弹窗：拖放", () => {
     expect(stageIn("next").hasAttribute("data-over")).toBe(false);
     await fire({ type: "drop", content: files(PATH) });
     expect(callsOf(ipc, "prepare_skin_file")).toEqual([]);
-    expect(pickLine()).toBe("请拖入或选择一张 64x64 或 64x32 的 PNG 图片");
+    expect(pickLine()).toBe("支持 64x64 或 64x32 的 PNG 图片");
   });
 
   it("账户页本身不收拖放；弹窗关闭后交还给外壳", async () => {
@@ -654,7 +685,7 @@ describe("更换皮肤弹窗：限流冷却", () => {
   });
 });
 
-describe("更换皮肤弹窗：窄档布局", () => {
+describe("更换皮肤弹窗：两格布局", () => {
   // jsdom 环境里的全局 URL 是 jsdom 的，readFileSync 不认，按路径读
   const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "SkinDialog.module.css"), "utf8")
     .replace(/\r\n/g, "\n")
@@ -674,13 +705,21 @@ describe("更换皮肤弹窗：窄档布局", () => {
     throw new Error(`样式表里没有 ${selector} 这条规则`);
   }
 
-  it("两个立绘在同一个网格里，平时左右排；窄档下网格只剩一列，上下排", async () => {
+  it.each([
+    ["窄档", 960, ["80px", "160px"]],
+    ["默认窗口", 1120, ["96px", "192px"]],
+  ])("%s：两格左右并排，新皮肤的立绘按档位取大小", async (_name, width, size) => {
+    vi.stubGlobal("innerWidth", width);
     await mount();
     await openFromSpotlight();
+    await choose(PATH, () => MODERN);
     const grid = stageIn("current").parentElement as HTMLElement;
     expect(grid.className).toContain("stages");
     expect(stageIn("next").parentElement).toBe(grid);
     expect(declarations(".stages")["grid-template-columns"]).toBe("minmax(0, 2fr) minmax(0, 3fr)");
-    expect(declarations(':global(:root[data-sk-tier="compact"]) .stages')).toEqual({ "grid-template-columns": "minmax(0, 1fr)" });
+    // 没有按档位改排法的规则
+    expect(css).not.toContain("data-sk-tier");
+    expect([figureIn("next").style.width, figureIn("next").style.height]).toEqual(size);
+    expect([figureIn("current").style.width, figureIn("current").style.height]).toEqual(["64px", "128px"]);
   });
 });

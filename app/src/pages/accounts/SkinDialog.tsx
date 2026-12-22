@@ -1,4 +1,4 @@
-// 「皮肤与披风」弹窗：左边是此账户当前的皮肤，右边是新皮肤（没选图片时仍是当前皮肤），下面选图片与体型，
+// 「皮肤与披风」弹窗：左边是此账户当前的皮肤，右边是新皮肤（没选图片时是带「选择图片」的空状态），下面换图片、选体型，
 // 底栏上传与恢复默认，最下方常驻上传须知。图片字节只在后端：选好的文件先做成草稿，预览按草稿键经材质协议取，上传也只交草稿键。
 // 账户页在 act.skinDialog 指向的账户还在列表里时挂上它（AnimatePresence 包着），关闭即卸载。
 //
@@ -14,10 +14,12 @@
 
 import { useIsPresent } from "framer-motion";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Icon } from "../../art/Icon";
 import { AccountFigure } from "../../art/skin/AccountFigure";
-import type { SkinModel, SkinSource } from "../../art/skin/layout";
+import { FIGURE_SIZE, type FigureScale, type SkinModel } from "../../art/skin/layout";
 import { ACTION_ERROR, APP_NOT_APPROVED, MSA_CLIENT_ID_MISSING } from "../../copy/flows";
 import type { Account } from "../../domain/adapt";
+import { useReflow } from "../../lib/reflow";
 import { useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import { describeError, errorDetail } from "../../state/errors";
@@ -89,11 +91,11 @@ export function skinFileProblem(error: unknown): string | null {
 }
 
 /**
- * 弹窗的布局签名，交给 Modal 的 layoutKey：只放会改变弹窗高度的东西（两条提示框、选择区下方那一行的文字、旧格式的说明、
- * 底栏上方的失败、披风区自己的签名）。冷却期间每秒重渲染一次，只换按钮的原因提示，不进签名，免得逐秒量布局。
+ * 弹窗的布局签名，交给 Modal 的 layoutKey：只放会改变弹窗高度的东西（两条提示框、选没选好图片、选择区下方那一行的文字、
+ * 旧格式的说明、底栏上方的失败、披风区自己的签名）。冷却期间每秒重渲染一次，只换按钮的原因提示，不进签名，免得逐秒量布局。
  */
-export function skinLayoutKey(parts: { blocked: boolean; optionsFailed: boolean; hint: string; legacy: boolean; failure: string | null; cape: string }): string {
-  return [parts.blocked ? "blocked" : "", parts.optionsFailed ? "options" : "", parts.hint, parts.legacy ? "legacy" : "", parts.failure ?? "", parts.cape].join("\n");
+export function skinLayoutKey(parts: { blocked: boolean; optionsFailed: boolean; drafted: boolean; hint: string; legacy: boolean; failure: string | null; cape: string }): string {
+  return [parts.blocked ? "blocked" : "", parts.optionsFailed ? "options" : "", parts.drafted ? "drafted" : "", parts.hint, parts.legacy ? "legacy" : "", parts.failure ?? "", parts.cape].join("\n");
 }
 
 /** 外置登录账户必有服务器名（适配层已校验），这里再取一次是为了让类型收窄。 */
@@ -210,7 +212,7 @@ function routeProblem(ctx: ChangeContext, problem: AccountProblem): void {
 }
 
 export function SkinDialog({ account, online, onClose }: SkinDialogProps) {
-  const { pickFile, confirm, copyText, registerFileDrop } = useShell();
+  const { pickFile, confirm, copyText, registerFileDrop, tier } = useShell();
   const actions = useLauncherActions();
   const run = useRunner();
   const changing = useSkinChanging().has(account.uuid);
@@ -250,8 +252,10 @@ export function SkinDialog({ account, online, onClose }: SkinDialogProps) {
   const busy = changing || pending !== null;
   const legacy = draft !== null && draft.format === "legacy";
   const currentModel: SkinModel = current === null || current === "loading" ? "wide" : current.model;
-  const nextSkin: SkinSource = draft === null ? current : { kind: "draft", key: draft.key, model, hat: draft.hat };
+  const drafted = draft !== null;
   const hint = fileProblem === null ? SKIN_COPY.pickHint : fileProblem;
+  // 窄档窗口矮：新皮肤的立绘降一档，「选择图片」与体型留在首屏里
+  const nextScale: FigureScale = tier === "compact" ? 5 : 6;
 
   const offlineReason = online ? undefined : SKIN_COPY.needsNetwork;
   const blockedReason = blocked && server !== null ? SKIN_COPY.notAllowedReason(server) : undefined;
@@ -308,6 +312,24 @@ export function SkinDialog({ account, online, onClose }: SkinDialogProps) {
       const picked = await run(() => pickFile("skin"), SKIN_COPY.pickDialogFailed);
       if (picked.ok && picked.value !== null) await prepare(picked.value);
     });
+
+  // 「选择图片」平时在新皮肤那一格的空状态里，选好后换到下面一行；新选的图片不能用时又换回来。
+  // 焦点在换下的那枚上时交给换上的那枚：退场的一层不可交互，不交接的话焦点落回 body
+  const emptyPick = useRef<HTMLButtonElement>(null);
+  const rowPick = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const [from, to] = drafted ? [emptyPick, rowPick] : [rowPick, emptyPick];
+    if (from.current === null || from.current !== document.activeElement) return;
+    if (to.current === null) throw new Error("换上的「选择图片」没有挂上");
+    to.current.focus();
+  }, [drafted]);
+  // 「选择图片」进出这一行时，旁边的格式说明滑过去让位
+  const pickRow = useReflow<HTMLDivElement>();
+  const pickButton = (ref: typeof emptyPick) => (
+    <Button ref={ref} icon="image" loading={preparing} disabledReason={pickReason} onClick={() => void pick()}>
+      {SKIN_COPY.pick}
+    </Button>
+  );
 
   /** 拖进来的文件：取第一张 PNG；一张都没有时同样不留上一张草稿，下方写明只收 PNG。选择区此刻不可用时整批不理。 */
   const drop = (paths: readonly string[]) => {
@@ -406,6 +428,7 @@ export function SkinDialog({ account, online, onClose }: SkinDialogProps) {
       layoutKey={skinLayoutKey({
         blocked: blocked && server !== null,
         optionsFailed: options.status === "error",
+        drafted,
         hint,
         legacy,
         failure: failure === null ? null : `${failure.title}\n${describeError(failure.error)}`,
@@ -447,16 +470,31 @@ export function SkinDialog({ account, online, onClose }: SkinDialogProps) {
             <figcaption className={styles.caption}>{SKIN_COPY.current}</figcaption>
             <AccountFigure uuid={account.uuid} skin={current} scale={4} />
           </figure>
-          <figure className={styles.stage} data-slot="next" data-over={(over && pickReason === undefined) || undefined}>
+          <figure
+            className={styles.stage}
+            data-slot="next"
+            data-empty={!drafted || undefined}
+            data-blocked={blocked || undefined}
+            data-over={(over && pickReason === undefined) || undefined}
+          >
             <figcaption className={styles.caption}>{SKIN_COPY.next}</figcaption>
-            <AccountFigure uuid={account.uuid} skin={nextSkin} scale={6} interactive />
+            <Appear itemClassName={styles.nextItem}>
+              {draft === null ? (
+                // 与立绘同高：选好图片换上立绘时，格子与下面的内容不动
+                <div key="empty" className={styles.empty} style={{ minHeight: FIGURE_SIZE.height * nextScale }}>
+                  <Icon name="image" size={24} className={styles.emptyIcon} />
+                  <p className={styles.emptyText}>{SKIN_COPY.nextEmpty}</p>
+                  {pickButton(emptyPick)}
+                </div>
+              ) : (
+                <AccountFigure key="figure" uuid={account.uuid} skin={{ kind: "draft", key: draft.key, model, hat: draft.hat }} scale={nextScale} interactive />
+              )}
+            </Appear>
           </figure>
         </div>
         <div className={styles.controls} data-blocked={blocked || undefined}>
-          <div className={styles.row}>
-            <Button icon="image" loading={preparing} disabledReason={pickReason} onClick={() => void pick()}>
-              {SKIN_COPY.pick}
-            </Button>
+          <div ref={pickRow} className={styles.row}>
+            <Appear>{drafted && pickButton(rowPick)}</Appear>
             <p className={styles.hint} data-tone={fileProblem === null ? undefined : "danger"} aria-live="polite">
               {hint}
             </p>
