@@ -204,7 +204,6 @@ let instances = seedInstances();
 
 // ---- 与 history.ts 共用的工具 ----
 
-/** 实例是否存在以实例 mock 为准；这里只保存 Mod 一侧的状态，没种过数据的实例按空 mods 目录起步。 */
 /** 能加载光影包的 Mod 的 mod_id，与后端 `SHADER_LOADER_MOD_IDS` 同一份。 */
 const SHADER_LOADER_MOD_IDS: ReadonlySet<string> = new Set(["iris", "oculus", "optifabric"]);
 
@@ -225,6 +224,7 @@ function hasShaderLoader(id: string, instance: MockInstance): boolean {
   );
 }
 
+/** 实例是否存在以实例 mock 为准；这里只保存 Mod 一侧的状态，没种过数据的实例按空 mods 目录起步。 */
 export function mockInstance(versionId: unknown): MockInstance {
   const id = requireString(versionId, "versionId");
   const facts = mockInstanceFacts(id);
