@@ -1,11 +1,12 @@
 // 第三步：添加账户。三种方式各打开同一个登录弹窗（叠在向导之上），向导本身不复刻登录界面；
-// 添加成功后在上方列出已添加的账户，三张选项卡收成一行按钮，「继续添加」再展开。
+// 添加成功后在上方列出已添加的账户，三张选项卡收成一行按钮，标着「添加其他账户」。
 // 不能用的方式在这一步就置灰并写原因：向导期间主界面没挂上，登录失败卡里「打开设置」去不了设置页。
-// 「已添加」区出现、选项卡与按钮行互换都经 Appear 交叉淡入，竖排的兄弟由 useReflow 滑开，不整块硬跳。
-// 本机还没有原版材质时，已添加账户的默认皮肤画不出来：「已添加」区下面顺带一行下载入口，与账户页同一个部件。
+// 「已添加」区出现、选项卡换成按钮行都经 Appear 交叉淡入，竖排的兄弟由 useReflow 滑开，不整块硬跳。
+// 本机还没有原版材质时，已添加账户的默认皮肤画不出来：最下面顺带一行下载入口，与账户页同一个部件。
+// 它排在按钮行之后，已添加的账户与添加入口才挨在一起。
 
 import { motion } from "framer-motion";
-import { useState } from "react";
+import { useId } from "react";
 import { Icon } from "../../art/Icon";
 import { AccountAvatar } from "../../art/skin/AccountAvatar";
 import { ART_DOWNLOAD_COPY } from "../../copy/cover";
@@ -55,21 +56,13 @@ function AccountChip({ account, enter }: { account: Account; enter: boolean }) {
   );
 }
 
-function AddedSection({ accounts, expanded, onExpand }: { accounts: readonly Account[]; expanded: boolean; onExpand: () => void }) {
+function AddedSection({ accounts }: { accounts: readonly Account[] }) {
   // 新胶囊插在中间或折到下一行时，其余胶囊从旧位置滑过去
   const reflow = useReflow<HTMLUListElement>();
   const mounted = useMounted();
   return (
     <section className={s.added}>
-      <div className={s.othersHead}>
-        <span className={s.subheading}>{ACCOUNT_STEP_COPY.added}</span>
-        {/* 点掉之后不离开布局，原地淡出、不可再点：标题行一直按这颗按钮的高度占位，下面的胶囊不上移 */}
-        <span className={s.addMore} data-spent={expanded || undefined} inert={expanded}>
-          <Button size="sm" variant="ghost" icon="plus" onClick={onExpand}>
-            {ACCOUNT_STEP_COPY.addMore}
-          </Button>
-        </span>
-      </div>
+      <span className={s.subheading}>{ACCOUNT_STEP_COPY.added}</span>
       <ul ref={reflow} className={s.accountChips}>
         {accounts.map((a) => (
           <AccountChip key={a.uuid} account={a} enter={mounted.current} />
@@ -110,18 +103,25 @@ function OptionCards({ availability }: { availability: Availability }) {
   );
 }
 
+/** 按钮上只有登录方式的名称，「添加」由小标题交代；读屏经分组名称听到同一句。 */
 function OptionButtons({ availability }: { availability: Availability }) {
   const open = useOpenLogin();
+  const titleId = useId();
   return (
-    <div className={s.loginButtons}>
-      {LOGIN_OPTIONS.map((option) => {
-        const reason = blockedReason(option, availability);
-        return (
-          <Button key={option.kind} icon={option.icon} disabledReason={reason === null ? undefined : reason} onClick={() => open(option.kind)}>
-            {option.name}
-          </Button>
-        );
-      })}
+    <div role="group" aria-labelledby={titleId} className={s.added}>
+      <span id={titleId} className={s.subheading}>
+        {ACCOUNT_STEP_COPY.addOther}
+      </span>
+      <div className={s.loginButtons}>
+        {LOGIN_OPTIONS.map((option) => {
+          const reason = blockedReason(option, availability);
+          return (
+            <Button key={option.kind} icon={option.icon} disabledReason={reason === null ? undefined : reason} onClick={() => open(option.kind)}>
+              {option.name}
+            </Button>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -131,17 +131,16 @@ export function StepAccount() {
   const online = useOnline();
   const microsoftUnavailable = useLauncherSelector(microsoftLoginUnavailable);
   const availability: Availability = { online, microsoftUnavailable };
-  const [expanded, setExpanded] = useState(false);
   const artMissing = useSkinArtMissing(accounts.map((account) => account.uuid));
   // 「已添加」区出现、选项换形态时，下面的块从旧位置滑过去
   const reflow = useReflow<HTMLDivElement>();
   return (
     <div ref={reflow} className={s.stepBody}>
-      <Appear>{accounts.length > 0 && <AddedSection key="added" accounts={accounts} expanded={expanded} onExpand={() => setExpanded(true)} />}</Appear>
+      <Appear>{accounts.length > 0 && <AddedSection key="added" accounts={accounts} />}</Appear>
+      {/* 两种形态叠在同一处交叉淡入：离开的那一种脱离布局原地淡出，新的一种淡入落位 */}
+      <Appear>{accounts.length === 0 ? <OptionCards key="cards" availability={availability} /> : <OptionButtons key="buttons" availability={availability} />}</Appear>
       {/* 向导里主按钮在底栏，这里只用幽灵按钮顺带一提；下完后头像就地换上皮肤，这一行原地淡出 */}
       <Appear>{accounts.length > 0 && artMissing && <ArtDownload key="art" compact quiet note={ART_DOWNLOAD_COPY.skinNoteShort} />}</Appear>
-      {/* 两种形态叠在同一处交叉淡入：离开的那一种脱离布局原地淡出，新的一种淡入落位 */}
-      <Appear>{accounts.length === 0 || expanded ? <OptionCards key="cards" availability={availability} /> : <OptionButtons key="buttons" availability={availability} />}</Appear>
     </div>
   );
 }

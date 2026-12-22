@@ -103,7 +103,7 @@ export const JAVA_STEP_COPY = {
 
 export const ACCOUNT_STEP_COPY = {
   added: "已新增",
-  addMore: "繼續新增",
+  addOther: "新增其他帳號",
   offlineReason: "連上網路後才能登入",
   loginFailed: "無法開啟登入對話方塊",
 } satisfies Copy<typeof zh.ACCOUNT_STEP_COPY>;

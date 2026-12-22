@@ -58,14 +58,6 @@ describe("步骤里出没的块", () => {
 });
 
 describe("账户步", () => {
-  it("「继续添加」的槽常驻：点掉后只把槽淡到透明，标题行仍由按钮撑高，不在这里写死按钮的高度", () => {
-    expect(declarations(".addMore")).toMatch(/transition:\s*opacity var\(--sk-dur-in\) var\(--sk-ease-out\)/);
-    const spent = declarations(".addMore[data-spent]");
-    expect(spent).toMatch(/opacity:\s*0/);
-    expect(spent).toMatch(/transition:\s*opacity var\(--sk-dur-out\) var\(--sk-ease-in\)/);
-    expect(css).not.toMatch(/min-height:\s*30px/);
-  });
-
   it("登录选项卡按下缩到 0.99、走 tap 弹簧；减少动画时不缩放，只降不透明度", () => {
     expect(declarations(".loginOption")).toMatch(/scale var\(--sk-spring-tap-dur\) var\(--sk-spring-tap\)/);
     expect(declarations(".loginOption:active:not(:disabled)")).toMatch(/scale:\s*0\.99/);

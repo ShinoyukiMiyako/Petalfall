@@ -555,20 +555,6 @@
   gap: var(--sk-space-8);
 }
 
-/*
- * 「继续添加」的常驻槽：弹性盒让按钮不落在行框里，槽与按钮同高。点掉后按钮留在原处淡出，
- * 标题行的高度仍由它撑着，不从按钮高落到文字高。
- */
-.addMore {
-  display: flex;
-  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
-}
-
-.addMore[data-spent] {
-  opacity: 0;
-  transition: opacity var(--sk-dur-out) var(--sk-ease-in);
-}
-
 .accountChips {
   display: flex;
   flex-wrap: wrap;

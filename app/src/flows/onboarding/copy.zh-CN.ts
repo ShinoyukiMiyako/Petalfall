@@ -103,7 +103,7 @@ export const JAVA_STEP_COPY = {
 
 export const ACCOUNT_STEP_COPY = {
   added: "已添加",
-  addMore: "继续添加",
+  addOther: "添加其他账户",
   offlineReason: "联网后才能登录",
   loginFailed: "无法打开登录弹窗",
 } as const;
