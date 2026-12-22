@@ -45,8 +45,9 @@ export function isManualCrash(report: CrashReportDto): boolean {
 
 export function SummaryCard({ inst, ops, view, report, crashActive, onTab, onRename }: { inst: InstanceSummary; ops: InstanceOps; view: LaunchView; report: CrashReportDto; crashActive: boolean; onTab(tab: InstanceTab): void; onRename(): void }) {
   const now = useNow(30_000);
-  const { tier, copyText } = useShell();
+  const { tier } = useShell();
   const reflow = useReflow<HTMLDivElement>();
+  const textReflow = useReflow<HTMLDivElement>();
   const [ranAfter, setRanAfter] = useState<number | null>(null);
   if (report.at === null) throw new Error(`实例 ${inst.id} 的崩溃报告缺少崩溃时刻`);
   const labels = report.diagnoses.map((d) => crashCategoryLabel(d.category));
@@ -84,16 +85,13 @@ export function SummaryCard({ inst, ops, view, report, crashActive, onTab, onRen
         </Appear>
         <div className={styles.crashHead}>
           <EmptyArt scene={manual ? "charm" : "error"} size={tier === "compact" ? 72 : 88} />
-          <div className={styles.crashText}>
+          {/* 扫描文件展开收起时，下面的启动提醒滑过去 */}
+          <div ref={textReflow} className={styles.crashText}>
             <span className={styles.crashEyebrow}>
               <span className={styles.dangerDot} aria-hidden="true" />
-              {report.exit_code_note === null ? (
-                CRASH_COPY.exitLine(relative, report.exit_code, null)
-              ) : (
-                <Tooltip content={EXIT_CODE_COPY[report.exit_code_note.kind].explain} wrap>
-                  <span tabIndex={0}>{CRASH_COPY.exitLine(relative, report.exit_code, report.exit_code_note)}</span>
-                </Tooltip>
-              )}
+              <Tooltip content={`${formatDate(report.at)} ${clock(report.at)}`} sub={report.exit_code_note === null ? undefined : EXIT_CODE_COPY[report.exit_code_note.kind].explain} wrap>
+                <span tabIndex={0}>{CRASH_COPY.exitLine(relative, report.exit_code, report.exit_code_note)}</span>
+              </Tooltip>
             </span>
             {manual ? (
               <h2 className={styles.crashTitle}>
@@ -106,16 +104,7 @@ export function SummaryCard({ inst, ops, view, report, crashActive, onTab, onRen
                 <span className={styles.soft}>{unique.length > 0 ? CRASH_PAGE_COPY.clueTail(unique) : CRASH_PAGE_COPY.noClueTail(CRASH_COPY.noClueExplain)}</span>
               </h2>
             )}
-            {report.log_path !== null && (
-              <span className={styles.crashPath}>
-                <Icon name="file" size={14} />
-                <code className={styles.path}>{report.log_path}</code>
-                <CopyButton text={report.log_path} label={CRASH_PAGE_COPY.copyPath} onCopy={copyText} feedbackMs={COPY_FEEDBACK_MS} />
-                <FolderButton ops={ops} target="session_logs" label={SETTINGS_COPY.open} size="sm" />
-              </span>
-            )}
-            <span className={styles.soft}>{`${formatDate(report.at)} ${clock(report.at)}`}</span>
-            {report.scanned_files.length > 0 && <ScannedFiles files={report.scanned_files} />}
+            <ScannedFiles files={report.scanned_files} logPath={report.log_path} ops={ops} />
             {report.warnings.length > 0 && <LaunchWarnings warnings={report.warnings} ops={ops} onTab={onTab} onRename={onRename} />}
           </div>
           <div className={styles.crashActions}>
@@ -153,28 +142,53 @@ function splitPath(path: string): { dir: string; file: string } {
   return { dir: path.slice(0, cut + 1), file: path.slice(cut + 1) };
 }
 
-function ScannedFiles({ files }: { files: readonly ScannedFile[] }) {
-  const { copyText } = useShell();
+function ScannedPath({ path }: { path: string }) {
+  const { dir, file } = splitPath(path);
   return (
-    <section className={styles.crashBlock} aria-label={CRASH_PAGE_COPY.scannedTitle}>
-      <span className={styles.crashBlockTitle}>{CRASH_PAGE_COPY.scannedTitle}</span>
-      <ul className={styles.scanList}>
-        {files.map((file) => {
-          const { dir, file: name } = splitPath(file.path);
-          return (
-            <li key={`${file.kind}:${file.path}`} className={styles.scanRow}>
-              <span className={styles.scanKind}>{CRASH_SOURCE_LABEL[file.kind]}</span>
-              <Tooltip content={<span className={styles.tipPath}>{file.path}</span>} wrap>
-                <code tabIndex={0} className={styles.scanPath}>
-                  <span className={styles.scanDir}>{dir}</span>
-                  <span className={styles.scanFile}>{name}</span>
-                </code>
-              </Tooltip>
-              <CopyButton text={file.path} label={CRASH_PAGE_COPY.copyScannedPath} onCopy={copyText} feedbackMs={COPY_FEEDBACK_MS} />
-            </li>
-          );
-        })}
-      </ul>
+    <Tooltip content={<span className={styles.tipPath}>{path}</span>} wrap>
+      <code tabIndex={0} className={styles.scanPath}>
+        <span className={styles.scanDir}>{dir}</span>
+        <span className={styles.scanFile}>{file}</span>
+      </code>
+    </Tooltip>
+  );
+}
+
+/** 只扫了会话日志时直接写它的路径；还扫了别的文件时收成一行，一键尝试不会被一串路径挤出首屏。 */
+function ScannedFiles({ files, logPath, ops }: { files: readonly ScannedFile[]; logPath: string | null; ops: InstanceOps }) {
+  const { copyText } = useShell();
+  const [open, setOpen] = useState(false);
+  const openLogs = <FolderButton ops={ops} target="session_logs" label={SETTINGS_COPY.open} size="sm" />;
+  if (files.every((file) => file.path === logPath)) {
+    if (logPath === null) return null;
+    return (
+      <span className={styles.crashPath}>
+        <Icon name="file" size={14} />
+        <ScannedPath path={logPath} />
+        <CopyButton text={logPath} label={CRASH_PAGE_COPY.copyPath} onCopy={copyText} feedbackMs={COPY_FEEDBACK_MS} />
+        {openLogs}
+      </span>
+    );
+  }
+  return (
+    <section className={styles.scanBlock} aria-label={CRASH_PAGE_COPY.scannedTitle}>
+      <Button variant="ghost" size="sm" className={styles.scanToggle} iconRight="chevron-down" iconRightFlipped={open} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        {CRASH_PAGE_COPY.scannedToggle(files.length)}
+      </Button>
+      <Appear>
+        {open && (
+          <ul key="files" className={styles.scanList}>
+            {files.map((file) => (
+              <li key={`${file.kind}:${file.path}`} className={styles.scanRow}>
+                <span className={styles.scanKind}>{CRASH_SOURCE_LABEL[file.kind]}</span>
+                <ScannedPath path={file.path} />
+                <CopyButton text={file.path} label={CRASH_PAGE_COPY.copyScannedPath} onCopy={copyText} feedbackMs={COPY_FEEDBACK_MS} />
+                {file.path === logPath && openLogs}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Appear>
     </section>
   );
 }

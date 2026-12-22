@@ -92,6 +92,7 @@ export const CRASH_PAGE_COPY = {
   matchedLineIn: (source, line) => `Matched log line · ${source}, line ${line}`,
   exitCodeLine: (code, hex) => `Exit code ${code} (${hex})`,
   scannedTitle: "Files scanned",
+  scannedToggle: (n) => (n === 1 ? "1 file scanned" : `${n} files scanned`),
   copyScannedPath: "Copy path",
   warningsTitle: "Warnings from this launch",
 

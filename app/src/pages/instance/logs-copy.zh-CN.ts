@@ -95,6 +95,7 @@ export const CRASH_PAGE_COPY = {
   matchedLineIn: (source: string, line: number) => `命中的日志行 · ${source} 第 ${line} 行`,
   exitCodeLine: (code: number, hex: string) => `退出码 ${code}（${hex}）`,
   scannedTitle: "参与扫描的文件",
+  scannedToggle: (n: number) => `参与扫描的文件 ${n} 个`,
   copyScannedPath: "复制路径",
   warningsTitle: "本次启动时的提醒",
 

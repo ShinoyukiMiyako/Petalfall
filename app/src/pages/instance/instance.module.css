@@ -1661,7 +1661,19 @@
   flex: none;
 }
 
-/* 摘要卡里的「参与扫描的文件」与「这次启动时的提醒」：三档都纵向堆叠在文字列里 */
+.scanBlock {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* 幽灵按钮的字按内边距往里缩，整颗往左挪回，与上面的标题左缘对齐 */
+.scanToggle {
+  align-self: flex-start;
+  margin-left: calc(var(--sk-space-12) * -1);
+}
+
+/* 摘要卡里的「这次启动时的提醒」：三档都纵向堆叠在文字列里 */
 .crashBlock {
   display: flex;
   flex-direction: column;
