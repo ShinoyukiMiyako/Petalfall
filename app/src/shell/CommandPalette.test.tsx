@@ -165,6 +165,41 @@ describe("命令面板", () => {
     expect(labels.some((l) => l?.startsWith("在发现中搜索"))).toBe(false);
   });
 
+  it("空查询：组标题写「最近游玩」；实例多于 5 个时组末给出总数并通往实例库，输入后标题恢复、入口收起", async () => {
+    const names = ["甲", "乙", "丙", "丁", "戊", "己", "庚"];
+    bootOverrides(ipc, { config, accounts: [accountDto()], instances: names.map((name, i) => instanceDto(name, { last_played_at: 100 + i })) });
+    await mount();
+    act(() => shell.openPalette());
+    await flush();
+    const first = () => {
+      const group = document.querySelector<HTMLElement>("[role='listbox'] [role='group']");
+      if (group === null) throw new Error("结果列表里没有分组");
+      return { label: group.getAttribute("aria-label"), rows: [...group.querySelectorAll<HTMLElement>("[role='option']")] };
+    };
+    expect(first().label).toBe(PALETTE_COPY.recentInstances);
+    expect(first().rows).toHaveLength(6);
+    expect(first().rows[0].textContent?.startsWith("庚")).toBe(true);
+    expect(first().rows[5].textContent).toBe(PALETTE_COPY.viewAllInstances(7));
+
+    type("甲");
+    expect(first().label).toBe(PALETTE_COPY.groups.instance);
+    expect(first().rows.map((row) => row.textContent?.startsWith("甲"))).toEqual([true]);
+
+    type("");
+    act(() => first().rows[5].click());
+    await flush();
+    expect(nav.route).toEqual({ page: "library" });
+  });
+
+  it("实例不多于 5 个时已全部列出，不给去看全部的入口", async () => {
+    const names = ["甲", "乙", "丙", "丁", "戊"];
+    bootOverrides(ipc, { config, accounts: [accountDto()], instances: names.map((name, i) => instanceDto(name, { last_played_at: 100 + i })) });
+    await mount();
+    act(() => shell.openPalette());
+    await flush();
+    expect(options().map((o) => o.textContent)).not.toContain(PALETTE_COPY.viewAllInstances(5));
+  });
+
   it.each<[string, "screenshots" | "resourcepacks" | "shaders"]>([
     ["截图", "screenshots"],
     ["resourcepacks", "resourcepacks"],
@@ -690,11 +725,11 @@ describe("命令面板的结果列表：后台变化让位，键入过滤整批�
     await mount();
     act(() => shell.openPalette());
     await flush();
-    expect(groups().map((g) => g.getAttribute("aria-label"))).not.toContain(PALETTE_COPY.groups.instance);
+    expect(groups().map((g) => g.getAttribute("aria-label"))).not.toContain(PALETTE_COPY.recentInstances);
 
     await reload(withInstances(["生存", 100], ["创造", 900]));
     const played = fades();
-    expect(played.map((p) => [p.el.getAttribute("role"), p.el.getAttribute("aria-label")])).toEqual([["group", PALETTE_COPY.groups.instance]]);
+    expect(played.map((p) => [p.el.getAttribute("role"), p.el.getAttribute("aria-label")])).toEqual([["group", PALETTE_COPY.recentInstances]]);
   });
 });
 

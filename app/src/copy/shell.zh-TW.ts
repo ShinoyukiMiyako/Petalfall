@@ -95,6 +95,8 @@ export const PALETTE_COPY = {
   inputLabel: "搜尋",
   placeholder: "搜尋實例、頁面與動作，或輸入資源名稱到探索頁搜尋",
   groups: { instance: "實例", jump: "前往", action: "動作", plugin: "外掛", account: "帳號", resource: "資源" },
+  recentInstances: "最近遊玩",
+  viewAllInstances: (count: number) => `在${PAGE_LABEL.library}中檢視全部 ${count} 個`,
   settingsSection: (section: string) => `${PAGE_LABEL.settings} · ${section}`,
   createInstance: "建立實例",
   resourceTabs: { screenshots: "螢幕擷圖", resourcepacks: "資源包", shaders: "光影" },

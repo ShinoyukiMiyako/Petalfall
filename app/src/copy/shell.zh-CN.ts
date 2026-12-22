@@ -79,7 +79,7 @@ export const ACCOUNT_COPY = {
   needsRelogin: "需要重新登录",
   menuLabel: "切换账户",
   manage: "管理账户",
-  manageHint: "添加微软、离线或外置登录账户，删除账户",
+  manageHint: "添加或删除账户",
   /** 游戏占着进程时切换账户，通知的正文：切到的是哪一类账户，下一次启动才用上。 */
   switchedNextLaunch: (kind: string) => `${kind}，下次启动生效`,
 } as const;
@@ -110,6 +110,9 @@ export const PALETTE_COPY = {
   inputLabel: "搜索",
   placeholder: "搜索实例、页面与操作，或输入资源名在发现页搜索",
   groups: { instance: "实例", jump: "跳转", action: "操作", plugin: "插件", account: "账户", resource: "资源" },
+  /** 查询为空时实例组的标题：此时只列最近游玩的几个。 */
+  recentInstances: "最近游玩",
+  viewAllInstances: (count: number) => `在${PAGE_LABEL.library}中查看全部 ${count} 个`,
   settingsSection: (section: string) => `${PAGE_LABEL.settings} · ${section}`,
   createInstance: "新建实例",
   resourceTabs: { screenshots: "截图", resourcepacks: "资源包", shaders: "光影" },

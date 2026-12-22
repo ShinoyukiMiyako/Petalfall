@@ -45,7 +45,7 @@ import { useChrome } from "./chrome";
 import styles from "./CommandPalette.module.css";
 import { PALETTE_COPY, SHELL_ACTION_ERROR, paletteKeywords } from "../copy/shell";
 import { useEscapeLayer, useFocusTrap, useOverlayRoot } from "./overlay";
-import { moveHighlight, normalizeQuery, rankPalette, type PaletteCandidate, type PaletteGroup } from "./palette";
+import { moveHighlight, normalizeQuery, rankPalette, RECENT_INSTANCE_LIMIT, type PaletteCandidate, type PaletteGroup } from "./palette";
 import { useNav, useShell } from "./shell";
 import { useRunner } from "./useRunner";
 
@@ -547,6 +547,23 @@ function usePaletteEntries(query: string, current: LaunchEntry | null): PaletteE
       navigates: true,
       run: goTo({ page: "discover", query: q }),
     });
+  } else {
+    const total = entries.filter((entry) => entry.group === "instance").length;
+    if (total > RECENT_INSTANCE_LIMIT) {
+      entries.push({
+        id: "library:all",
+        group: "instance",
+        label: PALETTE_COPY.viewAllInstances(total),
+        keywords: [],
+        lastPlayedAt: null,
+        viewAll: true,
+        icon: "arrow-right",
+        instance: null,
+        hint: null,
+        navigates: true,
+        run: goTo({ page: "library" }),
+      });
+    }
   }
   return entries;
 }
@@ -694,9 +711,9 @@ function PaletteBody({ query, onQuery, current, onExecute }: PaletteBodyProps) {
       </div>
       <div ref={attachList} id={listId} className={styles.list} role="listbox" aria-label={PALETTE_COPY.label}>
         {sections.map((section) => (
-          <div key={section.group} ref={groupFlow} className={styles.group} role="group" aria-label={groupLabel(section.group)}>
+          <div key={section.group} ref={groupFlow} className={styles.group} role="group" aria-label={groupLabel(section.group, query)}>
             <div className={styles.groupLabel} aria-hidden="true">
-              {groupLabel(section.group)}
+              {groupLabel(section.group, query)}
             </div>
             {section.items.map((entry) => {
               index += 1;
@@ -748,8 +765,9 @@ function PaletteBody({ query, onQuery, current, onExecute }: PaletteBodyProps) {
   );
 }
 
-function groupLabel(group: PaletteGroup): string {
-  return PALETTE_COPY.groups[group];
+/** 组标题。查询为空时实例组只列最近游玩的几个，标题写明这一点，不让人以为其余实例不存在。 */
+function groupLabel(group: PaletteGroup, query: string): string {
+  return group === "instance" && normalizeQuery(query) === "" ? PALETTE_COPY.recentInstances : PALETTE_COPY.groups[group];
 }
 
 /** 面板开着时后到的一行或一组：原地淡入。运行环境没有 Web Animations（组件测试的 jsdom）时直接出现。 */
