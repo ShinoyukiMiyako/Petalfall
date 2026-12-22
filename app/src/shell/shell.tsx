@@ -483,12 +483,14 @@ function ShellCore({ children }: { children: ReactNode }) {
     if (crashedHere !== null) actions.dismissSession(crashedHere);
   }, [actions, crashedHere]);
 
-  // 人已经在错误通知指向的页面上：要说的页面都说了，错误通知又不自动消失，留着只会挡住页面上的控件
+  // 人已经在错误通知指向的页面上：要说的页面都说了，错误通知又不自动消失，留着只会挡住页面上的控件。
+  // 崩溃通知放宽到同一实例的任何标签页：头图的提示与「上次崩溃」标签的角标在每个标签页都看得到
   const toasts = useLauncherSelector((s) => s.toasts);
   useEffect(() => {
+    const saidHere = (to: Route) => sameRoute(to, route) || (to.page === "instance" && to.tab === "crash" && route.page === "instance" && route.id === to.id);
     for (const toast of toasts) {
       const action = toast.action;
-      if (toast.tone === "error" && action !== undefined && "to" in action && sameRoute(action.to, route)) actions.dismissToast(toast.id);
+      if (toast.tone === "error" && action !== undefined && "to" in action && saidHere(action.to)) actions.dismissToast(toast.id);
     }
   }, [actions, route, toasts]);
 

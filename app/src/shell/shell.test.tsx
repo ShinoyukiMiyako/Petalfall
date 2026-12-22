@@ -1125,6 +1125,19 @@ describe("外壳：通知动作", () => {
     await flush();
     expect(launcher.state.toasts).toEqual([]);
   });
+
+  it("停在该实例的别的标签页时，它的崩溃通知收起；指向这个实例其他标签页的失败、别的实例的崩溃都留着", async () => {
+    await mount();
+    act(() => nav.go({ page: "instance", id: "生存", tab: "logs" }));
+    await flush();
+    act(() => {
+      launcher.actions.toast("error", "「生存」已崩溃", undefined, { action: { label: "查看诊断", to: { page: "instance", id: "生存", tab: "crash" } } });
+      launcher.actions.toast("error", "「生存」启动失败", undefined, { action: { label: "打开设置", to: { page: "instance", id: "生存", tab: "settings" } } });
+      launcher.actions.toast("error", "「创造」已崩溃", undefined, { action: { label: "查看诊断", to: { page: "instance", id: "创造", tab: "crash" } } });
+    });
+    await flush();
+    expect(launcher.state.toasts.map((t) => t.title)).toEqual(["「生存」启动失败", "「创造」已崩溃"]);
+  });
 });
 
 describe("外壳：窗口焦点", () => {
