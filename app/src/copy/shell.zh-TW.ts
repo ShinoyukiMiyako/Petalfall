@@ -160,7 +160,7 @@ export const DROP_COPY = {
   oneAtATimeBody: (name) => `整合包與存檔每次只能匯入一個，已開啟「${name}」`,
   refusedOne: (name) => `無法匯入「${name}」`,
   refusedSome: (count) => `${count} 個檔案無法匯入`,
-  noInstance: { title: "沒有可用的實例", body: "存檔、資源包、光影與資料包需要放入實例。請先建立實例" },
+  noInstance: { title: "沒有可用的實例", body: "模組、存檔、資源包、光影與資料包需要放入實例。請先建立實例" },
 } satisfies Copy<typeof zh.DROP_COPY>;
 
 export const LOCAL_FILE_COPY = {

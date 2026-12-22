@@ -183,7 +183,7 @@ export const DROP_COPY = {
   oneAtATimeBody: (name: string) => `整合包与存档每次只能导入一个，已打开「${name}」`,
   refusedOne: (name: string) => `无法导入「${name}」`,
   refusedSome: (count: number) => `${count} 个文件无法导入`,
-  noInstance: { title: "暂无可用的实例", body: "存档、资源包、光影与数据包需要放入实例。请先新建实例" },
+  noInstance: { title: "暂无可用的实例", body: "Mod、存档、资源包、光影与数据包需要放入实例。请先新建实例" },
 } as const;
 
 /**

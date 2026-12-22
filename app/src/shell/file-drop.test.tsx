@@ -682,6 +682,14 @@ describe("窗口级拖放：.zip 按内容分流", () => {
     expect(toastsNow()).toEqual([["warning", DROP_COPY.noInstance.title, DROP_COPY.noInstance.body]]);
   });
 
+  it("没有能放的实例时拖入 .jar 说的是同一条，正文列着 Mod", async () => {
+    bootOverrides(ipc, { instances: [] });
+    await mount();
+    await drop([JAR]);
+    expect(nav.route).toEqual({ page: "home" });
+    expect(toastsNow()).toEqual([["warning", "暂无可用的实例", "Mod、存档、资源包、光影与数据包需要放入实例。请先新建实例"]]);
+  });
+
   it("种类分属不止一处时一个都不处理，写明各是哪种", async () => {
     await mount();
     await drop([WORLD, CF_PACK, RES]);

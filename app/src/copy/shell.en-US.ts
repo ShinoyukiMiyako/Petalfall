@@ -160,7 +160,7 @@ export const DROP_COPY = {
   oneAtATimeBody: (name) => `Modpacks and worlds are imported one file at a time. Opened “${name}”`,
   refusedOne: (name) => `Can't import “${name}”`,
   refusedSome: (count) => (count === 1 ? "1 file can't be imported" : `${count} files can't be imported`),
-  noInstance: { title: "No instances available", body: "Worlds, resource packs, shader packs, and data packs go into an instance. Create an instance first" },
+  noInstance: { title: "No instances available", body: "Mods, worlds, resource packs, shader packs, and data packs go into an instance. Create an instance first" },
 } satisfies Copy<typeof zh.DROP_COPY>;
 
 export const LOCAL_FILE_COPY = {
