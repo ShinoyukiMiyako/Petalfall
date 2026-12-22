@@ -1058,6 +1058,11 @@
   gap: var(--sk-space-6);
 }
 
+/* 单独设置的几行外面隔着淡入用的一层，「游戏窗口」与「窗口分辨率」不是相邻兄弟，设置行自己的分隔线画不出来：画在这一层的上沿 */
+.windowOwn {
+  border-top: 1px solid var(--sk-line);
+}
+
 .resolutionInputs {
   display: flex;
   align-items: center;

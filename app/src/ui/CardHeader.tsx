@@ -1,5 +1,6 @@
 // 卡片头：[图标底座] [标题 / 副标题] [操作区]，单行对齐。
-// 操作区放小号图标按钮或小号按钮，最多 3 个，再多收进「更多」菜单。
+// 操作区放小号图标按钮、小号按钮或状态标签，一般不超过 3 个，次要的收进「更多」菜单；日志卡头全是图标按钮，放到 5 个。
+// 操作区不收缩也不折行，放得越多，标题与副标题越早截断。
 
 import { motion } from "framer-motion";
 import { useState, type ReactElement, type ReactNode } from "react";

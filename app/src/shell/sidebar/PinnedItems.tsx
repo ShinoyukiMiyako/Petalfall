@@ -6,7 +6,7 @@ import { InstanceAvatar } from "../../launch/InstanceAvatar";
 import { launchView, launchViewEqual, type LaunchView } from "../../launch/launchView";
 import { TOOLTIP_TIMING, fade, insertItemFade, springs } from "../../lib/motion";
 import { clamp } from "../../lib/util";
-import { shallowArrayEqual, type useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
+import { shallowArrayEqual, type useLauncherActions, useLauncherSelector, useRunningNow } from "../../state/launcher";
 import type { Route } from "../../state/route";
 import type { MenuOpenedBy } from "../../ui/Menu";
 import { Tooltip } from "../../ui/Tooltip";
@@ -362,8 +362,14 @@ export function PinItem({ ref: presenceRef, instance, index, enter, selected = f
   );
 }
 
-/** 名称提示的第二行：运行中的计时要每秒走，只在提示气泡显示时挂计时器。 */
+/** 第二行写的时长从哪一刻算起：运行中是这一局进入运行，就绪时是上次游玩；其余说法与此刻无关，不走表。 */
+function lineSince(view: LaunchView, instance: InstanceSummary): number | null {
+  if (view.kind === "running") return view.session.runningSince;
+  return view.kind === "ready" ? instance.lastPlayedAt : null;
+}
+
+/** 名称提示的第二行：只在提示气泡显示时挂计时器，按起点的整秒跳，与标题栏状态岛写的同一局时长一起换字。 */
 function PinLine({ view, instance }: { view: LaunchView; instance: InstanceSummary }) {
-  const now = useNow(1000);
+  const now = useRunningNow(lineSince(view, instance));
   return <span className={styles.pinLine}>{pinLine(view, instance, now)}</span>;
 }

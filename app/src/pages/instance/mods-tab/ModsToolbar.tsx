@@ -32,7 +32,7 @@ import type { BatchAction, ModList } from "./useModList";
 
 /** 筛选计数槽的定宽位数：整合包常有一两百个 Mod，按三位数留宽，数字到达或跨位数时分段不变宽。 */
 const FILTER_COUNT_DIGITS = 3;
-/** 「全部更新 · N」按两位数留宽：可更新到三位数极少见，留得更宽会让「检查更新」两侧空出一大截。 */
+/** 「全部更新 · N」至多按两位数留宽：可更新到三位数极少见，留得更宽会让「检查更新」两侧空出一大截。 */
 const UPDATE_COUNT_WIDEST = 99;
 /** 批量条「已选 N 个」按三位数留宽，与筛选计数同一口径。 */
 const BATCH_COUNT_WIDEST = 999;
@@ -173,6 +173,8 @@ export function ModsToolbar({ id, queryId, ops, list, report, openPreview }: Mod
   }, [batchShown]);
 
   const updateLabel = counts.outdated > 0 ? MODS_COPY.updateAll(counts.outdated) : MODS_COPY.checkUpdates;
+  // 可更新的个数不会超过列出来的 Mod 数，留宽只留到那里；列表还没读到时不知道有几个，按两位数留
+  const updateCountWidest = modsData === null ? UPDATE_COUNT_WIDEST : Math.min(modsData.length, UPDATE_COUNT_WIDEST);
   const hasBisectRecord = useHasBisectRecord(id);
   // 排查期间和查看结论时，即使原实例的 Mod 已被停用，也要能回到排查卡。
   const bisectReason = modsData !== null && counts.enabled < 2 && !hasBisectRecord ? MODS_COPY.bisectRequiresMods : undefined;
@@ -242,7 +244,7 @@ export function ModsToolbar({ id, queryId, ops, list, report, openPreview }: Mod
           <div className={styles.toolRight}>
             <IconButton icon="bug" size="sm" variant="secondary" label={MODS_COPY.bisect} disabledReason={bisectReason} onClick={() => go({ page: "instance", id, tab: "crash" })} />
             <FolderButton ops={ops} target="mods" label={MODS_COPY.openFolder} size="sm" variant="secondary" />
-            {/* 「检查更新」与「全部更新 · N」是同一个按钮换文案：按两位数留宽，查到更新时左边的文件夹按钮不被挤动；名称直接给当前这条 */}
+            {/* 「检查更新」与「全部更新 · N」是同一个按钮换文案：按 N 可能到的位数留宽，查到更新时左边的文件夹按钮不被挤动；名称直接给当前这条 */}
             <Button
               size="sm"
               icon="refresh"
@@ -252,7 +254,7 @@ export function ModsToolbar({ id, queryId, ops, list, report, openPreview }: Mod
               disabledReason={counts.outdated > 0 ? lock : checkReason}
               onClick={counts.outdated > 0 ? () => openPreview(null) : checkUpdates}
             >
-              <LabelSlot current={updateLabel} options={[MODS_COPY.checkUpdates, updateLabel, MODS_COPY.updateAll(UPDATE_COUNT_WIDEST)]} />
+              <LabelSlot current={updateLabel} options={[MODS_COPY.checkUpdates, updateLabel, MODS_COPY.updateAll(updateCountWidest)]} />
             </Button>
             <Button size="sm" icon="plus" onClick={() => go({ page: "discover", kind: "mod", forInstance: id })}>
               {MODS_COPY.addMod}
