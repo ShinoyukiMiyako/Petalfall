@@ -1088,6 +1088,15 @@ impl TextureService {
         let mut state = lock(&self.inner.state);
         state.thumbs.retain(|_, path| !removed.contains(path));
     }
+
+    /// 缓存目录清空之后，忘掉登记过的远程皮肤、披风与缩略图：表里指着的文件都没了，留着取图只会答「不见了」。
+    /// 再登记同一地址时照常重新下载。
+    pub fn forget_remote_images(&self) {
+        let mut state = lock(&self.inner.state);
+        state.skins.clear();
+        state.capes.clear();
+        state.thumbs.clear();
+    }
 }
 
 impl TextureService {

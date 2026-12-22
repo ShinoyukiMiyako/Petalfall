@@ -7,6 +7,7 @@ import { stubCanvas } from "../art/illustrations/test-canvas";
 import { INSTANCE_TAB_LABEL, PAGE_LABEL } from "../copy/flows";
 import { APP_NAME_EN } from "../lib/app-info";
 import { DEFAULT_APPEARANCE, AppearanceProvider } from "../state/appearance";
+import { cleanLauncherCache } from "../state/disk-usage";
 import type { FlowProps } from "../state/flows";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
 import { askPackGate, resetPackGate } from "../state/pack-gate";
@@ -19,6 +20,7 @@ import { CORE_EVENT } from "../ipc/tasks";
 import { bootOverrides, callsOf, emit, instanceDto, resetRecorder, settle } from "../test/launcher";
 import { Card } from "../ui/Card";
 import { Page } from "../ui/Page";
+import { useRemoteImage, type RemoteImageScope } from "../ui/remote-image";
 import { RichText } from "../ui/RichText";
 import { parseMarkdown } from "../ui/richtext-parse";
 import { AppShell, PAGE_PRELOAD_IDLE_TIMEOUT_MS, type AppShellProps, type ShellFlows } from "./AppShell";
@@ -567,6 +569,52 @@ describe("外壳布局", () => {
     act(() => detachBtn.click());
     await flush();
     expect(await pending).toBe("detach");
+  });
+});
+
+describe("远程图片", () => {
+  const ICON_URL = "https://cdn.modrinth.com/data/x/icon.webp";
+  const BODY_URL = "https://i.example.org/shot.png";
+
+  function Picture({ url, scope }: { url: string; scope: RemoteImageScope }) {
+    return <i data-picture={useRemoteImage(url, true, 64, scope).status} />;
+  }
+
+  let reopen: () => void;
+  function PicturePage() {
+    const [visit, setVisit] = useState(0);
+    reopen = () => setVisit((v) => v + 1);
+    return (
+      <div key={visit} data-page="home">
+        <Picture url={ICON_URL} scope="thumb" />
+        <Picture url={BODY_URL} scope="body" />
+      </div>
+    );
+  }
+
+  const shown = () => [...document.querySelectorAll<HTMLElement>("[data-picture]")].map((el) => el.dataset.picture);
+
+  it("看过的图再看不重新登记；清理启动器缓存之后再看，图标与配图都重新登记、照常显示", async () => {
+    vi.stubGlobal("fetch", async () => ({ ok: true, status: 200, blob: async () => new Blob() }));
+    vi.stubGlobal("createImageBitmap", async () => ({ width: 16, height: 16, close: () => undefined }));
+    ipc.overrides.set("thumb_register", () => "a".repeat(40));
+    ipc.overrides.set("body_image_register", () => "b".repeat(40));
+    ipc.overrides.set("clean_launcher_cache", () => ({ files: 2, bytes: 1024 }));
+    registry = createPageRegistry({ ...pageTable(loads, broken), home: async () => ({ default: PicturePage }) });
+    await registry.load("home");
+    await mount();
+    act(() => reopen());
+    await flush();
+    expect(shown()).toEqual(["ready", "ready"]);
+    expect(callsOf(ipc, "thumb_register")).toEqual([{ url: ICON_URL }]);
+    expect(callsOf(ipc, "body_image_register")).toEqual([{ url: BODY_URL }]);
+
+    await act(async () => void (await cleanLauncherCache()));
+    act(() => reopen());
+    await flush();
+    expect(shown()).toEqual(["ready", "ready"]);
+    expect(callsOf(ipc, "thumb_register")).toEqual([{ url: ICON_URL }, { url: ICON_URL }]);
+    expect(callsOf(ipc, "body_image_register")).toEqual([{ url: BODY_URL }, { url: BODY_URL }]);
   });
 });
 

@@ -65,7 +65,7 @@ export function getArtStatus(): ArtStatus {
 }
 
 /**
- * 换成新的材质状态。材质源或全景可用性有变化时先清掉所有取图缓存（失败结果也缓存着，
+ * 换成新的材质状态。材质源或全景可用性有变化时先让取图缓存失效（失败结果也缓存着，
  * 首次装好游戏后要重新取），再通知订阅者重绘，全程不需要重启。
  */
 export function setArtStatus(next: ArtStatus): void {
@@ -81,7 +81,7 @@ export function subscribeArtStatus(listener: () => void): () => void {
   return () => statusListeners.delete(listener);
 }
 
-/** 材质状态变化时要清空的缓存在这里登记。 */
+/** 材质状态变化时要失效的缓存在这里登记。 */
 export function onArtInvalidated(invalidate: () => void): () => void {
   invalidators.add(invalidate);
   return () => invalidators.delete(invalidate);
@@ -106,6 +106,11 @@ export function artUrl(path: string): string | null {
 /** 樱花林全景；本机没有该对象时返回 null。 */
 export function panoramaUrl(): string | null {
   return status.panorama ? `${texOrigin()}/panorama/0.png` : null;
+}
+
+/** 这个地址的图是不是从材质源读的。皮肤、披风与草稿的地址按来源或内容的哈希取名，换了材质源图也不变。 */
+export function fromArtSource(url: string): boolean {
+  return url.startsWith(`${texOrigin()}/art/`) || url.startsWith(`${texOrigin()}/panorama/`);
 }
 
 const SHA1_HEX = /^[0-9a-f]{40}$/;
@@ -161,15 +166,24 @@ export function thumbUrl(remoteUrl: string): string {
 
 // ---------------------------------------------------------------- 远程缩略图
 
+/** 各解析函数登记过的地址。 */
+const thumbRegistries = new Set<Map<string, Promise<string>>>();
+
+/** 后端的图片缓存清空之后调用：登记过的图已经删掉，下次取同一地址时重新登记、下载。 */
+export function forgetThumbs(): void {
+  for (const registered of thumbRegistries) registered.clear();
+}
+
 /**
  * 把资源平台、资讯接口给出的图片地址换成可以直接取图的地址：
- * - http(s)：先经后端登记（下载并写入磁盘缓存），再走协议的 /thumb/ 路径；同一地址只登记一次。
+ * - http(s)：先经后端登记（下载并写入磁盘缓存），再走协议的 /thumb/ 路径；同一地址只登记一次，直到 forgetThumbs。
  * - data:image/...：服务器列表协议返回的内嵌图标，不走缓存，原样使用。
  * - 协议自身的地址（例如后端给出的 jar 内 Mod 图标）：原样使用。
  * register 由外壳注入后端的登记命令；登记失败时抛出，并允许下次重试。
  */
 export function createThumbResolver(register: (remoteUrl: string) => Promise<unknown>): (url: string) => Promise<string> {
   const registered = new Map<string, Promise<string>>();
+  thumbRegistries.add(registered);
   // async：非法地址在 thumbUrl 里同步抛出，也统一表现为被拒绝的 Promise
   return async (url) => {
     if (url.startsWith("data:image/")) return url;

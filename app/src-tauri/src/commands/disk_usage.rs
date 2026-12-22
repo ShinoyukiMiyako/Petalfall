@@ -5,8 +5,8 @@
 //! `instance_busy`，清理期间这些事报 `game_dir_cleaning`；门面在占住之后按此刻的盘面重算哪些文件没人用。
 
 use petalfall_core::{
-    CleanupOutcome, DiskUsage, InstanceUsage, UnresolvedKind, UnresolvedReason, UnresolvedVersion,
-    UnusedFiles,
+    CleanupOutcome, DiskUsage, InstanceUsage, TextureService, UnresolvedKind, UnresolvedReason,
+    UnresolvedVersion, UnusedFiles,
 };
 use serde::Serialize;
 use tauri::State;
@@ -83,14 +83,15 @@ pub struct CleanCacheResultDto {
     pub bytes: u64,
 }
 
-/// 清理后重选材质源，避免继续引用已经移除的下载材质。
+/// 清理后忘掉登记过的远程图片、重选材质源，避免继续引用已经移除的图片与下载材质。
 #[tauri::command]
 pub async fn clean_launcher_cache(
     app: tauri::AppHandle,
     facade: State<'_, Facade>,
     locks: State<'_, InstanceLocks>,
+    textures: State<'_, TextureService>,
 ) -> Result<CleanCacheResultDto, CommandError> {
-    let outcome = clean_launcher_cache_with(&facade, &locks).await;
+    let outcome = clean_launcher_cache_with(&facade, &locks, &textures).await;
     crate::textures::refresh_on_success(&app, &outcome).await;
     outcome
 }
@@ -98,10 +99,12 @@ pub async fn clean_launcher_cache(
 async fn clean_launcher_cache_with(
     facade: &Facade,
     locks: &InstanceLocks,
+    textures: &TextureService,
 ) -> Result<CleanCacheResultDto, CommandError> {
     let snapshot = facade.snapshot().await;
     let _sweep = locks.in_dir(snapshot.game_dir()).sweep()?;
     let result = snapshot.clean_launcher_cache().await?;
+    textures.forget_remote_images();
     Ok(CleanCacheResultDto {
         files: result.files,
         bytes: result.bytes,
@@ -256,6 +259,7 @@ mod tests {
     async fn cache_cleanup_waits_for_games_installs_and_moves() {
         let env = Env::new();
         let locks = InstanceLocks::default();
+        let textures = env.facade.snapshot().await.texture_service();
         let retry = env.put(".petalfall/modpacks/retry/file", b"zip");
         for activity in [
             InstanceActivity::Running,
@@ -266,13 +270,13 @@ mod tests {
                 .in_dir(&env.game_dir())
                 .acquire("生存", activity)
                 .unwrap();
-            let err = clean_launcher_cache_with(&env.facade, &locks)
+            let err = clean_launcher_cache_with(&env.facade, &locks, &textures)
                 .await
                 .unwrap_err();
             assert_eq!(err.code, code::INSTANCE_BUSY);
             assert!(exists(&retry));
         }
-        let done = clean_launcher_cache_with(&env.facade, &locks)
+        let done = clean_launcher_cache_with(&env.facade, &locks, &textures)
             .await
             .unwrap();
         assert_eq!(
@@ -280,6 +284,33 @@ mod tests {
             json!({"files": 1, "bytes": 3})
         );
         assert!(!exists(&retry));
+    }
+
+    /// 清理连同登记过的图标文件一起删掉，登记也要忘掉：旧键答「没有登记过」，不再指着已删的文件。
+    #[tokio::test]
+    async fn cache_cleanup_forgets_registered_icons() {
+        let env = Env::new();
+        let textures = env.facade.snapshot().await.texture_service();
+        let url = "https://cdn.modrinth.com/data/AANobbMI/icon.png";
+        let thumbs = env.dir.path().join("cache").join("thumbs");
+        std::fs::create_dir_all(&thumbs).unwrap();
+        // 文件名是上面这个地址的 SHA-1：缓存里已有这张图，登记不联网
+        let icon = thumbs.join("1d1788f7602c5c6bb1a7c064876c66731b2a0246");
+        std::fs::write(&icon, b"\x89PNG\r\n\x1a\n").unwrap();
+        let key = textures.thumb_register(url).await.unwrap();
+        assert!(exists(&icon));
+
+        clean_launcher_cache_with(&env.facade, &InstanceLocks::default(), &textures)
+            .await
+            .unwrap();
+
+        assert!(!exists(&icon));
+        match textures.respond(&format!("/thumb/{key}"), None).await {
+            petalfall_core::TexResponse::NotFound(reason) => {
+                assert!(reason.contains("没有登记过"), "{reason}")
+            }
+            other => panic!("期望 404，得到 {other:?}"),
+        }
     }
 
     /// 界面拿到的形状：实例、各项字节数与可清理的文件；有版本推不出用到的文件时可清理为 null、列出这些版本。
