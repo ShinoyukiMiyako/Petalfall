@@ -158,12 +158,15 @@ function button(name: string): HTMLButtonElement {
   return found;
 }
 
-/** 主按钮：「更新到…」或「换到…」。 */
-function planButton(): HTMLButtonElement {
-  const found = buttons().find((b) => {
+/** 主按钮：「更新到…」或「换到…」；选的就是当前版本时没有。 */
+const findPlanButton = () =>
+  buttons().find((b) => {
     const slot = b.querySelector("[data-current]");
     return slot !== null && /^(更新到|换到) /.test(textOf(slot));
   });
+
+function planButton(): HTMLButtonElement {
+  const found = findPlanButton();
   if (found === undefined) throw new Error("整合包卡里没有主按钮");
   return found;
 }
@@ -340,15 +343,19 @@ describe("Modrinth 整合包卡", () => {
     expect(planned.map((t) => [t.version.version_id, t.same_line, t.newer])).toEqual([["fo-650", true, true]]);
   });
 
-  it("已是最新：状态行写已是最新版本，默认选中当前版本，主按钮带原因禁用", async () => {
+  it("已是最新：状态行写已是最新版本，默认选中当前版本，不画主按钮；选了别的版本才出现，选回来又收起", async () => {
     ipc.overrides.set("check_modpack_update", () => modpackUpdateCheckDto({ newer: null }));
     await mount();
     expect(statusText()).toBe(MODPACK_CARD_COPY.upToDate);
-    expect(shownLabel(planButton())).toBe("换到 6.4.1");
-    expect(planButton().getAttribute("aria-disabled")).toBe("true");
-    expect(await reasonOf(planButton())).toBe(MODPACK_CARD_COPY.sameVersion);
-    await click(planButton());
-    expect(planned).toEqual([]);
+    expect(textOf(versionSelect())).toContain("6.4.1");
+    expect(findPlanButton()).toBeUndefined();
+
+    await click(versionSelect());
+    await click(option("6.3.0"));
+    expect(shownLabel(planButton())).toBe("换到 6.3.0");
+    await click(versionSelect());
+    await click(option("6.4.1"));
+    expect(findPlanButton()).toBeUndefined();
   });
 
   it("离线：状态行写无法连接 Modrinth、不写检查时刻，旁边给重试，重试再查一次", async () => {

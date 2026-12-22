@@ -190,13 +190,18 @@ describe("默认选中与主按钮", () => {
     expect(planLabelOptions([], "换到 6.4.1")).toEqual(["换到 6.4.1"]);
   });
 
-  it("选的是当前版本时禁用并写已是当前版本；实例挡着时先写挡着的原因", () => {
-    expect(planButton(choiceOf(choices, "fo-650"), undefined)).toEqual({ label: "更新到 6.5.0", disabledReason: undefined });
-    expect(planButton(choiceOf(choices, "fo-641"), undefined)).toEqual({ label: "换到 6.4.1", disabledReason: MODPACK_CARD_COPY.sameVersion });
-    expect(planButton(choiceOf(choices, "fo-650"), "实例正忙")).toEqual({ label: "更新到 6.5.0", disabledReason: "实例正忙" });
-    // 只为当前版本补进来的一项同样禁用
-    const own = choiceOf(versionChoices(status, undefined, null), "fo-641");
-    expect(planButton(own, undefined).disabledReason).toBe(MODPACK_CARD_COPY.sameVersion);
+  it("主按钮的候选不算当前版本那项：它最长也不占宽度", () => {
+    const longCurrent = listed("fo-641", "6.4.1-hotfix-2026.10", "2026-10-25T00:00:00Z", { current: true, newer: false });
+    expect(planLabelOptions(versionChoices(status, undefined, [VERSIONS[2], longCurrent]), "更新到 6.5.0")).toEqual(["更新到 6.5.0"]);
+  });
+
+  it("选的是当前版本时不画主按钮，实例挡着也一样；选了别的版本时带上挡着的原因", () => {
+    expect(planButton(choiceOf(choices, "fo-650"), undefined)).toEqual({ label: "更新到 6.5.0", target: VERSIONS[2], disabledReason: undefined });
+    expect(planButton(choiceOf(choices, "fo-650"), "实例正忙")).toEqual({ label: "更新到 6.5.0", target: VERSIONS[2], disabledReason: "实例正忙" });
+    expect(planButton(choiceOf(choices, "fo-641"), undefined)).toBeNull();
+    expect(planButton(choiceOf(choices, "fo-641"), "实例正忙")).toBeNull();
+    // 只为当前版本补进来的一项同样不画
+    expect(planButton(choiceOf(versionChoices(status, undefined, null), "fo-641"), undefined)).toBeNull();
   });
 
   it("更新与回滚依次看实例的锁、未完成、关了版本隔离", () => {

@@ -44,7 +44,7 @@ export interface VersionChoice {
   sameLine: boolean;
   current: boolean;
   newer: boolean;
-  /** 选定后交给 onPlan 的那一条；只为当前版本补进来的一项没有（选中它时主按钮禁用）。 */
+  /** 选定后交给 onPlan 的那一条；只为当前版本补进来的一项没有（选中它时不画主按钮）。 */
   target: ModpackVersionDto | null;
 }
 
@@ -168,10 +168,10 @@ function labelWeight(text: string): number {
 
 /**
  * 主按钮换字时叠在同一格里的候选：此刻这条与估算最宽的一条。整合包的版本可达上百个，不必每条都叠进按钮里，
- * 宽度取两者中较宽的，换选项时按钮不变宽。
+ * 宽度取两者中较宽的，换选项时按钮不变宽。当前版本那项不画主按钮，不占宽度。
  */
 export function planLabelOptions(choices: readonly VersionChoice[], current: string): string[] {
-  const widest = choices.map(planLabel).reduce((a, b) => (labelWeight(b) > labelWeight(a) ? b : a), current);
+  const widest = choices.filter((c) => !c.current).map(planLabel).reduce((a, b) => (labelWeight(b) > labelWeight(a) ? b : a), current);
   return [...new Set([current, widest])];
 }
 
@@ -188,10 +188,10 @@ export function finishBlockReason(ops: Pick<InstanceOps, "modpackUpdateReason">,
   return inst.isolated === false ? MODPACK_CARD_COPY.notIsolated : undefined;
 }
 
-/** 主按钮：文案按所选版本，选的是当前版本时禁用。 */
-export function planButton(choice: VersionChoice, blocked: string | undefined): { label: string; disabledReason: string | undefined } {
-  const same = choice.current || choice.target === null;
-  return { label: planLabel(choice), disabledReason: blocked !== undefined ? blocked : same ? MODPACK_CARD_COPY.sameVersion : undefined };
+/** 主按钮：文案按所选版本，点了把 target 交给 onPlan。选的就是当前版本时没有可换的，不画（null）。 */
+export function planButton(choice: VersionChoice, blocked: string | undefined): { label: string; target: ModpackVersionDto; disabledReason: string | undefined } | null {
+  if (choice.current || choice.target === null) return null;
+  return { label: planLabel(choice), target: choice.target, disabledReason: blocked };
 }
 
 // ---------------------------------------------------------------- 「更新」一行

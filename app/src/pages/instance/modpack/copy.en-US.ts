@@ -45,7 +45,6 @@ export const MODPACK_CARD_COPY = {
   optionCurrent: "Current version",
   updateTo: (version: string) => `Update to ${version}`,
   switchTo: (version: string) => `Switch to ${version}`,
-  sameVersion: "Already on this version",
   rollback: "Go back to the previous version",
   rollbackTo: (version: string) => `Go back to ${version}`,
   history: "Update history",

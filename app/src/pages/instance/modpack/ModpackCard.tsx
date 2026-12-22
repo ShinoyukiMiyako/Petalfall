@@ -348,12 +348,11 @@ function CheckedAt({ at }: { at: number }) {
   return MODPACK_CARD_COPY.checkedAt(formatRelative(at, now));
 }
 
-/** 操作行的骨架：目标版本下拉、主按钮与更新记录按钮，与真实控件同高。 */
+/** 操作行的骨架：目标版本下拉与更新记录按钮，与真实控件同高。主按钮要等检查结果才知道有没有，不占位。 */
 function ActionsSkeleton() {
   return (
     <div className={styles.actions}>
       <Skeleton shape="block" width={112} height={30} radius="sm" />
-      <Skeleton shape="block" width={104} height={30} radius="sm" />
       <span className={styles.spacer} />
       <Skeleton shape="block" width={88} height={30} radius="sm" />
     </div>
@@ -375,7 +374,7 @@ interface VersionActionsProps {
   onRollback(): void;
 }
 
-/** 目标版本下拉与「更新到…」「换到…」，「回到上一版」（有上一版时）与「更新记录」。 */
+/** 目标版本下拉与「更新到…」「换到…」（选的不是当前版本时），「回到上一版」（有上一版时）与「更新记录」。 */
 function VersionActions({ inst, ops, status, check, versions, requestedVersion, onWant, onPlan, onOpenHistory, onRollback }: VersionActionsProps) {
   const [picked, setPicked] = useState<string | null>(requestedVersion === null ? null : requestedVersion.versionId);
   const [prevRequested, setPrevRequested] = useState<ModpackVersionRequest | null>(requestedVersion);
@@ -406,20 +405,22 @@ function VersionActions({ inst, ops, status, check, versions, requestedVersion, 
             ariaLabel={MODPACK_CARD_COPY.versionLabel}
           />
         </span>
-        {choice !== null && plan !== null && (
-          <Button
-            size="sm"
-            icon="download"
-            disabledReason={plan.disabledReason}
-            onClick={() => {
-              if (choice.target === null) throw new Error(`版本 ${choice.versionId} 是补进来的当前版本，主按钮应已禁用`);
-              if (hashMismatch) return;
-              onPlan(choice.target, activeRequest?.packHash ?? null);
-            }}
-          >
-            <LabelSlot current={plan.label} options={planLabelOptions(choices, plan.label)} />
-          </Button>
-        )}
+        <Appear itemClassName={styles.planItem}>
+          {plan !== null && (
+            <Button
+              key="plan"
+              size="sm"
+              icon="download"
+              disabledReason={plan.disabledReason}
+              onClick={() => {
+                if (hashMismatch) return;
+                onPlan(plan.target, activeRequest?.packHash ?? null);
+              }}
+            >
+              <LabelSlot current={plan.label} options={planLabelOptions(choices, plan.label)} />
+            </Button>
+          )}
+        </Appear>
         <span className={styles.spacer} />
         {target !== null && (
           <RollbackButton label={MODPACK_CARD_COPY.rollbackTo(versionName(target.version))} disabledReason={blocked} onClick={onRollback} />
