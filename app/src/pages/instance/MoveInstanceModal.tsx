@@ -272,6 +272,8 @@ function MovePreview({ preview, stale, busy, pinned, onRename }: { preview: Move
   const reflow = useReflow<HTMLDivElement>();
   const blocked = preview.blockers.length > 0;
   const nameTaken = preview.blockers.some((b) => b.kind === "name_taken");
+  // 只有一条时原因直接写进说明块：块里只写「当前无法移动」、原因另起一行提醒，会读成轻重不同的两件事
+  const soleReason = preview.blockers.length === 1 ? moveBlockerReason(preview.blockers[0]) : null;
   return (
     <div ref={reflow} className={styles.preview} data-stale={stale || undefined} aria-busy={busy || undefined}>
       {/* 存档、Mod 和游戏设置不跟着走是点「移动实例」之前必须看到的：排在摘要之前，矮窗口里主体不滚动也露得出来 */}
@@ -285,6 +287,7 @@ function MovePreview({ preview, stale, busy, pinned, onRename }: { preview: Move
             key="blocked"
             tone="danger"
             announce
+            fullText={soleReason !== null}
             action={
               nameTaken ? (
                 <Button variant="ghost" size="sm" onClick={onRename}>
@@ -293,14 +296,14 @@ function MovePreview({ preview, stale, busy, pinned, onRename }: { preview: Move
               ) : undefined
             }
           >
-            {MOVE_COPY.blockedTitle}
+            {soleReason === null ? MOVE_COPY.blockedTitle : soleReason}
           </Callout>
         ) : (
           <Callout key="volume" tone="info">
             {preview.same_volume ? MOVE_COPY.sameVolume : MOVE_COPY.crossVolume}
           </Callout>
         )}
-        {blocked && (
+        {blocked && soleReason === null && (
           <ul key="blockers" className={styles.blockers} aria-label={MOVE_COPY.blockedTitle}>
             {preview.blockers.map((blocker) => (
               <li key={blocker.kind}>
