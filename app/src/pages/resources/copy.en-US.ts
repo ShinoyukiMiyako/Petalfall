@@ -60,7 +60,7 @@ export const GLOBAL_SHOTS_COPY = {
   emptyTitle: "No screenshots yet",
   emptyBody: "Press F2 in game to take a screenshot and it will show up here automatically.",
   filteredEmptyTitle: "No screenshots from this source",
-  filteredEmptyBody: "Pick another instance or switch back to “All sources”.",
+  filteredEmptyBody: "Choose another source, or view other screenshots under “All sources”.",
   showAllSources: "Show all sources",
   viewerLabel: (fileName: string) => `View screenshot ${fileName}`,
   prevShot: "Previous screenshot",
