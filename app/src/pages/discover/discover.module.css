@@ -356,8 +356,8 @@
   z-index: 2;
 }
 
-/* 强调与成功两种标签的底是半透明的，整合包的预览图深浅不一，压在上面读不清：有图时垫一层表面色 */
-.band:has(> [data-source="remote"]) :is(.kindTag, .installedTag) > [data-tone] {
+/* 强调与成功两种标签的底是半透明的：预览图深浅不一，没有图时底纹花瓣会从标签后面透出来，都读不清，一律垫表面色 */
+.band :is(.kindTag, .installedTag) > [data-tone] {
   background-color: var(--sk-surface);
 }
 

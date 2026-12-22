@@ -144,6 +144,12 @@ describe("Cover", () => {
     expect(left).toEqual(["138", "244", "162", "277"]);
   });
 
+  it("petalsClearLeft：底纹花瓣让开左侧文字区", () => {
+    view = render(<Cover hue={120} seed="inst-1" height={300} petalsClearLeft />);
+    const left = [...cover().querySelectorAll<SVGElement>("svg[data-glyph]")].map((p) => p.style.getPropertyValue("--px"));
+    expect(left).toEqual(["199", "220", "204", "226"]);
+  });
+
   it("art 形态不加压暗：shade 只对媒体生效", () => {
     view = render(<Cover hue={120} seed="inst-1" height={62} shade="left" />);
     expect(cover().dataset.source).toBe("art");

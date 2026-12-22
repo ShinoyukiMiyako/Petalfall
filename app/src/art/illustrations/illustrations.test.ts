@@ -206,6 +206,18 @@ describe("封面花瓣散布", () => {
       }
     }
   });
+
+  it("让开左侧时只把 x 收进 [176, 232)：色调、高低与左右次序和不让开时一致", () => {
+    expect(coverPetals("inst-1", true)).toEqual([
+      { glyph: "P2", tone: "deep", x: 199, y: 35 },
+      { glyph: "P3", tone: "light", x: 220, y: 38 },
+      { glyph: "P4", tone: "light", x: 204, y: 67 },
+      { glyph: "P5", tone: "mid", x: 226, y: 58 },
+    ]);
+    for (let i = 0; i < 200; i++) {
+      for (const p of coverPetals(`seed-${i}`, true)) expect(p.x >= 176 && p.x < 232 && Number.isInteger(p.x)).toBe(true);
+    }
+  });
 });
 
 describe("coverRect", () => {

@@ -196,7 +196,7 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
   const card = (
     <Card padding="none" clip selected={current} className={styles.card}>
       <div className={styles.coverArea}>
-        {/* 只压暗下沿的版本号：顶上的标签与图钉不在压暗区里，卡面是平铺或图片时由样式给它们垫表面色 */}
+        {/* 只压暗下沿的版本号：顶上的标签与图钉不在压暗区里，由样式垫表面色（标签一直垫，图钉只在平铺或图片上垫） */}
         <Cover hue={cover.hue} seed={id} height={CARD_COVER_HEIGHT} {...backdrop} shade="bottom" className={styles.cover} />
         <div className={styles.coverOverlay}>
           <div className={styles.coverTop}>

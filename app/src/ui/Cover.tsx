@@ -51,6 +51,8 @@ export interface CoverProps {
   identity?: { instanceId: string; cover: InstanceCover } | null;
   /** 远程图或材质平铺上放文字时的压暗区：下方 42% 或左侧 55%。 */
   shade?: "bottom" | "left" | null;
+  /** 左侧压着标题：底纹花瓣让开左侧文字区，不夹进字里。 */
+  petalsClearLeft?: boolean;
   /** 解码后的远程位图是否保留在常驻缓存（反复切换的大卡用，重挂或切页回来直接同步命中、不再重解与闪回）。 */
   retainBitmap?: boolean;
   /** 叠在卡面上的内容（标题等）。 */
@@ -71,7 +73,7 @@ export interface CoverProps {
  * 新的形态垫到最下面，旧的一层留在上面淡出，淡完才卸下，身份方块随之淡入。
  * 首帧就有的形态（平铺材质已在缓存里）不播淡入，跟着所在页面的入场走。
  */
-export function Cover({ hue, seed, height, remoteUrl = null, iconUrl = null, texture = null, identity = null, shade = null, retainBitmap = false, children, className }: CoverProps) {
+export function Cover({ hue, seed, height, remoteUrl = null, iconUrl = null, texture = null, identity = null, shade = null, petalsClearLeft = false, retainBitmap = false, children, className }: CoverProps) {
   const ref = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const iconCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -166,7 +168,7 @@ export function Cover({ hue, seed, height, remoteUrl = null, iconUrl = null, tex
       // 色相跟着这一层走：换了色相时旧的一层还是旧的颜色，新的一层盖上去
       return (
         <div key={id} className={styles.art} style={cssVars({ "--hue": face.hue })} {...marks}>
-          <CoverPattern hue={face.hue} seed={face.seed} className={styles.pattern} />
+          <CoverPattern hue={face.hue} seed={face.seed} clearLeft={petalsClearLeft} className={styles.pattern} />
         </div>
       );
     }

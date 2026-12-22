@@ -38,6 +38,12 @@ describe("骨架卡与结果卡逐行同高", () => {
   });
 });
 
+describe("结果卡色带上的标签", () => {
+  it("不分有没有预览图都垫表面色：没有图时底纹花瓣不从对勾与类型名后面透出来", () => {
+    expect(css).toMatch(/\n\.band :is\(\.kindTag, \.installedTag\) > \[data-tone\]\s*\{\s*background-color: var\(--sk-surface\);\s*\}/);
+  });
+});
+
 describe("说明行与工具条不被晚到的文字挤动", () => {
   it("「清除筛选」固定在行尾（计数槽的宽度由 LabelSlot 的候选撑出，见页面测试）", () => {
     expect(value(".infoCount", "display")).toBe("inline-block");
