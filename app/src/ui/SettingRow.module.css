@@ -47,6 +47,26 @@
   min-width: 0;
 }
 
+.row[data-stacked] {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sk-space-10);
+}
+
+/* 标题与说明字号不同，按基线对齐；说明放不下时整句落到标题下面 */
+.row[data-stacked] .text {
+  flex-flow: row wrap;
+  align-items: baseline;
+  gap: var(--sk-space-2) var(--sk-space-10);
+}
+
+.row[data-stacked] .control {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: var(--sk-space-8) var(--sk-space-10);
+  max-width: none;
+}
+
 :global([data-sk-tier="compact"]) .row[data-stack] {
   flex-direction: column;
   align-items: stretch;
