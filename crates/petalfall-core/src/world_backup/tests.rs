@@ -1865,6 +1865,125 @@ async fn global_operations_reject_unsafe_and_unindexed_archives() {
     assert_eq!(read_backup_index(&dir).await.unwrap().entries.len(), 2);
 }
 
+/// 目录联接不要管理员权限，玩家把备份挪到别的盘时就这样建。
+#[cfg(windows)]
+fn junction(link: &Path, target: &Path) {
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(target).unwrap();
+    let made = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+}
+
+/// 报错里的路径；不是读写错误就让测试挂掉。
+#[cfg(windows)]
+fn io_path<T: std::fmt::Debug>(result: Result<T>) -> PathBuf {
+    match result {
+        Err(CoreError::Base(petalfall_base::Error::Io { path, .. })) => path,
+        other => panic!("应报读写错误：{other:?}"),
+    }
+}
+
+/// `.petalfall` 或 `.petalfall/backups` 是联接时，列出、打开文件夹、导出与两种删除都照常，动的是联接指向的文件。
+#[cfg(windows)]
+#[tokio::test]
+async fn backups_moved_to_another_place_by_a_junction_still_work() {
+    for (link, inside) in [(".petalfall", "backups"), (r".petalfall\backups", "")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let pf = petalfall_at(tmp.path());
+        world(&isolated(&pf, "a"), "w", "w");
+        let moved = tmp.path().join("moved");
+        junction(&pf.game_dir().join(link), &moved);
+
+        let root = pf.ensure_world_backups_dir().await.unwrap();
+        assert_eq!(root, backups_root(&pf), "{link}");
+        let source = WorldScope::Instance("a".into());
+        indexed(&pf, &source, "w", &[1, 2, 3]).await;
+        let real = moved.join(inside).join("instances").join("a").join("w");
+        for (name, bytes) in [("1-auto.zip", b"one"), ("2-auto.zip", b"two")] {
+            write(&real.join(name), bytes);
+        }
+
+        let all = pf.list_all_world_backups().await.unwrap();
+        assert_eq!(all.worlds.len(), 1, "{link}");
+        assert_eq!(all.worlds[0].source, source);
+        assert_eq!(all.worlds[0].backups.len(), 3);
+
+        let dest = tmp.path().join("out.zip");
+        pf.export_world_backup_archive(&source, "w", "1-auto.zip", &dest)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"one");
+
+        let bin = RecordingDisposer::new(tmp.path().join("trash"));
+        pf.delete_world_backup("a", "w", "1-auto.zip", bin.clone())
+            .await
+            .unwrap();
+        pf.delete_source_world_backup(&source, "w", "2-auto.zip", bin.clone())
+            .await
+            .unwrap();
+        let dir = root.join("instances").join("a").join("w");
+        assert_eq!(
+            bin.seen(),
+            vec![dir.join("1-auto.zip"), dir.join("2-auto.zip")]
+        );
+        assert_eq!(zips_in(&real), Vec::<String>::new(), "{link}");
+        let left = read_backup_index(&real).await.unwrap().entries;
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].file, "3-auto.zip");
+    }
+}
+
+/// 备份根本身是联接也不放宽下面各级：实例目录、存档目录是联接时照样拒绝，联接指向的文件不动。
+#[cfg(windows)]
+#[tokio::test]
+async fn links_below_the_backups_root_are_still_refused() {
+    for level in ["instances", r"instances\a", r"instances\a\w"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let pf = petalfall_at(tmp.path());
+        let root = backups_root(&pf);
+        junction(&root, &tmp.path().join("moved"));
+        let elsewhere = tmp.path().join("elsewhere");
+        junction(&root.join(level), &elsewhere);
+        let source = WorldScope::Instance("a".into());
+        indexed(&pf, &source, "w", &[1]).await;
+        let zip = root.join(r"instances\a\w\1-auto.zip");
+        write(&zip, b"one");
+
+        let bin = RecordingDisposer::new(tmp.path().join("trash"));
+        let deleted = pf
+            .delete_source_world_backup(&source, "w", "1-auto.zip", bin.clone())
+            .await;
+        assert_eq!(io_path(deleted), root.join(level));
+        let dest = tmp.path().join("out.zip");
+        let exported = pf
+            .export_world_backup_archive(&source, "w", "1-auto.zip", &dest)
+            .await;
+        assert_eq!(io_path(exported), root.join(level));
+        assert!(bin.seen().is_empty());
+        assert!(!dest.exists());
+        assert_eq!(std::fs::read(&zip).unwrap(), b"one");
+    }
+}
+
+/// 联接指向的盘没接上时报错，不当成一份备份都没有。
+#[cfg(windows)]
+#[tokio::test]
+async fn a_junction_to_a_missing_place_is_an_error_instead_of_an_empty_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pf = petalfall_at(tmp.path());
+    let root = backups_root(&pf);
+    let moved = tmp.path().join("moved");
+    junction(&root, &moved);
+    std::fs::remove_dir(&moved).unwrap();
+    assert_eq!(io_path(pf.list_all_world_backups().await), root);
+    assert_eq!(io_path(pf.ensure_world_backups_dir().await), root);
+}
+
 fn listed(found: &RecoverableWorlds) -> Vec<(&str, WorldScope, bool, bool, u64)> {
     found
         .worlds
