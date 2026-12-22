@@ -35,6 +35,7 @@ const UPDATES_OFF = "已關閉自動更新";
 const SOURCE_BEHIND = "更新來源尚未同步";
 const LOCAL_MOD_REFUSED = "無法新增檔案：它不是可用的 .jar 檔案，或實例中已有此模組或同名檔案";
 const LOCAL_PACK_REFUSED = "無法新增檔案：它不是可用的資源包或光影，或已有同名檔案";
+const PACK_FOLDER_IS_POOL = "實例的套件資料夾就是共用池，請改為從共用池移除";
 const SIGNED_MANIFEST_INVALID = "整合包清單無效，無法套用";
 const WORLD_ENTRY_UNPACKABLE = "存檔中有無法打包的項目";
 
@@ -486,6 +487,14 @@ export const BACKEND_ERROR_TEXT = {
       shader: "光影模組尚未產生設定檔。請啟動一次遊戲後再切換光影",
     },
     "遊戲尚未產生設定檔。請啟動一次遊戲後重試",
+  ),
+  pack_folder_is_pool: byKind(
+    "kind",
+    {
+      resource_pack: withDetail({ instances: "names" }, ({ instances }) => `${listed(instances)}的資源包資料夾就是共用池，請改為從共用池移除`, PACK_FOLDER_IS_POOL),
+      shader: withDetail({ instances: "names" }, ({ instances }) => `${listed(instances)}的光影資料夾就是共用池，請改為從共用池移除`, PACK_FOLDER_IS_POOL),
+    },
+    PACK_FOLDER_IS_POOL,
   ),
   unsafe_file_name: withDetail({ platform: "text", file_name: "text" }, ({ platform, file_name }) => `${platform} 傳回了不安全的檔案名稱「${file_name}」`, "平台傳回了不安全的檔案名稱"),
   mod_file_unsupported: withDetail(

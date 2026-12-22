@@ -445,6 +445,36 @@ describe("挂载弹窗里共用包文件夹的实例", () => {
     expect(chip("丁")).toBe("丁· 未启用· 独立副本");
   });
 
+  it("共享池里文件夹形式的包不能选择使用的实例，后端只挂载 .zip", async () => {
+    const folder: GlobalPackItemDto = {
+      key: "dir:shared:旧材质",
+      file_name: "旧材质",
+      description: null,
+      icon: null,
+      is_dir: true,
+      size_bytes: 1024,
+      in_pool: true,
+      pool_file_name: "旧材质",
+      instances: [{ ...mount("丙", false), file_name: "旧材质" }],
+      reclaimable_bytes: 0,
+    };
+    ipc.overrides.set("list_global_packs", () => ({
+      items: [folder],
+      total_items: 1,
+      pooled_items: 1,
+      total_reclaimable_bytes: 0,
+      shared_folders: [],
+      unreadable: [],
+    }));
+    mountPage("resourcepacks");
+    await waitForFrames(() => {
+      expect(document.body.textContent).toContain("旧材质");
+    });
+    click(buttonWithText("选择使用的实例…"));
+    expect(buttonWithText("选择使用的实例…").getAttribute("aria-disabled")).toBe("true");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
   it("加入共享池时，来源所在的组默认勾选且不能取消", async () => {
     await openDialog(fourInstances(), [mount("甲", true)], [ROOT_GROUP], false);
     expect(checkedNames()).toEqual(["甲", "乙"]);

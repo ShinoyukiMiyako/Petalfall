@@ -93,7 +93,7 @@ fn any_running(group: &[WorkDir], running: &[String]) -> bool {
 impl PackPlan {
     /// 实例在扫描期间可能被改名或改了隔离设置，拿到占用后再确认一次。
     pub async fn validate_locations(&self, pf: &Petalfall) -> Result<()> {
-        for WorkDir { work, ids } in self.affected_dirs() {
+        for WorkDir { work, ids, .. } in self.affected_dirs() {
             for id in ids {
                 if pf.resolve_working_dir(id).await?.working_dir != *work {
                     return Err(invalid(format!("实例工作目录已改变：{id}")));
@@ -200,6 +200,18 @@ impl PackPlan {
         });
     }
 
+    /// 只从实例移除，池里的主文件留着。包文件夹就是共享池的实例做不到：移走的会是主文件，其他实例也不能再挂载它。
+    fn remove_from_instance(&mut self, entry: &Entry) -> Result<()> {
+        if entry.pooled() {
+            return Err(CoreError::PackFolderIsPool {
+                instances: entry.ids().cloned().collect(),
+                kind: self.kind,
+            });
+        }
+        self.remove(entry);
+        Ok(())
+    }
+
     async fn mount(
         &mut self,
         group: &[Entry],
@@ -215,6 +227,10 @@ impl PackPlan {
             .and_then(|e| e.file)
             .map(|f| f.id);
         for work in selected {
+            // 包进了池，这里就已经有了；再放一份会与池里的主文件撞名。
+            if self.dirs[work].iter().any(|dir| dir.pooled) {
+                continue;
+            }
             let mut found = false;
             for entry in group.iter().filter(|e| e.work == *work) {
                 found = true;
@@ -244,7 +260,7 @@ impl PackPlan {
                 .filter(|e| !e.pool() && !selected.contains(&e.work))
             {
                 // 独立副本在挂载列表里同样显示为已勾选，取消勾选就是要从实例里移除，不分是不是链接。
-                self.remove(entry);
+                self.remove_from_instance(entry)?;
             }
         }
         Ok(())
@@ -562,7 +578,10 @@ impl Petalfall {
                 .map(|t| t.instance_id.clone())
                 .collect::<Vec<_>>(),
         )?;
-        plan.dirs.retain(|w, _| selected.contains(w));
+        // 从池里移除时，包文件夹就是共享池的实例没点名也会一起失去这个包。
+        plan.dirs.retain(|w, group| {
+            selected.contains(w) || remove_from_pool && group.iter().any(|dir| dir.pooled)
+        });
         let groups = plan.scan(&selected, &[]).await?;
         let mut seen = HashSet::new();
         for target in targets {
@@ -574,18 +593,26 @@ impl Petalfall {
                 .find(|e| e.work == *work && e.name == target.file_name)
                 .ok_or_else(|| invalid("实例中的包不存在"))?;
             if seen.insert(entry.path(kind)) {
-                plan.remove(entry);
+                if remove_from_pool {
+                    plan.remove(entry);
+                } else {
+                    plan.remove_from_instance(entry)?;
+                }
             }
         }
         if remove_from_pool {
             let name = pool_name.ok_or_else(|| invalid("未指定共享包"))?;
             check_name(name)?;
+            // 有实例的包文件夹就是共享池时用实例那一条：文件是同一个，启用项随它一起清理，点名过的不再移第二次。
             let entry = groups
                 .iter()
                 .flat_map(|g| &g.entries)
-                .find(|e| e.pool() && e.name == name)
+                .filter(|e| (e.pool() || e.pooled()) && e.name == name)
+                .max_by_key(|e| e.pooled())
                 .ok_or_else(|| invalid("共享包不存在"))?;
-            plan.remove(entry);
+            if seen.insert(entry.path(kind)) {
+                plan.remove(entry);
+            }
         }
         Ok(plan)
     }

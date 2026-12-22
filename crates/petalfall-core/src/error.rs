@@ -79,6 +79,19 @@ pub enum CoreError {
         petalfall_instance::PackKind::Shader => "光影 Mod 尚未生成设置文件。请启动一次游戏后再切换光影",
     })]
     PackSettingsMissing { kind: petalfall_instance::PackKind },
+    /// 实例的包文件夹与共享池是同一个文件夹，单独从实例移除会移走池里的主文件。`instances` 是用着这个文件夹的全部实例。
+    #[error(
+        "「{}」的{}文件夹就是共享池，请改为从共享池移除",
+        instances.join("」、「"),
+        match kind {
+            petalfall_instance::PackKind::ResourcePack => "资源包",
+            petalfall_instance::PackKind::Shader => "光影",
+        }
+    )]
+    PackFolderIsPool {
+        instances: Vec<String>,
+        kind: petalfall_instance::PackKind,
+    },
     /// 请求安装的模组版本/文件在平台上不存在。
     #[error("平台 {platform} 上工程 {project_id} 未找到版本 {version_id}")]
     ModVersionNotFound {
