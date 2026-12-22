@@ -181,8 +181,12 @@ export function createResourceActions(store: StoreRuntime) {
       }
     },
     async removePack(instanceId, kind, fileName) {
-      await packsIpc.removePack(instanceId, kind, fileName);
-      store.instances.packFilesChanged(instanceId);
+      try {
+        await packsIpc.removePack(instanceId, kind, fileName);
+      } finally {
+        // 失败也重读：文件夹形式的包可能只移走了一部分，找不到文件时列表本来就是旧的
+        store.instances.packFilesChanged(instanceId);
+      }
       await store.fetchInstances();
       store.pushToast("info", TOAST_COPY.packRemoved(fileName));
     },

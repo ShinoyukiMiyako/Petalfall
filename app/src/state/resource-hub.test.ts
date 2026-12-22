@@ -52,7 +52,33 @@ function stale(keys: readonly string[]): string[] {
   return keys.filter((key) => resources.snapshot(key).status !== "ready");
 }
 
+/** 正开着的页面：订阅这些键，返回值给出至今重取过至少一次的那几个（不算首次读取）。 */
+async function watching(keys: readonly string[]): Promise<() => string[]> {
+  const reads = new Map(keys.map((key) => [key, 0]));
+  for (const key of keys) {
+    resources.subscribe(
+      key,
+      async () => {
+        reads.set(key, (reads.get(key) as number) + 1);
+        return reads.get(key);
+      },
+      () => undefined,
+    );
+  }
+  await settle();
+  expect([...reads.values()]).toEqual(keys.map(() => 1));
+  return () => keys.filter((key) => (reads.get(key) as number) > 1);
+}
+
 describe("实例里的资源包与光影变了", () => {
+  it("移除资源包中途失败：错误照常抛出，这个实例的列表与两份包的汇总重读", async () => {
+    ipc.overrides.set("remove_pack", () => Promise.reject(new IpcError("io", "文件正被占用")));
+    const refetched = await watching(["content:生存:packs", "pack-updates:生存", "content:创造:packs", ...HUB]);
+    await expect(store.actions.removePack("生存", "resource_pack", "faithful")).rejects.toMatchObject({ code: "io" });
+    await settle();
+    expect(refetched()).toEqual(["content:生存:packs", "pack-updates:生存", PACKS, SHADERS]);
+  });
+
   it("从发现页装好资源包：两份包的汇总重读，截图不动", async () => {
     await visited(HUB);
     ipc.overrides.set("install_resource", () => ({ resource_type: "resource_pack", world: null, file_name: "faithful.zip", replaced: [], active: false }));
