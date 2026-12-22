@@ -292,7 +292,8 @@ export const OVERVIEW_COPY = {
   modsUnit: "个",
   modsVanilla: "原版不加载 Mod",
   modsOutdated: (n: number) => `${n} 个有更新`,
-  modsLatest: "均为最新版本",
+  // 认不出来源、设为忽略更新的 Mod 也算查过、只是报不出更新，所以只说没发现，不说都是最新
+  modsLatest: "未发现可用更新",
   modsUnknown: "无法读取 Mod 数量",
   worldsUnit: "个",
   worldsSize: (bytes: number) => `共 ${formatBytes(bytes)}`,

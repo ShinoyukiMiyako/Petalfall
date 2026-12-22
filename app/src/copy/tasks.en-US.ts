@@ -292,7 +292,7 @@ export const FAILURE_REASON = {
 
 export const NEXT_LAUNCH_SUFFIX = " · Takes effect at next launch" satisfies Copy<typeof zh.NEXT_LAUNCH_SUFFIX>;
 
-export const ALL_MODS_LATEST = "All mods are up to date" satisfies Copy<typeof zh.ALL_MODS_LATEST>;
+export const ALL_MODS_LATEST = "No updates found" satisfies Copy<typeof zh.ALL_MODS_LATEST>;
 
 const TEMPLATE_SKIP_REASON: Readonly<Record<TemplateSkipReason, string>> = {
   disabled: `“Use default settings” for new instances is off in Settings > ${SETTINGS_SECTION_LABEL.game}`,

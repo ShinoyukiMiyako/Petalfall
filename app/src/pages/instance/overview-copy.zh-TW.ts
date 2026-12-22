@@ -255,7 +255,7 @@ export const OVERVIEW_COPY = {
   modsUnit: "個",
   modsVanilla: "原版不載入模組",
   modsOutdated: (n) => `${n} 個有更新`,
-  modsLatest: "均為最新版本",
+  modsLatest: "未發現可用的更新",
   modsUnknown: "無法讀取模組數量",
   worldsUnit: "個",
   worldsSize: (bytes) => `共 ${formatBytes(bytes)}`,

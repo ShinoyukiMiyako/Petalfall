@@ -334,7 +334,8 @@ export const FAILURE_REASON = {
 /** 目标实例正在运行时，任务完成 Toast 正文末尾追加。 */
 export const NEXT_LAUNCH_SUFFIX = "，下次启动生效";
 
-export const ALL_MODS_LATEST = "所有 Mod 均已是最新版本";
+/** 检查更新没有结果时的通知。认不出来源、设为忽略更新的 Mod 报不出更新，不能说所有 Mod 都是最新。 */
+export const ALL_MODS_LATEST = "未发现可用更新";
 
 /** 安装时没有套上默认设置的原因（通知正文）。 */
 const TEMPLATE_SKIP_REASON: Readonly<Record<TemplateSkipReason, string>> = {
