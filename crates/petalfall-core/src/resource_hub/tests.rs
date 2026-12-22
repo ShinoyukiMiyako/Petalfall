@@ -129,6 +129,125 @@ async fn timeline_groups_common_shots_and_orders_ties_by_name() {
     assert!(root.join("z.png").is_file());
 }
 
+#[cfg(windows)]
+fn junction(link: &Path, target: &Path) {
+    let status = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+/// 时间轴里每张图的文件名、归属实例与共用标记，按文件名排。
+#[cfg(windows)]
+fn owners(shots: &[GlobalScreenshot]) -> Vec<(&str, Vec<&str>, bool)> {
+    let mut owners: Vec<_> = shots
+        .iter()
+        .map(|s| {
+            let ids = s.instance_ids.iter().map(String::as_str).collect();
+            (s.file_name.as_str(), ids, s.shared)
+        })
+        .collect();
+    owners.sort();
+    owners
+}
+
+/// 截图目录联接到游戏目录之外：与没联接的一起列出，取图、定位、移至回收站都作用在联接指向的那份文件上。
+#[cfg(windows)]
+#[tokio::test]
+async fn screenshot_dirs_linked_outside_the_game_dir_work_like_any_other() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pf = setup(tmp.path(), true);
+    let pictures = tmp.path().join("pictures");
+    let common = tmp.path().join("common");
+    // 取图按文件头认格式，内容要有 JPEG 的开头
+    let image = b"\xff\xd8\xff\xe0a".as_slice();
+    put(&pictures.join("a.png"), image);
+    put(&pictures.join("keep.png"), b"keep");
+    put(&common.join("root.png"), b"root");
+    put(&pf.version_dir("b").join("screenshots/b.png"), b"b");
+    junction(&pf.version_dir("a").join("screenshots"), &pictures);
+    junction(&pf.game_dir().join("screenshots"), &common);
+
+    let textures = pf.texture_service();
+    let shots = pf.list_all_screenshots_with(&textures).await.unwrap();
+    assert_eq!(
+        owners(&shots),
+        [
+            ("a.png", vec!["a"], false),
+            ("b.png", vec!["b"], false),
+            ("keep.png", vec!["a"], false),
+            ("root.png", vec![], true),
+        ]
+    );
+    let linked = shots.iter().find(|s| s.file_name == "a.png").unwrap();
+    assert!(matches!(
+        textures
+            .respond(&format!("/shot/{}", linked.key), None)
+            .await,
+        crate::TexResponse::Found { body, .. } if body.as_slice() == image
+    ));
+
+    for (id, name, bytes) in [
+        (Some("a"), "a.png", image),
+        (None, "root.png", b"root".as_slice()),
+    ] {
+        let path = pf.global_screenshot_path(id, name).await.unwrap().unwrap();
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+    assert!(matches!(
+        pf.global_screenshot_path(Some("a"), "..\\pictures\\a.png")
+            .await,
+        Err(CoreError::InvalidResourceTarget(_))
+    ));
+
+    let items =
+        [(Some("a"), "a.png"), (None, "root.png")].map(|(id, name)| GlobalScreenshotTarget {
+            instance_id: id.map(Into::into),
+            file_name: name.into(),
+        });
+    assert_eq!(
+        pf.trash_global_screenshots(&items, Remove).await.unwrap(),
+        2
+    );
+    assert!(!pictures.join("a.png").exists());
+    assert!(!common.join("root.png").exists());
+    assert!(pictures.join("keep.png").is_file());
+}
+
+/// 整个 versions 联接到另一块盘时，每个隔离实例的截图目录都落在游戏目录之外。
+#[cfg(windows)]
+#[tokio::test]
+async fn screenshots_are_listed_when_the_versions_dir_is_linked_elsewhere() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pf = setup(tmp.path(), true);
+    put(&pf.version_dir("a").join("screenshots/a.png"), b"a");
+    put(&pf.version_dir("b").join("screenshots/b.png"), b"b");
+    let versions = pf.game_dir().join("versions");
+    let moved = tmp.path().join("other-drive");
+    fs::rename(&versions, &moved).unwrap();
+    junction(&versions, &moved);
+
+    let shots = pf.list_all_screenshots().await.unwrap();
+    assert_eq!(
+        owners(&shots),
+        [("a.png", vec!["a"], false), ("b.png", vec!["b"], false)]
+    );
+    let item = GlobalScreenshotTarget {
+        instance_id: Some("b".into()),
+        file_name: "b.png".into(),
+    };
+    assert_eq!(
+        pf.trash_global_screenshots(&[item], Remove).await.unwrap(),
+        1
+    );
+    assert!(!moved.join("b/screenshots/b.png").exists());
+    assert!(moved.join("a/screenshots/a.png").is_file());
+}
+
 #[tokio::test]
 async fn promote_keeps_alias_and_selection_then_unmount_updates_options() {
     let tmp = tempfile::tempdir().unwrap();
