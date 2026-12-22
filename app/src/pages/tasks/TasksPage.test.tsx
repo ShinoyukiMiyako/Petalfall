@@ -835,7 +835,8 @@ describe("下载任务页：进行中", () => {
     act(() => buttonIn(row("备份「旧世界」"), "重试").click());
     await flush();
     const labels = [...page().querySelectorAll('[role="progressbar"]')].map((bar) => bar.getAttribute("aria-label"));
-    expect(labels.filter((label) => label === "备份「旧世界」的进度")).toHaveLength(2);
+    // 通道里没有详情，任务名带上实例名
+    expect(labels.filter((label) => label !== null && label.includes("旧世界"))).toEqual(["生存 · 备份「旧世界」的进度", "备份「旧世界」的进度"]);
     expect(labels.filter((label) => label !== null && label.includes("下载进度"))).toEqual([]);
   });
 
@@ -891,6 +892,26 @@ describe("下载任务页：进行中", () => {
     expect(page().textContent).not.toContain("最近 48 秒无下载流量");
     await advance(1000);
     expect(page().textContent).toContain("最近 48 秒无下载流量");
+  });
+
+  it("曲线标出这段时间的峰值与时间范围；空闲着、还没有流量时整条不画", async () => {
+    const figures = () => [...page().querySelectorAll(`.${styles.chart}, .${styles.chartPeak}, .${styles.chartRange}`)].map((el) => (el.classList.contains(styles.chart) ? "曲线" : el.textContent));
+    // 有历史任务才有总览
+    bootOverrides(ipc, { journal: [HISTORY[1]] });
+    await mount();
+    expect(page().textContent).toContain("新任务开始后，此处将显示吞吐曲线");
+    expect(figures()).toEqual([]);
+
+    await act(() => launcher.actions.installJava(8));
+    await flush();
+    // 刚开始、还没有字节：有采样可画，峰值还没有
+    expect(figures()).toEqual(["曲线", "最近 48 秒"]);
+    const id = launcher.state.tasks.find((t) => t.status === "running")?.id;
+    act(() => emit(CORE_EVENT, { kind: "download", task_id: `${id}#1`, total: 10, finished: 2, bytes: 20 * MB, total_bytes: 612 * MB, speed: 12 * MB }));
+    await advance(1000);
+    act(() => emit(CORE_EVENT, { kind: "download", task_id: `${id}#1`, total: 10, finished: 3, bytes: 30 * MB, total_bytes: 612 * MB, speed: 3 * MB }));
+    await advance(1000);
+    expect(figures()).toEqual(["曲线", "峰值 12.0 MB/s", "最近 48 秒"]);
   });
 
   it("完成行：写几批的实际传输量累计，用时从开始运行算起，排队等待不算", async () => {

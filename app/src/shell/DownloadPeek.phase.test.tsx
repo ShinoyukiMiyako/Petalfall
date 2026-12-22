@@ -61,8 +61,11 @@ describe("快览里的分步任务", () => {
     if (entry === null || entry === undefined) throw new Error("找不到下载入口");
     act(() => entry.click());
     await flush();
+    // 详情行会换成第几步，实例名只能从标题里看到
+    const name = "新世界 · 安装 1.21.1";
+    expect(document.querySelector(`[title="${name}"]`)?.textContent).toBe(name);
     const bar = () => {
-      const el = document.querySelector<HTMLElement>(`[role="progressbar"][aria-label="${PEEK_COPY.rowProgress(task.title)}"]`);
+      const el = document.querySelector<HTMLElement>(`[role="progressbar"][aria-label="${PEEK_COPY.rowProgress(name)}"]`);
       if (el === null) throw new Error("快览里没有这个任务的进度条");
       return el;
     };

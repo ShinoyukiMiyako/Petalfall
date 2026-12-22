@@ -27,6 +27,8 @@ export const TASKS_COPY = {
     processed: "Processed",
     batchTotal: "Batch total",
     chartIdle: `No download traffic in the last ${THROUGHPUT_SAMPLES} seconds`,
+    chartRange: `Last ${THROUGHPUT_SAMPLES} seconds`,
+    chartPeak: (speed) => `Peak ${speed}`,
   },
 
   lanes: {

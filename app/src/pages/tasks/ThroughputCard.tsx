@@ -1,4 +1,4 @@
-// 吞吐卡：总进度环、当前总速度、剩余字节与时间、两枚小统计，以及贴在卡底的最近 N 秒吞吐曲线。
+// 吞吐卡：总进度环、当前总速度、剩余字节与时间、两枚小统计，以及卡片下部标着峰值与时间范围的最近 N 秒吞吐曲线。
 
 import { useId } from "react";
 import { formatBytes, formatSpeed } from "../../domain/format";
@@ -66,6 +66,8 @@ export function ThroughputCard({ overview, track, history, frame }: ThroughputCa
   const gradientId = `tasks-flow-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const chart = chartGeometry(history.map((s) => s.total), frame.ceiling);
   const active = overview.label !== "idle";
+  // 空闲时副行说的是「新任务开始后」才有曲线，窗口里又没有流量的话不留一条贴底的平线
+  const drawn = history.length > 0 && (active || chart.peak > 0);
 
   return (
     <Card clip className={styles.flow}>
@@ -80,20 +82,23 @@ export function ThroughputCard({ overview, track, history, frame }: ThroughputCa
         />
         <FlowFigures overview={overview} history={history} />
       </div>
-      <div className={styles.chart} style={CHART_SCROLL} aria-hidden="true">
-        {/* 每个新采样换一次键：画布从头滑起，最新的一点从右缘外滑进来 */}
-        <svg key={frame.seq} className={styles.chartPlot} viewBox={`0 0 ${PLOT_WIDTH} ${CHART_VIEW.height}`} preserveAspectRatio="none" focusable="false">
-          <defs>
-            <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0" className={styles.chartStopTop} />
-              <stop offset="1" className={styles.chartStopBottom} />
-            </linearGradient>
-          </defs>
-          <path d={chart.area} fill={`url(#${gradientId})`} />
-          <path d={chart.line} className={styles.chartLine} />
-        </svg>
-      </div>
-      {chart.idle && <span className={styles.chartIdle}>{TASKS_COPY.flow.chartIdle}</span>}
+      {drawn && (
+        <div className={styles.chart} style={CHART_SCROLL} aria-hidden="true">
+          {/* 每个新采样换一次键：画布从头滑起，最新的一点从右缘外滑进来 */}
+          <svg key={frame.seq} className={styles.chartPlot} viewBox={`0 0 ${PLOT_WIDTH} ${CHART_VIEW.height}`} preserveAspectRatio="none" focusable="false">
+            <defs>
+              <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" className={styles.chartStopTop} />
+                <stop offset="1" className={styles.chartStopBottom} />
+              </linearGradient>
+            </defs>
+            <path d={chart.area} fill={`url(#${gradientId})`} />
+            <path d={chart.line} className={styles.chartLine} />
+          </svg>
+        </div>
+      )}
+      {drawn && chart.peak > 0 && <span className={styles.chartPeak}>{TASKS_COPY.flow.chartPeak(formatSpeed(chart.peak))}</span>}
+      {(drawn || chart.idle) && <span className={styles.chartRange}>{chart.idle ? TASKS_COPY.flow.chartIdle : TASKS_COPY.flow.chartRange}</span>}
     </Card>
   );
 }

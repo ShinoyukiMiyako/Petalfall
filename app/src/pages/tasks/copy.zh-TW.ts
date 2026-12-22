@@ -27,6 +27,8 @@ export const TASKS_COPY = {
     processed: "已處理",
     batchTotal: "本批合計",
     chartIdle: `最近 ${THROUGHPUT_SAMPLES} 秒沒有下載流量`,
+    chartRange: `最近 ${THROUGHPUT_SAMPLES} 秒`,
+    chartPeak: (speed) => `峰值 ${speed}`,
   },
 
   lanes: {

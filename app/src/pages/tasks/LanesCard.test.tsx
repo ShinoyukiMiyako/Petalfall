@@ -93,6 +93,20 @@ it("换下的那份淡出途中任务被清除：沿用上一次读到的已完�
   expect(bar.getAttribute("aria-valuenow")).toBe("100");
 });
 
+it("同版本的几个新建实例：通道里、悬停提示与读屏名称都带上实例名", async () => {
+  ipc.overrides.set("install_version", () => new Promise(() => undefined));
+  for (const name of ["建筑创造", "和朋友联机"]) await act(() => store.actions.createInstance({ name, mcVersion: "1.21.1", loader: "vanilla", loaderVersion: null, cover: "grass" }));
+  await flush();
+  view = render(lanes(store.getState().tasks));
+  const names = [...view.container.querySelectorAll("ol > li [title]")].map((el) => [el.textContent, el.getAttribute("title")]);
+  expect(names).toEqual([
+    ["建筑创造 · 安装 1.21.1", "建筑创造 · 安装 1.21.1"],
+    ["和朋友联机 · 安装 1.21.1", "和朋友联机 · 安装 1.21.1"],
+  ]);
+  const labels = [...view.container.querySelectorAll('[role="progressbar"]')].map((el) => el.getAttribute("aria-label"));
+  expect(labels).toEqual(["建筑创造 · 安装 1.21.1 的进度", "和朋友联机 · 安装 1.21.1 的进度"]);
+});
+
 it("暂停着的通道写出「已暂停」，读屏名称也带上状态；继续后两处一起撤掉", async () => {
   await act(() => store.actions.installJava(8));
   await flush();
