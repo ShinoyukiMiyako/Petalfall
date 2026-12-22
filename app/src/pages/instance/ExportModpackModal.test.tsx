@@ -364,7 +364,7 @@ describe("导出整合包弹窗", () => {
     // 主按钮一开始就在底栏里，读到时不插进来把「取消」挤开
     const submit = button("导出整合包", dialog());
     expect(submit.getAttribute("aria-disabled")).toBe("true");
-    expect(await reasonOf(submit)).toBe("正在读取 Mod 与配置…");
+    expect(await reasonOf(submit)).toBe("正在读取 Mod 与配置");
     expect(readingBlock().closest("[data-pending]")).toBeNull();
     expect(readingStatus()).toBe(status);
     expect(status.textContent).toBe("正在读取 Mod 与配置…");
