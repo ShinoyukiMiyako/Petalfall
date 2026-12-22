@@ -98,23 +98,13 @@ export function gameDirectoryRefusalOf(error: unknown): GameDirectoryRefusal | n
   }
 }
 
-/** 单个来源实例导入前确认的查询 key：选中实例进入确认页前令其失效，按此刻盘面重读。 */
-export function foreignPreviewKey(source: ForeignInstanceRef): string {
-  return `foreign:preview:${JSON.stringify(source)}`;
-}
-
-/** foreign:preview:<JSON.stringify(source)> —— 导入前确认；source 为 null 时不请求。 */
-export function useForeignPreview(source: ForeignInstanceRef | null): ResourceResult<ForeignImportPreviewDto> {
-  return useResource(source === null ? null : foreignPreviewKey(source), async () => wordedImportPreview(await previewForeignImport(need(source))));
-}
-
-/** 批量确认里的一项：来源实例，及是否不算存档目录（共用游戏文件夹、存档随别的实例导入时）。 */
+/** 导入确认里的一项：来源实例，及是否不算存档目录（共用游戏文件夹、存档随别的实例导入时）。 */
 export interface ForeignBatchItem {
   source: ForeignInstanceRef;
   skipSaves: boolean;
 }
 
-/** 批量导入前确认的查询 key：进入批量确认前令其失效，按此刻盘面重读。 */
+/** 导入前确认的查询 key：进入确认页前令其失效，按此刻盘面重读。 */
 export function foreignBatchKey(items: readonly ForeignBatchItem[]): string {
   return `foreign:batch:${JSON.stringify(items)}`;
 }

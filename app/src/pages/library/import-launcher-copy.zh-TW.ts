@@ -12,7 +12,8 @@ const { prism, multimc, modrinth_app: modrinthApp, curseforge } = FOREIGN_LAUNCH
 export const IMPORT_LAUNCHER_COPY = {
   title: "從其他啟動器匯入",
 
-  readSettings: "讀取目前目錄的 PCL、HMCL 版本設定…",
+  readSettingsHint: "可讀取 PCL、HMCL 在目前遊戲目錄中儲存的版本設定。",
+  readSettings: "讀取版本設定…",
   pickFolder: "選擇資料夾…",
   pickFailed: "無法開啟選擇資料夾的對話方塊",
   readingFolder: (path: string) => `正在讀取 ${path}…`,
@@ -34,11 +35,12 @@ export const IMPORT_LAUNCHER_COPY = {
   /** 原因自己就是完整的一句（「無法解析」之类；导入不了的只有原因那一段，如「不支援載入器」），不再加前缀。 */
   broken: (reason: string) => reason,
 
-  profilesHint: "勾選要匯入的安裝設定，每個安裝設定將匯入為一個實例。",
+  profilesHint: "每個安裝設定將匯入為一個實例。",
   profileTitle: { latest_release: "最新版本", latest_snapshot: "最新快照", custom: "未命名的安裝設定" },
   profileMeta: (mcVersion: string, loader: string, folder: string) => `${mcVersion} · ${loader} · ${folder}`,
   defaultFolder: "預設遊戲資料夾",
   next: "下一步",
+  nextNeedsPick: "請先勾選要匯入的實例",
 
   name: "名稱",
   files: (files: number, bytes: number) => `將複製 ${formatCount(files)} 個檔案，共 ${formatBytes(bytes)}`,
@@ -69,7 +71,7 @@ export const IMPORT_LAUNCHER_COPY = {
   footNote: (launcher: string, mcVersion: string, loader: string) => `${launcher} · ${mcVersion} · ${loader}`,
   back: "返回",
   submit: "匯入為新實例",
-  batchFootNote: (launcher: string, n: number) => `${launcher} · ${n} 個安裝設定`,
+  batchFootNote: (launchers: readonly string[]) => launchers.join("、"),
   submitMany: (n: number) => `匯入為 ${n} 個實例`,
   started: (name: string) => `已開始匯入「${name}」`,
   startedMany: (n: number) => `已開始匯入 ${n} 個實例`,

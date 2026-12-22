@@ -12,7 +12,8 @@ const { prism, multimc, modrinth_app: modrinthApp, curseforge } = FOREIGN_LAUNCH
 export const IMPORT_LAUNCHER_COPY = {
   title: "Import from another launcher",
 
-  readSettings: "Read PCL or HMCL settings in this directory…",
+  readSettingsHint: "Version settings saved by PCL or HMCL in the current game directory can be read here.",
+  readSettings: "Read version settings…",
   pickFolder: "Choose folder…",
   pickFailed: "Couldn't open the folder picker",
   readingFolder: (path: string) => `Reading ${path}…`,
@@ -34,11 +35,12 @@ export const IMPORT_LAUNCHER_COPY = {
   /** 原因自己就是完整的一句（Couldn't parse …；导入不了的只有原因那一段，如 The loader … isn't supported），不再加前缀。 */
   broken: (reason: string) => reason,
 
-  profilesHint: "Select the installations to import. Each installation becomes a separate instance.",
+  profilesHint: "Each installation becomes a separate instance.",
   profileTitle: { latest_release: "Latest release", latest_snapshot: "Latest snapshot", custom: "Unnamed installation" },
   profileMeta: (mcVersion: string, loader: string, folder: string) => `${mcVersion} · ${loader} · ${folder}`,
   defaultFolder: "Default game folder",
   next: "Next",
+  nextNeedsPick: "Select the instances to import first",
 
   name: "Name",
   files: (files: number, bytes: number) => `${files === 1 ? "1 file" : `${formatCount(files)} files`} (${formatBytes(bytes)}) will be copied`,
@@ -69,7 +71,7 @@ export const IMPORT_LAUNCHER_COPY = {
   footNote: (launcher: string, mcVersion: string, loader: string) => `${launcher} · ${mcVersion} · ${loader}`,
   back: "Back",
   submit: "Import as new instance",
-  batchFootNote: (launcher: string, n: number) => `${launcher} · ${n === 1 ? "1 installation" : `${n} installations`}`,
+  batchFootNote: (launchers: readonly string[]) => launchers.join(", "),
   submitMany: (n: number) => `Import as ${n} instances`,
   started: (name: string) => `Started importing “${name}”`,
   startedMany: (n: number) => `Started importing ${n} instances`,

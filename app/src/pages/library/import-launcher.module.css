@@ -50,6 +50,34 @@
   min-width: 0;
 }
 
+/* 实例行整行都能勾选：复选框的命中区铺满所在的行 */
+.rowCheck::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+
+/* 列表末尾的另一条路：读取版本设置，不属于导入，用分隔线与列表隔开 */
+.readSettings {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sk-space-12);
+  min-width: 0;
+  padding-top: var(--sk-space-14);
+  border-top: 1px solid var(--sk-line);
+}
+
+/* 说明放不下时在自己的一格里折行，按钮不被压窄 */
+.readSettings > .note {
+  flex: 1;
+  min-width: 0;
+}
+
+.readSettings button {
+  flex: none;
+}
+
 /* 读文件夹时的一行：与列表里的元信息同一字号 */
 .reading {
   display: flex;
@@ -142,7 +170,7 @@
 }
 
 /* ---- 确认 ---- */
-/* 批量确认：每个安装配置一块，块与块之间一条分隔线 */
+/* 每个勾选的实例一块，块与块之间一条分隔线 */
 .batch {
   display: flex;
   flex-direction: column;
@@ -159,13 +187,6 @@
 .profileBlock + .profileBlock {
   padding-top: var(--sk-space-18);
   border-top: 1px solid var(--sk-line);
-}
-
-.confirm {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: var(--sk-space-18);
 }
 
 .head {
