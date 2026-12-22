@@ -183,6 +183,23 @@ describe("设置 · 存储与目录：磁盘占用", () => {
     expect(card().textContent).toContain("1200 个文件，共 300 MB");
   });
 
+  it("可清理的缓存与不再使用的文件排在各组明细之前，各写出大小与清理按钮；缓存为空时写明暂无可清理", async () => {
+    await mountStorage();
+    const text = card().textContent ?? "";
+    const parts = ["缓存清理后，需要的文件将在下次使用时重新下载。共 12.0 MB", "不再使用的文件", "游戏目录共 2.1 GB", "整合包", `${APP_NAME}的文件共 212 MB`];
+    const at = parts.map((part) => text.indexOf(part));
+    expect(at).not.toContain(-1);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    const gameDir = card().querySelector('section[aria-label="游戏目录"]');
+    if (gameDir === null) throw new Error("找不到「游戏目录」一组");
+    for (const label of [c.cleanCache, c.clean]) {
+      expect(buttonIn(card(), label).compareDocumentPosition(gameDir) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    usage = usageOf({ cache_bytes: 0 });
+    await click(buttonIn(card(), "重新计算"));
+    expect(card().textContent).toContain("缓存清理后，需要的文件将在下次使用时重新下载。暂无可清理的缓存");
+  });
+
   it("实例多于 5 个时只列占用最大的 5 个，其余收起，展开后按原顺序列出全部", async () => {
     const ids = ["甲", "乙", "丙", "丁", "戊", "己", "庚"];
     usage = usageOf({ instances: ids.map((id, i) => ({ id, bytes: (70 - i * 10) * MB })) });

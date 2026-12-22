@@ -114,19 +114,15 @@ function UsageBody({ usage, cleanButton, cacheButton }: { usage: DiskUsageDto; c
   const reflow = useReflow<HTMLDivElement>();
   return (
     <div ref={reflow} className={styles.body}>
-      <div className={styles.group}>
-        <Group title={c.gameDirTitle} total={gameDirBytes} rows={gameDirRows} />
-        <p className={s.mutedText}>{c.otherNote}</p>
+      {/* 可清理的两项排在明细之前：来这里多半是为了腾出空间，不必先翻过一整屏数字 */}
+      <div className={s.subsectionHead}>
+        <span className={s.subsectionText}>
+          <span className={s.subheading}>{c.cache}</span>
+          <span className={s.mutedText}>{c.cacheDesc}</span>
+          <span className={s.mutedText}>{usage.cache_bytes > 0 ? c.total(usage.cache_bytes) : c.cacheEmpty}</span>
+        </span>
+        {cacheButton}
       </div>
-      {usage.instances.length > 0 && <InstancesGroup instances={usage.instances} />}
-      <Group title={c.launcherTitle} total={usage.java_bytes + usage.cache_bytes} rows={launcherRows}>
-        <div className={s.subsectionHead}>
-          <span className={s.subsectionText}>
-            <span className={s.mutedText}>{c.cacheDesc}</span>
-          </span>
-          {cacheButton}
-        </div>
-      </Group>
       <div className={styles.group}>
         <div className={s.subsectionHead}>
           <span className={s.subsectionText}>
@@ -138,6 +134,12 @@ function UsageBody({ usage, cleanButton, cacheButton }: { usage: DiskUsageDto; c
         </div>
         {usage.unresolved.length > 0 && <UnresolvedCallout versions={usage.unresolved} />}
       </div>
+      <div className={styles.group}>
+        <Group title={c.gameDirTitle} total={gameDirBytes} rows={gameDirRows} />
+        <p className={s.mutedText}>{c.otherNote}</p>
+      </div>
+      {usage.instances.length > 0 && <InstancesGroup instances={usage.instances} />}
+      <Group title={c.launcherTitle} total={usage.java_bytes + usage.cache_bytes} rows={launcherRows} />
     </div>
   );
 }
@@ -145,6 +147,8 @@ function UsageBody({ usage, cleanButton, cacheButton }: { usage: DiskUsageDto; c
 function DiskUsageSkeleton() {
   return (
     <div className={styles.skeleton}>
+      <Skeleton shape="text" lines={2} />
+      <Skeleton shape="text" lines={2} />
       <div className={styles.skeletonGroup}>
         <Skeleton shape="text" width="30%" />
         <Skeleton shape="text" lines={6} />
