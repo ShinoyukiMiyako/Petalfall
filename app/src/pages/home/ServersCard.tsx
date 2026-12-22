@@ -687,7 +687,7 @@ function ServerRowView({ row, join, instanceGone, candidates, selectedInstanceId
     <>
       <Thumb url={row.favicon} kind="server" hue={serverHue(row.address)} size={40} />
       <div className={s.serverText}>
-        <span className={s.serverName}>
+        <span className={s.serverName} title={detailsShown && row.versionName !== null ? `${row.name} · ${row.versionName}` : row.name}>
           <span className={s.ellipsis}>{row.name}</span>
           {detailsShown && row.versionName !== null && (
             <span className={s.serverVersion} data-late={waited || undefined}>

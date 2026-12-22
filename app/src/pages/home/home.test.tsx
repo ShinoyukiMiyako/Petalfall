@@ -1126,6 +1126,15 @@ describe("主页：固定的服务器", () => {
     expect(callsOf(ipc, "set_pinned_servers")).toEqual([{ servers: [b, a, c] }, { servers: [b, c, a] }]);
   });
 
+  it("名称行悬停给出名称与版本全文；没有版本时只给名称", async () => {
+    pinned = [
+      { name: "晨星", address: "play.example", instance: null },
+      { name: "本地", address: "localhost", instance: null },
+    ];
+    await mount();
+    expect([...document.querySelectorAll<HTMLElement>(`.${s.serverName}`)].map((el) => el.title)).toEqual(["晨星 · Paper 1.21.4", "本地"]);
+  });
+
   it("行写在线人数与延迟；加号从多人列表里固定，更多菜单取消固定", async () => {
     await mount();
     expect(text()).toContain("1 个 · 在线人数与延迟");

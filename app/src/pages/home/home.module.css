@@ -1033,11 +1033,15 @@ button.weekDay:focus-visible {
   line-height: var(--sk-lh-caption);
 }
 
+/* 名称先占位，版本号用剩下的宽度、放不全就截断；剩下的连几个字母都放不下时版本号折到第二行，被一行的高度裁掉 */
 .serverName {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--sk-space-6);
+  column-gap: var(--sk-space-6);
   min-width: 0;
+  height: var(--sk-lh-body);
+  overflow: hidden;
   font-size: var(--sk-fs-body);
   line-height: var(--sk-lh-body);
   font-weight: var(--sk-w-title);
@@ -1045,8 +1049,9 @@ button.weekDay:focus-visible {
 }
 
 .serverVersion {
-  flex: none;
-  max-width: 50%;
+  flex: 1 1 4em;
+  min-width: 0;
+  max-width: max-content;
   overflow: hidden;
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);

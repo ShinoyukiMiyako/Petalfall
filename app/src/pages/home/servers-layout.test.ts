@@ -86,6 +86,12 @@ describe("固定的服务器卡在最窄的档位里让位", () => {
     expect(hiddenTiers(css, "ping")).toEqual(["compact", "wide"]);
   });
 
+  it("名称先占位：版本号只用剩下的宽度，放不下就折到第二行，被一行高的名称行裁掉", () => {
+    expect(ruleOf(css, "serverName")).toMatch(/flex-wrap:\s*wrap;/);
+    expect(ruleOf(css, "serverName")).toMatch(/height:\s*var\(--sk-lh-body\);\s*overflow:\s*hidden;/);
+    expect(ruleOf(css, "serverVersion")).toMatch(/flex:\s*1 1 4em;\s*min-width:\s*0;\s*max-width:\s*max-content;/);
+  });
+
   it("「加入」在任何一档都不藏", () => {
     expect(hiddenTiers(css, "serverJoin")).toEqual([]);
   });
