@@ -135,6 +135,7 @@ fn junction(link: &Path, target: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::screenshots::is_shared_screenshots_link;
 
     #[test]
     fn merges_without_overwriting_and_can_stop_sharing() {
@@ -155,6 +156,10 @@ mod tests {
                 .file_type()
                 .is_symlink_dir()
         );
+        // 复制与移动实例靠它认出启动前建的联接；换一个游戏目录就不是它的。
+        let instance = local.parent().unwrap();
+        assert!(is_shared_screenshots_link(&root, instance).unwrap());
+        assert!(!is_shared_screenshots_link(tmp.path(), instance).unwrap());
         assert_eq!(fs::read(local.join("shot.png")).unwrap(), b"first");
         assert_eq!(fs::read(local.join("shot (1).png")).unwrap(), b"second");
         assert_eq!(fs::read(shared.join("shot (2).png")).unwrap(), b"third");

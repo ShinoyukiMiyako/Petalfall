@@ -200,7 +200,14 @@ impl Petalfall {
         blocking(move || {
             let instance = scan_tree(&instance_dir)?;
             let backups = scan_if_present(&backups_dir)?;
-            let links = link_paths(&id, &instance, backups.as_ref(), &source, &backups_dir);
+            let links = link_paths(
+                &id,
+                &instance,
+                backups.as_ref(),
+                &source,
+                &instance_dir,
+                &backups_dir,
+            )?;
             if !links.is_empty() {
                 return Err(CoreError::InstanceMoveBlocked {
                     id,
@@ -275,21 +282,24 @@ impl Petalfall {
         .await
     }
 
-    /// 提交。同卷：原备份（有的话）改名进旧目录，再把实例改名到目标。跨卷：原件改名进旧目录，原备份（有的话）
-    /// 跟进去，再把暂存里的副本改名到目标。哪一步失败都按相反的顺序改回去：都改回去了就删暂存与日志再报错；有改
-    /// 不回去的，日志留给启动收尾，报错里带上各处路径。
+    /// 提交。同卷：原备份与共用截图联接（有的话）改名进旧目录，再把实例改名到目标。跨卷：原件改名进旧目录，原备份
+    /// （有的话）跟进去，再把暂存里的副本改名到目标。哪一步失败都按相反的顺序改回去：都改回去了就删暂存与日志再
+    /// 报错；有改不回去的，日志留给启动收尾，报错里带上各处路径。
     pub(super) async fn commit(
         &self,
         inspection: &Inspection,
         journal: &MoveJournal,
     ) -> Result<()> {
         let paths = CommitPaths {
+            source: journal.source_game_dir.clone(),
             original: inspection.instance_dir.clone(),
             original_backups: inspection.backups_dir.clone(),
             dest: journal.target_game_dir.join(VERSIONS_DIR).join(&journal.id),
             old_dir: journal.old_dir.clone(),
             old_instance: journal.old_instance(),
             old_backups: journal.old_backups(),
+            original_screenshots: inspection.instance_dir.join(SCREENSHOTS_DIR),
+            old_screenshots: journal.old_screenshots(),
         };
         let staged = journal.staged_instance();
         let backups_staged = journal.backups_staged;
@@ -453,6 +463,8 @@ pub(super) fn first_difference(before: &TreeScan, after: &TreeScan) -> Option<Pa
 
 /// 提交要动的几处位置。
 pub(super) struct CommitPaths {
+    /// 原游戏目录 `<源>`。
+    pub(super) source: PathBuf,
     /// 原件 `<源>/versions/<id>` 与原备份 `<源>/.petalfall/backups/instances/<id>`。
     pub(super) original: PathBuf,
     pub(super) original_backups: PathBuf,
@@ -462,17 +474,33 @@ pub(super) struct CommitPaths {
     pub(super) old_dir: PathBuf,
     pub(super) old_instance: PathBuf,
     pub(super) old_backups: PathBuf,
+    /// 原件里的 `screenshots`，与它是共用截图联接时同卷提交在旧目录里收它的位置。
+    pub(super) original_screenshots: PathBuf,
+    pub(super) old_screenshots: PathBuf,
 }
 
-/// 同卷：原备份（有的话）改名进旧目录，再把实例改名到目标。
+/// 同卷：原备份与共用截图联接（有的话）改名进旧目录，再把实例改名到目标。联接指着原游戏目录，跟着走的话，移过去的
+/// 实例会接着往那边存截图；先改名收着而不直接删，提交失败时才能原样改回去。
 pub(super) fn commit_same(paths: &CommitPaths) -> std::result::Result<(), CommitError> {
-    let mut moved = Vec::new();
-    if path_exists_blocking(&paths.original_backups).map_err(CommitError::Restored)? {
+    let has_backups =
+        path_exists_blocking(&paths.original_backups).map_err(CommitError::Restored)?;
+    let has_link = is_shared_screenshots_link(&paths.source, &paths.original)
+        .map_err(CommitError::Restored)?;
+    if has_backups || has_link {
         std::fs::create_dir_all(&paths.old_dir)
             .map_err(|source| CommitError::Restored(io_error(&paths.old_dir, source)))?;
+    }
+    let mut moved = Vec::new();
+    if has_backups {
         rename_no_replace(&paths.original_backups, &paths.old_backups)
             .map_err(CommitError::Restored)?;
         moved.push((&paths.old_backups, &paths.original_backups));
+    }
+    if has_link {
+        if let Err(err) = rename_no_replace(&paths.original_screenshots, &paths.old_screenshots) {
+            return put_back(err, &moved);
+        }
+        moved.push((&paths.old_screenshots, &paths.original_screenshots));
     }
     match rename_no_replace(&paths.original, &paths.dest) {
         Ok(()) => Ok(()),

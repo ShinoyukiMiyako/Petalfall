@@ -19,7 +19,8 @@ use petalfall_base::brand::APP_NAME;
 use petalfall_base::error_with_causes;
 use petalfall_instance::{
     BrokenReason, FileFault, IncompleteKind, IncompleteMarker, IncompleteOutcome,
-    LAUNCH_HOOKS_FILE, NameViolation, PETALFALL_META_DIR, VersionProbe, probe_version,
+    LAUNCH_HOOKS_FILE, NameViolation, PETALFALL_META_DIR, SCREENSHOTS_DIR, VersionProbe,
+    probe_version,
 };
 use petalfall_launch::logfile::LOGS_DIR;
 
@@ -38,6 +39,7 @@ use crate::move_copy::{
     CopyControl, TreeScan, available_space, copy_tree, remove_tree, rename_no_replace, scan_tree,
     set_created_now,
 };
+use crate::screenshots::is_shared_screenshots_link;
 use crate::upgrade_record::{UPGRADE_RECORD_FILE, UPGRADE_SNAPSHOT_DIR};
 use crate::{CancellationToken, InstanceError};
 
@@ -78,7 +80,8 @@ impl fmt::Display for NotReadyReason {
 pub enum CloneBlocker {
     /// 实例有未完成标记，或版本 JSON 读不出来；`reason` 与实例列表给的原因相同。
     NotReady { reason: NotReadyReason },
-    /// 要复制的部分里有符号链接、目录联接或其他照搬不了的条目，路径相对实例目录。
+    /// 要复制的部分里有符号链接、目录联接或其他照搬不了的条目，路径相对实例目录。启动前建的共用截图联接不算，它不随
+    /// 复制。
     Links(Vec<PathBuf>),
     /// 游戏目录所在盘剩余空间不够；`needed` 已含 256 MiB 余量（`instance_move::SPACE_MARGIN`）。
     InsufficientSpace { needed: u64, available: u64 },
@@ -200,7 +203,7 @@ impl Petalfall {
             );
             move || {
                 Ok((
-                    cloned_part(&instance_dir, &id)?,
+                    cloned_part(&game_dir, &instance_dir, &id)?,
                     available_space(&game_dir)?,
                 ))
             }
@@ -420,9 +423,11 @@ pub(crate) fn excluded_from_clone(id: &str, relative: &str) -> bool {
         .contains(&second)
 }
 
-/// 盘点实例目录，去掉不随复制的部分：被排除的条目连同其下的文件、目录与链接一并去掉。阻塞函数。
-fn cloned_part(instance_dir: &Path, id: &str) -> Result<TreeScan> {
+/// 盘点实例目录，去掉不随复制的部分：被排除的条目连同其下的文件、目录与链接一并去掉；启动前建的共用截图联接也
+/// 去掉，副本下次启动时按开关另建。阻塞函数。
+fn cloned_part(game_dir: &Path, instance_dir: &Path, id: &str) -> Result<TreeScan> {
     let scan = scan_tree(instance_dir)?;
+    let shared_screenshots = is_shared_screenshots_link(game_dir, instance_dir)?;
     let kept = |rel: &Path| !excluded_from_clone(id, &slash_relative(rel));
     let files: Vec<_> = scan
         .files
@@ -433,7 +438,13 @@ fn cloned_part(instance_dir: &Path, id: &str) -> Result<TreeScan> {
         total_bytes: files.iter().map(|file| file.size).sum(),
         files,
         dirs: scan.dirs.into_iter().filter(|dir| kept(dir)).collect(),
-        links: scan.links.into_iter().filter(|link| kept(link)).collect(),
+        links: scan
+            .links
+            .into_iter()
+            .filter(|link| {
+                kept(link) && !(shared_screenshots && link.as_path() == Path::new(SCREENSHOTS_DIR))
+            })
+            .collect(),
     })
 }
 
@@ -1079,6 +1090,51 @@ mod tests {
         );
         assert!(!fx.instance(NEW).exists());
         assert!(!fx.staging().exists());
+    }
+
+    /// 开着共用截图启动过的实例带着指向本游戏目录的联接：副本里没有它，原实例的联接与共用的截图都不动。
+    #[tokio::test]
+    async fn the_shared_screenshots_link_does_not_block_and_is_not_copied() {
+        let fx = Fixture::new().await;
+        let shared = fx.petalfall.game_dir().join(SCREENSHOTS_DIR);
+        put(&shared, "shot.png", b"shot");
+        let mut expected = entries(&fx.instance(ID));
+        link(&fx.instance(ID).join(SCREENSHOTS_DIR), &shared);
+
+        let preview = fx.petalfall.preview_instance_clone(ID).await.unwrap();
+        fx.petalfall
+            .clone_instance_files(ID, NEW, None)
+            .await
+            .unwrap();
+
+        assert_eq!(preview.blockers, vec![]);
+        for name in &mut expected {
+            *name = name.replace(ID, NEW);
+        }
+        expected.retain(|name| !name.ends_with("-natives"));
+        expected.sort();
+        let mut copied = entries(&fx.instance(NEW));
+        copied.sort();
+        assert_eq!(copied, expected);
+        assert!(is_shared_screenshots_link(fx.petalfall.game_dir(), &fx.instance(ID)).unwrap());
+        assert_eq!(fs::read(shared.join("shot.png")).unwrap(), b"shot");
+    }
+
+    /// 玩家自己把截图目录联接到别处：照样拦下。
+    #[tokio::test]
+    async fn a_screenshots_link_to_elsewhere_blocks() {
+        let fx = Fixture::new().await;
+        link(
+            &fx.instance(ID).join(SCREENSHOTS_DIR),
+            &fx.tmp.path().join("别处"),
+        );
+
+        let preview = fx.petalfall.preview_instance_clone(ID).await.unwrap();
+
+        assert_eq!(
+            preview.blockers,
+            vec![CloneBlocker::Links(vec![PathBuf::from(SCREENSHOTS_DIR)])]
+        );
     }
 
     #[tokio::test]
