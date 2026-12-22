@@ -7,7 +7,7 @@ import { rollback } from "../history";
 import { installMod, installResource, projectDetail, searchResources, type PlatformId, type SearchArgs, type ZhCandidate, type ZhChoice } from "../discover";
 import { deleteInstance, listInstances, renameInstance } from "../instances";
 import { installModpack, summarizePlatformModpack } from "../modpack";
-import { listMods, matchInstances, modVersionList, planInstall, setModEnabled, type ModLoader } from "../mods";
+import { addLocalMods, listMods, matchInstances, modVersionList, planInstall, setModEnabled, type ModLoader } from "../mods";
 import { mockInvoke, resetMocks } from "./index";
 import { clearMockEventListeners } from "./events";
 import { addMockInstance, setMockIsolation } from "./handlers/instances";
@@ -116,6 +116,20 @@ describe("工程目录：搜得到就打得开、装得上", () => {
     expect(shaderLoaders["1.21.1-Fabric"]).toBe(false);
     const packs = await matchInstances("modrinth", "faithful-32x", "resource_pack", null);
     expect(packs.every((m) => m.shader_loader === null)).toBe(true);
+  });
+
+  it("mods 里启用着的 OptiFine 在 Forge 与 NeoForge 实例上算能加载光影，在 Fabric 实例上不算，停用后也不算", async () => {
+    addMockInstance("NeoForge 实例", "1.21.1", { kind: "neoforge", version: "21.1.77" }, null);
+    const ids = ["1.20.1-Forge", "NeoForge 实例", "1.21.1-Fabric"];
+    const loads = async () => {
+      const rows = await matchInstances("modrinth", "HVnmMxH1", "shader", null);
+      return ids.map((id) => rows.find((m) => m.version_id === id)?.shader_loader);
+    };
+    expect(await loads()).toEqual([false, false, false]);
+    for (const id of ids) await addLocalMods(id, ["D:\\dl\\optifine.jar"]);
+    expect(await loads()).toEqual([true, true, false]);
+    await setModEnabled("1.20.1-Forge", "optifine.jar", false);
+    expect(await loads()).toEqual([false, true, false]);
   });
 
   it("资源包、光影、数据包的矩阵只看游戏版本：原版、Fabric、Forge 实例对得上就兼容", async () => {

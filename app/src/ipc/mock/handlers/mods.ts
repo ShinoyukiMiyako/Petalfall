@@ -208,11 +208,21 @@ let instances = seedInstances();
 /** 能加载光影包的 Mod 的 mod_id，与后端 `SHADER_LOADER_MOD_IDS` 同一份。 */
 const SHADER_LOADER_MOD_IDS: ReadonlySet<string> = new Set(["iris", "oculus", "optifabric"]);
 
-/** 与后端同一口径：版本带着 OptiFine，或启用着能加载光影的 Mod。 */
+/**
+ * 与后端同一口径：版本带着 OptiFine，或启用着能加载光影的 Mod；Forge 与 NeoForge 会加载 mods 里的 OptiFine，也算，Fabric 不加载它。
+ * 假后端读不出 jar 的内容，OptiFine 只按描述文件里的 mod_id 认。
+ */
 function hasShaderLoader(id: string, instance: MockInstance): boolean {
   const facts = mockInstanceFacts(id);
   if (facts !== null && facts.loaders.includes("optifine")) return true;
-  return instance.files.some((f) => !f.file_name.endsWith(DISABLED_SUFFIX) && f.file_name.endsWith(".jar") && f.metadata !== null && SHADER_LOADER_MOD_IDS.has(f.metadata.mod_id));
+  const loadsOptifine = instance.loaders.includes("forge") || instance.loaders.includes("neoforge");
+  return instance.files.some(
+    (f) =>
+      !f.file_name.endsWith(DISABLED_SUFFIX) &&
+      f.file_name.endsWith(".jar") &&
+      f.metadata !== null &&
+      (SHADER_LOADER_MOD_IDS.has(f.metadata.mod_id) || (loadsOptifine && f.metadata.mod_id === "optifine")),
+  );
 }
 
 export function mockInstance(versionId: unknown): MockInstance {
