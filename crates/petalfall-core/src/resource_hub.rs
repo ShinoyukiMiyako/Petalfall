@@ -16,6 +16,7 @@ mod edits;
 mod storage;
 pub use catalog::{GlobalPackCatalog, GlobalPackItem, GlobalPackMount};
 pub use edits::{DeduplicatePacksResult, GlobalPackTarget, PackPlan};
+pub(crate) use storage::PackDigests;
 #[cfg(test)]
 mod tests;
 

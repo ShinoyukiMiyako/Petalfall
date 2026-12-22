@@ -20,6 +20,7 @@ import { describeError } from "../errors";
 import { MANUAL_LOGIN, type DeviceLogin, type LoginIntent, type LoginState } from "../login";
 import { MODPACK_SUMMARY_RESOURCE } from "../queries/discover";
 import { LAUNCHER_SETTINGS_RESOURCE } from "../queries/foreign";
+import { GLOBAL_SCREENSHOTS_RESOURCE } from "../queries/resource-hub";
 import { invalidate as invalidateResources } from "../resource";
 import { detachInstanceToasts, dismissToast, pauseToasts, resumeToasts } from "../toasts";
 import type { LauncherActions } from "./types";
@@ -307,7 +308,7 @@ export function createSettingsActions(store: StoreRuntime) {
       // 平台整合包的摘要按这个开关决定本体受限时报不报 distribution_blocked：缓存里的是切换前的结论
       if ("downloadRestrictedCurseforgeFiles" in patch) invalidateResources(MODPACK_SUMMARY_RESOURCE);
       if ("sharedScreenshots" in patch) {
-        invalidateResources("resource-hub");
+        invalidateResources(GLOBAL_SCREENSHOTS_RESOURCE);
         invalidateResources("screenshots");
       }
       await store.fetchSettings();

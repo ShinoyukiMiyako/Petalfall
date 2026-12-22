@@ -1,6 +1,9 @@
 //! 用系统文件编号辨认硬链接。链接数还能区分库外仍有引用的副本。
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::path::Path;
+use std::sync::Mutex;
+use std::time::SystemTime;
 
 use super::{invalid, io_error};
 use crate::error::Result;
@@ -13,6 +16,31 @@ pub(super) struct FileId(pub u64, pub u64);
 pub(super) struct Identity {
     pub id: FileId,
     pub links: u64,
+    pub len: u64,
+    pub modified: SystemTime,
+}
+
+/// 算过的包摘要，按文件编号各留最近一份，长度与修改时间都没变就沿用。列表与写操作共用，几 GB 的包不必每次重读。
+/// 沿用的摘要只决定归组，替换副本之前照旧逐块比对内容，外部程序改了内容又保留修改时间也不会丢文件。
+#[derive(Default)]
+pub(crate) struct PackDigests(pub(super) Mutex<HashMap<FileId, (u64, SystemTime, String)>>);
+
+impl PackDigests {
+    /// `file` 要在调用之前取：算到一半被改写时，下次看到的修改时间对不上，会重算。
+    pub(super) async fn get(&self, path: &Path, file: Identity) -> Result<String> {
+        if let Some((len, modified, digest)) =
+            self.0.lock().expect("包摘要表的锁已中毒").get(&file.id)
+            && (*len, *modified) == (file.len, file.modified)
+        {
+            return Ok(digest.clone());
+        }
+        let digest = petalfall_base::fs::sha1_hex(path).await?;
+        self.0
+            .lock()
+            .expect("包摘要表的锁已中毒")
+            .insert(file.id, (file.len, file.modified, digest.clone()));
+        Ok(digest)
+    }
 }
 
 #[cfg(windows)]
@@ -26,12 +54,15 @@ fn identity(file: &File) -> std::io::Result<Identity> {
     if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
         return Err(std::io::Error::last_os_error());
     }
+    let meta = file.metadata()?;
     Ok(Identity {
         id: FileId(
             info.dwVolumeSerialNumber.into(),
             (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
         ),
         links: info.nNumberOfLinks.into(),
+        len: meta.len(),
+        modified: meta.modified()?,
     })
 }
 
@@ -42,6 +73,8 @@ fn identity(file: &File) -> std::io::Result<Identity> {
     Ok(Identity {
         id: FileId(meta.dev(), meta.ino()),
         links: meta.nlink(),
+        len: meta.len(),
+        modified: meta.modified()?,
     })
 }
 

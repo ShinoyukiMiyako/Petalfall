@@ -9,8 +9,8 @@ use petalfall_instance::{
 use serde::{Deserialize, Serialize};
 use tokio::sync::OwnedMutexGuard;
 
-use super::catalog::{Entry, Groups, mergeable, pool_root, scan};
-use super::storage::{FileId, identify, link_volume, place, replace};
+use super::catalog::{Entry, Group, mergeable, pool_root, scan};
+use super::storage::{FileId, PackDigests, identify, link_volume, place, replace};
 use super::{GuardMode, Petalfall, Result, invalid, io_error};
 use crate::modfs::{ensure_not_held, is_plain_file_name};
 use crate::pack_folder;
@@ -59,6 +59,7 @@ pub struct PackPlan {
     pool: PathBuf,
     /// 池所在的卷，见 [`link_volume`]。
     volume: Option<u64>,
+    digests: Arc<PackDigests>,
     changes: Vec<Change>,
     merged: HashSet<PathBuf>,
 }
@@ -123,11 +124,13 @@ impl PackPlan {
             .collect()
     }
 
-    async fn scan(&self) -> Result<Groups> {
+    async fn scan(&self, incoming: &[u64]) -> Result<Vec<Group>> {
         scan(
             self.pool.parent().expect("共享池的分类目录有父目录"),
             &self.dirs,
             self.kind,
+            &self.digests,
+            incoming,
         )
         .await
     }
@@ -342,6 +345,7 @@ impl Petalfall {
             affected: BTreeSet::new(),
             pool,
             volume,
+            digests: self.pack_digests.clone(),
             changes: Vec::new(),
             merged: HashSet::new(),
         })
@@ -359,8 +363,7 @@ impl Petalfall {
         let selected = plan.selected(instance_ids)?;
         let in_use = plan.in_use(running);
         plan.dirs.retain(|w, _| selected.contains(w));
-        let groups = plan.scan().await?;
-        let mut added = HashSet::new();
+        let mut files = Vec::new();
         for raw in paths {
             let path = Path::new(raw);
             let name = path
@@ -368,20 +371,28 @@ impl Petalfall {
                 .and_then(|n| n.to_str())
                 .ok_or_else(|| invalid("缺少文件名"))?;
             check_zip(name)?;
-            let meta = tokio::fs::symlink_metadata(path)
-                .await
-                .map_err(|e| io_error(path, e))?;
-            if !meta.is_file() {
-                return Err(invalid("导入需要普通文件"));
-            }
-            let key = (
-                format!("sha1:{}", petalfall_base::fs::sha1_hex(path).await?),
-                meta.len(),
-            );
-            if !added.insert(key.clone()) {
-                continue;
-            }
-            let group = groups.get(&key).map_or(&[][..], Vec::as_slice);
+            let source = path.to_owned();
+            let file = tokio::task::spawn_blocking(move || identify(&source)).await??;
+            files.push((path, name, file));
+        }
+        let lengths: Vec<_> = files.iter().map(|(_, _, file)| file.len).collect();
+        let groups = plan.scan(&lengths).await?;
+        let mut added = HashSet::new();
+        for (path, name, file) in files {
+            let unique = lengths.iter().filter(|len| **len == file.len).count() == 1
+                && groups.iter().all(|g| g.size != file.len);
+            let group = if unique {
+                None
+            } else {
+                let digest = plan.digests.get(path, file).await?;
+                if !added.insert(digest.clone()) {
+                    continue;
+                }
+                groups
+                    .iter()
+                    .find(|g| g.size == file.len && g.digest.as_ref() == Some(&digest))
+            };
+            let group = group.map_or(&[][..], |g| &g.entries);
             let pool_name = if let Some(p) = group.iter().find(|e| e.pool()) {
                 &p.name
             } else {
@@ -411,9 +422,10 @@ impl Petalfall {
         let mut in_use = plan.in_use(running);
         in_use.remove(plan.work(source)?);
         plan.dirs.retain(|w, _| selected.contains(w));
-        let groups = plan.scan().await?;
+        let groups = plan.scan(&[]).await?;
         let group = groups
-            .values()
+            .iter()
+            .map(|g| &g.entries)
             .find(|g| {
                 g.iter().any(|e| {
                     e.file.is_some() && e.name == name && e.ids.iter().any(|id| id == source)
@@ -447,9 +459,10 @@ impl Petalfall {
         let mut plan = self.pack_plan(kind).await?;
         let selected = plan.selected(ids)?;
         let in_use = plan.in_use(running);
-        let groups = plan.scan().await?;
+        let groups = plan.scan(&[]).await?;
         let group = groups
-            .values()
+            .iter()
+            .map(|g| &g.entries)
             .find(|g| {
                 g.iter()
                     .any(|e| e.pool() && e.file.is_some() && e.name == name)
@@ -467,8 +480,8 @@ impl Petalfall {
     ) -> Result<PackPlan> {
         let mut plan = self.pack_plan(kind).await?;
         plan.dirs.retain(|_, ids| !any_running(ids, skip));
-        for copies in plan.scan().await?.into_values() {
-            let group = mergeable(&copies, plan.volume);
+        for Group { entries, .. } in plan.scan(&[]).await? {
+            let group = mergeable(&entries, plan.volume);
             let Some((first, origin)) = group.first().and_then(|e| Some((e, e.file?))) else {
                 continue;
             };
@@ -519,14 +532,14 @@ impl Petalfall {
                 .collect::<Vec<_>>(),
         )?;
         plan.dirs.retain(|w, _| selected.contains(w));
-        let groups = plan.scan().await?;
+        let groups = plan.scan(&[]).await?;
         let mut seen = HashSet::new();
         for target in targets {
             check_name(&target.file_name)?;
             let work = plan.work(&target.instance_id)?;
             let entry = groups
-                .values()
-                .flatten()
+                .iter()
+                .flat_map(|g| &g.entries)
                 .find(|e| e.work == *work && e.name == target.file_name)
                 .ok_or_else(|| invalid("实例中的包不存在"))?;
             if seen.insert(entry.path(kind)) {
@@ -537,8 +550,8 @@ impl Petalfall {
             let name = pool_name.ok_or_else(|| invalid("未指定共享包"))?;
             check_name(name)?;
             let entry = groups
-                .values()
-                .flatten()
+                .iter()
+                .flat_map(|g| &g.entries)
                 .find(|e| e.pool() && e.name == name)
                 .ok_or_else(|| invalid("共享包不存在"))?;
             plan.remove(entry);

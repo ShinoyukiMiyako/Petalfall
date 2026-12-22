@@ -323,11 +323,12 @@ async fn dedup_counts_physical_copies_only_and_skips_directories() {
         .unwrap();
     assert_eq!((list.total_items, list.total_reclaimable_bytes), (3, 3));
     assert_eq!(list.items.iter().filter(|i| i.is_dir).count(), 2);
-    assert!(
-        list.items
-            .iter()
-            .any(|i| i.key == "sha1:a9993e364706816aba3e25717850c26c9cd0d89d")
-    );
+    let zip_key = |list: &GlobalPackCatalog| {
+        let zips: Vec<_> = list.items.iter().filter(|i| !i.is_dir).collect();
+        assert_eq!((zips.len(), zips[0].instances.len()), (1, 2));
+        zips[0].key.clone()
+    };
+    let before = zip_key(&list);
     let first = pf
         .deduplicate_packs_to_shared(PACK, &[])
         .await
@@ -347,6 +348,12 @@ async fn dedup_counts_physical_copies_only_and_skips_directories() {
         identify(&pack(&pf, "a", "p.zip")).unwrap().id,
         identify(&pack(&pf, "b", "p.zip")).unwrap().id
     );
+    let pooled = pf
+        .list_global_packs(PACK, &pf.texture_service())
+        .await
+        .unwrap();
+    assert_eq!(pooled.pooled_items, 1);
+    assert_eq!(zip_key(&pooled), before);
     let again = pf
         .deduplicate_packs_to_shared(PACK, &[])
         .await
@@ -473,6 +480,122 @@ async fn already_mounted_instances_are_not_affected_by_mounting_elsewhere() {
         .unwrap();
     assert_eq!(plan.affected_instances().collect::<Vec<_>>(), ["b"]);
 }
+
+/// 就地改写内容，再把修改时间拨回 `modified`。
+fn rewrite(path: &Path, bytes: &[u8], modified: std::time::SystemTime) {
+    fs::write(path, bytes).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+}
+
+#[tokio::test]
+async fn only_packs_of_equal_length_are_digested() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pf = setup(tmp.path(), true);
+    put(&pack(&pf, "a", "one.zip"), b"1");
+    put(&pack(&pf, "a", "two.zip"), b"22");
+    put(&pack(&pf, "b", "three.zip"), b"333");
+    let list = pf
+        .list_global_packs(PACK, &pf.texture_service())
+        .await
+        .unwrap();
+    assert_eq!(list.total_items, 3);
+    assert_eq!(pf.pack_digests.0.lock().unwrap().len(), 0);
+    let before: Vec<_> = list.items.into_iter().map(|i| i.key).collect();
+
+    put(&pack(&pf, "b", "other.zip"), b"xx");
+    let list = pf
+        .list_global_packs(PACK, &pf.texture_service())
+        .await
+        .unwrap();
+    assert_eq!((list.total_items, list.total_reclaimable_bytes), (4, 0));
+    assert_eq!(pf.pack_digests.0.lock().unwrap().len(), 2);
+    let after: Vec<_> = list
+        .items
+        .into_iter()
+        .filter(|i| i.file_name != "other.zip")
+        .map(|i| i.key)
+        .collect();
+    assert_eq!(after, before);
+}
+
+#[tokio::test]
+async fn digests_are_reused_until_the_modified_time_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pf = setup(tmp.path(), true);
+    let a = pack(&pf, "a", "p.zip");
+    let b = pack(&pf, "b", "p.zip");
+    put(&a, b"old");
+    put(&b, b"old");
+    let list = pf
+        .list_global_packs(PACK, &pf.texture_service())
+        .await
+        .unwrap();
+    assert_eq!(list.total_items, 1);
+
+    // 修改时间没变就看不出内容换过：写操作照用列表算过的摘要归组，替换前的比对拦下它。
+    let modified = fs::metadata(&b).unwrap().modified().unwrap();
+    rewrite(&b, b"new", modified);
+    let plan = pf.deduplicate_packs_to_shared(PACK, &[]).await.unwrap();
+    assert_eq!(plan.affected_instances().collect::<Vec<_>>(), ["a", "b"]);
+    assert!(matches!(
+        plan.apply(Remove).await,
+        Err(CoreError::InvalidResourceTarget(_))
+    ));
+    assert_eq!(fs::read(&b).unwrap(), b"new");
+
+    rewrite(&b, b"new", modified + Duration::from_secs(1));
+    let list = pf
+        .list_global_packs(PACK, &pf.texture_service())
+        .await
+        .unwrap();
+    assert_eq!((list.total_items, list.total_reclaimable_bytes), (2, 0));
+}
+
+#[tokio::test]
+async fn import_joins_the_pooled_pack_with_the_same_content() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pf = setup(tmp.path(), true);
+    let file = |name: &str, bytes: &[u8]| {
+        let path = tmp.path().join(name);
+        put(&path, bytes);
+        path.display().to_string()
+    };
+    let import = async |paths: &[String]| {
+        pf.import_shared_packs(PACK, paths, &["a".into()])
+            .await
+            .unwrap()
+            .apply(Remove)
+            .await
+            .unwrap();
+    };
+    import(&[file("p.zip", b"same")]).await;
+    import(&[
+        file("renamed.zip", b"same"),
+        file("other.zip", b"else"),
+        file("twin.zip", b"else"),
+        file("long.zip", b"longer"),
+    ])
+    .await;
+    let list = pf
+        .list_global_packs(PACK, &pf.texture_service())
+        .await
+        .unwrap();
+    assert_eq!(
+        list.items
+            .iter()
+            .map(|i| (i.pool_file_name.as_deref(), i.instances.len()))
+            .collect::<Vec<_>>(),
+        [
+            (Some("long.zip"), 1),
+            (Some("other.zip"), 1),
+            (Some("p.zip"), 1)
+        ]
+    );
 
 #[tokio::test]
 async fn running_copy_is_left_alone_until_it_must_change() {
@@ -708,4 +831,5 @@ fn only_copies_on_the_pool_disk_count_as_reclaimable() {
         .map(|e| e.ids[0].as_str())
         .collect();
     assert_eq!(merged, ["b", "c"]);
+
 }

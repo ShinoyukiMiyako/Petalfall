@@ -1,11 +1,11 @@
-//! 文件按摘要和长度分组，目录包独立列出。池排在实例前面，作为显示名称的首选。
+//! 内容相同的文件归为一组，目录包独立列出。池排在实例前面，作为显示名称的首选。
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use petalfall_instance::{PETALFALL_META_DIR, PackEntry, PackInfo, PackKind, read_instance_packs};
 use serde::Serialize;
 
-use super::storage::{FileId, Identity, identify, link_volume};
+use super::storage::{FileId, Identity, PackDigests, identify, link_volume};
 use super::{Petalfall, Result, TextureService, invalid};
 use crate::pack_folder;
 
@@ -63,9 +63,29 @@ impl Entry {
     pub fn linkable(&self, volume: Option<u64>) -> bool {
         self.file.is_some_and(|f| Some(f.id.0) == volume)
     }
+
+    /// 界面认行用的标识，取自一组里的第一份。文件用编号而不用摘要：独有的包没有摘要，出现同长度的包后又会有；
+    /// 收进共享池是硬链接，编号不变。
+    fn key(&self) -> String {
+        if let Some(file) = self.file {
+            return format!("file:{:x}-{:x}", file.id.0, file.id.1);
+        }
+        let owner = match self.ids.first() {
+            Some(id) if id == "shared" => "instance:shared",
+            Some(id) => id.as_str(),
+            None => "shared",
+        };
+        format!("dir:{owner}:{}", self.name)
+    }
 }
 
-pub(super) type Groups = BTreeMap<(String, u64), Vec<Entry>>;
+/// 内容相同的文件，或单独一个目录包。
+pub(super) struct Group {
+    pub size: u64,
+    /// 没有别的文件与它一样长时不算。
+    pub digest: Option<String>,
+    pub entries: Vec<Entry>,
+}
 
 pub(super) fn pool_root(game: &Path) -> PathBuf {
     game.join(PETALFALL_META_DIR).join("shared")
@@ -87,49 +107,65 @@ async fn entries(work: &Path, kind: PackKind) -> Result<Vec<(PackEntry, PackInfo
     })
 }
 
+/// 长度不同内容必然不同，只有一样长的文件才读内容算摘要。`incoming` 是还没落盘的导入文件的长度，与它们一样长的也要算。
 pub(super) async fn scan(
     pool: &Path,
     dirs: &BTreeMap<PathBuf, Vec<String>>,
     kind: PackKind,
-) -> Result<Groups> {
-    let mut hashes = HashMap::new();
-    let mut groups = Groups::new();
+    digests: &PackDigests,
+    incoming: &[u64],
+) -> Result<Vec<Group>> {
+    let mut found = Vec::new();
 
     for (work, ids) in std::iter::once((pool, &[][..]))
         .chain(dirs.iter().map(|(w, i)| (w.as_path(), i.as_slice())))
     {
         for (pack, info, active) in entries(work, kind).await? {
             let name = pack.file_name;
-            let (key, file) = if pack.is_dir {
-                let owner = match ids.first() {
-                    Some(id) if id == "shared" => "instance:shared",
-                    Some(id) => id.as_str(),
-                    None => "shared",
-                };
-                (format!("dir:{owner}:{name}"), None)
+            let file = if pack.is_dir {
+                None
             } else {
                 let path = work.join(pack_folder(kind)).join(&name);
-                let source = path.clone();
-                let file = tokio::task::spawn_blocking(move || identify(&source)).await??;
-                let hash = match hashes.entry(file.id) {
-                    std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                    std::collections::hash_map::Entry::Vacant(e) => {
-                        e.insert(petalfall_base::fs::sha1_hex(&path).await?)
-                    }
-                };
-                (format!("sha1:{hash}"), Some(file))
+                Some(tokio::task::spawn_blocking(move || identify(&path)).await??)
             };
-            groups
-                .entry((key, pack.size_bytes))
-                .or_default()
-                .push(Entry {
-                    work: work.to_owned(),
-                    ids: ids.to_vec(),
-                    name,
-                    file,
-                    active,
-                    info,
-                });
+            let entry = Entry {
+                work: work.to_owned(),
+                ids: ids.to_vec(),
+                name,
+                file,
+                active,
+                info,
+            };
+            found.push((file.map_or(pack.size_bytes, |f| f.len), entry));
+        }
+    }
+
+    let mut lengths = HashMap::<u64, HashSet<FileId>>::new();
+    for file in found.iter().filter_map(|(_, e)| e.file) {
+        lengths.entry(file.len).or_default().insert(file.id);
+    }
+    let mut groups = Vec::<Group>::new();
+    for (size, entry) in found {
+        let digest = match entry.file {
+            Some(file) if lengths[&size].len() > 1 || incoming.contains(&size) => {
+                Some(digests.get(&entry.path(kind), file).await?)
+            }
+            _ => None,
+        };
+        // 都没有摘要而长度相同，说明这个长度只有一个文件编号，是同一份的硬链接。
+        let same = groups.iter_mut().find(|g| {
+            entry.file.is_some()
+                && g.entries[0].file.is_some()
+                && g.size == size
+                && g.digest == digest
+        });
+        match same {
+            Some(group) => group.entries.push(entry),
+            None => groups.push(Group {
+                size,
+                digest,
+                entries: vec![entry],
+            }),
         }
     }
     Ok(groups)
@@ -171,12 +207,18 @@ impl Petalfall {
     ) -> Result<GlobalPackCatalog> {
         let dirs = self.resource_dirs().await?;
         let pool = pool_root(self.game_dir());
-        let groups = scan(&pool, &dirs, kind).await?;
+        let groups = scan(&pool, &dirs, kind, &self.pack_digests, &[]).await?;
         let folder = pool.join(pack_folder(kind));
         let volume = tokio::task::spawn_blocking(move || link_volume(&folder)).await??;
         let mut items = Vec::new();
         let mut seen = HashSet::new();
-        for ((key, size_bytes), mut group) in groups {
+        for Group {
+            size: size_bytes,
+            entries: mut group,
+            ..
+        } in groups
+        {
+            let key = group[0].key();
             if !seen.insert(key.clone()) {
                 return Err(invalid("包的标识冲突"));
             }

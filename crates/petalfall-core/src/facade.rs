@@ -218,6 +218,8 @@ pub struct Petalfall {
     pub(crate) pack_lists: Arc<crate::pack_source_curseforge::PackListCache>,
     /// 给官方启动器里选「最新」的配置定版本用的最新正式版与快照的短时缓存，与上一项同样放在门面上。
     pub(crate) official_latest: Arc<crate::foreign::LatestVersionsCache>,
+    /// 资源库算过的包摘要，与上一项同样放在门面上。
+    pub(crate) pack_digests: Arc<crate::resource_hub::PackDigests>,
     /// 下载源测速结论。放在门面上随快照共享：各长任务生成下载计划时共用一份未过期的结论，
     /// TTL 内不重复探测。改代理时整份换新（见 [`Petalfall::set_proxy`]），之前的快照仍用原来那份。
     pub(crate) source_speed: Arc<SourceSpeedCache>,
@@ -350,6 +352,7 @@ impl Petalfall {
             mod_versions: Default::default(),
             pack_lists: Default::default(),
             official_latest: Default::default(),
+            pack_digests: Default::default(),
             source_speed: Arc::new(SourceSpeedCache::new(VERSION_MANIFEST_V2)),
             source_resolver: Arc::new(MirrorResolver),
             source_health: Arc::new(SourceHealth::new()),
@@ -1100,6 +1103,7 @@ impl Petalfall {
             mod_versions: Default::default(),
             pack_lists: Default::default(),
             official_latest: Default::default(),
+            pack_digests: Default::default(),
             // 默认测速指向一个不会应答的本机地址且 1 毫秒即超时：走到生成下载计划的既有测试不连真实网络，
             // 也不吃 Windows 上连接被拒要等秒级的延迟；探针全超时即按兜底顺序、不写缓存。
             source_speed: Arc::new(SourceSpeedCache::with_probe(
