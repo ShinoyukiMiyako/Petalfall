@@ -57,7 +57,7 @@ pub enum Error {
     },
 
     /// 本 crate 自管的文件（版本设置、未完成标记）或游戏自己的配置序列化、解析失败。
-    #[error("解析 {context} 失败: {path}")]
+    #[error("{context}无法解析：{path}")]
     Json {
         context: &'static str,
         path: PathBuf,

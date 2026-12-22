@@ -404,7 +404,7 @@ async fn list_instances_carries_modpack_origin_and_last_crash() {
     assert_eq!(
         reason.to_string(),
         format!(
-            "解析 崩溃报告 失败: {}：格式版本为 99，当前只支持 [1, 2]",
+            "崩溃报告无法解析：{}：格式版本为 99，当前只支持 [1, 2]",
             crash_file.display()
         )
     );

@@ -778,7 +778,7 @@ function playStats(args: MockArgs): PlayStatsDto {
       to: range.to,
     });
   }
-  if (playRecordsUnreadable !== null) throw new IpcError("instance_failed", `解析 游玩记录 失败: ${PLAYTIME_PATH}`, { causes: [playRecordsUnreadable] });
+  if (playRecordsUnreadable !== null) throw new IpcError("instance_failed", `游玩记录无法解析：${PLAYTIME_PATH}`, { causes: [playRecordsUnreadable] });
   const totals = new Map<string, number>();
   const days: PlayDayDto[] = [];
   // 统计只看当前游戏目录；没记过的目录与后端一样读作一本空账。
