@@ -8,6 +8,12 @@ export function mountableInstances(instances: readonly InstanceSummary[]): Insta
   return instances.filter((i) => i.status === "ready" && !i.placeholder);
 }
 
+/** 来源实例排第一，打开弹窗时已经勾选的其次，其余在后；同一档内保持原来的先后。initial 不随勾选变，行不会在指针下移位。 */
+export function initialFirst(listed: readonly InstanceSummary[], initial: ReadonlySet<string>, source: string | null): InstanceSummary[] {
+  const rank = (id: string) => (id === source ? 0 : initial.has(id) ? 1 : 2);
+  return [...listed].sort((a, b) => rank(a.id) - rank(b.id));
+}
+
 /**
  * 共用游戏目录的实例 id。隔离状态读不出（isolated 为 null）的可勾选实例按独立处理；没有列在弹窗里的实例（例如未完成安装的）
  * 界面上无法单独取消，再按挂载记录里的 shared_workdir 认出，整组取消时才能一并去掉。

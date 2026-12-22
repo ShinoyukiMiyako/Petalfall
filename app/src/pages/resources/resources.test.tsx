@@ -260,6 +260,25 @@ describe("挂载弹窗里共用游戏目录的实例", () => {
     click(buttonWithText("全不选"));
     expect(await submitted("加入共享池", "promote_pack_to_shared")).toEqual(["甲", "乙"].sort());
   });
+
+  const rowNames = () => [...document.querySelectorAll('[role="dialog"] li [role="checkbox"]')].map((el) => el.getAttribute("aria-label"));
+
+  it("已挂载的实例排在最前，勾选过程中不重排，已选个数随勾选更新", async () => {
+    await openDialog(fourInstances(), [mount("丁", false)]);
+    expect(rowNames()).toEqual(["丁", "甲", "乙", "丙"]);
+    expect(document.body.textContent).toContain("已选 1 个，共 4 个");
+    click(box("丙"));
+    click(box("丁"));
+    click(box("甲"));
+    expect(rowNames()).toEqual(["丁", "甲", "乙", "丙"]);
+    expect(document.body.textContent).toContain("已选 3 个，共 4 个");
+  });
+
+  it("加入共享池时来源实例排第一，其余已有此包的实例随后", async () => {
+    await openDialog(fourInstances(), [mount("丙", false), mount("乙", true)], false);
+    expect(rowNames()).toEqual(["丙", "甲", "乙", "丁"]);
+    expect(document.body.textContent).toContain("已选 3 个，共 4 个");
+  });
 });
 
 describe("模拟后端的 set_shared_pack_instances", () => {

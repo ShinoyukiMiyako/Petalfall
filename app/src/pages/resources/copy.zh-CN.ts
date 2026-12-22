@@ -115,6 +115,7 @@ export const GLOBAL_PACKS_COPY = {
     manageHint: "勾选需要此包的实例，取消勾选将从对应实例中移除（共享池中的主文件仍保留）。正在运行游戏的实例暂不可更改。",
     instancesHeading: "挂载到实例",
     selectAll: "全选",
+    selectedCount: (selected: number, total: number) => `已选 ${selected} 个，共 ${total} 个`,
     selectNone: "全不选",
     noInstances: "当前游戏目录中暂无可用实例，文件将先保存在共享池中。",
     sourceBadge: "来源实例",

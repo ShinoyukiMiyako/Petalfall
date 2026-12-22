@@ -20,7 +20,7 @@ import { Modal } from "../../ui/Modal";
 import { Tag } from "../../ui/Tag";
 import { InstanceCheckRow } from "../shared/InstanceCheckRow";
 import { GLOBAL_PACKS_COPY } from "./copy";
-import { applySelection, lockWithGroup, mountableInstances, sharedWorkdirIds } from "./mount-selection";
+import { applySelection, initialFirst, lockWithGroup, mountableInstances, sharedWorkdirIds } from "./mount-selection";
 import styles from "./resources.module.css";
 
 export type MountDialogMode =
@@ -61,14 +61,15 @@ export function PackMountModal({
   const mounts = dialog.mode === "import" ? [] : dialog.item.instances;
   const shared = sharedWorkdirIds(instances, mounts);
 
-  const initialSelected = (): Set<string> => {
-    const initial = mounts.map((m) => m.instance_id);
-    if (dialog.mode === "promote") initial.push(dialog.sourceInstance);
-    return applySelection(new Set(initial), initial, true, shared, candidates);
-  };
-
-  const [checked, setChecked] = useState<Set<string>>(initialSelected);
+  const [initial] = useState((): ReadonlySet<string> => {
+    const ids = mounts.map((m) => m.instance_id);
+    if (dialog.mode === "promote") ids.push(dialog.sourceInstance);
+    return applySelection(new Set(ids), ids, true, shared, candidates);
+  });
+  const [checked, setChecked] = useState(initial);
   const [saving, setSaving] = useState(false);
+  const rows = initialFirst(candidates, initial, dialog.mode === "promote" ? dialog.sourceInstance : null);
+  const checkedRows = rows.filter((inst) => checked.has(inst.id)).length;
 
   const lockedSelf = new Set<string>(runningIds);
   if (dialog.mode === "promote") lockedSelf.add(dialog.sourceInstance);
@@ -170,7 +171,10 @@ export function PackMountModal({
         )}
 
         <div className={styles.modalSectionHead}>
-          <span className={styles.modalSectionTitle}>{copy.instancesHeading}</span>
+          <div className={styles.modalSectionLabel}>
+            <span className={styles.modalSectionTitle}>{copy.instancesHeading}</span>
+            {candidates.length > 0 && <span className={styles.modalSectionCount}>{copy.selectedCount(checkedRows, candidates.length)}</span>}
+          </div>
           {candidates.length > 0 && (
             <div className={styles.modalSectionButtons}>
               <Button size="sm" variant="ghost" onClick={() => setAll(true)}>
@@ -187,7 +191,7 @@ export function PackMountModal({
           <p className={styles.modalHint}>{copy.noInstances}</p>
         ) : (
           <List>
-            {candidates.map((inst) => {
+            {rows.map((inst) => {
               const isSource = dialog.mode === "promote" && inst.id === dialog.sourceInstance;
               const isActive = mountLookup.get(inst.id)?.active === true;
               const isRunning = runningIds.has(inst.id);

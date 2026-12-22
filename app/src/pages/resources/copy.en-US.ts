@@ -117,6 +117,7 @@ export const GLOBAL_PACKS_COPY = {
     manageHint: "Check instances to mount this pack via hard link, or uncheck to unmount it (the master copy stays in the shared pool). Running instances can't be changed right now.",
     instancesHeading: "Mount to instances",
     selectAll: "Select all",
+    selectedCount: (selected: number, total: number) => `${selected}/${total} selected`,
     selectNone: "Clear all",
     noInstances: "No ready instances in this game directory yet. Files will be saved in the shared pool.",
     sourceBadge: "Source",
