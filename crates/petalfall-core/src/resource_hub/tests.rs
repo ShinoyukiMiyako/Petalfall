@@ -576,6 +576,160 @@ async fn removing_from_folders_linked_to_one_place_disposes_once_and_reaches_the
     );
 }
 
+/// 实例 a 的包文件夹直接联接到共享池；共享池里有 p.zip，另挂载给了隔离实例 b，两边都启用了它。
+async fn folder_linked_to_the_pool(root: &Path, kind: PackKind) -> (Petalfall, PathBuf) {
+    let pf = setup(root, true);
+    let folder = crate::pack_folder(kind);
+    let pool = catalog::pool_root(pf.game_dir()).join(folder);
+    link_dir(&pf.version_dir("a").join(folder), &pool);
+    for id in ["a", "b"] {
+        let work = pf.version_dir(id);
+        match kind {
+            PackKind::ResourcePack => put(
+                &work.join("options.txt"),
+                br#"resourcePacks:["vanilla","file/p.zip"]"#,
+            ),
+            PackKind::Shader => put(&work.join("config/iris.properties"), b"shaderPack=p.zip"),
+        }
+    }
+    let external = root.join("p.zip");
+    put(&external, b"pack");
+    let plan = pf
+        .import_shared_packs(
+            kind,
+            &[external.display().to_string()],
+            &["a".into(), "b".into()],
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(plan.affected_instances().collect::<Vec<_>>(), ["b"]);
+    plan.apply(Remove).await.unwrap();
+    (pf, pool.join("p.zip"))
+}
+
+fn instance_target(id: &str, name: &str) -> GlobalPackTarget {
+    GlobalPackTarget {
+        instance_id: id.into(),
+        file_name: name.into(),
+    }
+}
+
+#[tokio::test]
+async fn unmounting_from_a_folder_linked_to_the_pool_is_refused_and_keeps_every_copy() {
+    for kind in [PackKind::ResourcePack, PackKind::Shader] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (pf, pool) = folder_linked_to_the_pool(tmp.path(), kind).await;
+        let own = pf
+            .version_dir("b")
+            .join(crate::pack_folder(kind))
+            .join("p.zip");
+
+        let both = [instance_target("b", "p.zip"), instance_target("a", "p.zip")];
+        for refused in [
+            pf.set_shared_pack_instances(kind, "p.zip", &[], &[]).await,
+            pf.remove_global_pack(kind, Some("p.zip"), &both, false)
+                .await,
+        ] {
+            let Err(CoreError::PackFolderIsPool {
+                instances,
+                kind: named,
+            }) = refused
+            else {
+                panic!("取消挂载没有被拒绝");
+            };
+            assert_eq!((instances, named), (vec!["a".to_owned()], kind));
+        }
+        assert_eq!(fs::read(&pool).unwrap(), b"pack");
+        assert_eq!(identify(&own).unwrap().id, identify(&pool).unwrap().id);
+
+        // 保留它，只取消另一个实例。
+        let plan = pf
+            .set_shared_pack_instances(kind, "p.zip", &["a".into()], &[])
+            .await
+            .unwrap();
+        assert_eq!(plan.affected_instances().collect::<Vec<_>>(), ["b"]);
+        plan.apply(Remove).await.unwrap();
+        assert!(!own.exists());
+        assert_eq!(fs::read(&pool).unwrap(), b"pack");
+    }
+}
+
+/// 点名了实例还是只从共享池移除，文件都只有一份，移走后实例里也不再有，启用项一起清理。
+#[tokio::test]
+async fn removing_from_the_pool_reaches_the_folder_linked_to_it() {
+    for kind in [PackKind::ResourcePack, PackKind::Shader] {
+        for targets in [
+            &[instance_target("a", "p.zip"), instance_target("b", "p.zip")][..],
+            &[],
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (pf, pool) = folder_linked_to_the_pool(tmp.path(), kind).await;
+            let active = |id: &str| {
+                let work = pf.version_dir(id);
+                async move {
+                    petalfall_instance::is_pack_active(&work, kind, "p.zip")
+                        .await
+                        .unwrap()
+                }
+            };
+            assert!(active("a").await && active("b").await);
+
+            let plan = pf
+                .remove_global_pack(kind, Some("p.zip"), targets, true)
+                .await
+                .unwrap();
+            assert!(plan.affected_instances().any(|id| id == "a"));
+            plan.apply(Remove).await.unwrap();
+            assert!(!pool.exists());
+            assert!(!active("a").await);
+            let own = pf
+                .version_dir("b")
+                .join(crate::pack_folder(kind))
+                .join("p.zip");
+            assert_eq!(own.exists(), targets.is_empty());
+            assert_eq!(active("b").await, targets.is_empty());
+        }
+    }
+}
+
+/// 文件夹形式的包也只有一份：列成一项，算作在共享池里。
+#[tokio::test]
+async fn folder_packs_in_a_folder_linked_to_the_pool_are_listed_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (pf, pool) = folder_linked_to_the_pool(tmp.path(), PACK).await;
+    put(&pool.with_file_name("dir").join("pack.mcmeta"), b"{}");
+    put(&pack(&pf, "b", "dir").join("pack.mcmeta"), b"{}");
+
+    let list = pf
+        .list_global_packs(PACK, &pf.texture_service())
+        .await
+        .unwrap();
+    assert_eq!(
+        list.items
+            .iter()
+            .map(|i| {
+                let mounts: Vec<_> = i
+                    .instances
+                    .iter()
+                    .map(|m| (m.instance_id.as_str(), m.linked_to_pool))
+                    .collect();
+                (i.file_name.as_str(), i.pool_file_name.as_deref(), mounts)
+            })
+            .collect::<Vec<_>>(),
+        [
+            ("dir", Some("dir"), vec![("a", true)]),
+            ("dir", None, vec![("b", false)]),
+            ("p.zip", Some("p.zip"), vec![("a", true), ("b", true)]),
+        ]
+    );
+    assert!(matches!(
+        pf.remove_global_pack(PACK, Some("dir"), &[instance_target("a", "dir")], false)
+            .await,
+        Err(CoreError::PackFolderIsPool { .. })
+    ));
+}
+
 #[tokio::test]
 async fn already_mounted_instances_are_not_affected_by_mounting_elsewhere() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1058,6 +1212,7 @@ fn only_copies_on_the_pool_disk_count_as_reclaimable() {
             catalog::WorkDir {
                 work: id.into(),
                 ids: vec![id.into()],
+                pooled: false,
             },
             false,
         )],

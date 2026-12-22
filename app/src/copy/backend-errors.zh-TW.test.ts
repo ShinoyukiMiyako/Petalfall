@@ -19,6 +19,7 @@ describe("后端错误的繁体正文", () => {
     expect(text("java_failed", { network: "timeout" })).toBe("等候 Java 下載來源回應逾時");
     expect(text("instance_has_dependents", { id: "1.21", dependents: ["A", "B"] })).toBe("無法重新命名或刪除「1.21」，有其他實例依賴它：「A」、「B」");
     expect(text("instance_has_dependents", { id: "1.21", dependents: ["A", "B", "C", "D"] })).toBe("無法重新命名或刪除「1.21」，有其他實例依賴它：「A」、「B」、「C」等 4 個");
+    expect(text("pack_folder_is_pool", { instances: ["A", "B"], kind: "shader" })).toBe("「A」、「B」的光影資料夾就是共用池，請改為從共用池移除");
   });
 
   it("按原因码、种类分句", () => {

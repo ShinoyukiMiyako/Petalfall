@@ -122,7 +122,10 @@ export const promotePackToShared = (
 ): Promise<void> =>
   invoke<void>("promote_pack_to_shared", { kind, sourceInstance, fileName, instanceIds: [...instanceIds] });
 
-/** 调整共享池中某个包挂载到哪些实例：新勾选的建立硬链接，取消勾选的从该实例移除并清理其启用项（池内主文件保留）。 */
+/**
+ * 调整共享池中某个包挂载到哪些实例：新勾选的建立硬链接，取消勾选的从该实例移除并清理其启用项（池内主文件保留）。
+ * 包文件夹就是共享池的实例不能取消，报 pack_folder_is_pool，其余实例也不改动；单独从它移除时 removeGlobalPack 同样如此。
+ */
 export const setSharedPackInstances = (
   kind: PackKindDto,
   poolFileName: string,

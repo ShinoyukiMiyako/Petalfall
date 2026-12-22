@@ -1,8 +1,8 @@
 use super::*;
 use petalfall_core::data_format::JsonKind;
 use petalfall_core::{
-    BrokenReason, DraftKind, IncompleteKind, IncompleteMarker, OfflineFallbackRefusal, Readable,
-    SkinChangeRefusal,
+    BrokenReason, DraftKind, IncompleteKind, IncompleteMarker, OfflineFallbackRefusal, PackKind,
+    Readable, SkinChangeRefusal,
 };
 use std::path::PathBuf;
 
@@ -266,6 +266,21 @@ fn discover_errors_map_to_codes_with_parameters() {
 
     let target: CommandError = CoreError::InvalidResourceTarget("数据包要指明存档".into()).into();
     assert_eq!(target.code, code::INVALID_ARGUMENT);
+
+    let pool: CommandError = CoreError::PackFolderIsPool {
+        instances: vec!["生存".into(), "周末联机".into()],
+        kind: PackKind::ResourcePack,
+    }
+    .into();
+    assert_eq!(pool.code, code::PACK_FOLDER_IS_POOL);
+    assert_eq!(
+        pool.message,
+        "「生存」、「周末联机」的资源包文件夹就是共享池，请改为从共享池移除"
+    );
+    assert_eq!(
+        pool.detail.unwrap(),
+        json!({ "instances": ["生存", "周末联机"], "kind": "resource_pack" })
+    );
 
     let project: CommandError = CoreError::InvalidProjectId {
         platform: "CurseForge",

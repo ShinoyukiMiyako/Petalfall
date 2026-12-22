@@ -372,7 +372,13 @@ function PackItemRow({
       trailing={
         <span className={styles.packActions}>
           {item.in_pool ? (
-            <Button size="sm" variant="secondary" icon="layers" onClick={onManage}>
+            <Button
+              size="sm"
+              variant="secondary"
+              icon="layers"
+              disabledReason={item.is_dir ? GLOBAL_PACKS_COPY.folderCannotShare : undefined}
+              onClick={onManage}
+            >
               {GLOBAL_PACKS_COPY.manageMounts}
             </Button>
           ) : (

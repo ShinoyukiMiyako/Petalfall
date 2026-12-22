@@ -73,6 +73,7 @@ describe("detail 里的参数写进句子", () => {
     expect(dependents(["A", "B", "C", "D"])).toContain(": “A”, “B”, “C”, and 1 other.");
     expect(dependents(["A", "B", "C", "D", "E"])).toContain(": “A”, “B”, “C”, and 2 others.");
     expect(text("distribution_blocked", { files: [{ file_name: "a.jar" }, { file_name: "b.jar" }] })).toContain("CurseForge website: “a.jar” and “b.jar”.");
+    expect(text("pack_folder_is_pool", { instances: ["A", "B"], kind: "resource_pack" })).toContain("The resource pack folder of “A” and “B” is the shared pool itself.");
   });
 });
 

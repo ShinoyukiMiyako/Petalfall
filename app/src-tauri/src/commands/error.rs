@@ -211,6 +211,9 @@ pub mod code {
     /// 游戏或光影 Mod 还没写出设置文件（没运行过），改不了资源包的启用状态或当前光影。detail：`{ kind }`，
     /// 为 resource_pack / shader。
     pub const PACK_SETTINGS_MISSING: &str = "pack_settings_missing";
+    /// 实例的包文件夹与共享池是同一个文件夹，不能单独从实例移除其中的包。detail：`{ instances, kind }`，instances 为
+    /// 用着这个文件夹的全部实例，kind 为 resource_pack / shader。
+    pub const PACK_FOLDER_IS_POOL: &str = "pack_folder_is_pool";
     /// 这个实例写不成 Modrinth 整合包。detail：`{ id, reason, loader? }`，reason 为 version_unknown /
     /// loader_unsupported / loader_version_unknown / multiple_loaders / incomplete，loader 只在加载器
     /// 不受支持时给出。
@@ -798,6 +801,7 @@ fn core_code(err: &CoreError) -> &'static str {
         CoreError::LocalModRefused { .. } => code::LOCAL_MOD_REFUSED,
         CoreError::LocalPackRefused { .. } => code::LOCAL_PACK_REFUSED,
         CoreError::PackSettingsMissing { .. } => code::PACK_SETTINGS_MISSING,
+        CoreError::PackFolderIsPool { .. } => code::PACK_FOLDER_IS_POOL,
         CoreError::ModVersionNotFound { .. } => code::MOD_VERSION_NOT_FOUND,
         CoreError::NoJava { .. } => code::JAVA_MISSING,
         CoreError::PrecheckFailed(_) => code::PRECHECK_FAILED,
@@ -1471,6 +1475,10 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
             insert_reason(&mut detail, reason);
         }
         CoreError::PackSettingsMissing { kind } => {
+            detail.insert("kind".to_owned(), json!(pack_kind_name(*kind)));
+        }
+        CoreError::PackFolderIsPool { instances, kind } => {
+            detail.insert("instances".to_owned(), json!(instances));
             detail.insert("kind".to_owned(), json!(pack_kind_name(*kind)));
         }
         CoreError::Fetch { url, .. }

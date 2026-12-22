@@ -53,6 +53,8 @@ pub struct GlobalPackCatalog {
 pub(super) struct WorkDir {
     pub work: PathBuf,
     pub ids: Vec<String>,
+    /// 包文件夹与共享池是同一个文件夹：池里有什么它就有什么，不能单独增减。同组的工作目录取值相同。
+    pub pooled: bool,
 }
 
 /// 按包文件夹归组的工作目录，键是组里的第一个，包文件都经它存取。几个工作目录的包文件夹可以联接到同一处：
@@ -71,6 +73,10 @@ pub(super) struct Entry {
 impl Entry {
     pub fn pool(&self) -> bool {
         self.users.is_empty()
+    }
+    /// 实例里的这一份就是池里的那一份，见 [`WorkDir::pooled`]。
+    pub fn pooled(&self) -> bool {
+        self.users.iter().any(|(dir, _)| dir.pooled)
     }
     pub fn ids(&self) -> impl Iterator<Item = &String> {
         self.users.iter().flat_map(|(dir, _)| &dir.ids)
@@ -101,7 +107,7 @@ impl Entry {
     }
 }
 
-/// 内容相同的文件，或单独一个目录包。
+/// 内容相同的文件，或单独一个目录包；包文件夹就是共享池的实例，目录包与池里的是同一个，并在一起。
 pub(super) struct Group {
     pub size: u64,
     /// 没有别的文件与它一样长时不算。
@@ -208,10 +214,14 @@ pub(super) async fn scan(
         };
         // 都没有摘要而长度相同，说明这个长度只有一个文件编号，是同一份的硬链接。
         let same = groups.iter_mut().find(|g| {
-            entry.file.is_some()
-                && g.entries[0].file.is_some()
-                && g.size == size
-                && g.digest == digest
+            let first = &g.entries[0];
+            if entry.file.is_none() {
+                return entry.pooled()
+                    && first.pool()
+                    && first.file.is_none()
+                    && first.name == entry.name;
+            }
+            first.file.is_some() && g.size == size && g.digest == digest
         });
         match same {
             Some(group) => group.entries.push(entry),
@@ -260,13 +270,15 @@ impl Petalfall {
         kind: PackKind,
     ) -> Result<(PackDirs, BTreeMap<String, CoreError>)> {
         let ResourceDirs { dirs, unreadable } = self.resource_dirs().await?;
+        let pool = canonical(&pool_root(self.game_dir()).join(pack_folder(kind))).await?;
         let mut folders = BTreeMap::<PathBuf, Vec<WorkDir>>::new();
         for (work, ids) in dirs {
             let folder = canonical(&work.join(pack_folder(kind))).await?;
+            let pooled = folder == pool;
             folders
                 .entry(folder)
                 .or_default()
-                .push(WorkDir { work, ids });
+                .push(WorkDir { work, ids, pooled });
         }
         let dirs = folders
             .into_values()
@@ -336,7 +348,7 @@ impl Petalfall {
                             instance_id: id.clone(),
                             file_name: entry.name.clone(),
                             active: *active,
-                            linked_to_pool: entry.linked(pool),
+                            linked_to_pool: entry.linked(pool) || entry.pooled(),
                             shared_workdir: shared || dir.work == self.game_dir(),
                         });
                     }
