@@ -84,8 +84,8 @@ export const SKIN_COPY = {
   noticeMicrosoft: "上传的图片将发送到 Mojang 的服务器，所有玩家都能看到。请只上传有权使用的图片，并遵守 Minecraft 社区准则。",
   noticeAuthlib: (server: string) =>
     `上传的图片将发送到 ${server}，所有玩家都能看到。请只上传有权使用的图片，并遵守 Minecraft 社区准则。部分皮肤站上传时将扣除积分，图片也将存入该站的衣柜。`,
-  upload: "上传",
-  cancel: "取消",
+  upload: "上传皮肤",
+  close: "关闭",
   noDraft: "请先选择图片",
   busy: "正在更换皮肤…",
   needsNetwork: "联网后才能更换皮肤",
@@ -116,6 +116,7 @@ export const SKIN_COPY = {
 /** 「皮肤与披风」弹窗里的披风区。 */
 export const CAPE_COPY = {
   title: "披风",
+  instantHint: "选择后立即生效",
   hide: "不显示披风",
   unnamed: "未命名披风",
   current: "当前",

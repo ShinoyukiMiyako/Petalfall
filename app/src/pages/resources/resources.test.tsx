@@ -396,7 +396,7 @@ describe("挂载弹窗里共用包文件夹的实例", () => {
   });
 
   it("加入共享池时来源实例排第一，其余已有此包的实例随后", async () => {
-    await openDialog(fourInstances(), [mount("丙", [ROOT_GROUP], false), mount("乙", true)], false);
+    await openDialog(fourInstances(), [mount("丙", false), mount("乙", true)], [ROOT_GROUP], false);
     expect(rowNames()).toEqual(["丙", "甲", "乙", "丁"]);
     expect(document.body.textContent).toContain("已选 3 个，共 4 个");
   });

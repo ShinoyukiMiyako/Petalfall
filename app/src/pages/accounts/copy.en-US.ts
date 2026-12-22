@@ -84,8 +84,8 @@ export const SKIN_COPY = {
   noticeMicrosoft: "The image will be sent to Mojang's servers, where every player can see it. Only upload images you have the right to use, and follow the Minecraft Community Standards.",
   noticeAuthlib: (server) =>
     `The image will be sent to ${server}, where every player can see it. Only upload images you have the right to use, and follow the Minecraft Community Standards. Some skin sites charge points for an upload, and the image is also saved to your closet on that site.`,
-  upload: "Upload",
-  cancel: "Cancel",
+  upload: "Upload skin",
+  close: "Close",
   noDraft: "Choose an image first",
   busy: "Changing the skin…",
   needsNetwork: "Connect to the internet to change the skin",
@@ -115,6 +115,7 @@ export const SKIN_COPY = {
 
 export const CAPE_COPY = {
   title: "Cape",
+  instantHint: "Your choice applies immediately",
   hide: "No cape",
   unnamed: "Unnamed cape",
   current: "In use",
