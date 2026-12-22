@@ -33,10 +33,47 @@
     background-color var(--sk-dur-hover) var(--sk-ease);
 }
 
+/* 还没选图片：虚线框标出这一格是落点 */
+.stage[data-empty] {
+  outline-color: var(--sk-line-2);
+  background: transparent;
+}
+
 /* 文件拖动经过窗口：松开后图片放进新皮肤这一格 */
 .stage[data-over] {
   outline-color: var(--sk-accent-line);
   background: var(--sk-accent-soft);
+}
+
+.nextItem {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sk-space-12);
+}
+
+.emptyIcon {
+  color: var(--sk-text-3);
+}
+
+.emptyText {
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  text-align: center;
+  color: var(--sk-text-2);
+}
+
+.stage[data-blocked] .emptyText {
+  color: var(--sk-text-3);
 }
 
 .caption {
