@@ -5043,6 +5043,48 @@ async fn missing_font_and_language_files_say_what_the_player_will_see() {
     run.finish().await;
 }
 
+/// 开着共用截图文件夹却建不成时照样启动，启动日志与启动结果都说得出来；关着时失败不提，本来就不共用。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn screenshots_that_cannot_be_shared_are_reported_without_stopping_the_launch() {
+    let mut fx = fixture();
+    let mc = fx.root.join(".minecraft");
+    install_version(&mc, 17, true);
+    let version_dir = mc.join(VERSIONS_DIR).join(VERSION);
+    petalfall_instance::VersionSettingsStore::for_version_dir(&version_dir)
+        .save(&VersionSettings {
+            isolation: IsolationOverride::Enabled,
+            ..VersionSettings::default()
+        })
+        .await
+        .unwrap();
+    let own = version_dir.join("screenshots");
+    std::fs::write(&own, b"file").unwrap();
+    let java = complete_fake_java(&fx.root, 17, 0);
+
+    fx.petalfall.set_shared_screenshots(true);
+    let (result, events) = launch(&fx.petalfall, java.clone()).await;
+    let run = result.expect("截图共用不成不拦启动");
+    assert!(run.screenshots_not_shared());
+    assert_eq!(run.info().warnings, vec![]);
+    assert_eq!(
+        warn_lines(&events),
+        vec![(
+            Some(LaunchStage::VerifyFiles.index()),
+            "无法共用截图文件夹，截图仍保存在实例自己的文件夹。原因：实例截图路径不是文件夹"
+                .to_owned()
+        )]
+    );
+    run.finish().await;
+    assert_eq!(std::fs::read(&own).unwrap(), b"file");
+
+    fx.petalfall.set_shared_screenshots(false);
+    let (result, events) = launch(&fx.petalfall, java).await;
+    let run = result.expect("没开共用时与截图目录无关");
+    assert!(!run.screenshots_not_shared());
+    assert_eq!(warn_lines(&events), vec![]);
+    run.finish().await;
+}
+
 /// 启动到游戏退出，返回游戏的输出与启动过程的事件。
 async fn play_to_exit(
     petalfall: &Petalfall,

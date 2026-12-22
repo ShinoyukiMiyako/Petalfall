@@ -2366,6 +2366,21 @@ describe("启动前没补全的资源文件", () => {
   });
 });
 
+describe("共用截图文件夹没用上", () => {
+  const warnings = () =>
+    store
+      .getState()
+      .toasts.filter((t) => t.tone === "warning")
+      .map((t) => [t.title, t.body]);
+
+  it("游戏起来后说清截图存在哪里", async () => {
+    ipc.overrides.set("launch_game", () => ({ pid: 7, offline: false, screenshots_not_shared: true }));
+    await store.actions.launch("生存");
+    expect(sessionOf(store.getState(), "生存")).toMatchObject({ phase: "running" });
+    expect(warnings()).toEqual([["「生存」无法共用截图文件夹", "截图仍保存在实例自己的文件夹，原因见启动日志"]]);
+  });
+});
+
 describe("重试失败的新建", () => {
   const spec = { name: "新世界", mcVersion: "1.21.1", loader: "fabric" as const, loaderVersion: "0.16.10", cover: "grass" };
   /** 后端失败时保留的目录：带着安装标记，结局是失败。 */

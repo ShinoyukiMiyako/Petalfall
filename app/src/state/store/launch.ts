@@ -547,6 +547,11 @@ export function createLaunch(store: StoreRuntime) {
           const copy = TOAST_COPY.assetsMissingInGame(instanceId, launched.asset_effects);
           store.pushToast("warning", copy.title, copy.body);
         }
+        // 开关仍显示已开启，不说的话玩家会一直在共用文件夹里找这一局的截图
+        if (launched.screenshots_not_shared === true) {
+          const copy = TOAST_COPY.screenshotsNotShared(instanceId);
+          store.pushToast("warning", copy.title, copy.body);
+        }
       },
       (error: unknown) => {
         store.net.reportFailure(error);

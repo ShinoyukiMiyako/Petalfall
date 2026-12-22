@@ -340,14 +340,24 @@ impl Petalfall {
                 path: working_dir.clone(),
                 source,
             })?;
+        #[cfg(not(windows))]
+        let screenshots_not_shared = false;
+        #[cfg(windows)]
+        let mut screenshots_not_shared = false;
         #[cfg(windows)]
         if matches!(placement, Placement::Instance) && working_dir != self.game_dir() {
-            screenshots::prepare(
-                self.game_dir(),
-                &working_dir,
-                self.config().shared_screenshots,
-            )
-            .await;
+            let share = self.config().shared_screenshots;
+            if let Err(err) = screenshots::prepare(self.game_dir(), &working_dir, share).await {
+                tracing::warn!(path = %working_dir.display(), share, error = %err, "切换截图目录失败，继续启动");
+                if share {
+                    screenshots_not_shared = true;
+                    reporter
+                        .warn(format!(
+                            "无法共用截图文件夹，截图仍保存在实例自己的文件夹。原因：{err}"
+                        ))
+                        .await;
+                }
+            }
         }
         // 排在扫描 Mod 之前：启动前命令常用来同步整合包，之后的依赖体检与自动内存要看到它写下的 Mod。崩溃排查的
         // 试跑不执行：它要复现的是玩家那一局的文件，同步一下就不是同一份了。
@@ -708,6 +718,7 @@ impl Petalfall {
                 max_memory_mb: max_heap_mb,
                 warnings,
                 asset_effects,
+                screenshots_not_shared,
                 pid,
                 offline,
                 session_log,
