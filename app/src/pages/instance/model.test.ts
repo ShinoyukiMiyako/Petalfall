@@ -1555,9 +1555,9 @@ describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () =
 describe("一键尝试：改用 OpenGL", () => {
   const kinds = (diagnoses: CrashClueDto[], mcVersion: string | null) => crashFixes(report(diagnoses), ctx({ mcVersion })).map((f) => f.kind);
 
-  it.each(["graphics_driver", "intel_graphics_driver"] as const)("%s：26.3 起排在处理办法前面，更早的版本与读不出版本的不出", (category) => {
-    expect(kinds([clue(category)], "26.4")).toEqual(["use_opengl", "driver_steps", "compare_log"]);
-    expect(kinds([clue(category)], "26.2")).toEqual(["driver_steps", "compare_log"]);
+  it.each(["graphics_driver", "intel_graphics_driver"] as const)("%s：26.2 起排在处理办法前面，更早的版本与读不出版本的不出", (category) => {
+    expect(kinds([clue(category)], "26.2")).toEqual(["use_opengl", "driver_steps", "compare_log"]);
+    expect(kinds([clue(category)], "26.1.2")).toEqual(["driver_steps", "compare_log"]);
     expect(kinds([clue(category)], null)).toEqual(["driver_steps", "compare_log"]);
   });
 

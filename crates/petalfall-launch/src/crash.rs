@@ -318,7 +318,7 @@ const RULES: &[Rule] = &[
         regex: Some(INTEL_DRIVER_FRAME),
         extract: Some(INTEL_DRIVER_FRAME),
         summary: "Intel 集成显卡驱动出错",
-        advice: "请更新 Intel 显卡驱动，并尝试让游戏改用独立显卡运行。Minecraft 26.3 及以上版本请先将图形 API 改为 OpenGL（options.txt 中的 preferredGraphicsBackend:\"opengl\"）。",
+        advice: "请更新 Intel 显卡驱动，并尝试让游戏改用独立显卡运行。Minecraft 26.2 及以上版本请先将图形 API 改为 OpenGL（options.txt 中的 preferredGraphicsBackend:\"opengl\"）。",
     },
     Rule {
         category: CrashCategory::GraphicsDriver,
@@ -332,7 +332,7 @@ const RULES: &[Rule] = &[
         regex: Some(NVIDIA_AMD_DRIVER_FRAME),
         extract: Some(NVIDIA_AMD_DRIVER_FRAME),
         summary: "显卡驱动或图形 API 支持异常",
-        advice: "请更新显卡驱动，并确认游戏使用独立显卡运行。过旧的显卡可尝试安装 OpenGL 兼容运行库。Minecraft 26.3 及以上版本请先将图形 API 改为 OpenGL（options.txt 中的 preferredGraphicsBackend:\"opengl\"）。",
+        advice: "请更新显卡驱动，并确认游戏使用独立显卡运行。过旧的显卡可尝试安装 OpenGL 兼容运行库。Minecraft 26.2 及以上版本请先将图形 API 改为 OpenGL（options.txt 中的 preferredGraphicsBackend:\"opengl\"）。",
     },
     Rule {
         category: CrashCategory::CorruptedJar,
@@ -1967,7 +1967,7 @@ More details:\n\
             assert_eq!(diags[0].detail.as_deref(), Some(file));
             assert!(
                 diags[0].advice.contains(
-                    "Minecraft 26.3 及以上版本请先将图形 API 改为 OpenGL（options.txt 中的 preferredGraphicsBackend:\"opengl\"）"
+                    "Minecraft 26.2 及以上版本请先将图形 API 改为 OpenGL（options.txt 中的 preferredGraphicsBackend:\"opengl\"）"
                 ),
                 "{}",
                 diags[0].advice

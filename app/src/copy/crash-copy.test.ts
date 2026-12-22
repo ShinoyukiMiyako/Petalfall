@@ -126,9 +126,9 @@ describe("崩溃诊断文案", () => {
     expect(graphics(BLANK)).toBe("游戏未能创建窗口，多见于显卡驱动过旧，或游戏运行在集成显卡上。");
   });
 
-  it("26.3 起才能选图形 API，含它的快照与预发布版；读不出版本或认不出的版本号不算", () => {
-    for (const version of ["26.3", "26.3-snapshot-1", "26.3-rc1", "26.3.1", "26.4", "26.10", "27.1"]) expect(hasGraphicsApi(version), version).toBe(true);
-    for (const version of ["26.2", "26.1.2", "25w41a", "1.21.11", "1.26.3", "b1.7.3", null]) expect(hasGraphicsApi(version), String(version)).toBe(false);
+  it("26.2 起才能选图形 API，含它的快照与预发布版；读不出版本或认不出的版本号不算", () => {
+    for (const version of ["26.2", "26.2-snapshot-1", "26.2-rc1", "26.2.1", "26.3", "26.4", "26.10", "27.1"]) expect(hasGraphicsApi(version), version).toBe(true);
+    for (const version of ["26.1", "26.1.2", "25w41a", "1.21.11", "1.26.2", "b1.7.3", null]) expect(hasGraphicsApi(version), String(version)).toBe(false);
   });
 
   it("进程异常退出：按退出码说明写出十六进制与短语；缺说明或与退出码对不上时抛错", () => {
