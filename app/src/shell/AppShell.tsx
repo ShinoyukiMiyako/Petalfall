@@ -22,6 +22,7 @@ import { routeKey, type Route } from "../state/route";
 import { onboardingActive } from "../state/selectors";
 import { ExternalLinkProvider } from "../ui/external-link";
 import { PageArrivalProvider, type PageArrival } from "../ui/Page";
+import { createPageHeading, PageHeadingProvider } from "../ui/page-heading";
 import { RemoteImageProvider, type RemoteImageResolver } from "../ui/remote-image";
 import styles from "./AppShell.module.css";
 import { ChromeProvider, type ChromeApi } from "./chrome";
@@ -228,8 +229,10 @@ const MainFrame = memo(function MainFrame({ pages, bindScroll, enter }: { pages:
   const [columns] = useState(() => (enter ? MAIN_ENTER : MAIN_STILL));
   // 第一次提交带着启动那一屏（或它的错误视图）画出来之后，启动那一屏就用掉了
   const bootShown = useMounted();
+  // 页头在内容区、页名在标题栏，经这里互通；滚动只让标题那一小块重渲染，不牵动 MainFrame
+  const [heading] = useState(createPageHeading);
   return (
-    <>
+    <PageHeadingProvider value={heading}>
       {/* 槽位的空白是窗口拖动区（只认直接点在槽位上），侧栏胶囊本身不是 */}
       <motion.div className={styles.sidebarSlot} data-tauri-drag-region="" {...columns}>
         <SidebarBrand />
@@ -256,7 +259,7 @@ const MainFrame = memo(function MainFrame({ pages, bindScroll, enter }: { pages:
         </div>
         <CommandPalette />
       </motion.div>
-    </>
+    </PageHeadingProvider>
   );
 });
 
