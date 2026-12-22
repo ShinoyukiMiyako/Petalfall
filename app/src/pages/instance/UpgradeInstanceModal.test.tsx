@@ -366,7 +366,7 @@ describe("升级游戏版本：选目标与预检", () => {
   it("游戏版本列正式版并标出当前版本，勾「显示快照」再列快照；加载器默认是当前的，所选版本不支持的禁用", async () => {
     await openPage();
     await openUpgrade();
-    expect(textOf(dialog())).toContain("「樱花生存」· 当前版本 1.20.1 · Fabric 0.16.10");
+    expect(dialog().querySelector("h2 + p")?.textContent).toBe("樱花生存 · 当前版本 1.20.1 · Fabric 0.16.10");
     expect(await optionLabels("游戏版本")).toEqual(["1.21.1", "1.20.1（当前）", "1.19.2"]);
     click(dialog().querySelector<HTMLElement>('[role="checkbox"]') as HTMLElement);
     expect(await optionLabels("游戏版本")).toEqual(["24w14a", "1.21.1", "1.20.1（当前）", "1.19.2"]);
@@ -732,7 +732,7 @@ describe("原版实例安装加载器", () => {
     click(button("安装加载器"));
     await flush();
     await elapse();
-    expect(textOf(dialog())).toContain("「原版」· 游戏版本 1.21.1");
+    expect(dialog().querySelector("h2 + p")?.textContent).toBe("原版 · 游戏版本 1.21.1");
     expect(await reasonOf(button("安装", dialog()))).toBe("请选择加载器");
     await pick("加载器", "Fabric");
     expect(textOf(control("加载器版本"))).toContain("0.16.14（推荐）");

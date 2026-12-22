@@ -150,7 +150,7 @@ export const LOCK_REASON = {
 
 export const MOVE_COPY = {
   title: "移动到其他游戏目录",
-  subtitle: (name: string) => `「${name}」将连同存档备份整体移动`,
+  subtitle: (name: string) => `连同存档备份整体移动「${name}」`,
   targetsLabel: "目标游戏目录",
   unavailable: "当前无法访问此位置",
   noOthers: "尚未记录其他游戏目录。请选择一个文件夹作为目标。",
@@ -195,10 +195,7 @@ export const MOVE_COPY = {
 
 export const EXPORT_COPY = {
   title: "导出整合包",
-  subtitle: (name: string, mcVersion: string | null, loader: string | null) => {
-    const head = mcVersion === null ? `「${name}」` : `「${name}」· ${mcVersion}`;
-    return loader === null ? head : `${head} · ${loader}`;
-  },
+  subtitle: (name: string, mcVersion: string | null, loader: string | null) => [name, mcVersion, loader].filter((part) => part !== null).join(" · "),
   reading: "正在读取 Mod 与配置…",
   /** 读取中主按钮的禁用原因：悬停提示里是一句原因，不带进行中的省略号。 */
   readingReason: "正在读取 Mod 与配置",

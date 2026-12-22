@@ -6,7 +6,7 @@ import type * as zh from "./add-loader-copy.zh-CN";
 
 export const ADD_LOADER_COPY = {
   title: "安裝載入器",
-  subtitle: (name, mcVersion) => `「${name}」· 遊戲版本 ${mcVersion}`,
+  subtitle: (name, mcVersion) => `${name} · 遊戲版本 ${mcVersion}`,
   action: "安裝載入器",
   versionUnknown: "無法辨識此實例的遊戲版本",
   installing: (pct) => `安裝載入器中 ${pct}`,

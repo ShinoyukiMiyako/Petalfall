@@ -127,6 +127,14 @@
   height: var(--sk-lh-small);
 }
 
+/* 与 36 高的关闭按钮同高居中，头部高度不随里面的按钮出没变化 */
+.headActions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 36px;
+}
+
 .close {
   flex: none;
 }

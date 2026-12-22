@@ -6,7 +6,7 @@ import type * as zh from "./upgrade-copy.zh-CN";
 
 export const UPGRADE_COPY = {
   title: "Upgrade game version",
-  subtitle: (name, current) => (current === null ? `“${name}”` : `“${name}” · Current version ${current}`),
+  subtitle: (name, current) => (current === null ? name : `${name} · Current version ${current}`),
 
   targetLabel: "Target version",
   gameVersion: "Game version",
