@@ -192,11 +192,12 @@ describe("导出整合包任务", () => {
         record("world", "running", { command: "export_world", args: { id: "生存", world: "w", dest: "D:/out/存档.zip" } }),
         record("finished", "done", { command: "export_world", args: { id: "生存", world: "w", dest: "D:/out/完成.zip" } }),
         record("backup", "running", { command: "backup_world", args: { id: "生存", world: "w" } }),
+        record("archive", "running", { command: "export_world_backup_archive", args: { source: { scope: "instance", id: "生存" }, world: "w", file: "1-auto.zip", destination: "D:/out/备份.zip" } }),
       ],
     });
     store = await startedStore();
     await settle();
-    expect(callsOf(ipc, "discard_export_leftovers").map((a) => a.dest)).toEqual(["D:/out/包.mrpack", "D:/out/存档.zip"]);
+    expect(callsOf(ipc, "discard_export_leftovers").map((a) => a.dest)).toEqual(["D:/out/包.mrpack", "D:/out/存档.zip", "D:/out/备份.zip"]);
   });
 
   it("任务表里的导出任务缺 options.name 时重试直接报错，不调命令、不发没有名字的通知", async () => {

@@ -59,7 +59,7 @@ export function StatTile({ label, icon, value, kind = "number", unit, delta, cla
         {label}
       </span>
       <span className={styles.value} data-kind={kind}>
-        {value}
+        {kind === "text" ? <span className={styles.text}>{value}</span> : value}
         {unit !== undefined && <span className={styles.unit}>{unit}</span>}
       </span>
       {delta === null ? (

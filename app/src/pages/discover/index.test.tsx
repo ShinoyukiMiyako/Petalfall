@@ -450,6 +450,7 @@ describe("发现页：搜索", () => {
       const unmapped = (args.categories as string[]).filter((c) => c === "decoration" || c === "cursed");
       return result([entry("A")], { total: 1, skipped: unmapped.length === 0 ? [] : [{ platform: "curseforge", reason: "category_unmapped", categories: unmapped }] });
     };
+    vi.stubGlobal("innerWidth", 1200);
     await mount({ page: "discover", kind: "mod" });
     const chipsOf = (label: string) => {
       const group = [...document.querySelectorAll(`[role="group"][aria-label="${label}"]`)].find((g) => g.closest("[inert]") === null);
@@ -496,6 +497,34 @@ describe("发现页：搜索", () => {
     expect(pressed("热门分类")).toEqual([]);
     expect(liveText()).not.toContain("仅 Modrinth");
     expect(document.activeElement).toBe(toggle);
+  });
+
+  it("compact 档收起时只放五枚热门分类；展开后选中没排进来的「实用」，收起后接在后面，点掉时撤下并把焦点交给展开键", async () => {
+    vi.stubGlobal("innerWidth", 1024);
+    await mount({ page: "discover", kind: "mod" });
+    const chips = () => [...document.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="热门分类"] button[aria-pressed]')].filter((b) => b.closest("[inert]") === null).map(labelOf);
+    expect(chips()).toEqual(["优化", "科技", "魔法", "冒险", "装饰"]);
+    const toggle = buttonByText("更多");
+    act(() => toggle.click());
+    await flush();
+    act(() => buttonByText("实用").click());
+    await flush();
+    act(() => toggle.click());
+    await flush();
+    expect(chips()).toEqual(["优化", "科技", "魔法", "冒险", "装饰", "实用"]);
+    act(() => buttonByText("实用").click());
+    await flush();
+    expect(chips()).toEqual(["优化", "科技", "魔法", "冒险", "装饰"]);
+    expect(lastSearch().categories).toEqual(["utility"]);
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it("页面以「发现」命名：头图里没有口号，标题只留给读屏", async () => {
+    await mount();
+    const title = document.querySelector("h1");
+    if (title === null) throw new Error("找不到页面标题");
+    expect([title.textContent, title.className]).toEqual(["发现", "sk-sr-only"]);
+    expect(document.querySelector(`[aria-labelledby="${title.id}"]`)?.contains(searchInput())).toBe(true);
   });
 
   it("资源包与光影展开后按组列出：资源包分风格、内容、分辨率，光影分风格、特性、性能；换类型时保留新类型也有的分类", async () => {
@@ -567,6 +596,7 @@ describe("发现页：搜索", () => {
   });
 
   it("热门分类每枚都留着对勾位：选中与取消只换对勾的显隐与按钮底色，胶囊不变宽", async () => {
+    vi.stubGlobal("innerWidth", 1200);
     await mount();
     const chips = () => [...document.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="热门分类"] button[aria-pressed]')];
     const glyphs = () => chips().map((b) => b.querySelector('[data-glyph="check"]') !== null);
@@ -1634,7 +1664,7 @@ describe("发现页：资源详情与安装", () => {
     await mount();
     act(() => card("地形扩展").click());
     await flush();
-    expect(dialog().querySelector('[role="checkbox"][aria-label^="甲，可更新，已安装 1.0.0，将更换为 1.1.0"]')?.getAttribute("aria-checked")).toBe("true");
+    expect(dialog().querySelector('[role="checkbox"][aria-label^="甲，可更新，1.0.0 → 1.1.0"]')?.getAttribute("aria-checked")).toBe("true");
     const worldBox = (name: string) => {
       const box = [...dialog().querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="甲：安装到存档"] [role="checkbox"]')].find((b) => b.textContent === name);
       if (box === undefined) throw new Error(`没有存档「${name}」的勾选框`);

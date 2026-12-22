@@ -40,6 +40,7 @@ export const TASK_KIND_LABEL: Readonly<Record<TaskKind, string>> = {
   resourcepack: "资源包",
   shader: "光影",
   datapack: "数据包",
+  world: "地图",
   repair: "游戏",
   world_backup: "存档",
   world_restore: "存档",
@@ -126,6 +127,8 @@ export const TASK_TEXT = {
   switchIsolationTitle: "切换版本隔离",
   /** 备份、导出与恢复任务的详情：存档属于哪个实例。 */
   backupDetail: instanceMention,
+  /** 导出共用存档的备份：不属于哪一个实例。 */
+  sharedSavesDetail: "共用存档",
   exportTitle: (name: string) => `导出整合包 ${name}`,
   exportDetail: (version: string, instance: string) => `${version} · ${instanceMention(instance)}`,
   moveTitle: (instance: string) => `移动${instanceMention(instance)}`,
@@ -334,7 +337,8 @@ export const FAILURE_REASON = {
 /** 目标实例正在运行时，任务完成 Toast 正文末尾追加。 */
 export const NEXT_LAUNCH_SUFFIX = "，下次启动生效";
 
-export const ALL_MODS_LATEST = "所有 Mod 均已是最新版本";
+/** 检查更新没有结果时的通知。认不出来源、设为忽略更新的 Mod 报不出更新，不能说所有 Mod 都是最新。 */
+export const ALL_MODS_LATEST = "未发现可用更新";
 
 /** 安装时没有套上默认设置的原因（通知正文）。 */
 const TEMPLATE_SKIP_REASON: Readonly<Record<TemplateSkipReason, string>> = {
@@ -424,6 +428,8 @@ export const TASK_TOAST = {
   shaderUpdated: (name: string, body: string) => ({ title: `已更新光影 ${name}`, body }),
   datapack: (name: string, body: string) => ({ title: `已安装数据包 ${name}`, body }),
   datapackUpdated: (name: string, body: string) => ({ title: `已更新数据包 ${name}`, body }),
+  /** 地图装好后就是一个普通存档：标题写存档的文件夹名，在存档列表里认得出是哪一个。 */
+  mapImported: (map: string, folder: string, instance: string) => ({ title: `已导入存档「${folder}」`, body: `来自地图 ${map}，已放入「${instance}」` }),
   java: (major: number) => ({ title: `Java ${major} 已就绪`, body: "需要此 Java 的实例将自动使用" }),
   /** 下载完已固定给某个实例（崩溃诊断里的「下载 Java N」）。 */
   javaPinned: (major: number, instance: string) => ({ title: `Java ${major} 已就绪`, body: `「${instance}」将在下次启动时使用` }),

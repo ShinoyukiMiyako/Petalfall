@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoJavaDesc, DISK_USAGE_COPY, HIDDEN_VERSIONS_COPY, ISOLATION_OPTIONS, JAVA_COPY } from "./copy";
+import { autoJavaDesc, DISK_USAGE_COPY, HIDDEN_VERSIONS_COPY, ISOLATION_OPTIONS, JAVA_COPY, NEW_INSTANCE_COPY } from "./copy";
 import { joinMajors } from "./java-model";
 
 const GB = 1024 ** 3;
@@ -49,5 +49,13 @@ describe("英文界面的 Java 与依赖版本文案", () => {
       ["mod_loaders_and_non_release", "Modded and non-release"],
       ["all", "Full isolation"],
     ]);
+  });
+
+  it("新实例默认设置的来源与包含文件分单复数", () => {
+    const now = 1_700_000_000_000;
+    expect(NEW_INSTANCE_COPY.source(now - 180_000, now)).toEqual({ before: "From “", after: "”, saved 3 minutes ago" });
+    expect(NEW_INSTANCE_COPY.source(null, now)).toEqual({ before: "From “", after: "”" });
+    expect(NEW_INSTANCE_COPY.files(["options.txt"])).toBe("Included file: options.txt");
+    expect(NEW_INSTANCE_COPY.files(["options.txt", "servers.dat"])).toBe("Included files: options.txt, servers.dat");
   });
 });

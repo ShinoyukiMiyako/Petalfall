@@ -7,7 +7,7 @@ import type * as zh from "./settings.zh-CN";
 export const MODE_TEXT = {
   day: { label: "日櫻", desc: "淺粉白底，適合白天" },
   night: { label: "夜櫻", desc: "深紫灰底與紫水晶點綴" },
-  system: { label: "跟隨系統", desc: "隨 Windows 的淺色、深色模式切換" },
+  system: { label: "跟隨系統", desc: "隨 Windows 的明暗切換" },
 } satisfies Copy<typeof zh.MODE_TEXT>;
 
 export const ACCENT_LABEL = {

@@ -79,7 +79,7 @@ export const ACCOUNT_COPY = {
   needsRelogin: "需要重新登录",
   menuLabel: "切换账户",
   manage: "管理账户",
-  manageHint: "添加微软、离线或外置登录账户，删除账户",
+  manageHint: "添加或删除账户",
   /** 游戏占着进程时切换账户，通知的正文：切到的是哪一类账户，下一次启动才用上。 */
   switchedNextLaunch: (kind: string) => `${kind}，下次启动生效`,
 } as const;
@@ -97,6 +97,8 @@ export const SIDEBAR_COPY = {
   menuLabel: (name: string) => `「${name}」的操作`,
   installing: "安装中",
   openDetail: "打开实例详情",
+  openMods: "Mod 管理",
+  openSettings: "实例设置",
   openFolder: "打开实例文件夹",
   moveUp: "上移",
   moveDown: "下移",
@@ -108,8 +110,32 @@ export const PALETTE_COPY = {
   inputLabel: "搜索",
   placeholder: "搜索实例、页面与操作，或输入资源名在发现页搜索",
   groups: { instance: "实例", jump: "跳转", action: "操作", plugin: "插件", account: "账户", resource: "资源" },
+  /** 查询为空时实例组的标题：此时只列最近游玩的几个。 */
+  recentInstances: "最近游玩",
+  viewAllInstances: (count: number) => `在${PAGE_LABEL.library}中查看全部 ${count} 个`,
   settingsSection: (section: string) => `${PAGE_LABEL.settings} · ${section}`,
   createInstance: "新建实例",
+  resourceTabs: { screenshots: "截图", resourcepacks: "资源包", shaders: "光影" },
+  importModpack: "导入本地整合包…",
+  pickModpackFailed: "无法打开文件选择",
+  subscribeModpack: "通过链接订阅整合包…",
+  changeSkin: "更换皮肤与披风",
+  keywords: {
+    screenshots: "截图|屏幕截图|截屏",
+    resourcepacks: "资源包|方块材质",
+    shaders: "光影|光影效果",
+    general: "常规|启动后行为|最小化|界面语言|游戏语言|无障碍|微软登录",
+    download: "下载源|代理|镜像|限速|下载速度|并发|CurseForge|手动下载",
+    java: "运行时|自动选择|显卡|独显|独立显卡",
+    game: "游戏|内存|版本隔离|默认设置|JVM 参数|环境变量|启动命令|窗口分辨率|全屏",
+    storage: "存储与目录|游戏目录|存档备份|自动备份|磁盘占用|清理缓存|依赖版本|释放空间",
+    appearance: "外观|主题|明暗|强调色|界面缩放|减少动画|花瓣|背景|性能模式",
+    plugins: "插件|扩展|开发者模式|插件索引|权限",
+    about: "关于|诊断包|更新通道|检查更新|许可证|开源许可|使用须知|隐私说明",
+    importModpack: "导入本地整合包|导入整合包",
+    subscribeModpack: "通过链接订阅整合包|整合包订阅",
+    changeSkin: "更换皮肤与披风|换肤",
+  },
   toNight: "切换到夜樱",
   toDay: "切换到日樱",
   modeHint: "外观明暗",
@@ -142,9 +168,16 @@ export const DROP_COPY = {
   jarElsewhere: { title: "Mod 需要拖入实例的 Mod 页", body: "请打开实例，切换到 Mod 标签后再拖入" },
   /** 正文是这个实例此刻改不了 Mod 的原因，与页面上按钮的禁用原因同一条。 */
   modsLocked: "当前无法添加 Mod",
+  /** .jar 与整合包、资源包等一起拖入：其余文件照常处理，.jar 没有添加。 */
+  jarsSkipped: (count: number) => `${count} 个 .jar 文件未添加`,
+  jarsSkippedBody: "请单独拖入 .jar 文件",
   packsHint: "松开以添加资源包或光影",
   /** 正文是这个实例此刻改不了资源包与光影文件夹的原因，与页面上按钮的禁用原因同一条。 */
   packsLocked: "当前无法添加资源包或光影",
+  worldLocked: "当前无法导入存档",
+  dataPacksLocked: "当前无法添加数据包",
+  /** 停在安装中的实例页拖入存档、资源包或光影、数据包时的正文，标题按种类取上面几条。 */
+  installingReason: "安装任务正在写入此实例的文件夹，完成后才能添加文件",
   /** 拖进来的文件分属不止一处：一个都不处理。kinds 取 groupName 里的名称，按拖入的先后。 */
   mixedTitle: "无法同时导入不同种类的文件",
   mixedBody: (kinds: readonly string[]) => `拖入的文件包含${kinds.join("、")}。请按种类分别拖入`,
@@ -154,7 +187,7 @@ export const DROP_COPY = {
   oneAtATimeBody: (name: string) => `整合包与存档每次只能导入一个，已打开「${name}」`,
   refusedOne: (name: string) => `无法导入「${name}」`,
   refusedSome: (count: number) => `${count} 个文件无法导入`,
-  noInstance: { title: "暂无可用的实例", body: "存档、资源包、光影与数据包需要放入实例。请先新建实例" },
+  noInstance: { title: "暂无可用的实例", body: "Mod、存档、资源包、光影与数据包需要放入实例。请先新建实例" },
 } as const;
 
 /**
@@ -294,7 +327,7 @@ export const USAGE_NOTICE_COPY = {
 const noticeVersion = (version: number) => `第 ${version} 版`;
 
 /**
- * 使用须知与隐私说明的弹窗：关于页的支持卡与使用须知页打开的是同一个弹窗，说法也只在这一处。
+ * 使用须知与隐私说明的弹窗：关于页与使用须知页打开的是同一个弹窗，说法也只在这一处。
  * 标题也是正文区的名字；副标题是文首记的版本号；读不出来（含文首不合约定）时正文位是失败标题加原因与重试。
  */
 export const NOTICE_DIALOG_COPY = {

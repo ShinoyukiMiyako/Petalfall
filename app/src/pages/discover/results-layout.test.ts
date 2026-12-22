@@ -36,6 +36,21 @@ describe("骨架卡与结果卡逐行同高", () => {
     expect(value(".skeletonGrid", "grid-auto-rows")).toBe("1fr");
     expect(value(".skeletonSlot", "visibility")).toBe("hidden");
   });
+
+  it("底栏的加载器只露一行：全部名称排不下时折到第二行裁掉，由不占自然宽度的简写顶上，底栏不变高", () => {
+    expect(value(".cardLoaders", "height")).toBe(value(".cardFoot", "line-height"));
+    expect(value(".cardLoaders", "flex-wrap")).toBe("wrap");
+    expect(value(".cardLoaders", "overflow")).toBe("hidden");
+    expect(value(".loadersShort", "width")).toBe("0");
+    expect(value(".loadersShort", "flex")).toBe("1 0 0");
+    expect(value(".loadersFull", "flex")).toBe("none");
+  });
+});
+
+describe("结果卡色带上的标签", () => {
+  it("不分有没有预览图都垫表面色：没有图时底纹花瓣不从对勾与类型名后面透出来", () => {
+    expect(css).toMatch(/\n\.band :is\(\.kindTag, \.installedTag\) > \[data-tone\]\s*\{\s*background-color: var\(--sk-surface\);\s*\}/);
+  });
 });
 
 describe("说明行与工具条不被晚到的文字挤动", () => {
@@ -46,8 +61,16 @@ describe("说明行与工具条不被晚到的文字挤动", () => {
 
   it("适配实例下拉定宽：实例列表晚到、有实例装好变就绪时，触发器不随最长的实例名在一个范围里伸缩", () => {
     expect(value(".fitSelect", "width")).toBe("184px");
-    expect(declarations(".fitSelect").has("min-width")).toBe(false);
+    // 下限为 0：一行放不下时收窄多少只看窗口宽度，不被实例名撑住
+    expect(value(".fitSelect", "min-width")).toBe("0");
     expect(declarations(".fitSelect").has("max-width")).toBe(false);
+  });
+
+  it("工具条始终一行：放不下时只有适配下拉变窄，标签、筛选与排序不缩", () => {
+    expect(declarations(".toolbar").has("flex-wrap")).toBe(false);
+    expect(declarations(".toolbarRight").has("flex-wrap")).toBe(false);
+    expect(value(".toolbarRight", "min-width")).toBe("0");
+    expect([".kindTabs", ".filterButton", ".sortSelect"].map((s) => value(s, "flex"))).toEqual(["none", "none", "none"]);
   });
 
   it("筛选条件数角标绝对定位叠在按钮角上，不占按钮宽度", () => {

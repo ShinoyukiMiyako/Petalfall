@@ -7,7 +7,7 @@ type MigrationKind = ModMigrationDto["kind"];
 
 export const UPGRADE_COPY = {
   title: "升级游戏版本",
-  subtitle: (name: string, current: string | null) => (current === null ? `「${name}」` : `「${name}」· 当前版本 ${current}`),
+  subtitle: (name: string, current: string | null) => (current === null ? name : `${name} · 当前版本 ${current}`),
 
   targetLabel: "目标版本",
   gameVersion: "游戏版本",

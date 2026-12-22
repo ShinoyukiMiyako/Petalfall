@@ -223,6 +223,8 @@ export interface InstanceSettingsDto {
   /** 宽 320-7680、高 240-4320。 */
   resolution: { width: number; height: number };
   fullscreen: boolean;
+  /** 窗口尺寸与全屏是否跟随全局；null 是没记过选择的旧设置，未全屏且为 1280×720 时视为跟随。 */
+  window_follows_global: boolean | null;
 }
 
 export type GameModeDto = "survival" | "creative" | "adventure" | "spectator" | "hardcore";
@@ -335,6 +337,23 @@ export interface RecoverableWorldsDto {
   unreadable: string[];
 }
 
+/** 当前游戏目录下某个来源的存档备份。 */
+export interface SourceWorldBackupsDto {
+  world: string;
+  source: WorldSourceDto;
+  /** 共用存档固定为 true；隔离实例的备份以该实例是否仍在当前游戏目录中为准。 */
+  source_exists: boolean;
+  backups: WorldBackupDto[];
+  total_bytes: number;
+}
+
+/** 当前游戏目录下的全部存档备份（含已删除实例留下的备份），不要求存在任何可用实例。 */
+export interface AllWorldBackupsDto {
+  backups_dir: string;
+  worlds: SourceWorldBackupsDto[];
+  unreadable: string[];
+}
+
 export interface BackupResultDto {
   backup: WorldBackupDto;
   /** 这次写完后按保留规则清掉的旧自动备份份数。 */
@@ -421,15 +440,15 @@ export interface LoaderVersionDto {
   stable: boolean;
 }
 
-/** OptiFine 的一版能否与所选 Forge 一起安装：needs_newer 要求更新的 Forge，unsupported 这一版不支持 Forge。 */
-export type OptiFineForgeFit = "fits" | "needs_newer" | "unsupported";
+/** OptiFine 的一版能否与所选加载器版本一起安装：needs_newer 要求更新的加载器版本，unsupported 这一版不支持这种加载器。 */
+export type OptiFineLoaderFit = "fits" | "needs_newer" | "unsupported";
 
 /** BMCLAPI 收录的一个 OptiFine 正式版。 */
 export interface OptiFineBuildDto {
   /** 版本号，如 HD_U_I6；新建时原样交回。 */
   edition: string;
-  /** 查询时给了 Forge 版本才有。 */
-  forge_fit: OptiFineForgeFit | null;
+  /** 查询时给了加载器与版本才有。 */
+  loader_fit: OptiFineLoaderFit | null;
 }
 
 export interface ManifestVersionDto {
@@ -460,13 +479,14 @@ export type ManifestWire = Omit<ManifestDto, "loader_errors" | "fetch_error"> & 
 
 /**
  * open_folder 能打开的文件夹。game_dir、data_dir（启动器数据目录）、launcher_logs（启动器自己的日志目录）
- * 不需要 id；world 与 world_datapacks（存档里的 datapacks 文件夹，缺了先建出来）还需要存档文件夹名。logs 是游戏自己写的日志，
+ * 与 downloads_dir（系统的下载文件夹）不需要 id；world 与 world_datapacks（存档里的 datapacks 文件夹，缺了先建出来）还需要存档文件夹名。logs 是游戏自己写的日志，
  * session_logs 是启动器记下的每局会话日志。
  */
 export type FolderTarget =
   | "game_dir"
   | "data_dir"
   | "launcher_logs"
+  | "downloads_dir"
   | "instance"
   | "mods"
   | "saves"
@@ -599,7 +619,7 @@ export const setSidebarPins = (pins: string[]): Promise<string[]> => invoke<stri
  * 原版安装时 loader 与 loaderVersion 都传 null；Forge / NeoForge 必须给 loaderVersion。
  * useTemplate 为 true 时装好后沿用默认设置（只补实例里没有的文件），结果见 InstallResultDto.template；
  * 不传与 false 相同，后端对旧任务表里重放的、没有这个键的新建任务也这样处理。
- * optifine 是 listOptiFineBuilds 给出的版本号：原版时单独安装 OptiFine，Forge 时作为 Mod 放进 mods；其他加载器以 install_failed 拒绝。
+ * optifine 是 listOptiFineBuilds 给出的版本号：原版时单独安装 OptiFine，Forge 与 NeoForge 时作为 Mod 放进 mods；其他加载器以 install_failed 拒绝。
  */
 export const installVersion = (
   taskId: string,
@@ -668,9 +688,9 @@ export const listManifest = (): Promise<ManifestWire> => invoke<ManifestWire>("l
 export const listLoaderVersions = (loader: LoaderChoice, mcVersion: string): Promise<LoaderVersionDto[]> =>
   invoke<LoaderVersionDto[]>("list_loader_versions", { loader, mcVersion });
 
-/** 某游戏版本能安装的 OptiFine 正式版，新的在前；给了 forgeVersion 时每一版带上能否与它一起安装。断网时退回缓存。 */
-export const listOptiFineBuilds = (mcVersion: string, forgeVersion: string | null): Promise<OptiFineBuildDto[]> =>
-  invoke<OptiFineBuildDto[]>("list_optifine_builds", { mcVersion, forgeVersion });
+/** 某游戏版本能安装的 OptiFine 正式版，新的在前；给了加载器与版本时每一版带上能否与它一起安装，原版两项都传 null。断网时退回缓存。 */
+export const listOptiFineBuilds = (mcVersion: string, loader: LoaderChoice | null, loaderVersion: string | null): Promise<OptiFineBuildDto[]> =>
+  invoke<OptiFineBuildDto[]>("list_optifine_builds", { mcVersion, loader, loaderVersion });
 
 /** 新建这个游戏版本的实例需要的 Java 主版本。 */
 export const requiredJava = (mcVersion: string): Promise<number> => invoke<number>("required_java", { mcVersion });
@@ -697,6 +717,32 @@ export const backupWorld = (taskId: string, gameDir: string, id: string, world: 
 /** 某个存档的全部备份，新的在前。只读，不占实例；存档文件夹已经不在时照常列出它留下的备份。 */
 export const listWorldBackups = (id: string, world: string): Promise<WorldBackupListDto> =>
   invoke<WorldBackupListDto>("list_world_backups", { id, world });
+
+/** 当前游戏目录下的全部存档备份（含已删除实例与共用存档），按最近备份时间从新到旧排列。 */
+export const listAllWorldBackups = (): Promise<AllWorldBackupsDto> =>
+  invoke<AllWorldBackupsDto>("list_all_world_backups");
+
+/** 在系统资源管理器中打开当前游戏目录的存档备份根目录（不存在时自动建立）。 */
+export const openWorldBackupsDir = (): Promise<void> =>
+  invoke<void>("open_world_backups_dir");
+
+/**
+ * 长任务：把某份存档备份压缩包原样导出到 destination（系统保存对话框选定的 .zip 路径），无需存在可用实例。来源是实例时以
+ * modifying 占住它的名字，不挡它的游戏；取消或失败时不留半截文件。
+ */
+export const exportWorldBackupArchive = (
+  taskId: string,
+  gameDir: string,
+  source: WorldSourceDto,
+  world: string,
+  file: string,
+  destination: string,
+): Promise<ExportResultDto> =>
+  invoke<ExportResultDto>("export_world_backup_archive", { taskId, gameDir, source, world, file, destination });
+
+/** 按来源把某份存档备份移至系统回收站并更新对应清单，无需原实例仍存在。 */
+export const deleteSourceWorldBackup = (source: WorldSourceDto, world: string, file: string): Promise<void> =>
+  invoke<void>("delete_source_world_backup", { source, world, file });
 
 /**
  * 实例 id 能从备份找回的存档：它自己的存档里文件夹已经不在的，加上别的实例（含已删除的）与共用存档留下的备份。

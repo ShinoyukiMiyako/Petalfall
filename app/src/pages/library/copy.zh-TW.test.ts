@@ -1,17 +1,16 @@
 import { expect, it } from "vitest";
 import { unreadableHint } from "../../copy/instance-state";
-import { LIBRARY_COPY } from "./copy";
+import { LIBRARY_COPY, REPAIR_BODY_COPY } from "./copy";
 
-it("修复横幅的正文（繁体）：修得好的、原因相同的修不好的各并成一句，名单用顿号隔开；读不出来的末尾说怎么恢复", () => {
-  const lost = "缺少版本 JSON。";
+it("修复横幅（繁体）：标题写总数与可修复的个数，摘要按类计数，明细的原因后接怎么恢复", () => {
+  const { kind, summary, unreadable } = REPAIR_BODY_COPY;
+  expect(LIBRARY_COPY.partlyRepairableTitle(4, 1)).toBe("4 個實例無法啟動，其中 1 個可修復");
   expect(
-    LIBRARY_COPY.repairBody(
-      ["甲", "乙"],
-      [
-        { name: "舊檔一", reason: lost, exit: "delete" },
-        { name: "同步的", reason: "拒絕存取。", exit: "rescan", pending: false },
-        { name: "舊檔二", reason: lost, exit: "delete" },
-      ],
-    ),
-  ).toBe(`「甲」、「乙」缺少遊戲檔案，補齊後即可啟動。「舊檔一」、「舊檔二」無法透過補齊檔案修復：缺少版本 JSON。「同步的」暫時無法啟動：拒絕存取。${unreadableHint(false)}`);
+    summary([
+      { count: 1, kind: kind.repairable },
+      { count: 2, kind: kind.lost },
+      { count: 1, kind: kind.unreadable },
+    ]),
+  ).toBe("1 個缺少遊戲檔案，2 個版本 JSON 遺失或損毀，1 個版本 JSON 無法讀取");
+  expect(unreadable("拒絕存取", unreadableHint(false))).toBe(`暫時無法啟動：拒絕存取。${unreadableHint(false)}`);
 });

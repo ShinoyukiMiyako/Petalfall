@@ -19,11 +19,6 @@ describe("步骤条", () => {
     expect(declarations('.railItem[data-status="current"] .railDot::before')).toMatch(/opacity:\s*1/);
     expect(declarations('.railItem[data-status="current"] .railDot')).not.toMatch(/background/);
   });
-
-  it("「已跳过」的进出全由 popMark 驱动：样式表里不再挂只管入场的关键帧，否则入场叠两遍、退场仍是一帧没了", () => {
-    expect(declarations(".railSkipped")).not.toMatch(/animation/);
-    expect(css).not.toMatch(/@keyframes\s+railTagIn/);
-  });
 });
 
 describe("收尾", () => {
@@ -37,6 +32,28 @@ describe("步骤内容区", () => {
     const scroll = declarations(".scroll");
     expect(scroll).toMatch(/scrollbar-gutter:\s*stable/);
     expect(scroll).toMatch(/margin-right:\s*calc\(-1 \* var\(--sk-scrollbar-size\)\)/);
+  });
+
+  it("左缘外扩一圈焦点环的宽度、再用等量内边距补回：选中外环与焦点环不被裁掉，内容左缘不动；底部渐隐同样外扩", () => {
+    const scroll = declarations(".scroll");
+    expect(scroll).toMatch(/margin-left:\s*calc\(-1 \* var\(--sk-space-4\)\)/);
+    expect(scroll).toMatch(/padding-left:\s*var\(--sk-space-4\)/);
+    expect(declarations(".scroll::after")).toMatch(/margin-left:\s*calc\(-1 \* var\(--sk-space-4\)\)/);
+  });
+
+  it("下面还有内容时底栏上沿渐隐：深浅跟着滚动位置走，不溢出或滚到底时为 0；不占高度、不挡点击", () => {
+    const more = declarations(".scroll::after");
+    expect(more).toMatch(/position:\s*sticky/);
+    expect(more).toMatch(/bottom:\s*0/);
+    // 高度由等量的负外边距抵消，不把刚好放得下的内容撑出滚动条
+    expect(more).toMatch(/[\s;]height:\s*var\(--sk-space-24\)/);
+    expect(more).toMatch(/margin-top:\s*calc\(-1 \* var\(--sk-space-24\)\)/);
+    expect(more).toMatch(/pointer-events:\s*none/);
+    expect(more).toMatch(/[\s;]opacity:\s*0\s*;/);
+    expect(more).toMatch(/animation-timeline:\s*scroll\(\)/);
+    // animation 简写会把时间轴重置为 auto，要写在它前面
+    expect(more.indexOf("animation:")).toBeLessThan(more.indexOf("animation-timeline:"));
+    expect(css).toMatch(/@keyframes moreBelow\s*\{\s*from\s*\{\s*opacity:\s*1;\s*\}\s*to\s*\{\s*opacity:\s*0;\s*\}\s*\}/);
   });
 });
 
@@ -58,14 +75,6 @@ describe("步骤里出没的块", () => {
 });
 
 describe("账户步", () => {
-  it("「继续添加」的槽常驻：点掉后只把槽淡到透明，标题行仍由按钮撑高，不在这里写死按钮的高度", () => {
-    expect(declarations(".addMore")).toMatch(/transition:\s*opacity var\(--sk-dur-in\) var\(--sk-ease-out\)/);
-    const spent = declarations(".addMore[data-spent]");
-    expect(spent).toMatch(/opacity:\s*0/);
-    expect(spent).toMatch(/transition:\s*opacity var\(--sk-dur-out\) var\(--sk-ease-in\)/);
-    expect(css).not.toMatch(/min-height:\s*30px/);
-  });
-
   it("登录选项卡按下缩到 0.99、走 tap 弹簧；减少动画时不缩放，只降不透明度", () => {
     expect(declarations(".loginOption")).toMatch(/scale var\(--sk-spring-tap-dur\) var\(--sk-spring-tap\)/);
     expect(declarations(".loginOption:active:not(:disabled)")).toMatch(/scale:\s*0\.99/);

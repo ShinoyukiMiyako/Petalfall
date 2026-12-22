@@ -237,6 +237,12 @@ describe("LoaderTag", () => {
     expect(LOADER_LABEL).toEqual({ vanilla: "原版", fabric: "Fabric", quilt: "Quilt", forge: "Forge", neoforge: "NeoForge" });
   });
 
+  it("未识别：名称写「未识别」，圆点用中性色", () => {
+    const tag = mount(<LoaderTag loader={null} />).firstElementChild as HTMLElement;
+    expect(tag.textContent).toBe("未识别");
+    expect(tag.querySelector<HTMLElement>("[data-loader]")?.dataset.loader).toBe("unrecognized");
+  });
+
   it("描边标签 + 识别色圆点 + 名称 + 版本", () => {
     const tag = mount(<LoaderTag loader="neoforge" version="21.1.77" size="sm" />).firstElementChild as HTMLElement;
     expect(tag.dataset.tone).toBe("outline");

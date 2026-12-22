@@ -52,6 +52,7 @@ export const TASK_KIND_LABEL = {
   resourcepack: "Resource pack",
   shader: "Shader pack",
   datapack: "Data pack",
+  world: "Map",
   repair: "Game",
   world_backup: "World",
   world_restore: "World",
@@ -116,6 +117,7 @@ export const TASK_TEXT = {
   copyWorldsDetail: (from, to) => (from === to ? instanceMention(from) : `${instanceMention(from)} → ${instanceMention(to)}`),
   switchIsolationTitle: "Change version isolation",
   backupDetail: instanceMention,
+  sharedSavesDetail: "Shared worlds",
   exportTitle: (name) => `Export modpack ${name}`,
   exportDetail: (version, instance) => `${version} · ${instanceMention(instance)}`,
   moveTitle: (instance) => `Move ${instanceMention(instance)}`,
@@ -292,7 +294,7 @@ export const FAILURE_REASON = {
 
 export const NEXT_LAUNCH_SUFFIX = " · Takes effect at next launch" satisfies Copy<typeof zh.NEXT_LAUNCH_SUFFIX>;
 
-export const ALL_MODS_LATEST = "All mods are up to date" satisfies Copy<typeof zh.ALL_MODS_LATEST>;
+export const ALL_MODS_LATEST = "No updates found" satisfies Copy<typeof zh.ALL_MODS_LATEST>;
 
 const TEMPLATE_SKIP_REASON: Readonly<Record<TemplateSkipReason, string>> = {
   disabled: `“Use default settings” for new instances is off in Settings > ${SETTINGS_SECTION_LABEL.game}`,
@@ -365,6 +367,7 @@ export const TASK_TOAST = {
   shaderUpdated: (name, body) => ({ title: `Updated shader pack ${name}`, body }),
   datapack: (name, body) => ({ title: `Installed data pack ${name}`, body }),
   datapackUpdated: (name, body) => ({ title: `Updated data pack ${name}`, body }),
+  mapImported: (map, folder, instance) => ({ title: `Imported world “${folder}”`, body: `From the map ${map}, added to “${instance}”` }),
   java: (major) => ({ title: `Java ${major} is ready`, body: "Instances that need this Java will use it automatically" }),
   javaPinned: (major, instance) => ({ title: `Java ${major} is ready`, body: `“${instance}” will use it at next launch` }),
   javaUpdated: (major, version) => ({ title: `Java ${major} updated to ${version}` }),

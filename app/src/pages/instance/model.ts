@@ -1,12 +1,13 @@
 // 实例详情页的派生计算：纯函数，不碰 React 与状态容器，五个标签页与头图共用同一份判断。
 // 输入一律是状态层给出的领域模型与 DTO；页面组件只负责把这里的结论画出来。
 
-import { isForgeBuiltinProvider } from "../../copy/flows";
+import { isNvidiaDriver, isOpenglOnlyDriver } from "../../copy/crash";
+import { isForgeBuiltinProvider, type JvmArgsPlace } from "../../copy/flows";
 import type { InstanceSettings, InstanceSummary, Settings } from "../../domain/adapt";
 import type { BaseBusyLock, InheritedLock } from "../../domain/instance-locks";
 import { updateVersions } from "../../domain/mod-history";
 import { samePath } from "../../domain/paths";
-import { bestLocalRuntime, isHeapReserveFailure, isolationByPolicy, javaMajorFromDetail, memoryLowerTarget, memoryTarget, requiresLoaderVersion } from "../../domain/rules";
+import { bestLocalRuntime, hasGraphicsApi, isHeapReserveFailure, isolationByPolicy, javaMajorFromDetail, memoryLowerTarget, memoryTarget, requiresLoaderVersion } from "../../domain/rules";
 import type { LaunchAdmission, Task, TaskError, TaskStatus } from "../../domain/types";
 import type { LaunchView, LaunchViewKind } from "../../launch/launchView";
 import { compareText } from "../../lib/i18n";
@@ -20,6 +21,7 @@ import { isActiveTask, isStartedTask, MODPACK_SYNC_COMMANDS, packProjectKey, SUB
 import type { TableSort } from "../../ui/Table";
 import { gpuSummary } from "../settings/java-model";
 import { MODS_COPY, OVERVIEW_COPY } from "./copy";
+import { rejectedArgPlace } from "./jvm-args-place";
 
 // ---------------------------------------------------------------- 上次崩溃
 
@@ -430,8 +432,13 @@ export function overridesHeap(text: string): boolean {
 }
 
 /** 参数里写了 -Xmx：内存设置这时改不了这一局的最大内存。 */
-export function setsMaxHeap(text: string): boolean {
-  return jvmTokens(text).some((t) => t.startsWith("-Xmx"));
+export function setsMaxHeap(args: readonly string[]): boolean {
+  return args.some((t) => t.startsWith("-Xmx"));
+}
+
+/** 这个实例的最大内存由全局参数里的 -Xmx 决定。全局参数排在实例参数之前，Java 取最后一个 -Xmx：实例自己写了就以实例为准。 */
+export function globalSetsMaxHeap(globalArgs: readonly string[], instanceArgs: string): boolean {
+  return setsMaxHeap(globalArgs) && !setsMaxHeap(jvmTokens(instanceArgs));
 }
 
 // ---------------------------------------------------------------- 窗口
@@ -444,6 +451,20 @@ export const RESOLUTION_PRESETS: readonly { width: number; height: number }[] = 
   { width: 1600, height: 900 },
   { width: 1920, height: 1080 },
 ];
+
+/** 哪里都没指定时的窗口尺寸，与后端 Resolution::default() 一致。 */
+export const DEFAULT_RESOLUTION = { width: 1280, height: 720 } as const;
+
+/** 窗口尺寸与全屏是否跟随全局。没记过选择的旧设置与后端同一个推断：未全屏且仍是默认尺寸，视为没改过、跟随全局。 */
+export function followsGlobalWindow({ windowFollowsGlobal, resolution, fullscreen }: Pick<InstanceSettings, "windowFollowsGlobal" | "resolution" | "fullscreen">): boolean {
+  if (windowFollowsGlobal !== null) return windowFollowsGlobal;
+  return !fullscreen && resolution.width === DEFAULT_RESOLUTION.width && resolution.height === DEFAULT_RESOLUTION.height;
+}
+
+/** 跟随全局的实例启动时用的窗口尺寸与全屏。 */
+export function globalWindow({ defaultResolution, defaultFullscreen }: Pick<Settings, "defaultResolution" | "defaultFullscreen">): Pick<InstanceSettings, "resolution" | "fullscreen"> {
+  return { resolution: defaultResolution === null ? DEFAULT_RESOLUTION : defaultResolution, fullscreen: defaultFullscreen };
+}
 
 /** 输入框里的像素值：只认十进制整数且在范围内，否则为 null（提交时恢复原值）。 */
 export function parseDimension(text: string, limit: { min: number; max: number }): number | null {
@@ -898,9 +919,11 @@ export type CrashFix =
   | { kind: "lower_memory"; currentMb: number; targetMb: number }
   /** 最大内存写在自定义 JVM 参数的 -Xmx 里：改内存设置不生效，带玩家去改参数。 */
   | { kind: "memory_in_jvm_args" }
+  /** 同上，但 -Xmx 写在全局参数里：实例设置里找不到它，带玩家去「设置 · 游戏」。 */
+  | { kind: "memory_in_global_args" }
   | { kind: "use_64bit_java" }
-  /** JVM 参数被 Java 拒绝：只有玩家知道想写什么，带他去实例设置，不替他改。 */
-  | { kind: "jvm_args" }
+  /** JVM 参数被 Java 拒绝：只有玩家知道想写什么，带他去写着它的地方，不替他改。 */
+  | { kind: "jvm_args"; place: JvmArgsPlace }
   | { kind: "switch_java"; major: number; path: string }
   | { kind: "download_java"; major: number }
   | { kind: "enable_mod"; fileName: string; name: string }
@@ -917,6 +940,8 @@ export type CrashFix =
   | { kind: "view_mod"; category: DisableCategory | "dependency_version_mismatch"; fileName: string; name: string }
   | { kind: "keep_latest"; disable: { fileName: string; name: string }[] }
   | { kind: "repair"; category: "native_library_missing" | "corrupted_jar"; changeGameDir: boolean; renameInstance: boolean }
+  /** 把 options.txt 里的图形 API 改成 OpenGL：驱动的 Vulkan 支持有问题时一启动就崩，进不了游戏里的视频设置。 */
+  | { kind: "use_opengl" }
   /**
    * category 是这份报告里第一条显卡或本地崩溃类线索的类别，三类共用这一条。
    * gpu 不为 null 时这一行的主按钮是「改用独立显卡」，条件见 {@link dedicatedGpuOffer}。
@@ -931,7 +956,7 @@ export interface DedicatedGpuOffer {
   powerSaving: string;
 }
 
-/** 直接指向显卡的线索：游戏没能用上 OpenGL，或死在 Intel 核显的驱动里。本地崩溃只是没找到原因的兜底，不算。 */
+/** 直接指向显卡的线索：游戏没能用上图形 API，或死在显卡的驱动里。本地崩溃只是没找到原因的兜底，不算。 */
 const GRAPHICS_CATEGORIES: readonly CrashClueDto["category"][] = ["graphics_driver", "intel_graphics_driver"];
 
 /** 报告里有直接指向显卡的线索：只有这时才要读本机显卡，推「改用独立显卡」。 */
@@ -939,13 +964,23 @@ export function hasGraphicsClue(report: CrashReportDto): boolean {
   return report.diagnoses.some((clue) => GRAPHICS_CATEGORIES.includes(clue.category));
 }
 
+/** 有直接指向显卡的线索、这个游戏版本又能选图形 API：可以改用 OpenGL 再试。崩在 OpenGL 驱动里时游戏已经在用它，不提。 */
+export function offersOpengl(report: CrashReportDto, mcVersion: string | null): boolean {
+  const clues = report.diagnoses.filter((clue) => GRAPHICS_CATEGORIES.includes(clue.category));
+  return clues.length > 0 && hasGraphicsApi(mcVersion) && !clues.some((clue) => isOpenglOnlyDriver(clue.detail));
+}
+
 export interface CrashFixContext {
+  /** 实例的游戏版本；读不出时为 null。 */
+  mcVersion: string | null;
   /** 实例当前生效的最大内存与是否跟随全局。 */
   memoryMb: number;
   followsGlobal: boolean;
   physicalMb: number;
   /** 实例的自定义 JVM 参数原文。 */
   jvmArgs: string;
+  /** 全局追加的 JVM 参数，已按引号切分。 */
+  globalJvmArgs: readonly string[];
   mods: readonly InstalledMod[];
   runtimes: readonly JavaInstallationDto[];
   /** 游戏版本要求的主版本（detail 推不出时用）；版本读不出时为 null。 */
@@ -958,11 +993,12 @@ export interface CrashFixContext {
 
 /**
  * 改用独立显卡只在真能换显卡时才提：两块能切换的显卡、独显偏好还没开、知道这次崩溃用的是哪个 java（要立即把它设成高性能）。
- * 独显偏好已开时游戏本就该跑在独显上，再点一次什么也不会变。
+ * 独显偏好已开、或崩在 NVIDIA 驱动里时，游戏本就跑在独显上，再点一次什么也不会变。
  */
 function dedicatedGpuOffer(report: CrashReportDto, ctx: CrashFixContext): DedicatedGpuOffer | null {
   if (ctx.gpu === null) throw new Error("报告里有显卡线索，推一键尝试前必须先读到本机显卡");
   if (ctx.preferDedicatedGpu || report.java === null) return null;
+  if (report.diagnoses.some((clue) => GRAPHICS_CATEGORIES.includes(clue.category) && isNvidiaDriver(clue.detail))) return null;
   const summary = gpuSummary(ctx.gpu);
   if (summary.kind !== "switchable") return null;
   return { javaPath: report.java.path, highPerformance: summary.highPerformance.name, powerSaving: summary.powerSaving.name };
@@ -1011,7 +1047,7 @@ function isPrerequisite(target: InstalledMod, mods: readonly InstalledMod[]): bo
 /**
  * 按线索推出的一键尝试，同一类别只出一条（取第一条线索），末尾固定「对照完整日志」。
  * 不同类别推出同一个动作（比如两条线索都指向停用同一个文件）时只留第一条，键不重复。
- * 一键尝试只改实例设置（可撤销）或建任务（可在任务里取消），不删除文件。唯一改全局设置的是改用独立显卡：显卡偏好本来就只有
+ * 一键尝试只改实例设置与 options.txt 里的图形 API（可撤销）或建任务（可在任务里取消），不删除文件。唯一改全局设置的是改用独立显卡：显卡偏好本来就只有
  * 全局一个开关，还会写进 Windows 图形设置，所以不给撤销，改回去走设置页的开关。
  */
 export function crashFixes(report: CrashReportDto, ctx: CrashFixContext): CrashFix[] {
@@ -1037,8 +1073,12 @@ export function crashFixes(report: CrashReportDto, ctx: CrashFixContext): CrashF
           push({ kind: "use_64bit_java" });
           break;
         }
-        if (setsMaxHeap(ctx.jvmArgs)) {
+        if (setsMaxHeap(jvmTokens(ctx.jvmArgs))) {
           push({ kind: "memory_in_jvm_args" });
+          break;
+        }
+        if (globalSetsMaxHeap(ctx.globalJvmArgs, ctx.jvmArgs)) {
+          push({ kind: "memory_in_global_args" });
           break;
         }
         if (reserve) {
@@ -1054,7 +1094,7 @@ export function crashFixes(report: CrashReportDto, ctx: CrashFixContext): CrashF
         break;
       }
       case "jvm_args_invalid":
-        push({ kind: "jvm_args" });
+        push({ kind: "jvm_args", place: rejectedArgPlace(clue, { instance: jvmTokens(ctx.jvmArgs), global: ctx.globalJvmArgs }) });
         break;
       case "java_version_mismatch": {
         const fromDetail = javaMajorFromDetail(clue.detail);
@@ -1118,6 +1158,7 @@ export function crashFixes(report: CrashReportDto, ctx: CrashFixContext): CrashF
         break;
       case "graphics_driver":
       case "intel_graphics_driver":
+        if (offersOpengl(report, ctx.mcVersion)) push({ kind: "use_opengl" });
         // 与本地崩溃的处理办法相同，键都是 driver_steps：只留第一条出现的类别
         push({ kind: "driver_steps", category: clue.category, javaPath: report.java === null ? null : report.java.path, gpu: dedicatedGpuOffer(report, ctx) });
         break;
@@ -1145,50 +1186,6 @@ export function crashFixes(report: CrashReportDto, ctx: CrashFixContext): CrashF
   }
   fixes.push({ kind: "compare_log" });
   return fixes;
-}
-
-/**
- * 一键尝试推出来之前大约有几行，给加载骨架定行数：同一类别只出一行，显卡驱动、Intel 显卡驱动与本地崩溃共用一行处理办法，
- * 手动崩溃与本机连接没有可做的，末尾恒有「对照完整日志」。个别类别要看已装 Mod、本机 Java 才知道出不出行，这里按出算，
- * 差的一两行由骨架所在容器的让位接住。与 crashFixes 的分支一一对应：新增类别时 fixRowOf 的穷尽检查编译不过，改合并规则时两处一起改。
- */
-export function crashFixRowEstimate(report: CrashReportDto): number {
-  const rows = new Set<string>();
-  for (const clue of report.diagnoses) {
-    const row = fixRowOf(clue.category);
-    if (row !== null) rows.add(row);
-  }
-  return rows.size + 1;
-}
-
-/** 这一类线索在一键尝试里占哪一行；不出行为 null。 */
-function fixRowOf(category: CrashClueDto["category"]): string | null {
-  switch (category) {
-    case "manual_debug_crash":
-    case "loopback_unavailable":
-      return null;
-    case "graphics_driver":
-    case "intel_graphics_driver":
-    case "native_crash":
-      return "driver_steps";
-    case "out_of_memory":
-    case "jvm_args_invalid":
-    case "java_version_mismatch":
-    case "missing_dependency":
-    case "missing_language_provider":
-    case "game_version_mismatch":
-    case "dependency_version_mismatch":
-    case "optifine_incompatible":
-    case "mixin_failure":
-    case "duplicate_mod":
-    case "native_library_missing":
-    case "corrupted_jar":
-      return category;
-    default: {
-      const unknown: never = category;
-      throw new Error(`未知的崩溃诊断类别：${String(unknown)}`);
-    }
-  }
 }
 
 /** 一键尝试条目的稳定键：完成态与撤销按它记。 */

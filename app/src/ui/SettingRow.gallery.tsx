@@ -29,6 +29,10 @@ export const gallery: GalleryEntry = {
             <ProgressBar value={0.4} label="内存占用示意" />
           </span>
         </SettingRow>
+        <SettingRow title="窗口分辨率" description="控件有好几组时排在标题与说明的下一行" stacked>
+          <Button size="sm">自定</Button>
+          <Button size="sm">1280×720</Button>
+        </SettingRow>
         <SettingRow title="游戏运行中不能修改" description="禁用的控件带原因提示">
           <Button size="sm" disabledReason="游戏运行中不能修改">
             修改

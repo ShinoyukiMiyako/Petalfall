@@ -5,11 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../art/illustrations/test-canvas";
 import { ACTION_ERROR, INSTANCE_TAB_LABEL, NEXT_LAUNCH_SUFFIX, PAGE_LABEL, TOAST_COPY, accountKindLabel } from "../copy/flows";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
-import { keydown, render, stubMatchMedia, stubResizeObserver, type Rendered } from "../test/dom";
+import { keydown, render, stepFrames, stubMatchMedia, stubResizeObserver, type Rendered } from "../test/dom";
 import { refuseHiddenFocus } from "../test/focus-fixup";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { accountDto, bootOverrides, callsOf, deferred, instanceDto, resetRecorder, settle } from "../test/launcher";
 import { ACCOUNT_COPY, PEEK_COPY, TITLEBAR_COPY } from "../copy/shell";
+import { createPageHeading, PageHeadingProvider } from "../ui/page-heading";
+import { PageHeader } from "../ui/PageHeader";
 import { OverlayRoot } from "./overlay";
 import { ShellProvider, useNav, type NavApi } from "./shell";
 import { TitleBar } from "./TitleBar";
@@ -117,6 +119,77 @@ describe("页面标题", () => {
     act(() => nav.go({ page: "instance", id: "生存", tab: "logs" }));
     expect(spanWithText(INSTANCE_TAB_LABEL.logs).style.opacity).toBe("0");
     expect(spanWithText("生存")).toBe(crumbName);
+  });
+
+  it("页头的大标题在视口里时标题栏不写页名，滚出视口后补上，滚回来再隐去；没有页头的页面照常写", async () => {
+    const observers: { callback: IntersectionObserverCallback; targets: Element[]; live: boolean }[] = [];
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        private readonly entry: (typeof observers)[number];
+        constructor(callback: IntersectionObserverCallback) {
+          this.entry = { callback, targets: [], live: true };
+          observers.push(this.entry);
+        }
+        observe(target: Element) {
+          this.entry.targets.push(target);
+        }
+        disconnect() {
+          this.entry.live = false;
+        }
+      },
+    );
+    // 淡入最长 200 ms，走 20 帧足够播完
+    const fades = () => stepFrames(20);
+    const scroll = async (isIntersecting: boolean) => {
+      const live = observers.filter((o) => o.live);
+      expect(live).toHaveLength(1);
+      act(() => live[0].callback([{ isIntersecting } as IntersectionObserverEntry], {} as IntersectionObserver));
+      await fades();
+    };
+    const title = (text: string) => {
+      const el = spanWithText(text);
+      return { opacity: el.style.opacity, hidden: el.getAttribute("aria-hidden") };
+    };
+    const shown = { opacity: "1", hidden: null };
+    const hidden = { opacity: "0", hidden: "true" };
+
+    function LibraryHeader() {
+      return useNav().route.page === "library" ? <PageHeader title={PAGE_LABEL.library} /> : null;
+    }
+    const heading = createPageHeading();
+    view = render(
+      <WindowPortProvider port={port}>
+        <LauncherProvider>
+          <ShellProvider>
+            <Probe />
+            <PageHeadingProvider value={heading}>
+              <TitleBar />
+              <main>
+                <LibraryHeader />
+              </main>
+            </PageHeadingProvider>
+            <OverlayRoot />
+          </ShellProvider>
+        </LauncherProvider>
+      </WindowPortProvider>,
+    );
+    await flush();
+    expect(title(PAGE_LABEL.home)).toEqual(shown);
+
+    act(() => nav.go({ page: "library" }));
+    await fades();
+    expect(title(PAGE_LABEL.library)).toEqual(hidden);
+    expect(observers[0].targets).toEqual([document.querySelector("main h1")]);
+    await scroll(false);
+    expect(title(PAGE_LABEL.library)).toEqual(shown);
+    await scroll(true);
+    expect(title(PAGE_LABEL.library)).toEqual(hidden);
+
+    act(() => nav.go({ page: "home" }));
+    await fades();
+    expect(observers.some((o) => o.live)).toBe(false);
+    expect(title(PAGE_LABEL.home)).toEqual(shown);
   });
 });
 

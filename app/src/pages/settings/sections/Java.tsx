@@ -165,7 +165,9 @@ function NoteRows({ notes }: { notes: readonly JavaNote[] }) {
 /**
  * 卡片里的提醒：一张卡片至多一条说明块，最要紧的那条写成说明块，其余逐行列在下面。行不限两行，也和说明块一样要播报。
  * notes 由 javaNotes 按后果排好。说明块按种类认身份：固定、改回自动时换了一条，旧的原地淡出、新的淡入落位，
- * 同一种只换文案（自动下载开关改了补救办法）时原位更新。
+ * 同一种只换文案（自动下载开关改了补救办法）时原位更新，色调与图标跟着换。
+ * 启动时会自动下载的缺失无需处理，用信息色调，警告色留给需要处理的。它只在没有固定默认 Java 时出现，
+ * 那时没有别的提醒与它并列，所以提醒行一律是警告色。
  */
 function JavaNotes({ notes, onUseAuto, onPickAgain }: { notes: readonly JavaNote[]; onUseAuto(): void; onPickAgain: (() => void) | null }) {
   const lead = notes.length > 0 ? notes[0] : null;
@@ -176,7 +178,7 @@ function JavaNotes({ notes, onUseAuto, onPickAgain }: { notes: readonly JavaNote
         (lead.kind === "pinnedMissing" ? (
           <PinnedMissingNote key="lead-pinnedMissing" path={lead.path} onUseAuto={onUseAuto} onPickAgain={onPickAgain} />
         ) : (
-          <Callout key={`lead-${lead.kind}`} tone="warn" icon="alert" announce>
+          <Callout key={`lead-${lead.kind}`} tone={lead.kind === "missing" && lead.remedy === "auto" ? "info" : "warn"} announce>
             {noteText(lead)}
           </Callout>
         ))}

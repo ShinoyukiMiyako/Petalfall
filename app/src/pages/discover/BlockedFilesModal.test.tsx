@@ -16,6 +16,7 @@ import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, deferred, resetRecorder, settle } from "../../test/launcher";
 import listStyles from "../../ui/ListRow.module.css";
 import modalStyles from "../../ui/Modal.module.css";
+import { BLOCKED_COPY } from "./copy";
 import { BlockedFilesModal, DOWNLOADS_POLL_MS, Fade, mergeFound, type BlockedOrigin } from "./BlockedFilesModal";
 import styles from "./pack.module.css";
 import { PickFolderProvider, type PickFolder } from "./platform";
@@ -24,6 +25,12 @@ const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }))
 vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
 
 let view: Rendered | undefined;
+
+function actionButton(label: string) {
+  const button = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent === label);
+  if (button === undefined) throw new Error(`找不到按钮「${label}」`);
+  return button;
+}
 
 afterEach(() => {
   view?.unmount();
@@ -200,6 +207,35 @@ describe("清单上关于「自动下载受限的 CurseForge 文件」的提示"
     config.resolve(configDto({ download_restricted_curseforge_files: true }));
     await flush();
     expect(notes()).toEqual([INTRO, ON_IMPORT]);
+  });
+
+  it.each<BlockedOrigin>(["failed", "update_failed", "save_failed"])("%s 保存自动下载设置后才重试一次", async (origin) => {
+    const gate = deferred<void>();
+    const retry = vi.fn();
+    restricted(false);
+    ipc.overrides.set("update_config", () => gate.promise);
+    await mount(origin, retry);
+    const enable = actionButton(BLOCKED_COPY.enableRetry);
+    act(() => enable.click());
+    act(() => enable.click());
+    expect(callsOf(ipc, "update_config")).toEqual([{ downloadRestrictedCurseforgeFiles: true }]);
+    expect(retry).not.toHaveBeenCalled();
+    gate.resolve();
+    await flush();
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("保存失败时保留清单，不重试", async () => {
+    const retry = vi.fn();
+    restricted(false);
+    ipc.overrides.set("update_config", () => {
+      throw new IpcError("io", "写入失败");
+    });
+    await mount("failed", retry);
+    act(() => actionButton(BLOCKED_COPY.enableRetry).click());
+    await flush();
+    expect(retry).not.toHaveBeenCalled();
+    expect(actionButton(BLOCKED_COPY.enableRetry).disabled).toBe(false);
   });
 
   describe("底栏的「重新安装」", () => {
@@ -493,6 +529,43 @@ describe("清单打开期间自动识别下载文件夹", () => {
     await flush();
     expect(onAllFound).toHaveBeenCalledTimes(1);
     expect(callsOf(ipc, "claim_blocked_files")).toEqual([]);
+  });
+
+  it("预览内开启自动下载后让调用方刷新，并提示仍需确认安装或导入", async () => {
+    const refresh = vi.fn();
+    await watching(false);
+    await mount(refresh);
+    act(() => actionButton(BLOCKED_COPY.enableRetry).click());
+    await flush();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(store.getState().toasts).toContainEqual(expect.objectContaining({ title: BLOCKED_COPY.autoEnabled, body: BLOCKED_COPY.retryHint }));
+  });
+
+  it("清单内开启自动识别，设置生效后立即检查下载文件夹", async () => {
+    await watching(false);
+    ipc.overrides.delete("update_config");
+    ipc.overrides.delete("get_config");
+    await mount();
+    expect(sent()).toEqual([]);
+    act(() => actionButton(BLOCKED_COPY.enableWatch).click());
+    await flush();
+    expect(callsOf(ipc, "update_config")).toEqual([{ watchDownloadsForCurseforgeFiles: true }]);
+    expect(sent()).toEqual([["locked.jar", "dep.jar"]]);
+  });
+
+  it("在文件管理器中打开系统下载文件夹，不弹选择文件夹对话框、不提交检查、不关闭清单", async () => {
+    await watching(false);
+    const pick = vi.fn<PickFolder>(async () => null);
+    const next = vi.fn();
+    await mount(next, pick);
+    act(() => actionButton(BLOCKED_COPY.openDownloads).click());
+    await flush();
+    expect(callsOf(ipc, "open_folder")).toEqual([{ target: "downloads_dir", id: null, world: null }]);
+    expect(pick).not.toHaveBeenCalled();
+    expect(store.getState().toasts).toEqual([]);
+    expect(callsOf(ipc, "claim_blocked_files")).toEqual([]);
+    expect(next).not.toHaveBeenCalled();
+    expect(dialog().textContent).toContain("locked.jar");
   });
 
   it("关掉清单后不再查", async () => {

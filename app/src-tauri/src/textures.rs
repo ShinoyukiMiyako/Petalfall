@@ -20,7 +20,7 @@ use crate::facade::Facade;
 /// 协议名。
 pub const SCHEME: &str = "petalfall-tex";
 
-/// 材质源、方块目录或全景可用性变化时推送，负载为 [`ArtStatusDto`]。前端收到后清空位图缓存并重绘。
+/// 材质源、方块目录或全景可用性变化时推送，负载为 [`ArtStatusDto`]。前端收到后重取从材质源读的图与失败过的结果，皮肤、披风与草稿的位图保留。
 pub const ART_CHANGED_EVENT: &str = "petalfall://art-changed";
 
 /// 装配材质服务并在后台做启动时的一轮准备：选材质源、清理下载暂存、旧皮肤、旧披风与过期缩略图。

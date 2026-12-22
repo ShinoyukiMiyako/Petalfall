@@ -6,6 +6,7 @@
 // - 认不出的、读不了的，以及包在压缩包下一层文件夹里（游戏不认）的，列为不能导入；其余照常处理。
 
 import type { LocalFileDto } from "../ipc/local-files";
+import type { InstanceSummary } from "./adapt";
 
 /** 认过种类的一个文件。 */
 export interface IdentifiedFile extends LocalFileDto {
@@ -17,8 +18,17 @@ export interface PackFile {
   kind: "resource_pack" | "shader";
 }
 
-/** 放进实例的请求：存档一次一个来源，资源包与光影、数据包一次可以几个。 */
-export type PlaceRequest = { kind: "world"; file: string } | { kind: "packs"; files: readonly PackFile[] } | { kind: "data_packs"; files: readonly string[] };
+/** 放进实例的请求：存档一次一个来源，资源包与光影、数据包、Mod 一次可以几个。 */
+export type PlaceRequest =
+  | { kind: "world"; file: string }
+  | { kind: "packs"; files: readonly PackFile[] }
+  | { kind: "data_packs"; files: readonly string[] }
+  | { kind: "mods"; paths: readonly string[] };
+
+/** 临时占用的实例仍可选，提交时沿用 Mod 页的禁用原因。 */
+export function canPlaceMods(inst: Pick<InstanceSummary, "status" | "loader">): boolean {
+  return inst.status !== "installing" && inst.loader !== "vanilla";
+}
 
 /** 文件交给哪一处。 */
 export type LocalFileGroup = "modpack" | "world" | "packs" | "data_packs";

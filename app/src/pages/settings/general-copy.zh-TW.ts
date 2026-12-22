@@ -9,14 +9,17 @@ import type * as zh from "./general-copy.zh-CN";
 export const SETTINGS_TITLE = "設定";
 export const SETTINGS_NAV_LABEL = "設定分區";
 export const settingsSubtitle = (section: string) => `${section} · 變更立即生效`;
+export const UNSAVED_LABEL = "未儲存";
+export const gameSettingsSubtitle = (section: string) => `${section} · 多數變更立即生效，標有「${UNSAVED_LABEL}」的內容需儲存後生效`;
 
 export const saveFailed = (name: string) => `無法儲存「${name}」`;
 
 export const SECTION_HINT = {
   general: "啟動後行為、語言",
   download: "下載來源與速度",
-  java: "執行環境與自動選擇",
-  game: "記憶體、隔離與目錄",
+  java: "執行環境與顯示卡",
+  game: "記憶體、隔離與啟動",
+  storage: "目錄、備份與空間",
   appearance: "明暗、強調色、動畫",
   plugins: "外掛與開發人員模式",
 } satisfies Copy<typeof zh.SECTION_HINT>;
@@ -203,11 +206,16 @@ export const ABOUT_COPY = {
   docs: "使用說明文件",
   docsDesc: `${APP_NAME_ZH_TW}官網上的使用說明，將使用系統瀏覽器開啟。僅提供簡體中文版本`,
   docsFailed: "無法開啟使用說明文件",
+  diagnosticsHint: "回報遊戲問題時，請選擇發生問題的實例，一併附上遊戲記錄檔、崩潰報告與模組清單。分享前請檢查檔案內容",
+  diagnosticsScope: "診斷包內容",
+  launcherOnly: `僅限${APP_NAME_ZH_TW}的記錄檔`,
+  includeInstance: (name: string) => `附上實例「${name}」的資料`,
   exportDiagnostics: "匯出",
   openLogs: "開啟記錄檔目錄",
   openLogsDesc: "原始記錄檔，含玩家名稱與本機路徑。回報問題時請附上診斷包",
   open: "開啟",
   openLogsFailed: "無法開啟記錄檔目錄",
+  legalTitle: "須知與授權",
   licenses: "第三方授權",
   licensesDesc: "隨應用程式散布的字型與相依套件，以及各自的版本與授權條款",
   view: "檢視",

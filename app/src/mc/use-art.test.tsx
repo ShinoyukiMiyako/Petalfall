@@ -129,6 +129,23 @@ describe("useArt", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("材质源变了只重取从材质源读的图：取到的皮肤照常显示，文件已随缓存删掉也不落回人偶", async () => {
+    vi.stubGlobal("navigator", { userAgent: "Windows NT 10.0" });
+    const skin = `http://petalfall-tex.localhost/skin/${"a".repeat(40)}.png`;
+    const failedCape = `http://petalfall-tex.localhost/cape/${"b".repeat(40)}.png`;
+    fetchMock.mockImplementation(async (url: string) => (url === failedCape ? { ok: false, status: 404, blob: async () => new Blob() } : okResponse(url)));
+    const shown = [mount(skin), mount(failedCape), mount(URL_A)];
+    await settle();
+    expect(shown.map(kindOf)).toEqual(["ready", "missing", "ready"]);
+    fetchMock.mockClear();
+
+    fetchMock.mockImplementation(async (url: string) => (url === skin ? { ok: false, status: 404, blob: async () => new Blob() } : okResponse(url)));
+    act(() => setArtStatus({ source: { versionId: "1.21.1", degraded: false, legacySkins: false }, panorama: false }));
+    await settle();
+    expect(shown.map(kindOf)).toEqual(["ready", "ready", "ready"]);
+    expect(fetchMock.mock.calls.map((c) => c[0]).sort()).toEqual([URL_A, failedCape]);
+  });
+
   it("取图途中状态变化：旧一代的结果不写进新缓存", async () => {
     let release: (() => void) | undefined;
     fetchMock.mockImplementationOnce(

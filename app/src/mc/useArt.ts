@@ -1,10 +1,10 @@
 // 取图与解码：协议地址 -> ImageBitmap。模块级缓存，同一地址只取一次，结果跨挂载复用；
-// 失败结果同样缓存（同一张缺失的材质不反复请求），材质状态变化时整体清空重来。
+// 失败结果同样缓存（同一张缺失的材质不反复请求），材质状态变化时连同从材质源读的图一起清掉重取。
 // 取到之前与失败时返回 missing，调用方画代码绘制的回落件；回落是设计内的正常路径，不打断用户，
 // 但每次失败都以 warn 记下地址与原因。
 
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { onArtInvalidated } from "./art";
+import { fromArtSource, onArtInvalidated } from "./art";
 
 export type ArtState = { kind: "missing" } | { kind: "ready"; bitmap: ImageBitmap };
 
@@ -60,13 +60,29 @@ export function preloadArt(urls: readonly string[]): void {
 
 /** 清空全部取图结果；正在挂载的组件会按新一代缓存重新取图。 */
 export function clearArtCache(): void {
-  generation++;
   settled.clear();
+  startGeneration();
+}
+
+/**
+ * 材质状态变了：从材质源读的图与失败过的结果重新取。取到的皮肤、披风与草稿留着：清理缓存会删掉它们的文件、同时换掉材质源，
+ * 这时重取只会失败，正在显示的头像就落回人偶。
+ */
+function refreshForArtSource(): void {
+  for (const [url, state] of settled) {
+    if (state.kind === "missing" || fromArtSource(url)) settled.delete(url);
+  }
+  startGeneration();
+}
+
+/** 在途的请求属于旧状态，作废；正在挂载的组件重新取图。 */
+function startGeneration(): void {
+  generation++;
   pending.clear();
   for (const listener of [...generationListeners]) listener();
 }
 
-onArtInvalidated(clearArtCache);
+onArtInvalidated(refreshForArtSource);
 
 function subscribeGeneration(listener: () => void): () => void {
   generationListeners.add(listener);

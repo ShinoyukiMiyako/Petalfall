@@ -8,7 +8,7 @@ import type * as zh from "./publish-copy.zh-CN";
 const files = (count: number) => `${count} ${count === 1 ? "file" : "files"}`;
 
 export const PUBLISH_MENU_COPY = {
-  menuLabel: "Publish as server modpack",
+  menuLabel: "Publish as server modpack…",
 } satisfies Copy<typeof zh.PUBLISH_MENU_COPY>;
 
 export const PUBLISH_LOCK_REASON = {
@@ -40,9 +40,10 @@ export const PUBLISH_COPY = {
   copyLink: "Copy subscription link",
   copiedLink: "Subscription link copied",
 
+  stepLine: (index, total, step) => `Step ${index} of ${total} · ${step}`,
   steps: {
-    configure: "1. Contents and manifest",
-    publish: "2. Key and publish",
+    configure: "Contents and manifest",
+    publish: "Key and publish",
   },
 
   sectionTabs: {
@@ -51,6 +52,7 @@ export const PUBLISH_COPY = {
     content: "Folders and files",
     groups: "Optional groups and servers",
     release: "Options and lifecycle",
+    flagged: " (has errors)",
   },
 
   basics: {

@@ -39,6 +39,8 @@ export interface TooltipProps {
   offset?: number;
   /** 允许折行（长说明文字），最大宽 260。 */
   wrap?: boolean;
+  /** 气泡不接指针，指针与点击落到它盖住的内容上。给成片密排的格子用：上一行的格子正好被气泡盖住。 */
+  passThrough?: boolean;
   disabled?: boolean;
   /**
    * 为真时立即显示，转为假时收起这一次显示；不影响悬停与聚焦照常触发。
@@ -113,7 +115,7 @@ function triggerOf(host: Element): Element | null {
   return first !== null && first.hasAttribute("data-tooltip-host") ? triggerOf(first) : first;
 }
 
-export function Tooltip({ content, sub, side = "top", delay = TOOLTIP_TIMING.delay, offset, wrap = false, disabled = false, open: forced, children }: TooltipProps) {
+export function Tooltip({ content, sub, side = "top", delay = TOOLTIP_TIMING.delay, offset, wrap = false, passThrough = false, disabled = false, open: forced, children }: TooltipProps) {
   const id = useId();
   const hostRef = useRef<HTMLSpanElement>(null);
   const showTimer = useRef<number | undefined>(undefined);
@@ -301,6 +303,7 @@ export function Tooltip({ content, sub, side = "top", delay = TOOLTIP_TIMING.del
           side={side}
           offset={offset ?? DEFAULT_OFFSET[side]}
           wrap={wrap}
+          passThrough={passThrough}
           content={shown.current.content}
           sub={shown.current.sub}
           onEnter={() => window.clearTimeout(hideTimer.current)}
@@ -341,6 +344,7 @@ interface BubbleProps {
   side: TooltipSide;
   offset: number;
   wrap: boolean;
+  passThrough: boolean;
   content: ReactNode;
   sub: ReactNode;
   /** 不播入场：预热中出现，原地换上。 */
@@ -359,7 +363,7 @@ interface BubblePosition {
   enter: TooltipSide;
 }
 
-function Bubble({ id, root, anchor, side, offset, wrap, content, sub, instant, follow, onEnter, onLeave }: BubbleProps) {
+function Bubble({ id, root, anchor, side, offset, wrap, passThrough, content, sub, instant, follow, onEnter, onLeave }: BubbleProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<BubblePosition | null>(null);
 
@@ -415,6 +419,7 @@ function Bubble({ id, root, anchor, side, offset, wrap, content, sub, instant, f
       role="tooltip"
       className={styles.bubble}
       data-wrap={wrap || undefined}
+      data-pass-through={passThrough || undefined}
       data-side={actual}
       data-instant={instant || undefined}
       style={{ left: pos ? pos.left : 0, top: pos ? pos.top : 0, visibility: visible ? "visible" : "hidden" }}

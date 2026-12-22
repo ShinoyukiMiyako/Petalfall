@@ -41,12 +41,10 @@ export const stepCounter = ((n, total) => `第 ${n} 步，共 ${total} 步`) sat
 
 export const FOOTER_COPY = {
   back: "上一步",
-  skip: "略過",
   next: "下一步",
-  startNow: "直接開始",
+  skipRest: "略過其餘設定",
   finish: "開始使用",
   preparing: "正在準備…",
-  skippedTag: "已略過",
   stepsLabel: "精靈步驟",
   finishFailed: "無法儲存首次設定",
 } satisfies Copy<typeof zh.FOOTER_COPY>;
@@ -103,7 +101,7 @@ export const JAVA_STEP_COPY = {
 
 export const ACCOUNT_STEP_COPY = {
   added: "已新增",
-  addMore: "繼續新增",
+  addOther: "新增其他帳號",
   offlineReason: "連上網路後才能登入",
   loginFailed: "無法開啟登入對話方塊",
 } satisfies Copy<typeof zh.ACCOUNT_STEP_COPY>;

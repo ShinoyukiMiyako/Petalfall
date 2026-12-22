@@ -31,7 +31,7 @@ describe("后端原因的简体说法", () => {
     expect(foreignUnsupportedErrorText("D:\\mc", { kind: "added_game_directory" })).toBe(
       `无法导入 D:\\mc：此文件夹已是${APP_NAME}的游戏目录。请在「游戏目录」中切换到此文件夹，其中的版本将直接作为实例显示`,
     );
-    expect(failureReasonText({ kind: "instance_settings", path: "D:\\a.json", error: "EOF" })).toBe("解析 版本设置 失败: D:\\a.json：EOF");
+    expect(failureReasonText({ kind: "instance_settings", path: "D:\\a.json", error: "EOF" })).toBe("版本设置无法解析：D:\\a.json：EOF");
     expect(failureReasonText({ kind: "other", text: "后端原文" })).toBe("后端原文");
   });
 
@@ -43,10 +43,10 @@ describe("后端原因的简体说法", () => {
   });
 
   it("游玩记录与崩溃报告读不懂、格式版本不认识", () => {
-    expect(failureReasonText({ kind: "play_records", path: "D:\\p.json", error: "EOF" })).toBe("解析 游玩记录 失败: D:\\p.json：EOF");
-    expect(failureReasonText({ kind: "crash_report", path: "D:\\c.json", error: "EOF" })).toBe("解析 崩溃报告 失败: D:\\c.json：EOF");
-    expect(failureReasonText({ kind: "record_format", path: "D:\\p.json", record: "play_records", found: 9, supported: [1, 2] })).toBe("解析 游玩记录 失败: D:\\p.json：格式版本是 9，当前只能识别 1 与 2");
-    expect(failureReasonText({ kind: "record_format", path: "D:\\c.json", record: "crash_report", found: 9, supported: [1, 2] })).toBe("解析 崩溃报告 失败: D:\\c.json：格式版本为 9，当前只支持 [1, 2]");
+    expect(failureReasonText({ kind: "play_records", path: "D:\\p.json", error: "EOF" })).toBe("游玩记录无法解析：D:\\p.json：EOF");
+    expect(failureReasonText({ kind: "crash_report", path: "D:\\c.json", error: "EOF" })).toBe("崩溃报告无法解析：D:\\c.json：EOF");
+    expect(failureReasonText({ kind: "record_format", path: "D:\\p.json", record: "play_records", found: 9, supported: [1, 2] })).toBe("游玩记录无法解析：D:\\p.json：格式版本是 9，当前只能识别 1 与 2");
+    expect(failureReasonText({ kind: "record_format", path: "D:\\c.json", record: "crash_report", found: 9, supported: [1, 2] })).toBe("崩溃报告无法解析：D:\\c.json：格式版本为 9，当前只支持 [1, 2]");
   });
 
   it("移动没跟过去的原因：有失败原因的接在后面，没有的不留冒号", () => {

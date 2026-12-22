@@ -1,9 +1,11 @@
 import type {
   AfterLaunch,
   ConfigDto,
+  DefaultResolutionDto,
   DownloadSourcePolicy,
   GameDirectoryDto,
   GameDirectoryProblem,
+  GlobalEnvVarDto,
   IsolationPolicy,
   MemorySettings,
   NamedDirectoryDto,
@@ -80,6 +82,11 @@ function seedConfig(): ConfigDto {
     download_restricted_curseforge_files: false,
     watch_downloads_for_curseforge_files: false,
     default_java: DEFAULT_JAVA_AUTO,
+    default_resolution: null,
+    default_fullscreen: false,
+    global_jvm_args: [],
+    global_env_vars: [],
+    shared_screenshots: false,
     after_launch: "minimize",
     check_updates: true,
     cache_directory: null,
@@ -456,6 +463,16 @@ function updateConfig(args: MockArgs): void {
   if (args.afterLaunch !== undefined) next.after_launch = oneOf(args.afterLaunch, AFTER_LAUNCH, "的启动后行为");
   if (args.checkUpdates !== undefined) next.check_updates = requireBoolean(args, "checkUpdates");
   if (args.defaultJava !== undefined) next.default_java = parseDefaultJava(requireString(args, "defaultJava", "update_config"));
+  const clearDefaultRes = args.clearDefaultResolution !== undefined && requireBoolean(args, "clearDefaultResolution");
+  if (args.defaultResolution !== undefined && clearDefaultRes) {
+    throw new IpcError("invalid_argument", "defaultResolution 与 clearDefaultResolution 不能同时提供");
+  }
+  if (args.defaultResolution !== undefined) next.default_resolution = parseDefaultResolution(args.defaultResolution);
+  if (clearDefaultRes) next.default_resolution = null;
+  if (args.defaultFullscreen !== undefined) next.default_fullscreen = requireBoolean(args, "defaultFullscreen");
+  if (args.globalJvmArgs !== undefined) next.global_jvm_args = parseGlobalJvmArgs(args.globalJvmArgs);
+  if (args.globalEnvVars !== undefined) next.global_env_vars = parseGlobalEnvVars(args.globalEnvVars);
+  if (args.sharedScreenshots !== undefined) next.shared_screenshots = requireBoolean(args, "sharedScreenshots");
   if (args.skippedUpdateVersion !== undefined) {
     next.skipped_update_version = requireString(args, "skippedUpdateVersion", "update_config");
   }
@@ -519,6 +536,64 @@ function parseDefaultJava(value: string): string {
   }
   if (!knownJava.has(norm(value))) throw new IpcError("invalid_argument", `默认 Java 指向的文件不存在：${value}`, { field: "defaultJava", reason: "java_missing", path: value });
   return value;
+}
+
+function parseDefaultResolution(raw: unknown): DefaultResolutionDto {
+  const record = requireStruct(raw, ["width", "height"], "update_config", "defaultResolution");
+  const width = record.width;
+  const height = record.height;
+  if (typeof width !== "number" || !Number.isInteger(width) || typeof height !== "number" || !Number.isInteger(height)) {
+    throw tauriArgError("update_config", "defaultResolution", "width 与 height 须为整数");
+  }
+  if (width < 320 || width > 7680 || height < 240 || height > 4320) {
+    const reason = `宽应在 320-7680、高应在 240-4320 之间，收到 ${width}×${height}`;
+    throw new IpcError("invalid_argument", reason, { field: "default_resolution", reason });
+  }
+  return { width, height };
+}
+
+function parseGlobalJvmArgs(raw: unknown): string[] {
+  if (!Array.isArray(raw) || raw.some((item) => typeof item !== "string")) {
+    throw tauriArgError("update_config", "globalJvmArgs", "expected a string array");
+  }
+  const out: string[] = [];
+  for (const item of raw as string[]) {
+    const trimmed = item.trim();
+    if (trimmed === "") continue;
+    if (trimmed.includes("\0") || trimmed.includes("\r") || trimmed.includes("\n")) {
+      throw new IpcError("invalid_argument", "全局 JVM 参数不能包含换行或空字符", { field: "global_jvm_args" });
+    }
+    out.push(trimmed);
+  }
+  return out;
+}
+
+const RESERVED_ENV = new Set(["path", "java_tool_options", "_java_options", "jdk_java_options"]);
+
+function parseGlobalEnvVars(raw: unknown): GlobalEnvVarDto[] {
+  if (!Array.isArray(raw)) throw tauriArgError("update_config", "globalEnvVars", "expected an array");
+  const seen = new Set<string>();
+  const out: GlobalEnvVarDto[] = [];
+  for (const entry of raw) {
+    const record = requireStruct(entry, ["name", "value"], "update_config", "globalEnvVars");
+    if (typeof record.name !== "string" || typeof record.value !== "string") {
+      throw tauriArgError("update_config", "globalEnvVars", "name 与 value 须为字符串");
+    }
+    const name = record.name.trim();
+    if (name === "" || name.includes("=") || name.includes("\0") || record.value.includes("\0")) {
+      throw new IpcError("invalid_argument", `环境变量名称不合法：${name}`, { field: "global_env_vars" });
+    }
+    const lower = name.toLowerCase();
+    if (RESERVED_ENV.has(lower)) {
+      throw new IpcError("invalid_argument", `环境变量 ${name} 由启动器保留`, { field: "global_env_vars" });
+    }
+    if (seen.has(lower)) {
+      throw new IpcError("invalid_argument", `环境变量 ${name} 重复`, { field: "global_env_vars" });
+    }
+    seen.add(lower);
+    out.push({ name, value: record.value });
+  }
+  return out;
 }
 
 /** 与后端的目录记录一致：不可达说不上有几个版本，为 null；可达但没有 versions 文件夹是 0。 */
@@ -597,6 +672,11 @@ interface ConfigSnapshot {
 
 /** 后来才加进配置、早先存下的快照里没有的字段。 */
 type LaterConfigFields =
+  | "default_resolution"
+  | "default_fullscreen"
+  | "global_jvm_args"
+  | "global_env_vars"
+  | "shared_screenshots"
   | "extra_java_paths"
   | "prefer_dedicated_gpu"
   | "skip_accessibility_onboarding"
@@ -622,6 +702,11 @@ export const persist: MockPersist = {
     // 与后端配置的 serde(default) 一致：手动 Java、独显偏好、跳过无障碍引导、沿用默认设置、自动下载受限文件、自动识别下载
     // 文件夹、游戏语言跟随系统语言与代理是后加的字段，之前存下的快照没有它们，按默认值读入
     config = {
+      default_resolution: null,
+      default_fullscreen: false,
+      global_jvm_args: [],
+      global_env_vars: [],
+      shared_screenshots: false,
       extra_java_paths: [],
       prefer_dedicated_gpu: false,
       skip_accessibility_onboarding: true,

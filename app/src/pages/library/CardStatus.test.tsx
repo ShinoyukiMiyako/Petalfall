@@ -15,7 +15,7 @@ import { LauncherProvider, useLauncher, useLauncherSelector, type LauncherApi } 
 import { findInstance, sessionOf } from "../../state/selectors";
 import { render, stepFrames, stubMatchMedia, stubResizeObserver } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
-import { bootOverrides, deferred, emit, instanceDto, resetRecorder, settle } from "../../test/launcher";
+import { bootOverrides, deferred, emit, instanceDto, resetRecorder, runningGameInfo, settle } from "../../test/launcher";
 import { CardStatus } from "./CardStatus";
 import styles from "./library.module.css";
 
@@ -92,6 +92,20 @@ async function sampleTexts(read: () => string, frames: number): Promise<string[]
   }
   return seen;
 }
+
+describe("卡片底栏的运行时长", () => {
+  it("按这一局进入运行的时刻满整秒时跳：卡片晚于进入运行才画出来，也不比别处慢一拍", async () => {
+    const since = Date.now() - 65_300;
+    ipc.overrides.set("running_game", () => ({ games: [runningGameInfo({ running_since: since })], broken_records: [] }));
+    await mount("生存");
+    for (let i = 0; i < 20; i++) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(textIn("running", `.${styles.ellipsis}`)).toBe(LAUNCH_COPY.runningTitle(Date.now() - since));
+    }
+  });
+});
 
 describe("卡片底栏的进度文字", () => {
   it("加载面：百分数跟进度条一起逐帧走过去，上报的那一刻不跳到新值", async () => {

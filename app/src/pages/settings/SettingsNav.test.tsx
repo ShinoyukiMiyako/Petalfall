@@ -12,7 +12,7 @@ import { LauncherProvider } from "../../state/launcher";
 import type { SettingsSection } from "../../state/route";
 import { render, stubMatchMedia, stubResizeObserver, stubSpanAnimations, type Rendered, type SpanAnimationsStub } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
-import { bootOverrides, resetRecorder, settle } from "../../test/launcher";
+import { bootOverrides, configDto, resetRecorder, settle } from "../../test/launcher";
 import { SettingsNav } from "./SettingsNav";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -75,7 +75,7 @@ beforeEach(() => {
   resetRecorder(ipc);
   stubMatchMedia(false);
   stubResizeObserver();
-  bootOverrides(ipc);
+  bootOverrides(ipc, { config: configDto({ default_resolution: null, default_fullscreen: false, global_jvm_args: [], global_env_vars: [], shared_screenshots: false }) });
 });
 
 describe("设置分区导航：选中胶囊", () => {
@@ -84,8 +84,8 @@ describe("设置分区导航：选中胶囊", () => {
     await mount(true);
     expect(animationsOf(animations, "opacity")).toEqual([]);
 
-    const top = placeAt("game");
-    act(() => item("game").click());
+    const top = placeAt("storage");
+    act(() => item("storage").click());
     expect(pill().style.translate).toBe(`0px ${top}px`);
     expect(animationsOf(animations, "translate")).toEqual([]);
     const fadeIn = animations.running(pill(), "opacity");

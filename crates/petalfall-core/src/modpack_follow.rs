@@ -98,8 +98,12 @@ pub enum ModpackUpdateCheck {
     /// 不检查：不是整合包实例，从本地文件导入，整合包记录缺平台、工程或版本 id，或来源平台暂不检查。
     /// 这种结果不发任何请求。
     NotChecked,
-    /// 当前版本在平台上查不到：版本没了，或整个工程没了（版本列表请求回 404）。
-    CurrentMissing { checked_at_ms: u64 },
+    /// 当前版本在平台上查不到：版本没了，或整个工程没了（版本列表请求回 404）。`version_id` 是检查时的当前版本：
+    /// 前端留着上一次的结果，换过版本后要据此认出它说的是换之前那一版。
+    CurrentMissing {
+        checked_at_ms: u64,
+        version_id: String,
+    },
     /// 查过了。`newer`：同一条版本线上、平台状态公开可用、发布类型被当前版本放行、发布时刻晚于当前版本的最新一个。
     /// `other_line`：别的版本线上同样条件的最新一个。`current_listed`：当前版本在版本列表里且公开可用；
     /// 只靠按 id 直查取到（作者收起了），或在列表里但状态非公开，为假。
@@ -176,7 +180,10 @@ impl Petalfall {
                 {
                     record_visibility(dir, current_id, CurrentVisibility::ProjectGone, now).await?;
                 }
-                return Ok(ModpackUpdateCheck::CurrentMissing { checked_at_ms: now });
+                return Ok(ModpackUpdateCheck::CurrentMissing {
+                    checked_at_ms: now,
+                    version_id: current_id.to_owned(),
+                });
             }
             Err(err) => return Err(err.into()),
         };
@@ -210,7 +217,10 @@ impl Petalfall {
                     visibility,
                     CurrentVisibility::VersionGone | CurrentVisibility::ProjectGone
                 ) {
-                    return Ok(ModpackUpdateCheck::CurrentMissing { checked_at_ms: now });
+                    return Ok(ModpackUpdateCheck::CurrentMissing {
+                        checked_at_ms: now,
+                        version_id: current_id.to_owned(),
+                    });
                 }
                 match in_list {
                     Some(version) => version,
@@ -221,7 +231,10 @@ impl Petalfall {
                         }
                         // 刚判过取得到，再取时没了：这次照查不到报，信号留给下一次检查记。
                         None => {
-                            return Ok(ModpackUpdateCheck::CurrentMissing { checked_at_ms: now });
+                            return Ok(ModpackUpdateCheck::CurrentMissing {
+                                checked_at_ms: now,
+                                version_id: current_id.to_owned(),
+                            });
                         }
                     },
                 }
@@ -324,7 +337,10 @@ impl Petalfall {
                     record_visibility(dir, current_id, visibility, now).await?;
                     clear_platform_malware(dir, current_id).await?;
                 }
-                Ok(ModpackUpdateCheck::CurrentMissing { checked_at_ms: now })
+                Ok(ModpackUpdateCheck::CurrentMissing {
+                    checked_at_ms: now,
+                    version_id: current_id.to_owned(),
+                })
             }
             LatestOutcome::PlatformMalware { version_id } => {
                 if same_instance_pack(
@@ -1164,7 +1180,13 @@ mod tests {
         let result = petalfall.check_modpack_update(INSTANCE).await.unwrap();
 
         match result {
-            ModpackUpdateCheck::CurrentMissing { checked_at_ms } => assert!(checked_at_ms > 0),
+            ModpackUpdateCheck::CurrentMissing {
+                checked_at_ms,
+                version_id,
+            } => {
+                assert!(checked_at_ms > 0);
+                assert_eq!(version_id, "v1");
+            }
             other => panic!("应为 CurrentMissing，实际为 {other:?}"),
         }
         let subscription = load_subscription(&instance_dir(tmp.path(), INSTANCE))
@@ -1196,7 +1218,7 @@ mod tests {
         let result = petalfall.check_modpack_update(INSTANCE).await.unwrap();
 
         assert!(
-            matches!(result, ModpackUpdateCheck::CurrentMissing { checked_at_ms } if checked_at_ms > 0),
+            matches!(&result, ModpackUpdateCheck::CurrentMissing { checked_at_ms, version_id } if *checked_at_ms > 0 && version_id == "v1"),
             "{result:?}"
         );
         assert_eq!(requests(&server).await.len(), 1);
@@ -1545,6 +1567,18 @@ mod tests {
                 "version_id": "5512345",
             })
         );
+        let missing = ModpackUpdateCheck::CurrentMissing {
+            checked_at_ms: 1_767_225_600_000,
+            version_id: "5512345".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&missing).unwrap(),
+            json!({
+                "kind": "current_missing",
+                "checked_at_ms": 1_767_225_600_000u64,
+                "version_id": "5512345",
+            })
+        );
         let outcome = LatestOutcome::PlatformMalware {
             version_id: "5512345".into(),
         };
@@ -1718,7 +1752,7 @@ mod tests {
             petalfall_at(tmp_w.path(), &withdrawn_server.uri()).with_curseforge_key("test-cf-key");
         assert!(matches!(
             pf_w.check_modpack_update(INSTANCE).await.unwrap(),
-            ModpackUpdateCheck::CurrentMissing { .. }
+            ModpackUpdateCheck::CurrentMissing { version_id, .. } if version_id == "3001"
         ));
         let sub_w = load_subscription(&instance_dir(tmp_w.path(), INSTANCE))
             .await
@@ -1754,7 +1788,7 @@ mod tests {
             petalfall_at(tmp_g.path(), &gone_server.uri()).with_curseforge_key("test-cf-key");
         assert!(matches!(
             pf_g.check_modpack_update(INSTANCE).await.unwrap(),
-            ModpackUpdateCheck::CurrentMissing { .. }
+            ModpackUpdateCheck::CurrentMissing { version_id, .. } if version_id == "4001"
         ));
         let sub_g = load_subscription(&instance_dir(tmp_g.path(), INSTANCE))
             .await

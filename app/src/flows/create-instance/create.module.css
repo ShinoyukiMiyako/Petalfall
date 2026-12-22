@@ -5,12 +5,15 @@
  */
 
 /*
- * 主体高 436：最小窗口 640 高时，扣掉弹窗层上下留白 2 × 24、上下描边、头部 84（56 的标题图标加上下内边距）与底栏 69，
- * 主体最多 437。主体再高，最小窗口里弹窗主体每一步都多出几像素的滚动，和步骤自己的滚动条叠成两条
+ * 主体高 436。窗口矮于 672 时按窗口高收：扣掉弹窗层上下留白 56 + 24、上下描边、头部 84（56 的标题图标加上下内边距）
+ * 与底栏 69，共 235，再留 1。主体再高，矮窗口里弹窗主体每一步都多出几像素的滚动，和步骤自己的滚动条叠成两条。
+ * --cr-give 是矮窗口里每一份要让出的高度：窗口从 672 矮到最小的 640 时从 0 到 4。主体让 8 份，
+ * 步骤栏的六行、预览卡下的间距与下内边距各让 1 份，正好对上
  */
 .layout {
   --cr-rail-width: 232px;
-  --cr-body-height: 436px;
+  --cr-give: clamp(0px, (672px - 100vh) / 8, 4px);
+  --cr-body-height: calc(436px - 8 * var(--cr-give));
   display: grid;
   grid-template-columns: var(--cr-rail-width) minmax(0, 1fr);
   height: var(--cr-body-height);
@@ -18,7 +21,7 @@
 
 /* ---------------------------------------------------------------- 底栏 */
 
-/* 两句提示叠在同一格：宽度取长的那句，换步时只交叉淡化，右边按钮行的宽度不变 */
+/* 三句提示叠在同一格：宽度取长的那句，换提示时只交叉淡化，右边按钮行的宽度不变 */
 .footHint {
   display: inline-grid;
   min-width: 0;
@@ -125,10 +128,10 @@
 .rail {
   display: flex;
   flex-direction: column;
-  gap: var(--sk-space-16);
+  gap: calc(var(--sk-space-16) - var(--cr-give));
   min-width: 0;
   min-height: 0;
-  padding: var(--sk-space-16) var(--sk-space-16) var(--sk-space-12) var(--sk-space-22);
+  padding: var(--sk-space-16) var(--sk-space-16) calc(var(--sk-space-12) - var(--cr-give)) var(--sk-space-22);
   border-right: 1px solid var(--sk-line);
   overflow-y: auto;
 }
@@ -202,7 +205,7 @@
 
 /* 定位基准与层叠上下文：当前步的滑块垫在各行按钮之下 */
 .steps {
-  --cr-step-min-height: 42px;
+  --cr-step-min-height: calc(42px - var(--cr-give));
   position: relative;
   isolation: isolate;
   display: flex;
@@ -226,7 +229,7 @@
   pointer-events: none;
 }
 
-/* 上下内边距 2：有值的行是标签 20 加值行 18，再加上下内边距正好是行的最小高度 42，有值无值的行一样高，滑块的高度对得上 */
+/* 上下内边距 2：有值的行是标签 20 加值行 18，再加上下内边距正好是行的最小高度 42，有值无值的行一样高，滑块的高度对得上；矮窗口里行高让出的从内边距扣 */
 .stepButton {
   display: flex;
   align-items: center;
@@ -234,7 +237,7 @@
   box-sizing: border-box;
   width: 100%;
   min-height: var(--cr-step-min-height);
-  padding: var(--sk-space-2) var(--sk-space-8);
+  padding: calc(var(--sk-space-2) - var(--cr-give) / 2) var(--sk-space-8);
   border: 0;
   border-radius: var(--sk-r);
   background: transparent;
@@ -435,13 +438,16 @@
   line-height: var(--sk-lh-small);
 }
 
-/* 推到步骤底部，和底栏的按钮挨着 */
-.pushDown {
-  flex: none;
-  margin-top: auto;
-}
-
 /* ---------------------------------------------------------------- 名称 */
+
+.shortcuts {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: var(--sk-space-8);
+  padding-bottom: var(--sk-space-16);
+  border-bottom: 1px solid var(--sk-line);
+}
 
 .ideas {
   display: flex;
@@ -455,6 +461,16 @@
   margin-right: var(--sk-space-2);
   color: var(--sk-text-2);
   font-size: var(--sk-fs-caption);
+}
+
+/*
+ * 建议名称静止时就垫一层浅底、字用 text，与左边 text-2 的标签分得开，看得出能点；没有描边与投影，比上面一排次按钮轻。
+ * 底取半透明的叠层色：bg-2 在夜樱的弹窗底上几乎看不出。悬停再叠幽灵按钮自己的那一层。
+ * 选择器带上容器与变体，盖得过 ui/Button 里幽灵变体的透明底，不靠两份样式表的先后
+ */
+.ideas .idea[data-variant="ghost"] {
+  background: var(--sk-fill-hover);
+  color: var(--sk-text);
 }
 
 /* ---------------------------------------------------------------- 版本与加载器版本：单选列表 */

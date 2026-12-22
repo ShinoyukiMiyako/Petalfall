@@ -3,6 +3,7 @@
 import { Fragment } from "react";
 import type { Account } from "../../domain/adapt";
 import { accountKindLabel } from "../../copy/flows";
+import { canChangeSkin } from "../../state/account-intent";
 import { Appear } from "../../ui/Appear";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
@@ -12,7 +13,6 @@ import { Tag } from "../../ui/Tag";
 import styles from "./accounts.module.css";
 import { ACCOUNTS_COPY, KIND_SHORT, SKIN_COPY } from "./copy";
 import { cardFoot, displayUuid, isCredential, KIND_ICON } from "./model";
-import { canChangeSkin } from "./SkinDialog";
 import { Stage } from "./Stage";
 import type { AccountActions } from "./useAccountActions";
 

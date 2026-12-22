@@ -1,4 +1,4 @@
-// 「更换皮肤」弹窗的披风区，挂在皮肤区下方、上传须知之上。披风与皮肤各自一次请求，不绑在同一次确认里。
+// 「更换皮肤」弹窗的披风区，挂在皮肤区下方、弹窗内容的最后。披风与皮肤各自一次请求，不绑在同一次确认里。
 // - 正版：列出此账户拥有的披风（正面小图与名称）和「不显示披风」，点一项即切换，一次点击一次请求；点当前那一项不发请求。
 //   列表每次打开弹窗都向服务器现查（useOwnedCapes）。换好后列表随失效重读，点的那一项一直转到重读完、当前标记挪过去为止。
 // - 外置登录：服务器允许上传披风时选择 64x32 的 PNG 做成草稿再上传，清除披风先二次确认；不允许时整区置灰并写明原因。
@@ -377,9 +377,11 @@ export function useCapeSection({ account, upload, online, cooldown, onAccountPro
 export function CapeSection({ state }: { state: CapeSectionState }) {
   const titleId = useId();
   const { variant, failure } = state;
+  // 只在有得选时写：外置登录选图之后还要点「上传披风」，一件都没有时也没有可选的
+  const instant = variant.kind === "microsoft" && variant.tiles.length > 0;
   return (
     <section className={styles.section} aria-labelledby={titleId}>
-      <SectionTitle level={3} id={titleId}>
+      <SectionTitle level={3} id={titleId} hint={instant ? CAPE_COPY.instantHint : undefined}>
         {CAPE_COPY.title}
       </SectionTitle>
       {variant.kind === "microsoft" ? <OwnedCapes view={variant} /> : <CapeUpload view={variant} />}

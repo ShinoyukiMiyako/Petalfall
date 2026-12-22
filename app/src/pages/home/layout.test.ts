@@ -122,7 +122,7 @@ describe("样式表里的动效约定", () => {
 
   it("近 7 天花期的选中环画在日位常驻的 ::before 叠层上、只过渡透明度；键盘焦点环顶替它", () => {
     const picked = [...home.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => m[1].includes("[data-picked]"));
-    expect(picked.map((m) => m[1].trim()).sort()).toEqual([".weekDay[data-picked] .weekValue", ".weekDay[data-picked]::before", ".weekDay[data-picked]:focus-visible::before"].sort());
+    expect(picked.map((m) => m[1].trim()).sort()).toEqual([".weekDay[data-picked] .weekValue", ".weekDay:not([data-picked]) .weekValue", ".weekDay[data-picked]::before", ".weekDay[data-picked]:focus-visible::before"].sort());
     for (const [, , body] of picked) expect(body).not.toMatch(/box-shadow|outline|border/);
 
     const ring = block(home, ".weekDay::before");
@@ -196,6 +196,47 @@ describe("样式表里的动效约定", () => {
     expect(declaration(picked, "color")).toBe("var(--sk-accent-strong)");
     expect(declaration(picked, "font-weight")).toBe("var(--sk-w-title)");
     expect(() => block(home, ".weekDay[data-today] .weekValue")).toThrow();
+  });
+
+  /** 问候卡统计区窄于 width 时生效的那一组规则。 */
+  const narrower = (width: number): string => {
+    const query = [...home.matchAll(/@container \(width < (\d+)px\) \{((?:[^{}]*\{[^{}]*\})*)\s*\}/g)].find((m) => Number(m[1]) === width);
+    if (query === undefined) throw new Error(`样式表里没有问候卡统计区窄于 ${width}px 的容器查询`);
+    return query[2];
+  };
+  /** 七个日位各宽 day 时统计区的宽。 */
+  const careerAt = (day: number) => day * 7 + tokenPx("--sk-space-4") * 6;
+
+  it("近 7 天花期的日位窄于 34px 时，星期从全写换成一个字的写法；平时只露出全写", () => {
+    expect(declaration(block(home, ".fitShort"), "display")).toBe("none");
+    const narrow = narrower(careerAt(34));
+    expect(declaration(block(narrow, ".weekLabel .fitFull"), "display")).toBe("none");
+    expect(declaration(block(narrow, ".weekLabel .fitShort"), "display")).toBe("inline");
+  });
+
+  it("近 7 天花期的日位窄于 28px 时只写选中那天的时长；间距并进日位，选中环从时长下面起、向内画", () => {
+    expect(declaration(block(home, ".greetCareer"), "container-type")).toBe("inline-size");
+    const narrow = narrower(careerAt(28));
+    expect(declaration(block(narrow, ".weekDay:not([data-picked]) .weekValue"), "opacity")).toBe("0");
+    expect(declaration(block(narrow, ".weekBloom"), "gap")).toBe("0");
+    const ring = block(narrow, ".weekDay::before");
+    expect(declaration(ring, "inset")).toBe("calc(var(--sk-space-6) + var(--sk-lh-micro)) 0 0");
+    expect(declaration(ring, "box-shadow")).toBe("var(--home-picked-ring-inner)");
+    expect(declaration(block(home, ".home"), "--home-picked-ring-inner")).toBe("inset 0 0 0 2px var(--sk-accent-strong)");
+    // 花（18 宽）比环内宽，要排在环的上层
+    expect(declaration(block(narrow, ".weekSlot"), "position")).toBe("relative");
+  });
+
+  it("问候卡第二格：统计区窄于 192px 时今日时长换短写，窄于 168px 时说明也换；比一半宽的内容把这一格撑宽，不省略", () => {
+    for (const [width, scope] of [
+      [192, ".greetStatValue"],
+      [168, ".greetStat .ellipsis"],
+    ] as const) {
+      const narrow = narrower(width);
+      expect(declaration(block(narrow, `${scope} .fitFull`), "display")).toBe("none");
+      expect(declaration(block(narrow, `${scope} .fitShort`), "display")).toBe("inline");
+    }
+    expect(declaration(block(home, ".greetStats"), "grid-template-columns")).toBe("minmax(0, 1fr) minmax(min-content, 1fr)");
   });
 
   it("大卡卡面换成平铺或图片时，名称、时间与信息行的字色随底图过渡", () => {

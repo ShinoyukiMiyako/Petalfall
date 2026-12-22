@@ -1,9 +1,9 @@
 // 账户页：管理启动游戏所用的身份。顶部是当前账户的聚光卡，下面是全部账户卡与添加卡。
 // 登录弹窗（设备码、离线、外置登录）由外壳按 state.login 挂载，这里只经 actions 打开它们，
-// 所以从标题栏、启动拦截发起的登录进到本页同样可见。「更换皮肤」弹窗只从本页打开，由本页按 act.skinDialog 挂载。
+// 所以从标题栏、启动拦截发起的登录进到本页同样可见。「皮肤与披风」弹窗由本页按 act.skinDialog 挂载。
 
 import { AnimatePresence } from "framer-motion";
-import { memo, useDeferredValue, useId, useMemo, useState, type ReactNode } from "react";
+import { memo, useDeferredValue, useId, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { ART_DOWNLOAD_COPY } from "../../copy/cover";
 import { ACTION_ERROR, BOOT_SLICE_ERROR, MSA_CLIENT_ID_MISSING, SLOW_LOADING_HINT } from "../../copy/flows";
 import type { Account } from "../../domain/adapt";
@@ -11,6 +11,7 @@ import type { AccountKind } from "../../domain/types";
 import { useLoadingGate } from "../../lib/loading-gate";
 import { useReflow } from "../../lib/reflow";
 import { useRunner } from "../../shell/useRunner";
+import { canChangeSkin, consumeOpenSkinDialog, setSkinDialogReceiver } from "../../state/account-intent";
 import { errorText } from "../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import type { PageProps } from "../../state/route";
@@ -22,7 +23,6 @@ import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
 import { Card } from "../../ui/Card";
 import { EmptyState } from "../../ui/EmptyState";
-import { KV } from "../../ui/KV";
 import { Loadable } from "../../ui/Loadable";
 import { MenuButton } from "../../ui/MenuButton";
 import { EntranceBlock, numberEntrance, Page, useEntranceIndex } from "../../ui/Page";
@@ -35,7 +35,7 @@ import styles from "./accounts.module.css";
 import { AddCard } from "./AddCard";
 import { ACCOUNTS_COPY } from "./copy";
 import { useOnline } from "../../state/online";
-import { canChangeSkin, SkinDialog } from "./SkinDialog";
+import { SkinDialog } from "./SkinDialog";
 import { Spotlight } from "./Spotlight";
 import { useAccountActions } from "./useAccountActions";
 
@@ -98,7 +98,17 @@ const AccountsView = memo(function AccountsView({ view }: { view: AccountsSnapsh
 
   const openLogin = (kind: AccountKind) => void run(() => actions.openLogin(kind), OPEN_LOGIN_ERROR[kind]);
 
-  // 「更换皮肤」弹窗的账户被删了、或已失效（入口按同一条件出现）：弹窗随之关掉
+  const { openSkinDialog } = act;
+  useLayoutEffect(() => {
+    if (status.kind === "loading") return;
+    const uuid = consumeOpenSkinDialog();
+    if (!online) return;
+    if (uuid !== null) openSkinDialog(uuid);
+    setSkinDialogReceiver(openSkinDialog);
+    return () => setSkinDialogReceiver();
+  }, [status.kind, online, openSkinDialog]);
+
+  // 「皮肤与披风」弹窗的账户被删了、或已失效（入口按同一条件出现）：弹窗随之关掉
   const skinAccount = act.skinDialog === null ? undefined : accounts.find((account) => account.uuid === act.skinDialog);
   const skinTarget = skinAccount !== undefined && canChangeSkin(skinAccount) ? skinAccount : null;
   if (act.skinDialog !== null && skinTarget === null) act.closeSkinDialog();
@@ -195,14 +205,6 @@ const AccountsView = memo(function AccountsView({ view }: { view: AccountsSnapsh
                 </Card>
               )}
             </Appear>
-            {/* 本机没有原版材质时默认皮肤画不出来：立绘下面一行说明加下载按钮。下完后立绘就地换上皮肤，这一行原地淡出，「全部账户」由让位滑上来 */}
-            <Appear>
-              {ready && accounts.length > 0 && artMissing && (
-                <Card key="art" padding="md">
-                  <ArtDownload compact note={ART_DOWNLOAD_COPY.skinNote} />
-                </Card>
-              )}
-            </Appear>
             {/* 正文挂上之后才读到（读取失败后点重试成功）：分区和聚光卡一样淡入落位，不同帧硬切出现 */}
             <Appear>
               {ready && (
@@ -218,6 +220,15 @@ const AccountsView = memo(function AccountsView({ view }: { view: AccountsSnapsh
                     </Appear>
                   </div>
                 </EntranceBlock>
+              )}
+            </Appear>
+            {/* 本机没有原版材质时默认皮肤画不出来：一行说明加下载按钮。排在账户卡之后，不把切换账户的入口挤出首屏；
+                下完后立绘就地换上皮肤，这一行原地淡出，上面的内容不动 */}
+            <Appear>
+              {ready && accounts.length > 0 && artMissing && (
+                <Card key="art" padding="md">
+                  <ArtDownload compact note={ART_DOWNLOAD_COPY.skinNote} />
+                </Card>
               )}
             </Appear>
           </Body>
@@ -245,7 +256,7 @@ function Body({ children }: { children: ReactNode }) {
 }
 
 /**
- * 聚光卡与账户网格的骨架，结构照真实内容逐行画：聚光卡的舞台与信息区（标签、名称、类型、UUID、键值三行、动作），
+ * 聚光卡与账户网格的骨架，结构照真实内容逐行画：聚光卡的舞台与信息区（名称与标签、类型、UUID、验证与添加日期一行、动作），
  * 「全部账户」标题行，账户卡（舞台、名称、类型、底部按钮）加添加卡。换成内容时只有交叉淡化，没有位移。
  */
 function LoadingSkeleton() {
@@ -257,21 +268,20 @@ function LoadingSkeleton() {
             <div className={styles.backdrop} />
           </div>
           <div className={styles.spotInfo}>
-            <div className={styles.tagRow}>
+            <div className={styles.nameRow}>
+              <div className={styles.spotName}>
+                <Skeleton shape="text" width={180} />
+              </div>
               <Skeleton shape="block" width={72} height={18} radius="xs" />
-              <Skeleton shape="block" width={96} height={18} radius="xs" />
-            </div>
-            <div className={styles.spotName}>
-              <Skeleton shape="text" width="45%" />
             </div>
             <div className={styles.kindLine}>
               <Skeleton shape="text" width={144} />
             </div>
             <Skeleton shape="block" width={300} height={UUID_PILL_HEIGHT} radius="sm" className={styles.uuidBone} />
-            <KV
-              rows={Array.from({ length: 3 }, () => ({ label: <Skeleton shape="text" width={56} />, value: <Skeleton shape="text" width={120} /> }))}
-              className={styles.spotKv}
-            />
+            <div className={styles.facts}>
+              <Skeleton shape="text" width={120} />
+              <Skeleton shape="text" width={160} />
+            </div>
             <div className={styles.spotActions}>
               <Skeleton shape="block" width={120} height={30} radius="sm" />
             </div>

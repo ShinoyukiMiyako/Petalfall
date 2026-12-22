@@ -84,6 +84,7 @@ export function installableType(detail: ProjectDetail): InstallableResourceType 
     case "resource_pack":
     case "shader":
     case "data_pack":
+    case "world":
       return detail.resource_type;
     case "modpack":
     case "plugin":
@@ -423,7 +424,7 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
   };
 
   const versionSelect: SelectOption<string>[] = [
-    { value: AUTO, label: INSTALL_COPY.versionAuto },
+    { value: AUTO, label: INSTALL_COPY.versionAuto, hint: INSTALL_COPY.versionAutoHint },
     ...(versions.status === "ready" ? versionOptions(versions.data.versions) : []),
   ];
 

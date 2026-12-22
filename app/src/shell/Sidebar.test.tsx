@@ -10,6 +10,8 @@ import { stubCanvas } from "../art/illustrations/test-canvas";
 import { AVATAR_LINE, LAUNCH_COPY, PAGE_LABEL, STOPPED_LABEL } from "../copy/flows";
 import { PACK_CHECK_COPY } from "../copy/pack-follow";
 import type { InstanceSummary } from "../domain/adapt";
+import type { ConfigDto } from "../ipc/config";
+import { mockInvoke, resetMocks } from "../ipc/mock";
 import type { InstanceDto } from "../ipc/instances";
 import type { LaunchView } from "../launch/launchView";
 import type { LaunchEntry } from "../launch/useLaunch";
@@ -21,7 +23,7 @@ import type { LauncherState } from "../state/store";
 import { keydown, render, stubMatchMedia, stubResizeObserver, type Rendered } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { IpcError } from "../ipc/errors";
-import { bootOverrides, callsOf, cancelledError, configDto, instanceDto, resetRecorder, settle, unreadableJson } from "../test/launcher";
+import { bootOverrides, callsOf, cancelledError, instanceDto, resetRecorder, runningGameInfo, settle, unreadableJson } from "../test/launcher";
 import { ChromeProvider, type ChromeApi } from "./chrome";
 import { SIDEBAR_COPY } from "../copy/shell";
 import { OverlayRoot } from "./overlay";
@@ -63,6 +65,7 @@ const session = startSession("生存", "launch-1", { uuid: "u", name: "Steve", k
 describe("侧栏选中项", () => {
   it("主导航页各自对应；账户页没有选中项", () => {
     expect(sidebarSelection({ page: "discover" }, [])).toBe("discover");
+    expect(sidebarSelection({ page: "resources", tab: "shaders" }, [])).toBe("resources");
     expect(sidebarSelection({ page: "settings", section: "java" }, [])).toBe("settings");
     expect(sidebarSelection({ page: "accounts" }, [])).toBeNull();
   });
@@ -246,6 +249,7 @@ describe("固定实例菜单的第一项", () => {
 });
 
 let view: Rendered | undefined;
+let config: ConfigDto;
 let nav: NavApi;
 let shell: ShellApi;
 let launcher: ReturnType<typeof useLauncherActions>;
@@ -295,8 +299,8 @@ const selection = () => {
   return el;
 };
 
-/** 第 i 个可选中的行（主导航 0-3、固定实例、设置）排在 10 + 50i 处：jsdom 不做布局，滑块的位置靠它算。 */
-const rowTop = (index: number) => 10 + index * 50;
+/** 第 i 个可选中的行（主导航 0-4、固定实例、设置）按固定项的拖动步长排列：jsdom 不做布局，滑块的位置靠它算。 */
+const rowTop = (index: number) => 10 + index * PIN_STEP;
 /** onRead：每读一次行的布局时调用，读布局的那一刻就是浏览器按当时的属性算样式的时刻。 */
 function stubRowLayout(onRead?: (row: HTMLElement) => void): void {
   vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
@@ -347,13 +351,15 @@ function pressShrinkRule(): string {
   return domSelector(found[0].slice(0, -":active".length));
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.useFakeTimers();
   resetRecorder(ipc);
+  resetMocks();
+  config = await mockInvoke<ConfigDto>("get_config");
   stubResizeObserver();
   stubMatchMedia(false);
   stubCanvas();
-  bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造"), instanceDto("空岛")], pins: ["生存", "创造", "空岛"] });
+  bootOverrides(ipc, { config, instances: [instanceDto("生存"), instanceDto("创造"), instanceDto("空岛")], pins: ["生存", "创造", "空岛"] });
   ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
   ipc.overrides.set("updater_info", () => ({ current_version: "0.1.0", supported: true, unsupported_reason: null, available: null, downloaded_version: null, install_on_exit: false }));
   ipc.overrides.set("set_sidebar_pins", (args) => args.pins);
@@ -422,7 +428,7 @@ describe("设置上的更新点", () => {
     expect(item("settings").getAttribute("aria-label")).toBe(PAGE_LABEL.settings);
   });
 
-  const skipped = () => bootOverrides(ipc, { config: configDto({ skipped_update_version: "1.2.0" }), instances: [], pins: [] });
+  const skipped = () => bootOverrides(ipc, { config: { ...config, skipped_update_version: "1.2.0" }, instances: [], pins: [] });
   const cases: [string, () => void, Record<string, unknown>, boolean][] = [
     ["跳过的版本不亮", skipped, { available: release("1.2.0") }, false],
     ["跳过了但已下载待安装：照样亮", skipped, { available: release("1.2.0"), downloaded_version: "1.2.0", downloaded_channel: "stable", downloaded_intent: "update" }, true],
@@ -463,7 +469,7 @@ describe("设置上的更新点", () => {
     let arrive: () => void = () => {
       throw new Error("设置还没被请求");
     };
-    ipc.overrides.set("get_config", () => new Promise((resolve) => (arrive = () => resolve(configDto()))));
+    ipc.overrides.set("get_config", () => new Promise((resolve) => (arrive = () => resolve(config))));
     ipc.overrides.set("updater_info", () => info({ available: release("1.2.0") }));
     view = render(
       <MotionConfig reducedMotion={reducedMotion}>
@@ -498,6 +504,7 @@ describe("侧栏", () => {
       ["home", 0],
       ["library", -1],
       ["discover", -1],
+      ["resources", -1],
       ["tasks", -1],
       ["pin:生存", -1],
       ["pin:创造", -1],
@@ -688,7 +695,7 @@ describe("侧栏", () => {
     stubRowLayout();
     // 松手点要落在胶囊里才算提交：jsdom 不做布局，给一个足够大的矩形
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000, x: 0, y: 0, toJSON: () => ({}) });
-    bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造")], pins });
+    bootOverrides(ipc, { config, instances: [instanceDto("生存"), instanceDto("创造")], pins });
     ipc.overrides.set("install_version", () => new Promise(() => undefined));
     await mount();
     await act(async () => {
@@ -861,7 +868,7 @@ describe("侧栏", () => {
     expect(selection().dataset.kind).toBe("nav");
 
     act(() => item("pin:创造").click());
-    expect(selection().style.translate).toBe(`0px ${rowTop(5)}px`);
+    expect(selection().style.translate).toBe(`0px ${rowTop(6)}px`);
     expect(selection().dataset.kind).toBe("pin");
 
     act(() => nav.go({ page: "accounts" }));
@@ -870,7 +877,7 @@ describe("侧栏", () => {
     act(() => nav.go({ page: "settings" }));
     expect(selection().hasAttribute("data-on")).toBe(true);
     expect(selection().dataset.kind).toBe("nav");
-    expect(selection().style.translate).toBe(`0px ${rowTop(7)}px`);
+    expect(selection().style.translate).toBe(`0px ${rowTop(8)}px`);
   });
 
   it("冷启动：滑块在侧栏挂上那一刻关着过渡显出；之后从收起到显出先关着过渡换好种类，再按过渡淡入", async () => {
@@ -895,7 +902,7 @@ describe("侧栏", () => {
     expect(atLayoutRead[0]).toEqual({ on: false, instant: true, kind: "pin" });
     expect(selection().hasAttribute("data-instant")).toBe(false);
     expect(selection().hasAttribute("data-on")).toBe(true);
-    expect(selection().style.translate).toBe(`0px ${rowTop(5)}px`);
+    expect(selection().style.translate).toBe(`0px ${rowTop(6)}px`);
 
     // 显着的滑块从固定项滑回主导航：浅底照常淡入，不关过渡
     atLayoutRead.length = 0;
@@ -928,7 +935,7 @@ describe("侧栏", () => {
     act(() => item("pin:创造").click());
     expect(atLayoutRead[0]).toEqual({ on: false, instant: false, kind: "pin" });
     expect(selection().hasAttribute("data-on")).toBe(true);
-    expect(selection().style.translate).toBe(`0px ${rowTop(5)}px`);
+    expect(selection().style.translate).toBe(`0px ${rowTop(6)}px`);
 
     // 淡出已经播完，只剩位移动画：照常关着过渡先换好种类
     act(() => nav.go({ page: "accounts" }));
@@ -965,8 +972,8 @@ describe("侧栏", () => {
     act(() => item("pin:创造").click());
     expect(tracks).toHaveLength(1);
     expect(tracks[0][0].translate).toBe(`0px ${rowTop(0)}px`);
-    expect(tracks[0].at(-1)?.translate).toBe(`0px ${rowTop(5)}px`);
-    expect(slider.style.translate).toBe(`0px ${rowTop(5)}px`);
+    expect(tracks[0].at(-1)?.translate).toBe(`0px ${rowTop(6)}px`);
+    expect(slider.style.translate).toBe(`0px ${rowTop(6)}px`);
     expect(slider.hasAttribute("data-on")).toBe(true);
 
     act(() => nav.go({ page: "accounts" }));
@@ -982,7 +989,7 @@ describe("侧栏", () => {
     await mount();
     act(() => item("pin:创造").click());
     const slider = selection();
-    expect(slider.style.translate).toBe(`0px ${rowTop(5)}px`);
+    expect(slider.style.translate).toBe(`0px ${rowTop(6)}px`);
     // jsdom 没有 Web Animations：记下滑块交给合成线程的每一条轨迹，以及之后有没有被取消
     const tracks: { frames: Keyframe[]; cancelled: boolean }[] = [];
     Object.defineProperty(slider, "animate", {
@@ -1007,7 +1014,7 @@ describe("侧栏", () => {
     expect(callsOf(ipc, "set_sidebar_pins")).toEqual([{ pins: ["生存", "空岛"] }]);
     expect(nav.route).toEqual({ page: "instance", id: "创造", tab: "overview" });
     expect(tracks).toHaveLength(1);
-    expect(tracks[0].frames[0].translate).toBe(`0px ${rowTop(5)}px`);
+    expect(tracks[0].frames[0].translate).toBe(`0px ${rowTop(6)}px`);
     expect(tracks[0].frames.at(-1)?.translate).toBe(`0px ${rowTop(1)}px`);
     expect(tracks[0].cancelled).toBe(false);
     expect(slider.style.translate).toBe(`0px ${rowTop(1)}px`);
@@ -1093,7 +1100,7 @@ describe("侧栏", () => {
       act(() => item("pin:创造").click());
       expect(atLayoutRead[0]).toEqual({ on: true, instant: true, kind: "pin" });
       expect(selection().hasAttribute("data-instant")).toBe(false);
-      expect(selection().style.translate).toBe(`0px ${rowTop(5)}px`);
+      expect(selection().style.translate).toBe(`0px ${rowTop(6)}px`);
       expect(previous.map((entry) => entry.cancelled)).toEqual([true, true]);
       expect(fades).toEqual([fadeOf("bar")]);
 
@@ -1108,7 +1115,7 @@ describe("侧栏", () => {
       act(() => {
         item("tasks").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 }));
       });
-      expect(selection().style.translate).toBe(`0px ${rowTop(3)}px`);
+      expect(selection().style.translate).toBe(`0px ${rowTop(4)}px`);
       expect(fades).toEqual([fadeOf("block"), fadeOf("bar")]);
       fades = [];
       // 点击是离散事件，浏览器里它引起的更新在事件结束时就提交了，排在松手时那个定时器之前
@@ -1120,7 +1127,7 @@ describe("侧栏", () => {
         vi.advanceTimersByTime(0);
       });
       expect(nav.route).toEqual({ page: "tasks" });
-      expect(selection().style.translate).toBe(`0px ${rowTop(3)}px`);
+      expect(selection().style.translate).toBe(`0px ${rowTop(4)}px`);
       expect(fades).toEqual([]);
 
       act(() => {
@@ -1131,7 +1138,7 @@ describe("侧栏", () => {
         window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
         vi.advanceTimersByTime(0);
       });
-      expect(selection().style.translate).toBe(`0px ${rowTop(3)}px`);
+      expect(selection().style.translate).toBe(`0px ${rowTop(4)}px`);
       expect(fades).toEqual([fadeOf("block"), fadeOf("bar")]);
     });
 
@@ -1153,7 +1160,7 @@ describe("侧栏", () => {
       expect(atLayoutRead[0]).toEqual({ on: true, instant: true, kind: "pin" });
       expect(selection().hasAttribute("data-instant")).toBe(false);
       expect(selection().hasAttribute("data-on")).toBe(true);
-      expect(selection().style.translate).toBe(`0px ${rowTop(5)}px`);
+      expect(selection().style.translate).toBe(`0px ${rowTop(6)}px`);
       expect(fades).toEqual([fadeOf("bar")]);
 
       act(() => nav.go({ page: "accounts" }));
@@ -1176,7 +1183,7 @@ describe("侧栏", () => {
       act(() => item("pin:空岛").click());
       expect(atLayoutRead[0]).toEqual({ on: false, instant: true, kind: "pin" });
       expect(selection().hasAttribute("data-on")).toBe(true);
-      expect(selection().style.translate).toBe(`0px ${rowTop(6)}px`);
+      expect(selection().style.translate).toBe(`0px ${rowTop(7)}px`);
       // 浅底的淡入还在播的话会在固定项上把它显出来
       expect(stale.map((entry) => entry.cancelled)).toEqual([true, true]);
       expect(fades).toEqual([]);
@@ -1186,7 +1193,7 @@ describe("侧栏", () => {
       await mount();
       act(() => item("discover").click());
       act(() => item("pin:创造").click());
-      expect(selection().style.translate).toBe(`0px ${rowTop(5)}px`);
+      expect(selection().style.translate).toBe(`0px ${rowTop(6)}px`);
       expect(fades).toEqual([]);
     });
   });
@@ -1197,7 +1204,7 @@ describe("侧栏", () => {
     act(() => {
       item("tasks").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 }));
     });
-    expect(selection().style.translate).toBe(`0px ${rowTop(3)}px`);
+    expect(selection().style.translate).toBe(`0px ${rowTop(4)}px`);
     expect(nav.route).toEqual({ page: "home" });
     act(() => {
       window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
@@ -1245,7 +1252,7 @@ describe("侧栏", () => {
   });
 
   it("随固定区一起出现的项不播入场；之后新固定的项从小处弹入", async () => {
-    bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造"), instanceDto("空岛"), instanceDto("末地")], pins: ["生存", "创造", "空岛"] });
+    bootOverrides(ipc, { config, instances: [instanceDto("生存"), instanceDto("创造"), instanceDto("空岛"), instanceDto("末地")], pins: ["生存", "创造", "空岛"] });
     await mount();
     const rowOf = (key: string) => {
       const row = item(key).closest("li");
@@ -1269,7 +1276,7 @@ describe("侧栏", () => {
     ["减少动画只淡入，不缩放", "always", "none"],
   ];
   it.each(pinEntrances)("之后新固定的项：%s", async (_name, reducedMotion, transform) => {
-    bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("末地")], pins: ["生存"] });
+    bootOverrides(ipc, { config, instances: [instanceDto("生存"), instanceDto("末地")], pins: ["生存"] });
     view = render(
       <MotionConfig reducedMotion={reducedMotion}>
         <LauncherProvider>
@@ -1295,7 +1302,7 @@ describe("侧栏", () => {
   });
 
   it("分隔线常驻：一个固定实例都没有时也在", async () => {
-    bootOverrides(ipc, { instances: [instanceDto("生存")], pins: [] });
+    bootOverrides(ipc, { config, instances: [instanceDto("生存")], pins: [] });
     await mount();
     expect(document.querySelectorAll("[data-sidebar-item^='pin:']")).toHaveLength(0);
     expect(document.querySelectorAll("nav [role='separator']")).toHaveLength(1);
@@ -1361,6 +1368,32 @@ describe("侧栏", () => {
     expect(line?.textContent).toBe(AVATAR_LINE.ready(null, Date.now()));
   });
 
+  it("名称提示第二行的时长按起点满整秒时跳，不从提示出现的时刻起跳：运行中从进入运行算，就绪时从上次游玩算", async () => {
+    const since = Date.now() - 65_300;
+    const played = Date.now() - 20_700;
+    ipc.overrides.set("list_instances", () => [instanceDto("生存"), instanceDto("创造", { last_played_at: played }), instanceDto("空岛")]);
+    ipc.overrides.set("running_game", () => ({ games: [runningGameInfo({ running_since: since })], broken_records: [] }));
+    await mount();
+    const follow = async (name: string, expected: () => string) => {
+      act(() => {
+        item(`pin:${name}`).dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+      });
+      act(() => {
+        vi.advanceTimersByTime(TOOLTIP_TIMING.sidebarDelay);
+      });
+      const tip = [...document.querySelectorAll("[role='tooltip']")].find((el) => el.textContent?.startsWith(name));
+      if (tip === undefined) throw new Error(`悬停「${name}」后没有出现名称提示`);
+      for (let i = 0; i < 20; i++) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(100);
+        });
+        expect(tip.querySelector("[class*='pinLine']")?.textContent).toBe(expected());
+      }
+    };
+    await follow("生存", () => AVATAR_LINE.running(Date.now() - since));
+    await follow("创造", () => AVATAR_LINE.ready(played, Date.now()));
+  });
+
   it.each<[string, Partial<InstanceDto>, string]>([
     ["补全修得好", { status: "broken", broken_reason: { kind: "missing_json" } }, "需要修复"],
     ["补全修不好", { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null }, "文件不完整，补全无法修复"],
@@ -1381,8 +1414,32 @@ describe("侧栏", () => {
 
   it("主导航条目的名称写页面名，快捷键写在 aria-keyshortcuts 上", async () => {
     await mount();
-    expect(item("discover").getAttribute("aria-label")).toBe(PAGE_LABEL.discover);
-    expect(item("discover").getAttribute("aria-keyshortcuts")).toBe("Control+3");
+    const pages = ["home", "library", "discover", "resources", "tasks"] as const;
+    pages.forEach((page, index) => {
+      expect(item(page).getAttribute("aria-label")).toBe(PAGE_LABEL[page]);
+      expect(item(page).getAttribute("aria-keyshortcuts")).toBe(`Control+${index + 1}`);
+    });
+  });
+
+  it.each(["vanilla", "fabric"] as const)("固定实例菜单按加载器列出管理入口并直达分页 %s", async (loader) => {
+    const instance = instanceDto("test", { loaders: loader === "vanilla" ? [] : [{ kind: loader, version: "0.16.10" }] });
+    bootOverrides(ipc, { config, instances: [instance], pins: [instance.id] });
+    await mount();
+    act(() => item("pin:test").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+    await flush();
+    const items = [...document.querySelectorAll<HTMLElement>("[role='menuitem']")];
+    expect(items.map((entry) => entry.textContent)).toEqual([
+      LAUNCH_COPY.launch,
+      SIDEBAR_COPY.openDetail,
+      ...(loader === "vanilla" ? [] : [SIDEBAR_COPY.openMods]),
+      SIDEBAR_COPY.openSettings,
+      SIDEBAR_COPY.openFolder,
+      SIDEBAR_COPY.moveUp,
+      SIDEBAR_COPY.moveDown,
+      SIDEBAR_COPY.unpin,
+    ]);
+    act(() => items[2].click());
+    expect(nav.route).toEqual({ page: "instance", id: instance.id, tab: loader === "vanilla" ? "settings" : "mods" });
   });
 
   describe("菜单开着时打开另一固定项的菜单：旧菜单留下播完退场，新菜单开着", () => {
@@ -1660,7 +1717,7 @@ describe("侧栏", () => {
     });
 
     it("删掉的是唯一的固定项：焦点交给主页入口", async () => {
-      bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造")], pins: ["生存"] });
+      bootOverrides(ipc, { config, instances: [instanceDto("生存"), instanceDto("创造")], pins: ["生存"] });
       await mount();
       await openMenu("生存");
       await deleteAllBut(["创造"]);

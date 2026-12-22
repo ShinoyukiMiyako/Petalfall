@@ -1,11 +1,12 @@
-// 主页：打开启动器的第一屏。两排五卡错落布局：第一排 4:8 双大卡（问候与生涯卡、滚轮切换的「继续游玩」大卡），
-// 第二排是游玩日历、资讯与固定的服务器。卡片保持微透底色、不加背景模糊，外壳铺在内容区底下的飘落花瓣从卡片后面隐约透出。
+// 主页：打开启动器的第一屏。五卡错落布局：第一排 4:8 双大卡（问候与生涯卡、滚轮切换的「继续游玩」大卡），
+// 第二排是游玩日历与固定的服务器，资讯在 wide 档也排在这一排，更窄时独占第三排。卡片保持微透底色、不加背景模糊，外壳铺在内容区底下的飘落花瓣从卡片后面隐约透出。
 //
 // 游玩记录在这里查一次，问候卡与日历共用，并共享「选中日期」与日历停留的月份。
 // 游戏退出后状态层统一作废游玩记录的缓存，这里订阅着就会重取，刚结束的这一局随之进入问候卡与日历。
 
 import { useMemo, useState } from "react";
 import { useLoadingGate } from "../../lib/loading-gate";
+import { useShell } from "../../shell/shell";
 import { shallowArrayEqual, useLauncherSelector, useNow } from "../../state/launcher";
 import { usePlayStats } from "../../state/queries/home";
 import type { PageProps } from "../../state/route";
@@ -50,6 +51,7 @@ function parseSessionStarts(entries: readonly string[]): Map<string, number> {
 }
 
 export default function HomePage(_props: PageProps<"home">) {
+  const { tier } = useShell();
   // 主页根与各张卡只订阅自己用到的那几片：游戏运行时日志每 100 ms 一批，整份订阅会让整块 bento 跟着重渲染
   const instancesKind = useLauncherSelector((s) => s.status.instances.kind);
   const instancesReady = instancesKind === "ready";
@@ -84,14 +86,17 @@ export default function HomePage(_props: PageProps<"home">) {
     [instancesReady, instances, sessionEntries],
   );
 
+  // 不足 wide 时服务器与日历同排、资讯独占下一排：先后跟着版面换，Tab 与读屏的次序才和看到的一致
+  const news = <NewsCard key="news" span={{ compact: 12, wide: 4 }} />;
+  const servers = <ServersCard key="servers" span={{ compact: 5, wide: 3 }} />;
+
   return (
     <Page className={s.home}>
       <Bento>
         <GreetingCard span={4} play={play} instances={instancesView} today={today} selected={selected} onPickDay={pickDay} />
         <ContinueCard span={8} deck={deck} />
-        <CalendarCard span={{ compact: 12, wide: 5 }} play={play} instances={instancesView} today={today} month={month} onMonthChange={setMonth} selected={selected} onSelect={setSelected} />
-        <NewsCard span={{ compact: 7, wide: 4 }} />
-        <ServersCard span={{ compact: 5, wide: 3 }} />
+        <CalendarCard span={{ compact: 7, wide: 5 }} play={play} instances={instancesView} today={today} month={month} onMonthChange={setMonth} selected={selected} onSelect={setSelected} />
+        {tier === "wide" ? [news, servers] : [servers, news]}
       </Bento>
     </Page>
   );

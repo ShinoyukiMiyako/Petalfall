@@ -301,6 +301,14 @@
   grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
 }
 
+/* 两列各自按内容高度往下排：按行配对的话，矮的一张下面会空出两张卡的高度差 */
+.overviewColumn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-gap);
+  min-width: 0;
+}
+
 .statSkeleton {
   min-width: 0;
 }
@@ -357,7 +365,7 @@
   gap: var(--sk-space-4);
 }
 
-/* 资源标签读取中的占位行：与内嵌列表的行同高、同内边距、同行距，读到后列表不长高 */
+/* 资源标签读取中的占位行：与内嵌列表的行同高、同起点、同行距，读到后列表不长高 */
 .packSkeletons {
   display: flex;
   flex-direction: column;
@@ -369,7 +377,6 @@
   align-items: center;
   gap: var(--sk-space-12);
   min-height: 56px;
-  padding: 0 var(--sk-space-10);
 }
 
 .row {
@@ -401,6 +408,11 @@
 
 .rowTitle[data-muted] {
   color: var(--sk-text-2);
+}
+
+/* 停用的资源包、光影与数据包：标题跟着所在列表行的失效色走 */
+[data-inactive] .rowTitle {
+  color: inherit;
 }
 
 .rowSub {
@@ -566,15 +578,14 @@
   gap: var(--sk-space-10);
 }
 
+/*
+ * 折不折行按基准宽算，剩下的宽度再分给搜索框。160 让 regular 档从最窄处（1100）起都排成一行：
+ * 英文的筛选与按钮最宽，基准宽取 180 时默认窗口只剩 6px 余量，窗口再窄一点按钮组就掉到第二行
+ */
 .toolSearch {
-  flex: 1 1 220px;
-  min-width: 180px;
+  flex: 1 1 160px;
+  min-width: 160px;
   max-width: 320px;
-}
-
-/* 默认窗口宽度下工具条排成一行：英文的筛选与按钮比中文宽，搜索框让到最窄 */
-.toolSearch:lang(en) {
-  flex-basis: 180px;
 }
 
 .toolRight {
@@ -589,54 +600,22 @@
   justify-content: flex-end;
 }
 
-/* 定位基准：更新进度淡出时脱离布局，叠在原处淡完 */
-.modSummary {
-  position: relative;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sk-space-12);
-}
-
-.modTotal {
-  display: inline-flex;
-  align-items: baseline;
-  gap: var(--sk-space-6);
-  color: var(--sk-text-2);
-  font-size: var(--sk-fs-small);
-}
-
-.bigNum {
-  color: var(--sk-text);
-  font-size: var(--sk-fs-lead);
-  line-height: var(--sk-lh-lead);
-  font-weight: var(--sk-w-title);
-  font-variant-numeric: tabular-nums;
-}
-
-.modSummaryText {
-  flex: 1 1 260px;
-  min-width: 0;
+.modNote {
+  margin: 0;
   color: var(--sk-text-2);
   font-size: var(--sk-fs-small);
   line-height: var(--sk-lh-small);
 }
 
-/* 出入场的包裹层：定宽的进度块不被压窄 */
-.modTaskItem {
-  display: flex;
-  flex: none;
-}
-
-/* 进度条 4 + 间距 4 + 标题一行 18 = 26，与总数那一行同高：进度块来去时摘要行不变高 */
+/* 进度条在前并定宽：换成下一个任务时标题变长变短，条不挪动 */
 .modTask {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sk-space-4);
-  width: 220px;
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--sk-space-10);
   color: var(--sk-text-2);
-  font-size: var(--sk-fs-caption);
-  line-height: var(--sk-lh-caption);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
 }
 
 /* 超过 100 行时表格自己虚拟化，必须有确定的可视高度；矮窗口下至少留 360 */
@@ -746,12 +725,12 @@
   min-width: 0;
 }
 
+/* 字色由表格行给：停用的行整行换成次级色 */
 .modName {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--sk-text);
   font-size: var(--sk-fs-body);
   font-weight: var(--sk-w-title);
 }
@@ -773,10 +752,10 @@
   line-height: var(--sk-lh-caption);
 }
 
-/* 表格行悬停与按下铺叠层，叠层上 text-2 不到 4.5:1（夜樱悬停约 4.2、按下约 3.4）：铺叠层时版本号与第二行提到 text。
+/* 表格行悬停与按下铺叠层，叠层上 text-2 不到 4.5:1（夜樱悬停约 4.2、按下约 3.4）：铺叠层时版本号、第二行（含没有简介时的文件名）与安装时间提到 text。
    选中行铺的是 accent-soft，不提 */
-[role="row"]:not([data-selected]):hover :is(.modVersion, .modSub),
-[role="row"][data-activatable]:not([data-selected]):active :is(.modVersion, .modSub) {
+[role="row"]:not([data-selected]):hover :is(.modVersion, .modSub, .modFile, .modInstalled),
+[role="row"][data-activatable]:not([data-selected]):active :is(.modVersion, .modSub, .modFile, .modInstalled) {
   color: var(--sk-text);
 }
 
@@ -873,7 +852,7 @@
   white-space: nowrap;
 }
 
-/* 批量操作条与工具条是同一个吸顶容器，控件同为 md 高，互换时高度不变 */
+/* 批量操作条与工具条是同一个吸顶容器，控件同为 sm 高，互换时高度不变 */
 .batchCount {
   color: var(--sk-text);
   font-size: var(--sk-fs-small);
@@ -1073,14 +1052,15 @@
   display: block;
 }
 
-.jvm {
-  min-height: 74px;
-}
-
 .resolutionNote {
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-6);
+}
+
+/* 单独设置的几行外面隔着淡入用的一层，「游戏窗口」与「窗口分辨率」不是相邻兄弟，设置行自己的分隔线画不出来：画在这一层的上沿 */
+.windowOwn {
+  border-top: 1px solid var(--sk-line);
 }
 
 .resolutionInputs {
@@ -1095,6 +1075,13 @@
 
 .resolutionHeight {
   width: 100px;
+}
+
+/* 当前尺寸对应的预设：与其余预设同一种按钮，只换底色、描边与字色，宽度不变，同排的不被挤动 */
+.chips .resolutionPreset[aria-pressed="true"] {
+  border-color: var(--sk-accent-line);
+  background: var(--sk-accent-soft);
+  color: var(--sk-accent-strong);
 }
 
 .nameInput {
@@ -1114,6 +1101,14 @@
   display: flex;
   min-width: 0;
   white-space: nowrap;
+}
+
+/* 「恢复应用前的设置」「回到升级前」与各自的主按钮：并排放不下时换行、仍靠右，按钮保持自己的宽 */
+.historyActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--sk-space-8);
 }
 
 /* 默认设置一行的「清除」：常驻占位，有默认设置时淡入，没有时淡出（不可交互由 inert 管）；只动透明度 */
@@ -1171,9 +1166,10 @@
 
 /* ---------------------------------------------------------------- 日志与历史 */
 
+/* 日志一行动辄上百个字符，变更历史一条只有两三行短字：多出来的宽度给日志 */
 .logsGrid {
   display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
+  grid-template-columns: minmax(0, 2.2fr) minmax(300px, 1fr);
   gap: var(--sk-gap);
   align-items: stretch;
 }
@@ -1228,7 +1224,7 @@
 /* 慢提示在占位外面、卡片底部，左右内边距与日志区的骨架行对齐 */
 .consoleSlow {
   flex: none;
-  padding: var(--sk-space-8) var(--sk-space-16);
+  padding: var(--sk-space-8) var(--sk-space-18);
 }
 
 /* 控制台的加载占位照控制台自己的头部画：同样的内边距、分隔线与筛选行，换成控制台时头部不变高 */
@@ -1237,7 +1233,7 @@
   flex: none;
   flex-direction: column;
   gap: var(--sk-space-10);
-  padding: var(--sk-space-14) var(--sk-space-16) var(--sk-space-12);
+  padding: var(--sk-space-16) var(--sk-space-18) var(--sk-space-12);
   border-bottom: 1px solid var(--sk-line);
 }
 
@@ -1271,7 +1267,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-8);
-  padding: var(--sk-space-8) var(--sk-space-16);
+  padding: var(--sk-space-8) var(--sk-space-18);
   line-height: 22px;
 }
 
@@ -1661,7 +1657,19 @@
   flex: none;
 }
 
-/* 摘要卡里的「参与扫描的文件」与「这次启动时的提醒」：三档都纵向堆叠在文字列里 */
+.scanBlock {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* 幽灵按钮的字按内边距往里缩，整颗往左挪回，与上面的标题左缘对齐 */
+.scanToggle {
+  align-self: flex-start;
+  margin-left: calc(var(--sk-space-12) * -1);
+}
+
+/* 摘要卡里的「这次启动时的提醒」：三档都纵向堆叠在文字列里 */
 .crashBlock {
   display: flex;
   flex-direction: column;

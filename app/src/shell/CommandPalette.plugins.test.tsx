@@ -160,7 +160,7 @@ describe("命令面板的插件组", () => {
   it("排在操作之后、账户之前；只列可运行插件的命令，提示是插件名", async () => {
     await mount();
     await openPalette();
-    expect(groupLabels()).toEqual([PALETTE_COPY.groups.instance, PALETTE_COPY.groups.jump, PALETTE_COPY.groups.action, PALETTE_COPY.groups.plugin, PALETTE_COPY.groups.account]);
+    expect(groupLabels()).toEqual([PALETTE_COPY.recentInstances, PALETTE_COPY.groups.jump, PALETTE_COPY.groups.action, PALETTE_COPY.groups.plugin, PALETTE_COPY.groups.account]);
     expect(pluginOptions()).toEqual(["刷新服务器公告服务器公告板", "打开服务器网站服务器公告板"]);
   });
 

@@ -8,6 +8,7 @@ import type { CrashClueDto, CrashReportDto, HistoryEvent, InstalledMod, UpdateCa
 import { applyPhase, sessionLaunched, startSession } from "../../state/session";
 import { newTask } from "../../state/tasks";
 import { LOGS_COPY, MODS_COPY, OVERVIEW_COPY } from "./copy";
+import { fixSkeletonRows } from "./crash-tab/ActionCards";
 import {
   adjustModSort,
   autoJavaPick,
@@ -15,7 +16,6 @@ import {
   batchLockAvailability,
   batchRemovalRelations,
   crashFixes,
-  crashFixRowEstimate,
   crashRanAfter,
   crashFixKey,
   creationFinished,
@@ -28,6 +28,8 @@ import {
   effectiveMemoryMb,
   enabledFileName,
   filterMods,
+  followsGlobalWindow,
+  globalWindow,
   hasFlags,
   hasGraphicsClue,
   heldInstallStage,
@@ -169,11 +171,13 @@ const HYBRID_GPU: GpuAdaptersDto = {
 };
 
 const ctx = (over: Partial<CrashFixContext> = {}): CrashFixContext => ({
+  mcVersion: "1.21.1",
   memoryMb: 4096,
   followsGlobal: true,
   physicalMb: 32768,
   mods: [],
   jvmArgs: "",
+  globalJvmArgs: [],
   runtimes: [],
   requiredJava: 21,
   gpu: SINGLE_GPU,
@@ -659,6 +663,20 @@ describe("窗口分辨率", () => {
     expect(parseDimension(" 1080 ", RESOLUTION_LIMITS.height)).toBe(1080);
     expect(parseDimension("10.5", RESOLUTION_LIMITS.height)).toBeNull();
     expect(parseDimension("", RESOLUTION_LIMITS.height)).toBeNull();
+  });
+
+  it("窗口跟不跟随全局：记过选择以选择为准；没记过的旧设置只在未全屏且为 1280×720 时算跟随", () => {
+    const size = (width: number, height: number) => ({ width, height });
+    expect(followsGlobalWindow({ windowFollowsGlobal: null, resolution: size(1280, 720), fullscreen: false })).toBe(true);
+    expect(followsGlobalWindow({ windowFollowsGlobal: null, resolution: size(1280, 720), fullscreen: true })).toBe(false);
+    expect(followsGlobalWindow({ windowFollowsGlobal: null, resolution: size(1280, 800), fullscreen: false })).toBe(false);
+    expect(followsGlobalWindow({ windowFollowsGlobal: false, resolution: size(1280, 720), fullscreen: false })).toBe(false);
+    expect(followsGlobalWindow({ windowFollowsGlobal: true, resolution: size(1920, 1080), fullscreen: true })).toBe(true);
+  });
+
+  it("全局没指定尺寸时按 1280×720", () => {
+    expect(globalWindow({ defaultResolution: null, defaultFullscreen: true })).toEqual({ resolution: { width: 1280, height: 720 }, fullscreen: true });
+    expect(globalWindow({ defaultResolution: { width: 1920, height: 1080 }, defaultFullscreen: false })).toEqual({ resolution: { width: 1920, height: 1080 }, fullscreen: false });
   });
 });
 
@@ -1244,22 +1262,26 @@ describe("一键尝试：每个诊断类别都有落点", () => {
 describe("一键尝试的骨架行数", () => {
   it.each(CRASH_CATEGORIES)("%s 单独出现时：不比推出来的行少，不出行的类别只留对照完整日志", (category) => {
     const one = report([clue(category)]);
-    const fixes = crashFixes(one, ctx()).length;
-    expect(crashFixRowEstimate(one)).toBeGreaterThanOrEqual(fixes);
-    expect(crashFixRowEstimate(one)).toBe(category === "manual_debug_crash" || category === "loopback_unavailable" ? 1 : 2);
+    expect(fixSkeletonRows(one, null)).toBeGreaterThanOrEqual(crashFixes(one, ctx({ mcVersion: null })).length);
+    expect(fixSkeletonRows(one, null)).toBe(category === "manual_debug_crash" || category === "loopback_unavailable" ? 1 : 2);
   });
 
   it("同一类别只算一行，显卡驱动、Intel 显卡驱动与本地崩溃共用一行，末尾恒有对照完整日志", () => {
-    expect(crashFixRowEstimate(report([]))).toBe(1);
-    expect(crashFixRowEstimate(report([clue("out_of_memory"), clue("out_of_memory")]))).toBe(2);
-    expect(crashFixRowEstimate(report([clue("graphics_driver"), clue("intel_graphics_driver"), clue("native_crash")]))).toBe(2);
-    expect(crashFixRowEstimate(report([clue("out_of_memory"), clue("manual_debug_crash"), clue("native_crash"), clue("mixin_failure")]))).toBe(4);
-    expect(crashFixRowEstimate(report(CRASH_CATEGORIES.map((c) => clue(c))))).toBe(CRASH_CATEGORIES.length - 2 - 2 + 1);
+    expect(fixSkeletonRows(report([]), null)).toBe(1);
+    expect(fixSkeletonRows(report([clue("out_of_memory"), clue("out_of_memory")]), null)).toBe(2);
+    expect(fixSkeletonRows(report([clue("graphics_driver"), clue("intel_graphics_driver"), clue("native_crash")]), null)).toBe(2);
+    expect(fixSkeletonRows(report([clue("out_of_memory"), clue("manual_debug_crash"), clue("native_crash"), clue("mixin_failure")]), null)).toBe(4);
   });
 
-  it("不认识的类别抛错，不按出行或不出行猜", () => {
-    const stray = "cosmic_ray" as unknown as CrashClueDto["category"];
-    expect(() => crashFixRowEstimate(report([clue(stray)]))).toThrow("未知的崩溃诊断类别：cosmic_ray");
+  it("能改用 OpenGL 时多一行，与推出来的一样多；本地崩溃不多", () => {
+    const graphics = report([clue("graphics_driver"), clue("intel_graphics_driver")]);
+    expect(fixSkeletonRows(graphics, "26.4")).toBe(3);
+    expect(crashFixes(graphics, ctx({ mcVersion: "26.4" }))).toHaveLength(3);
+    expect(fixSkeletonRows(report([clue("native_crash")]), "26.4")).toBe(2);
+  });
+
+  it("线索再多也最多画六行", () => {
+    expect(fixSkeletonRows(report(CRASH_CATEGORIES.map((c) => clue(c))), "26.4")).toBe(6);
   });
 });
 
@@ -1455,8 +1477,21 @@ describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () =
     expect(crashFixes(report([oom]), ctx({ jvmArgs: "-Xms1G" }))[0]).toMatchObject({ kind: "raise_memory" });
   });
 
-  it("JVM 参数被拒：一键尝试带去实例设置，不替玩家改参数", () => {
-    expect(crashFixes(report([clue("jvm_args_invalid", { detail: "NotARealFlag" })]), ctx())).toEqual([{ kind: "jvm_args" }, { kind: "compare_log" }]);
+  it("-Xmx 写在全局参数里：一键尝试带去全局设置；实例自己也写了的以实例为准", () => {
+    const oom = clue("out_of_memory", { matched: "java.lang.OutOfMemoryError: Java heap space" });
+    expect(crashFixes(report([oom]), ctx({ globalJvmArgs: ["-XX:+UseG1GC", "-Xmx2G"] }))[0]).toEqual({ kind: "memory_in_global_args" });
+    expect(crashFixes(report([oom]), ctx({ globalJvmArgs: ["-Xmx2G"], jvmArgs: "-Xms1G" }))[0]).toEqual({ kind: "memory_in_global_args" });
+    expect(crashFixes(report([oom]), ctx({ globalJvmArgs: ["-Xmx2G"], jvmArgs: "-Xmx1G" }))[0]).toEqual({ kind: "memory_in_jvm_args" });
+    // 只写 -Xms 不决定上限；属性值里碰巧带着 -Xmx 字样的是一个完整参数，也不算
+    expect(crashFixes(report([oom]), ctx({ globalJvmArgs: ["-Xms1G", "-Dnote=use -Xmx2G"] }))[0]).toMatchObject({ kind: "raise_memory" });
+  });
+
+  it("JVM 参数被拒：一键尝试带去写着那个参数的地方，不替玩家改参数", () => {
+    const rejected = report([clue("jvm_args_invalid", { detail: "NotARealFlag" })]);
+    const flag = "-XX:+NotARealFlag";
+    expect(crashFixes(rejected, ctx({ jvmArgs: `-Xmx4G ${flag}` }))).toEqual([{ kind: "jvm_args", place: "instance" }, { kind: "compare_log" }]);
+    expect(crashFixes(rejected, ctx({ globalJvmArgs: [flag], jvmArgs: "-Xmx4G" }))[0]).toEqual({ kind: "jvm_args", place: "global" });
+    expect(crashFixes(rejected, ctx())[0]).toEqual({ kind: "jvm_args", place: "both" });
   });
 
   it("加载器写明要 Java 21：本机有就切过去，没有就下载", () => {
@@ -1521,6 +1556,29 @@ describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () =
   });
 });
 
+describe("一键尝试：改用 OpenGL", () => {
+  const kinds = (diagnoses: CrashClueDto[], mcVersion: string | null) => crashFixes(report(diagnoses), ctx({ mcVersion })).map((f) => f.kind);
+
+  it.each(["graphics_driver", "intel_graphics_driver"] as const)("%s：26.2 起排在处理办法前面，更早的版本与读不出版本的不出", (category) => {
+    expect(kinds([clue(category)], "26.2")).toEqual(["use_opengl", "driver_steps", "compare_log"]);
+    expect(kinds([clue(category)], "26.1.2")).toEqual(["driver_steps", "compare_log"]);
+    expect(kinds([clue(category)], null)).toEqual(["driver_steps", "compare_log"]);
+  });
+
+  it("两条显卡线索只出一行；没有显卡线索的本地崩溃不出", () => {
+    expect(kinds([clue("intel_graphics_driver"), clue("graphics_driver")], "26.4")).toEqual(["use_opengl", "driver_steps", "compare_log"]);
+    expect(kinds([clue("native_crash", { source: "exit_code" })], "26.4")).toEqual(["driver_steps", "compare_log"]);
+  });
+
+  it("崩在只实现 OpenGL 的驱动里时不出：游戏已经在用 OpenGL", () => {
+    expect(kinds([clue("intel_graphics_driver", { detail: "ig9icd64.dll" })], "26.4")).toEqual(["driver_steps", "compare_log"]);
+    expect(kinds([clue("graphics_driver", { detail: "atio6axx.dll" })], "26.4")).toEqual(["driver_steps", "compare_log"]);
+    for (const detail of ["amdvlk64.dll", "nvoglv64.dll"]) {
+      expect(kinds([clue("graphics_driver", { detail })], "26.4"), detail).toEqual(["use_opengl", "driver_steps", "compare_log"]);
+    }
+  });
+});
+
 describe("一键尝试：改用独立显卡", () => {
   const HYBRID_OFFER = { javaPath: "C:/jdk/bin/java.exe", highPerformance: "NVIDIA GeForce RTX 4060 Laptop GPU", powerSaving: "Intel(R) UHD Graphics" };
   const gpuOf = (fixes: CrashFix[]) => {
@@ -1557,6 +1615,7 @@ describe("一键尝试：改用独立显卡", () => {
       ["一块显卡都没找到", report([clue("graphics_driver")]), ctx({ gpu: { adapters: [], switchable: false } })],
       ["独显偏好已开", report([clue("intel_graphics_driver")]), ctx({ gpu: HYBRID_GPU, preferDedicatedGpu: true })],
       ["报告里没记 java", report([clue("intel_graphics_driver")], { java: null }), ctx({ gpu: HYBRID_GPU })],
+      ["崩在 NVIDIA 驱动里", report([clue("graphics_driver", { detail: "nvoglv64.dll" })]), ctx({ gpu: HYBRID_GPU })],
     ];
     for (const [name, r, c] of cases) {
       expect(gpuOf(crashFixes(r, c)), name).toBeNull();

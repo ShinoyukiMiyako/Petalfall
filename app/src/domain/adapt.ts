@@ -154,7 +154,7 @@ export interface InstanceSummary {
   name: string;
   /** 识别不出或损坏时为 null。 */
   mcVersion: string | null;
-  /** 按 NeoForge > Forge > Fabric > Quilt 取第一个，都没有为原版。 */
+  /** 按 NeoForge > Forge > Fabric > Quilt 取第一个，都没有为原版。版本 JSON 读不出来时也落在原版：显示、计数与筛选用 rules 的 recognizedLoader。 */
   loader: LoaderKind;
   loaderVersion: string | null;
   /** OptiFine、LiteLoader 作为附加标签。 */
@@ -425,6 +425,8 @@ export interface InstanceSettings {
   jvmArgs: string;
   resolution: { width: number; height: number };
   fullscreen: boolean;
+  /** 窗口尺寸与全屏是否跟随全局；null 是没记过选择的旧设置，是否跟随由 followsGlobalWindow 推断。 */
+  windowFollowsGlobal: boolean | null;
 }
 
 export function instanceSettingsFromDto(dto: InstanceSettingsDto): InstanceSettings {
@@ -440,6 +442,7 @@ export function instanceSettingsFromDto(dto: InstanceSettingsDto): InstanceSetti
     jvmArgs: dto.jvm_args,
     resolution: { width: dto.resolution.width, height: dto.resolution.height },
     fullscreen: dto.fullscreen,
+    windowFollowsGlobal: dto.window_follows_global,
   };
 }
 
@@ -456,6 +459,7 @@ export function instanceSettingsToDto(settings: InstanceSettings): InstanceSetti
     jvm_args: settings.jvmArgs,
     resolution: { width: settings.resolution.width, height: settings.resolution.height },
     fullscreen: settings.fullscreen,
+    window_follows_global: settings.windowFollowsGlobal,
   };
 }
 
@@ -484,6 +488,11 @@ export interface Settings {
   watchDownloadsForCurseforgeFiles: boolean;
   /** "auto" 或 java 可执行文件绝对路径。 */
   defaultJava: string;
+  defaultResolution: { width: number; height: number } | null;
+  defaultFullscreen: boolean;
+  globalJvmArgs: string[];
+  globalEnvVars: { name: string; value: string }[];
+  sharedScreenshots: boolean;
   afterLaunch: AfterLaunch;
   checkUpdates: boolean;
   cacheDirectory: string | null;
@@ -536,6 +545,11 @@ export function settingsFromDto(dto: ConfigDto): Settings {
     downloadRestrictedCurseforgeFiles: dto.download_restricted_curseforge_files,
     watchDownloadsForCurseforgeFiles: dto.watch_downloads_for_curseforge_files,
     defaultJava: dto.default_java,
+    defaultResolution: dto.default_resolution === null ? null : { width: dto.default_resolution.width, height: dto.default_resolution.height },
+    defaultFullscreen: dto.default_fullscreen,
+    globalJvmArgs: [...dto.global_jvm_args],
+    globalEnvVars: dto.global_env_vars.map((item) => ({ name: item.name, value: item.value })),
+    sharedScreenshots: dto.shared_screenshots,
     afterLaunch: oneOf(dto.after_launch, AFTER_LAUNCH, "游戏启动后的窗口行为"),
     checkUpdates: dto.check_updates,
     cacheDirectory: dto.cache_directory,
@@ -574,6 +588,12 @@ export interface SettingsPatch {
   afterLaunch?: AfterLaunch;
   checkUpdates?: boolean;
   defaultJava?: string;
+  defaultResolution?: { width: number; height: number };
+  clearDefaultResolution?: true;
+  defaultFullscreen?: boolean;
+  globalJvmArgs?: string[];
+  globalEnvVars?: { name: string; value: string }[];
+  sharedScreenshots?: boolean;
   skippedUpdateVersion?: string;
   notifiedUpdateVersion?: string;
   language?: UiLanguage;
@@ -629,7 +649,7 @@ export function installPhasesFromDto(plan: readonly string[]): InstallPhase[] {
  * 这一版新加、旧版本认不出的任务种类，写进任务日志时折成旧种类，读回时按命令认回。旧版本读任务日志时种类不认识会整份
  * 读不出来，折叠后旧版本照常读，只是把这两类任务显示成移动、补全；这样不必为任务日志加数据格式号。
  */
-const JOURNAL_KIND: Readonly<Partial<Record<TaskKind, TaskKind>>> = { instance_clone: "instance_move", instance_upgrade: "repair", world_import: "world_restore", world_copy: "world_backup" };
+const JOURNAL_KIND: Readonly<Partial<Record<TaskKind, TaskKind>>> = { instance_clone: "instance_move", instance_upgrade: "repair", world_import: "world_restore", world_copy: "world_backup", world: "world_restore" };
 const KIND_BY_COMMAND: ReadonlyMap<string, TaskKind> = new Map([
   ["clone_instance", "instance_clone"],
   ["upgrade_instance", "instance_upgrade"],
@@ -637,6 +657,8 @@ const KIND_BY_COMMAND: ReadonlyMap<string, TaskKind> = new Map([
   ["copy_worlds", "world_copy"],
   ["switch_isolation", "world_copy"],
 ]);
+/** 地图与别的资源同走的命令：单凭命令认不出是哪一种，这两条命令的记录里只有地图会折成 world_restore。 */
+const RESOURCE_COMMANDS: ReadonlySet<string> = new Set(["install_resource", "save_resource_file"]);
 
 /** 写进日志的种类：要折叠的取折叠后的旧种类，其余原样。 */
 function journalKind(kind: TaskKind): TaskKind {
@@ -647,7 +669,10 @@ function journalKind(kind: TaskKind): TaskKind {
 /** 读回的种类：命令是折叠过的那几条时，记录里的种类必须是折叠后的值（不是说明契约破了），再按命令认回。 */
 function kindFromRecord(dto: TaskRecordDto): TaskKind {
   const recognized = KIND_BY_COMMAND.get(dto.spec.command);
-  if (recognized === undefined) return oneOf(dto.kind, TASK_KINDS, "任务类别");
+  if (recognized === undefined) {
+    const kind = oneOf(dto.kind, TASK_KINDS, "任务类别");
+    return kind === journalKind("world") && RESOURCE_COMMANDS.has(dto.spec.command) ? "world" : kind;
+  }
   const expected = journalKind(recognized);
   if (dto.kind !== expected) throw new Error(`任务 ${dto.id} 的命令 ${dto.spec.command} 应记为种类 ${expected}，日志里却是 ${String(dto.kind)}`);
   return recognized;

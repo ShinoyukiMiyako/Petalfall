@@ -29,7 +29,7 @@ const OPTIONS: readonly ModeOption[] = [
   { value: "night", label: "夜樱", desc: "深紫灰底与紫水晶点缀" },
 ];
 
-const SYSTEM_OPTION: ModeOption = { value: "system", label: "跟随系统", desc: "随 Windows 的浅色、深色模式切换" };
+const SYSTEM_OPTION: ModeOption = { value: "system", label: "跟随系统", desc: "随 Windows 的明暗切换" };
 
 /** 有自己一套预览令牌的明暗；跟随系统借这两套左右并排画。 */
 const PAINTED_MODES = ["day", "night"] as const;
@@ -182,7 +182,7 @@ describe("ModeCards", () => {
     const onChange = vi.fn();
     view = render(<ModeCards value="system" accent="moss" options={[...OPTIONS, SYSTEM_OPTION]} onChange={onChange} ariaLabel="明暗" />);
     expect(radios().map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "false", "true"]);
-    expect(radios().map((r) => r.textContent)).toEqual(["日樱浅粉白底，适合白天", "夜樱深紫灰底与紫水晶点缀", "跟随系统随 Windows 的浅色、深色模式切换"]);
+    expect(radios().map((r) => r.textContent)).toEqual(["日樱浅粉白底，适合白天", "夜樱深紫灰底与紫水晶点缀", "跟随系统随 Windows 的明暗切换"]);
     const split = radios()[2].firstElementChild as HTMLElement;
     expect(split.getAttribute("aria-hidden")).toBe("true");
     // 两半是这一格的直接子元素，按文档顺序从左到右排
@@ -201,6 +201,30 @@ describe("ModeCards", () => {
     expect(new Set(canvases.draws.map((draw) => draw.source)).size).toBe(1);
     act(() => radios()[0].click());
     expect(onChange.mock.calls).toEqual([["day"]]);
+  });
+
+  it("紧凑档不带说明，预览照画；预览矮下来后花枝框往上多挪、文字线只留一条，插画露出的部分不压到文字线", () => {
+    view = render(<ModeCards compact value="day" accent="moss" options={[...OPTIONS, SYSTEM_OPTION]} onChange={vi.fn()} ariaLabel="明暗" />);
+    expect(radios().map((r) => r.textContent)).toEqual(["日樱", "夜樱", "跟随系统"]);
+    expect(document.querySelector('[role="radiogroup"]')?.hasAttribute("data-compact")).toBe(true);
+    expect(minis().map((m) => partsOf(m).pills)).toEqual([[true], [true], [true]]);
+    const px = (selector: string, prop: string) => {
+      const m = new RegExp(`(?:^|[\\s;])${prop}: (-?\\d+)px;`).exec(ruleOf(selector));
+      if (m === null) throw new Error(`${selector} 没有写明 ${prop}`);
+      return Number(m[1]);
+    };
+    const height = px(".modes[data-compact] .mini", "height");
+    expect(height).toBeLessThan(px(".mini", "height"));
+    expect(ruleOf(".modes[data-compact] .copy > i + i")).toMatch(/display: none;/);
+    // 预览下边框 1、内边距 8，往上依次是胶囊、上外边距 2 加间距 4、文字线
+    const lineTop = height - 1 - 8 - px(".copy > b", "height") - 2 - 4 - px(".copy > i", "height");
+    const branchBottom = 1 + px(".modes[data-compact] .branch", "top") + Number.parseInt(partsOf(minis()[0]).frame.style.height, 10);
+    expect(branchBottom).toBeLessThanOrEqual(lineTop);
+  });
+
+  it("不开紧凑档时不带那一档的标记", () => {
+    mount("day", "sakura");
+    expect(document.querySelector('[role="radiogroup"]')?.hasAttribute("data-compact")).toBe(false);
   });
 
   it("选项重复是调用方的错误", () => {
@@ -290,6 +314,13 @@ describe("迷你预览的取色", () => {
     expect(branch).toMatch(/position: absolute;/);
     expect(branch).toMatch(/top: -22px;/);
     expect(branch).toMatch(/right: -8px;/);
+  });
+
+  it("图标与单选圆按名称的行高居中、整行顶端对齐：某一张的说明折行时三张卡仍在一条线上", () => {
+    expect(ruleOf(".label")).toMatch(/align-items: flex-start;/);
+    expect(ruleOf(".name")).toMatch(/line-height: var\(--sk-lh-small\);/);
+    expect(ruleOf(".label > svg")).toContain("margin-top: calc((var(--sk-lh-small) - 16px) / 2);");
+    expect(ruleOf(".radio")).toContain("margin-top: calc((var(--sk-lh-small) - 18px) / 2);");
   });
 
   it("引用的预览令牌都已在令牌文件里声明", () => {

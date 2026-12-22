@@ -68,3 +68,19 @@
   align-items: center;
   gap: var(--sk-space-8);
 }
+
+/* 明细独占下一行。正文的基准宽是 0，换行只会换明细：图标、正文、操作仍在第一行里，展开、收起都不动 */
+.banner[data-expandable] {
+  flex-wrap: wrap;
+  row-gap: var(--sk-space-10);
+}
+
+.details {
+  flex: 0 0 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  padding-left: calc(var(--banner-icon) + var(--sk-space-14));
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text-2);
+}

@@ -253,7 +253,7 @@ pub fn has_han(text: &str) -> bool {
 }
 
 /// 一次搜索的资源类型要在对照表的哪几类里找：模组与数据包用模组表，整合包用整合包表，
-/// 资源包、光影、插件不找。
+/// 资源包、光影、插件、地图不找。
 pub fn zh_kinds(types: &[ResourceType]) -> Vec<ZhKind> {
     let mut kinds = Vec::new();
     if types
@@ -268,12 +268,15 @@ pub fn zh_kinds(types: &[ResourceType]) -> Vec<ZhKind> {
     kinds
 }
 
-/// 某资源类型的工程在对照表里属于哪一类；资源包、光影、插件不挂中文名。
+/// 某资源类型的工程在对照表里属于哪一类；资源包、光影、插件、地图不挂中文名。
 pub fn zh_kind_of(resource_type: ResourceType) -> Option<ZhKind> {
     match resource_type {
         ResourceType::Mod | ResourceType::DataPack => Some(ZhKind::Mod),
         ResourceType::Modpack => Some(ZhKind::Modpack),
-        ResourceType::ResourcePack | ResourceType::Shader | ResourceType::Plugin => None,
+        ResourceType::ResourcePack
+        | ResourceType::Shader
+        | ResourceType::Plugin
+        | ResourceType::World => None,
     }
 }
 

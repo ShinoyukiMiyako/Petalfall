@@ -39,7 +39,8 @@ pub enum InstallPhase {
     /// 在跑时转眼就过，照样报。
     LoaderQueue,
     LoaderProcessors,
-    /// OptiFine：下载它的文件。单独安装时下到实例的元数据目录、打完补丁即删；与 Forge 一起安装时直接放进 mods。
+    /// OptiFine：下载它的文件。单独安装时下到实例的元数据目录、打完补丁即删；与 Forge、NeoForge 一起安装时直接
+    /// 放进 mods。
     OptiFineDownload,
     /// 单独安装 OptiFine：运行它自带的补丁程序生成库文件，写出版本 JSON。
     OptiFinePatch,

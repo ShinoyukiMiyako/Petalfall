@@ -17,6 +17,7 @@ export const KIND_LABEL = {
   resourcepack: "資源包",
   shader: "光影",
   datapack: "資料包",
+  world: "地圖",
 } satisfies Copy<typeof zh.KIND_LABEL>;
 
 export const KIND_TAB_LABEL = {
@@ -26,6 +27,7 @@ export const KIND_TAB_LABEL = {
   resourcepack: "資源包",
   shader: "光影",
   datapack: "資料包",
+  world: "地圖",
 } satisfies Copy<typeof zh.KIND_TAB_LABEL>;
 
 export const EMPTY_WITH_QUERY = {
@@ -35,6 +37,7 @@ export const EMPTY_WITH_QUERY = {
   resourcepack: (query) => `找不到與「${query}」相關的資源包`,
   shader: (query) => `找不到與「${query}」相關的光影`,
   datapack: (query) => `找不到與「${query}」相關的資料包`,
+  world: (query) => `找不到與「${query}」相關的地圖`,
 } satisfies Copy<typeof zh.EMPTY_WITH_QUERY>;
 
 export const EMPTY_NO_QUERY = {
@@ -44,6 +47,7 @@ export const EMPTY_NO_QUERY = {
   resourcepack: "沒有符合條件的資源包",
   shader: "沒有符合條件的光影",
   datapack: "沒有符合條件的資料包",
+  world: "沒有符合條件的地圖",
 } satisfies Copy<typeof zh.EMPTY_NO_QUERY>;
 
 export const CATEGORY_NAME = {
@@ -123,6 +127,12 @@ export const CATEGORY_GROUP_LABEL = {
   performance: "效能",
 } satisfies Copy<typeof zh.CATEGORY_GROUP_LABEL>;
 
+export const COMPACT_HOT_COUNT: number = 5;
+
+export const REGULAR_HOT_COUNT: number = 6;
+
+export const COMPACT_TOOLBAR_TIGHT: boolean = false;
+
 export const SORT_LABEL = {
   relevance: "相關性",
   downloads: "下載次數",
@@ -134,8 +144,7 @@ export const SORT_LABEL = {
 export const SEARCH_COPY = {
   eyebrow: "Modrinth · CurseForge",
   importButton: "匯入整合包檔案",
-  heroTitle: "尋找讓世界更有趣的內容",
-  placeholder: "搜尋模組、整合包、資源包、光影…",
+  placeholder: "搜尋模組、整合包等資源…",
   label: "搜尋資源",
   hotCategories: "熱門分類",
   moreCategories: "更多",
@@ -151,6 +160,7 @@ export const SEARCH_COPY = {
   sortLabel: "排序",
   platformRow: "平台",
   platformAll: "全部",
+  platformOnly: (kind, platform) => `${kind}僅由 ${platform} 提供`,
   gameVersionRow: "遊戲版本",
   gameVersionAny: "不限",
   showSnapshots: "顯示快照",
@@ -189,7 +199,8 @@ export const CARD_COPY = {
   byline: (author, relative) => (relative === null ? author : `${author} · ${relative}更新`),
   installed: (n) => `已安裝到 ${n} 個實例`,
   fromPack: (n) => `已有 ${n} 個實例來自此整合包`,
-  loaders: (n) => `支援 ${n} 種載入器`,
+  loaders: (names) => `支援 ${names.join("、")}`,
+  loadersMore: (first, total) => `${first} 等 ${total} 種`,
   downloads: (n) => `下載 ${formatCount(n)} 次`,
   follows: (n) => `${formatCount(n)} 人追蹤`,
 } satisfies Copy<typeof zh.CARD_COPY>;
@@ -210,8 +221,8 @@ export const DETAIL_COPY = {
   back: (name) => `返回 ${name}`,
   loadFailed: "無法載入資源的詳細資訊",
   by: (author, summary) => (author === null ? `${UNKNOWN_AUTHOR} · ${summary}` : `作者 ${author} · ${summary}`),
-  statDownloads: "下載次數",
-  statFollows: "追蹤人數",
+  statDownloads: (platform) => `${platform} 下載次數`,
+  statFollows: (platform) => `${platform} 追蹤人數`,
   statLatest: "最新版本",
   statUpdated: "更新於",
   statFileSize: "檔案大小",
@@ -255,7 +266,8 @@ export const INSTALL_COPY = {
   noneSuitsVersionBridgeable: "現有實例均不原生支援此版本，也可透過 Connector 安裝。",
   createForMod: "建立可安裝此模組的實例",
   versionLabel: "版本",
-  versionAuto: "自動（為每個實例選擇最合適的版本）",
+  versionAuto: "自動",
+  versionAutoHint: "為每個實例選擇最合適的版本",
   saveAs: "另存新檔…",
   saveAsNeedsVersion: "請先選擇版本",
   saveAsTitle: "選擇儲存位置",
@@ -272,7 +284,7 @@ export const INSTALL_COPY = {
     incompatible: "不相容",
   },
   targetLabel: (instance, verdict, reason) => (reason === null ? `${instance}，${verdict}` : `${instance}，${verdict}，${reason}`),
-  updateReason: (from, to) => `已安裝 ${from}，將更換為 ${to}`,
+  updateReason: (from, to) => `${from} → ${to}`,
   installedInWorld: (world) => `已安裝到存檔「${world}」`,
   installedInWorlds: (count) => `已安裝到 ${count} 個存檔`,
   instanceInstalling: "實例正在安裝",
@@ -425,6 +437,11 @@ export const IMPORT_COPY = {
 } satisfies Copy<typeof zh.IMPORT_COPY>;
 
 export const BLOCKED_COPY = {
+  enableRetry: "啟用自動下載並重試",
+  autoEnabled: "已啟用自動下載",
+  retryHint: "再次點選「安裝」或「匯入」時，將自動嘗試下載受限檔案。",
+  enableWatch: "自動偵測下載資料夾中的檔案",
+  openDownloads: "開啟系統下載資料夾",
   title: "需要手動下載的檔案",
   intro: (n) => `這 ${n} 個檔案的作者不允許啟動器直接下載。請從 CurseForge 網頁下載後，返回此處重新檢查。`,
   introWatching: (n) => `這 ${n} 個檔案的作者不允許啟動器直接下載。請從 CurseForge 網頁下載。檔案儲存到系統的下載資料夾後將自動辨識。`,

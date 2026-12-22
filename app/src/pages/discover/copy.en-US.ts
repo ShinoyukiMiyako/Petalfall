@@ -25,6 +25,7 @@ export const KIND_LABEL = {
   resourcepack: "Resource pack",
   shader: "Shader pack",
   datapack: "Data pack",
+  world: "Map",
 } satisfies Copy<typeof zh.KIND_LABEL>;
 
 export const KIND_TAB_LABEL = {
@@ -34,6 +35,7 @@ export const KIND_TAB_LABEL = {
   resourcepack: "Resource packs",
   shader: "Shader packs",
   datapack: "Data packs",
+  world: "Maps",
 } satisfies Copy<typeof zh.KIND_TAB_LABEL>;
 
 export const EMPTY_WITH_QUERY = {
@@ -43,6 +45,7 @@ export const EMPTY_WITH_QUERY = {
   resourcepack: (query) => `No resource packs found for “${query}”`,
   shader: (query) => `No shader packs found for “${query}”`,
   datapack: (query) => `No data packs found for “${query}”`,
+  world: (query) => `No maps found for “${query}”`,
 } satisfies Copy<typeof zh.EMPTY_WITH_QUERY>;
 
 export const EMPTY_NO_QUERY = {
@@ -52,6 +55,7 @@ export const EMPTY_NO_QUERY = {
   resourcepack: "No resource packs match these filters",
   shader: "No shader packs match these filters",
   datapack: "No data packs match these filters",
+  world: "No maps match these filters",
 } satisfies Copy<typeof zh.EMPTY_NO_QUERY>;
 
 /** 按 Modrinth 官方的英文分类名，改成句首大写；性能影响三档单看认不出说的是什么，补上 impact。 */
@@ -132,6 +136,12 @@ export const CATEGORY_GROUP_LABEL = {
   performance: "Performance",
 } satisfies Copy<typeof zh.CATEGORY_GROUP_LABEL>;
 
+export const COMPACT_HOT_COUNT: number = 3;
+
+export const REGULAR_HOT_COUNT: number = 4;
+
+export const COMPACT_TOOLBAR_TIGHT: boolean = true;
+
 export const SORT_LABEL = {
   relevance: "Relevance",
   downloads: "Downloads",
@@ -143,8 +153,7 @@ export const SORT_LABEL = {
 export const SEARCH_COPY = {
   eyebrow: "Modrinth · CurseForge",
   importButton: "Import modpack file",
-  heroTitle: "Find something to liven up your world",
-  placeholder: "Search mods, modpacks, resource packs, shader packs…",
+  placeholder: "Search mods, modpacks, and more…",
   label: "Search content",
   hotCategories: "Popular categories",
   moreCategories: "Show more",
@@ -160,6 +169,7 @@ export const SEARCH_COPY = {
   sortLabel: "Sort by",
   platformRow: "Platform",
   platformAll: "All",
+  platformOnly: (kind, platform) => `${kind} are only available on ${platform}`,
   gameVersionRow: "Game version",
   gameVersionAny: "Any",
   showSnapshots: "Show snapshots",
@@ -199,7 +209,8 @@ export const CARD_COPY = {
   byline: (author, relative) => (relative === null ? author : `${author} · Updated ${relative}`),
   installed: (n) => `Installed in ${instances(n)}`,
   fromPack: (n) => `${instances(n)} from this modpack`,
-  loaders: (n) => `Supports ${count(n, "loader", "loaders")}`,
+  loaders: (names) => `Supports ${names.join(", ")}`,
+  loadersMore: (first, total) => `${first} and ${total - 1} more`,
   downloads: (n) => count(n, "download", "downloads"),
   follows: (n) => count(n, "follower", "followers"),
 } satisfies Copy<typeof zh.CARD_COPY>;
@@ -220,8 +231,8 @@ export const DETAIL_COPY = {
   back: (name) => `Back to ${name}`,
   loadFailed: "Couldn't load the details",
   by: (author, summary) => (author === null ? `${UNKNOWN_AUTHOR} · ${summary}` : `by ${author} · ${summary}`),
-  statDownloads: "Downloads",
-  statFollows: "Followers",
+  statDownloads: (platform) => `${platform} downloads`,
+  statFollows: (platform) => `${platform} followers`,
   statLatest: "Latest version",
   statUpdated: "Updated",
   statFileSize: "File size",
@@ -265,7 +276,8 @@ export const INSTALL_COPY = {
   noneSuitsVersionBridgeable: "No existing instances support this version natively. It can also be installed through Connector.",
   createForMod: "New instance for this mod",
   versionLabel: "Version",
-  versionAuto: "Automatic (best version for each instance)",
+  versionAuto: "Automatic",
+  versionAutoHint: "Best version for each instance",
   saveAs: "Save as…",
   saveAsNeedsVersion: "Select a version first",
   saveAsTitle: "Choose where to save the file",
@@ -282,7 +294,7 @@ export const INSTALL_COPY = {
     incompatible: "Incompatible",
   },
   targetLabel: (instance, verdict, reason) => (reason === null ? `${instance}, ${verdict}` : `${instance}, ${verdict}, ${reason}`),
-  updateReason: (from, to) => `Replaces the installed ${from} with ${to}`,
+  updateReason: (from, to) => `${from} → ${to}`,
   installedInWorld: (world) => `Installed in the world “${world}”`,
   installedInWorlds: (count) => `Installed in ${count} worlds`,
   instanceInstalling: "Still being installed",
@@ -445,6 +457,11 @@ export const IMPORT_COPY = {
 } satisfies Copy<typeof zh.IMPORT_COPY>;
 
 export const BLOCKED_COPY = {
+  enableRetry: "Turn on automatic downloads and retry",
+  autoEnabled: "Automatic downloads are on",
+  retryHint: "Choose Install or Import again to try downloading restricted files automatically.",
+  enableWatch: "Detect files in Downloads automatically",
+  openDownloads: "Open Downloads folder",
   title: "Files to download manually",
   intro: (n) =>
     n === 1

@@ -5,8 +5,9 @@ import { EXTRA_LOADER_NAME, LOADER_NAME } from "../copy/flows";
 import { MEMORY_BASIS_COPY as C } from "../copy/memory";
 import type { MemoryAdviceDto, MemoryNeedFactor } from "../ipc/system";
 import type { InstanceSummary } from "./adapt";
+import { recognizedLoader } from "./rules";
 
-type BasisInstance = Pick<InstanceSummary, "loader" | "extraLoaders" | "mcVersion">;
+type BasisInstance = Pick<InstanceSummary, "status" | "loader" | "extraLoaders" | "mcVersion">;
 
 export interface MemoryBasis {
   /** 估算依据的片段，按展示顺序：加载器与版本，其后按组成项的顺序（Mod 数、整合包推荐、Distant Horizons）。 */
@@ -37,6 +38,8 @@ function factorLoaderName(factors: readonly MemoryNeedFactor[]): string | null {
 
 function loaderPart(factors: readonly MemoryNeedFactor[], inst: BasisInstance | null): string | null {
   if (inst === null) return factorLoaderName(factors);
+  // 版本信息读不出来的实例后端按原版的基数估，那不是读出来的加载器，不写这一片
+  if (recognizedLoader(inst) === null) return null;
   const name = instanceLoaderName(inst);
   return inst.mcVersion === null ? name : C.loaderVersion(name, inst.mcVersion);
 }

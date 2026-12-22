@@ -11,6 +11,7 @@ import {
   deleteInstance,
   deleteWorldBackup,
   exportWorld,
+  exportWorldBackupArchive,
   getInstanceSettings,
   getSidebarPins,
   importCoverImage,
@@ -19,6 +20,7 @@ import {
   listInstances,
   listLoaderVersions,
   listManifest,
+  listOptiFineBuilds,
   listRecoverableWorlds,
   listWorldBackups,
   openFolder,
@@ -142,6 +144,7 @@ describe("Tauri 窗口里参数键与 Rust 形参一致", () => {
       jvm_args: "",
       resolution: { width: 1280, height: 720 },
       fullscreen: false,
+      window_follows_global: null,
     };
     await listInstances();
     await getInstanceSettings("a");
@@ -327,6 +330,15 @@ describe("mock：列表、内容与元数据", () => {
     expect((await rejection(versionRequirements("9.9.9"))).code).toBe("install_failed");
   });
 
+  it("OptiFine 按所选的加载器与版本标出能否一起安装：一版只支持一种加载器，原版不标", async () => {
+    expect(await listOptiFineBuilds("26.3", null, null)).toEqual([{ edition: "HD_U_K3", loader_fit: null }]);
+    const fit = async (mcVersion: string, loader: "forge" | "neoforge", version: string) => (await listOptiFineBuilds(mcVersion, loader, version))[0]?.loader_fit;
+    expect(await fit("26.3", "neoforge", "26.3.0.119")).toBe("fits");
+    expect(await fit("26.3", "neoforge", "26.3.0.118")).toBe("needs_newer");
+    expect(await fit("26.3", "forge", "65.0.0")).toBe("unsupported");
+    expect(await fit("1.21.1", "neoforge", "21.1.77")).toBe("unsupported");
+  });
+
   it("种子里的原版 1.21 四种加载器都有可装的版本，新的在前", async () => {
     expect(await listLoaderVersions("fabric", "1.21")).toEqual([
       { version: "0.16.10", stable: true },
@@ -342,9 +354,10 @@ describe("mock：列表、内容与元数据", () => {
 
   it("打开文件夹的参数校验与后端一致", async () => {
     await openFolder("game_dir", null);
-    // 数据目录与启动器日志目录不属于任何实例，不需要 id。
+    // 数据目录、启动器日志目录与系统的下载文件夹不属于任何实例，不需要 id。
     await openFolder("data_dir", null);
     await openFolder("launcher_logs", null);
+    await openFolder("downloads_dir", null);
     await openFolder("mods", "樱花生存");
     await openFolder("world", "樱花生存", "New World");
     await openFolder("instance", "没装完");
@@ -729,6 +742,12 @@ describe("mock：实例设置", () => {
     const next: InstanceSettingsDto = { ...current, memory_mb: 6144, isolation: "enabled", java: "C:\\Java\\jdk-21\\bin\\javaw.exe" };
     expect(await setInstanceSettings("1.21.1", next)).toEqual(next);
     expect(await getInstanceSettings("1.21.1")).toEqual(next);
+    // 默认尺寸也能记成单独设置：标记原样存下，不按尺寸改写
+    expect(current.window_follows_global).toBeNull();
+    const pinned: InstanceSettingsDto = { ...next, window_follows_global: false };
+    expect(await setInstanceSettings("1.21.1", pinned)).toEqual(pinned);
+    expect(await setInstanceSettings("1.21.1", next)).toEqual(next);
+    expect(detail(await rejection(setInstanceSettings("1.21.1", { ...next, window_follows_global: "yes" } as never)))).toMatchObject({ field: "settings", reason: "malformed" });
 
     const extra = await rejection(setInstanceSettings("1.21.1", { ...next, colour: "pink" } as never));
     expect(detail(extra)).toMatchObject({ field: "settings", reason: "malformed" });
@@ -1452,6 +1471,35 @@ describe("mock：存档备份", () => {
     await vi.advanceTimersByTimeAsync(PACK_SPAN_MS);
     expect(await done).toEqual({ path: "D:\\out\\樱花谷.ZIP", size_bytes: Math.round(180 * MB * 0.9) });
     expect((await listWorldBackups(ID, WORLD)).backups).toHaveLength(3);
+  });
+
+  it("导出已有的备份：游戏开着也能导出，进度推到头、期间实例算改动中；取消以 cancelled 拒绝并放开实例；没有的备份报 world_backup_not_found", async () => {
+    vi.useFakeTimers();
+    const events: CoreEvent[] = [];
+    await onCoreEvent((e) => events.push(e));
+    const [first] = (await listWorldBackups(ID, WORLD)).backups;
+    const source = { scope: "instance", id: ID } as const;
+    const activity = async () => (await listInstances()).find((i) => i.id === ID)?.activity;
+    const playing = acquireMockInstance(ID, "running");
+    const done = exportWorldBackupArchive("t-archive", mockGameDir(), source, WORLD, first.file, "D:\\out\\a.zip");
+    playing.release();
+    await vi.advanceTimersByTimeAsync(MOCK_STEP_MS);
+    expect(await activity()).toBe("modifying");
+    await vi.advanceTimersByTimeAsync(PACK_SPAN_MS);
+    expect(await done).toEqual({ path: "D:\\out\\a.zip", size_bytes: first.size_bytes });
+    expect(await activity()).toBeNull();
+    const last = events.filter((e) => e.task_id === "t-archive").at(-1);
+    expect(last).toMatchObject({ kind: "download", finished: 24, total: 24 });
+
+    const cancelled = rejection(exportWorldBackupArchive("t-archive-cancel", mockGameDir(), source, WORLD, first.file, "D:\\out\\b.zip"));
+    await vi.advanceTimersByTimeAsync(MOCK_STEP_MS);
+    expect(await cancelTask("t-archive-cancel")).toBe(true);
+    await vi.advanceTimersByTimeAsync(MOCK_STEP_MS);
+    expect(isCancelled(await cancelled)).toBe(true);
+    expect(await activity()).toBeNull();
+
+    const missing = await rejection(exportWorldBackupArchive("t-archive-missing", mockGameDir(), source, WORLD, "0-auto.zip", "D:\\out\\c.zip"));
+    expect(missing.code).toBe("world_backup_not_found");
   });
 
   it("删除预览带上备份目录与份数；删除实例不动备份，改名时备份跟着挪到新名字下", async () => {

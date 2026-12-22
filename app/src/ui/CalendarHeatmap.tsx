@@ -1,7 +1,7 @@
 // 游玩日历：按月展示每日游玩时长，点某天查看当天详情。
 // 月份翻页按钮放在所在卡片的 CardHeader 操作区；当日详情由页面用 Inset 放在旁边。
 // 周一为首列。没有记录的日子（数据范围外、未来日期）不可选，但键盘仍能停在上面，方向键移动的节奏才可预期。
-// 日格统一中性底，有游玩的日子按档位放一枚花期图形；图形之外，时长同时写进每格的可访问名称。
+// 日格统一中性底，有游玩的日子按档位放一枚花期图形；图形之外，时长同时写进每格的可访问名称与悬停提示，图例悬停写出每档的范围。
 // 网格固定画 6 周，不足的周用空格补齐：翻月时日历高度不变，图例与所在卡片不跟着跳。
 // 翻月与游玩数据到达时，日格整块淡入一次，翻月时还从所去月份的那一侧滑进来；日格本身不做颜色过渡，主题切换仍是一帧换完。
 
@@ -12,6 +12,7 @@ import { fade, springs, tabPanel, type PanelFrom } from "../lib/motion";
 import { cx } from "../lib/util";
 import styles from "./CalendarHeatmap.module.css";
 import { CALENDAR_COPY } from "./copy";
+import { Tooltip } from "./Tooltip";
 
 /** 换月时日格的起点横移（px）：取横排标签换面板的来向起点，翻到后一个月为 1，前一个月为 -1。 */
 function monthEnterX(dir: PanelFrom["dir"]): number {
@@ -36,15 +37,26 @@ const BLOOM_SLOT = bloomSize(4, BLOOM_CELL);
 
 export type HeatLevel = 0 | 1 | 2 | 3 | 4;
 
+/** 第 2、3、4 档各自的起点（分钟）。分档与图例上写的范围都取这里。 */
+const HEAT_FROM = { 2: 60, 3: 120, 4: 200 } as const;
+
 /** 热力分档（分钟）：0 / 1-59 / 60-119 / 120-199 / 200 及以上。 */
 export function heatLevel(minutes: number): HeatLevel {
   if (!Number.isFinite(minutes) || minutes < 0) throw new Error(`游玩分钟数必须是非负有限数，收到 ${minutes}`);
   if (minutes === 0) return 0;
-  if (minutes < 60) return 1;
-  if (minutes < 120) return 2;
-  if (minutes < 200) return 3;
+  if (minutes < HEAT_FROM[2]) return 1;
+  if (minutes < HEAT_FROM[3]) return 2;
+  if (minutes < HEAT_FROM[4]) return 3;
   return 4;
 }
+
+/** 图例上每档花对应的时长范围，次序同档位。 */
+const LEGEND_LEVELS = [
+  { level: 1, range: CALENDAR_COPY.levelUnder(HEAT_FROM[2]) },
+  { level: 2, range: CALENDAR_COPY.levelBetween(HEAT_FROM[2], HEAT_FROM[3]) },
+  { level: 3, range: CALENDAR_COPY.levelBetween(HEAT_FROM[3], HEAT_FROM[4]) },
+  { level: 4, range: CALENDAR_COPY.levelFrom(HEAT_FROM[4]) },
+] as const;
 
 // ---------------------------------------------------------------- 日期键（本地日历日，不涉及时区换算）
 
@@ -283,6 +295,8 @@ export function CalendarHeatmap({ month, minutes, today, selected, onSelect, onM
                     isToday={date === today}
                     isSelected={date === selected}
                     tabbable={date === tabStop}
+                    // 游玩数据还没到时一天也没有：这时提示「无记录」，等于把没读完说成没有
+                    tipped={minutes.size > 0}
                     mode={mode}
                     onPick={() => {
                       setFocusDate(date);
@@ -297,8 +311,12 @@ export function CalendarHeatmap({ month, minutes, today, selected, onSelect, onM
       </div>
       <div className={styles.legend}>
         <span>{CALENDAR_COPY.less}</span>
-        {([1, 2, 3, 4] as const).map((level) => (
-          <BloomStage key={level} level={level} mode={mode} cell={BLOOM_CELL} />
+        {LEGEND_LEVELS.map(({ level, range }) => (
+          <Tooltip key={level} content={range} passThrough>
+            <span className={styles.legendLevel} role="img" aria-label={range}>
+              <BloomStage level={level} mode={mode} cell={BLOOM_CELL} />
+            </span>
+          </Tooltip>
         ))}
         <span>{CALENDAR_COPY.more}</span>
       </div>
@@ -312,37 +330,42 @@ interface DayCellProps {
   isToday: boolean;
   isSelected: boolean;
   tabbable: boolean;
+  /** 悬停与键盘聚焦时提示这一天的日期与时长。 */
+  tipped: boolean;
   mode: BloomMode;
   onPick: () => void;
 }
 
-function DayCell({ date, minutes, isToday, isSelected, tabbable, mode, onPick }: DayCellProps) {
+function DayCell({ date, minutes, isToday, isSelected, tabbable, tipped, mode, onPick }: DayCellProps) {
   const recorded = minutes !== undefined;
   const level = recorded ? heatLevel(minutes) : null;
+  const label = calendarDayLabel(date, minutes, isToday);
   return (
     <div className={styles.cell} role="gridcell" aria-selected={isSelected}>
-      <button
-        type="button"
-        className={styles.day}
-        data-date={date}
-        data-level={level === null ? "none" : level}
-        data-today={isToday || undefined}
-        data-selected={isSelected || undefined}
-        aria-label={calendarDayLabel(date, minutes, isToday)}
-        aria-disabled={recorded ? undefined : true}
-        aria-current={isToday ? "date" : undefined}
-        tabIndex={tabbable ? 0 : -1}
-        onClick={() => {
-          if (recorded) onPick();
-        }}
-      >
-        {parseDate(date).d}
-        {level !== null && level !== 0 && (
-          <span className={styles.bloom} style={BLOOM_SLOT}>
-            <BloomStage level={level} mode={mode} cell={BLOOM_CELL} />
-          </span>
-        )}
-      </button>
+      <Tooltip content={label} disabled={!tipped} passThrough>
+        <button
+          type="button"
+          className={styles.day}
+          data-date={date}
+          data-level={level === null ? "none" : level}
+          data-today={isToday || undefined}
+          data-selected={isSelected || undefined}
+          aria-label={label}
+          aria-disabled={recorded ? undefined : true}
+          aria-current={isToday ? "date" : undefined}
+          tabIndex={tabbable ? 0 : -1}
+          onClick={() => {
+            if (recorded) onPick();
+          }}
+        >
+          {parseDate(date).d}
+          {level !== null && level !== 0 && (
+            <span className={styles.bloom} style={BLOOM_SLOT}>
+              <BloomStage level={level} mode={mode} cell={BLOOM_CELL} />
+            </span>
+          )}
+        </button>
+      </Tooltip>
     </div>
   );
 }

@@ -39,16 +39,20 @@ export const HOME_COPY = {
   today: "今天",
   todayNone: "尚未开始",
   todayStreak: (n: number) => `今天 · 连续 ${n} 天`,
+  /** 格子放不下 todayStreak 时的写法。 */
+  todayStreakShort: (n: number) => `今天 · ${n} 天`,
   streak: "连续游玩",
   days: (n: number) => `${n} 天`,
   totalHours: (hours: number) => `${formatCount(hours)} 小时`,
-  totalInstances: (n: number) => `累计 · ${n} 个实例`,
+  totalPlayed: "累计游玩",
 
   // ---- 继续游玩
   continueTag: "继续游玩",
   lastPlayed: (relative: string) => `上次 ${relative}`,
   neverPlayed: "尚未游玩",
   lastPlayedUnknown: "无法读取上次游玩时间",
+  /** 游戏正在运行：大卡写在「上次 …」的位置，日历写在当天时长的位置。 */
+  playing: "正在游玩",
   deckLabel: "切换实例",
   deckHint: "滚动鼠标滚轮或按方向键切换到其他实例",
   deckPosition: (index: number, total: number) => `${index}/${total}`,
@@ -74,6 +78,8 @@ export const HOME_COPY = {
   nextMonth: "下个月",
   dayLabel: (month: number, day: number, weekday: number) => `${month}月${day}日 · 周${WEEKDAY_CHAR[weekday]}`,
   dayNoPlay: "当天未游玩",
+  /** 日历里跟在 playing 下面的说明。 */
+  dayPlayingHint: "结束后计入时长",
   monthTopTitle: "当月常玩",
   dayDeleted: "当天游玩的实例已被删除",
   noRecords: "暂无游玩记录",
@@ -99,6 +105,8 @@ export const HOME_COPY = {
   instanceCount: (n: number) => `${n} 个实例`,
   weekBloomLabel: "近 7 天每日游玩时长",
   weekBloomToday: "今",
+  /** 日位窄、星期放不下时的写法，只占一个字；weekday 周一为 0。 */
+  weekBloomDayShort: (weekday: number, isToday: boolean) => (isToday ? "今" : WEEKDAY_CHAR[weekday]),
 
   // ---- 资讯
   newsTitle: "资讯",
@@ -135,6 +143,12 @@ export const HOME_COPY = {
   addressLabel: "地址",
   addressPlaceholder: "play.example.org:25565",
   addressRequired: "请输入服务器地址",
+  addressDuplicate: "该地址已被其他固定的服务器使用",
+  editServer: "编辑服务器…",
+  editServerTitle: "编辑服务器",
+  saveServer: "保存",
+  moveUp: "上移",
+  moveDown: "下移",
   pinAction: "固定",
   cancel: "取消",
   serversEmptyTitle: "暂无固定的服务器",
@@ -142,8 +156,10 @@ export const HOME_COPY = {
   pinnedError: "无法读取固定的服务器",
   pingError: (reason: string) => `无法测量延迟：${reason}`,
   online: (online: number, max: number) => `${formatCount(online)}/${formatCount(max)} 在线`,
-  lastOnline: (relative: string, online: number) => `上次 ${relative}在线 ${formatCount(online)}`,
+  // 人数里的空格都不换行（「1.2 万」自己也带一个）：窄卡上折行只折在时间与人数之间，不把数字单独甩到下一行
+  lastOnline: (relative: string, online: number) => `${relative} ${`${formatCount(online)} 人在线`.replaceAll(" ", "\u00a0")}`,
   latency: (ms: number) => `${ms} ms`,
+  latencyLabel: (ms: number) => `延迟 ${ms} ms`,
   unreachable: "无法连接",
   pinging: "测速中",
   copyAddress: "复制地址",

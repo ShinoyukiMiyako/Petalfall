@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MotionConfig } from "framer-motion";
-import { act, type ReactNode } from "react";
+import { act, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LogLine } from "../domain/types";
 import { APP_NAME } from "../lib/app-info";
@@ -111,6 +111,8 @@ const base: LogConsoleProps = {
   lines: [],
   dropped: 0,
   live: false,
+  wrap: false,
+  onWrapChange: () => undefined,
   level: "all",
   source: "all",
   query: "",
@@ -119,9 +121,15 @@ const base: LogConsoleProps = {
   copyFeedbackMs: 2000,
 };
 
+/** 与页面一样持有换行开关：点头部的按钮，控制台随之换行或不换行。 */
+function WrapHolder(props: LogConsoleProps) {
+  const [wrap, setWrap] = useState(props.wrap);
+  return <LogConsole {...props} wrap={wrap} onWrapChange={setWrap} />;
+}
+
 const ui = (props: Partial<LogConsoleProps>): ReactNode => (
   <OverlayProvider>
-    <LogConsole {...base} {...props} />
+    <WrapHolder {...base} {...props} />
     <OverlayRoot />
   </OverlayProvider>
 );
@@ -164,8 +172,8 @@ describe("纯函数", () => {
     expect(countLogLevels([], "all")).toEqual({ all: 0, warn: 0, error: 0 });
   });
 
-  it("复制格式：[时:分:秒] [来源/级别] 正文，启动器来源写产品名", () => {
-    expect(formatLogLines([line(0, "info", "launcher"), line(1, "error", "game")])).toBe(`[12:03:11] [${APP_NAME}/INFO] 第 0 行\n[12:03:12] [Game/ERROR] 第 1 行`);
+  it("复制格式：[时:分:秒] [来源/级别] 正文，来源与筛选项同一个说法", () => {
+    expect(formatLogLines([line(0, "info", "launcher"), line(1, "error", "game")])).toBe(`[12:03:11] [${APP_NAME}/INFO] 第 0 行\n[12:03:12] [游戏/ERROR] 第 1 行`);
   });
 });
 
@@ -177,8 +185,8 @@ describe("日志行", () => {
     expect(rows.map((r) => r.dataset.level)).toEqual(["info", "warn", "error"]);
     expect(rows.map((r) => [...r.children].map((c) => c.textContent))).toEqual([
       ["12:03:11", "INFO", APP_NAME, "第 0 行"],
-      ["12:03:12", "WARN", "Game", "第 1 行"],
-      ["12:03:13", "ERROR", "Game", "第 2 行"],
+      ["12:03:12", "WARN", "游戏", "第 1 行"],
+      ["12:03:13", "ERROR", "游戏", "第 2 行"],
     ]);
     expect(rows[1].style.transform).toBe(`translateY(${8 + LOG_ROW_HEIGHT}px)`);
   });
@@ -951,6 +959,27 @@ describe("实时状态点", () => {
   });
 });
 
+describe("LogConsole 自动换行由页面持有", () => {
+  it("点按钮只把想要的状态报给页面，画成什么样听 wrap", () => {
+    const onWrapChange = vi.fn<(wrap: boolean) => void>();
+    const tree = (wrap: boolean) => (
+      <OverlayProvider>
+        <LogConsole {...base} lines={[line(1)]} wrap={wrap} onWrapChange={onWrapChange} />
+        <OverlayRoot />
+      </OverlayProvider>
+    );
+    const button = () => document.querySelector<HTMLButtonElement>('button[aria-label="自动换行"]');
+    view = render(tree(false));
+    act(() => button()?.click());
+    expect(onWrapChange.mock.calls).toEqual([[true]]);
+    expect(button()?.getAttribute("aria-pressed")).toBe("false");
+    view.rerender(tree(true));
+    expect(button()?.getAttribute("aria-pressed")).toBe("true");
+    act(() => button()?.click());
+    expect(onWrapChange.mock.calls).toEqual([[true], [false]]);
+  });
+});
+
 describe("LogConsole 样式", () => {
   const strip = (text: string) => text.replace(/\r\n/g, "\n").replace(/\/\*[\s\S]*?\*\//g, "");
   const css = strip(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "LogConsole.module.css"), "utf8"));
@@ -968,9 +997,9 @@ describe("LogConsole 样式", () => {
   });
 
   it("日志行与筛选后为空的说明右内边距扣掉滚动条槽，左右留白一样宽；画布的最小宽同样扣掉", () => {
-    expect(rule(".line")).toMatch(/padding: var\(--sk-space-2\) calc\(var\(--sk-space-16\) - var\(--sk-scrollbar-size\)\) var\(--sk-space-2\) var\(--sk-space-16\);/);
-    expect(rule(".filteredEmpty")).toMatch(/padding: var\(--sk-space-8\) calc\(var\(--sk-space-16\) - var\(--sk-scrollbar-size\)\) 0 var\(--sk-space-16\);/);
-    expect(rule(".canvas")).toMatch(/2 \* var\(--sk-space-16\) - var\(--sk-scrollbar-size\)/);
+    expect(rule(".line")).toMatch(/padding: var\(--sk-space-2\) calc\(var\(--sk-space-18\) - var\(--sk-scrollbar-size\)\) var\(--sk-space-2\) var\(--sk-space-18\);/);
+    expect(rule(".filteredEmpty")).toMatch(/padding: var\(--sk-space-8\) calc\(var\(--sk-space-18\) - var\(--sk-scrollbar-size\)\) 0 var\(--sk-space-18\);/);
+    expect(rule(".canvas")).toMatch(/2 \* var\(--sk-space-18\) - var\(--sk-scrollbar-size\)/);
   });
 
   it("实时状态切换时头部图标底座的底色与字色渐变，不一帧跳过去", () => {
@@ -996,6 +1025,18 @@ describe("LogConsole 样式", () => {
   it("筛选为空的说明让位只动 translate，已在屏上时按落定弹簧过渡；减少动画时不过渡", () => {
     expect(rule(":global(:root:not([data-sk-reduced])) .filteredEmpty[data-glide]")).toMatch(/transition: translate var\(--sk-spring-settle-dur\) var\(--sk-spring-settle\);/);
     expect(css).not.toMatch(/(?<!:root:not\(\[data-sk-reduced\]\)\) )\.filteredEmpty\[data-glide\] \{/);
+  });
+
+  it("右缘渐隐跟着滚动区的横向滚动进度走：还有没露出来的正文才显出来，滚不动时透明；不挡点选，竖向有滚动条时让出它", () => {
+    expect(rule(".area")).toMatch(/timeline-scope: --log-x, --log-y;/);
+    expect(rule(".scroller")).toMatch(/scroll-timeline:\s*--log-x inline,\s*--log-y block;/);
+    const fade = rule(".area::before");
+    expect(fade).toMatch(/opacity: 0;/);
+    expect(fade).toMatch(/pointer-events: none;/);
+    expect(fade).toMatch(/animation:\s*moreToRight linear both,\s*clearScrollbar linear both;/);
+    expect(fade).toMatch(/animation-timeline: --log-x, --log-y;/);
+    expect(css).toMatch(/@keyframes moreToRight \{\s*from \{\s*opacity: 1;/);
+    expect(css).toMatch(/clip-path: inset\(0 var\(--sk-scrollbar-size\) 0 0\);/);
   });
 
   it("键盘聚焦日志区的焦点环画在滚动区外面一层、叠在说明条之上：说明条粘在顶上时四边都看得见", () => {

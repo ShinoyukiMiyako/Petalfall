@@ -26,6 +26,7 @@ import type { InstanceCover } from "../../art/iso/covers";
 import { BOOT_SLICE_ERROR, GAME_DIR_SWITCH_COPY, gameDirSwitchReason, SLOW_LOADING_HINT } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatRelative } from "../../domain/format";
+import { recognizedLoader } from "../../domain/rules";
 import { useCoverBackdrop, useInstanceCover, type CoverBackdropProps } from "../../launch/cover";
 import { LaunchCapsule } from "../../launch/LaunchCapsule";
 import { useLoadingGate } from "../../lib/loading-gate";
@@ -40,7 +41,7 @@ import { useLauncherActions, useLauncherSelector, useNow } from "../../state/lau
 import { useGameDirectories } from "../../state/queries/catalog";
 import { useInstanceContent } from "../../state/queries/instance";
 import { readScreenshots, useScreenshots } from "../../state/screenshots";
-import { findInstance, gameDirInUse } from "../../state/selectors";
+import { activeSession, findInstance, gameDirInUse } from "../../state/selectors";
 import type { SliceStatus } from "../../state/store";
 import { Button } from "../../ui/Button";
 import { Card, type ResponsiveValue } from "../../ui/Card";
@@ -319,7 +320,7 @@ function HeroTagView({ tag, inst }: { tag: HeroTag; inst: InstanceSummary }) {
         </Tag>
       );
     case "loader":
-      return <LoaderTag loader={inst.loader} version={inst.loaderVersion} size="sm" />;
+      return <LoaderTag loader={recognizedLoader(inst)} version={inst.loaderVersion} size="sm" />;
     case "modpack":
       return (
         <Tag tone="outline" size="sm" icon="layers" className={s.heroPack}>
@@ -411,6 +412,11 @@ function HeroFrame({ deck }: { deck: readonly InstanceSummary[] }) {
   const pinnedTopIdRef = useRef(topId);
   const activeIndex = wrapDeckIndex(step, 0, ids.length);
   const viewedIdRef = useRef(ids[activeIndex]);
+
+  // 切卡不改当前选中的实例，拖进窗口的文件默认放进哪个实例要另外告诉外壳：放进画面上的这个
+  const { registerPlaceDefault } = useShell();
+  const shownId = ids[activeIndex];
+  useEffect(() => registerPlaceDefault(shownId), [registerPlaceDefault, shownId]);
 
   const goToStep = useCallback(
     (nextStep: number) => {
@@ -660,7 +666,7 @@ function SlotCardBody({
       style={{ zIndex: isTarget ? 20 : isParked ? 0 : 10, y, scale, opacity }}
     >
       <div className={s.slotClip}>
-        <Cover hue={cover.hue} seed={inst.id} height={measuredHeight} {...backdrop} retainBitmap shade="left" className={s.heroCover} />
+        <Cover hue={cover.hue} seed={inst.id} height={measuredHeight} {...backdrop} retainBitmap shade="left" petalsClearLeft className={s.heroCover} />
         <motion.span className={s.slotScrim} aria-hidden="true" style={{ opacity: scrimOpacity }} />
         <HeroDetails inst={inst} cover={cover} position={position} total={total} />
       </div>
@@ -711,7 +717,10 @@ function HeroDetails({ inst, cover, position, total }: HeroDetailsProps) {
   useReportOnce(content.status === "error" ? content.error : null, HOME_COPY.worldsError);
   const world = content.status === "ready" ? latestWorld(content.data.worlds) : null;
 
-  const when = inst.playError !== null ? HOME_COPY.lastPlayedUnknown : inst.lastPlayedAt === null ? HOME_COPY.neverPlayed : HOME_COPY.lastPlayed(formatRelative(inst.lastPlayedAt, now));
+  // 上次游玩的时刻要等这一局结束才更新，运行期间写它会把正在玩的实例说成昨天玩的。只取是否在运行，不随日志与加载进度重渲染
+  const playing = useLauncherSelector((s) => activeSession(s, inst.id)?.phase === "running");
+  const lastPlayed = inst.playError !== null ? HOME_COPY.lastPlayedUnknown : inst.lastPlayedAt === null ? HOME_COPY.neverPlayed : HOME_COPY.lastPlayed(formatRelative(inst.lastPlayedAt, now));
+  const when = playing ? HOME_COPY.playing : lastPlayed;
 
   return (
     <div className={s.heroFace}>

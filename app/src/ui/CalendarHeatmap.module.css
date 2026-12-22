@@ -63,7 +63,7 @@
   transition: scale var(--sk-spring-tap-dur) var(--sk-spring-tap);
 }
 
-/* 夜樱的卡面与 bg-2 几乎同色，日格改用更亮一级的 bg-3，格子才从卡面上分得出来 */
+/* 夜樱的日格用比 bg-2 更亮一级的 bg-3：格子小，要和只描边的空格子一眼分得开 */
 :global(:root[data-sk-mode="night"]) .day {
   --day-bg: var(--sk-bg-3);
 }
@@ -160,4 +160,8 @@
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
   color: var(--sk-text-2);
+}
+
+.legendLevel {
+  display: flex;
 }

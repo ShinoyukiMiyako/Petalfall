@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-// 设置页游戏分区的「存档备份」卡：自动备份开关与两个下拉，每次写入都一次带全三项；自动备份关着时两个下拉禁用并说明原因。
+// 设置页「存储与目录」分区的「存档备份」卡：自动备份开关与两个下拉，每次写入都一次带全三项；自动备份关着时两个下拉禁用并说明原因。
+// 「管理全部备份」弹窗：默认恢复到备份的来源实例，明确选了实例就都恢复到它。
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../../art/illustrations/test-canvas";
 import type { ConfigDto, WorldBackupSettings } from "../../../ipc/config";
 import { IpcError } from "../../../ipc/errors";
+import type { AllWorldBackupsDto, SourceWorldBackupsDto, WorldSourceDto } from "../../../ipc/instances";
 import { APP_NAME } from "../../../lib/app-info";
 import { OverlayRoot } from "../../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../../shell/shell";
@@ -51,7 +53,7 @@ async function mountGame() {
     </AppearanceProvider>,
   );
   await flush();
-  act(() => nav.go({ page: "settings", section: "game" }));
+  act(() => nav.go({ page: "settings", section: "storage" }));
   await flush();
 }
 
@@ -209,5 +211,104 @@ describe("设置 · 游戏：存档备份", () => {
     await pick("每个存档保留", "3 份");
     expect(select("每个存档保留").textContent).toBe("5 份");
     expect(launcher.state.toasts.map((t) => [t.tone, t.title])).toContainEqual(["error", "无法保存「每个存档保留」"]);
+  });
+});
+
+describe("管理全部备份：恢复到哪个实例", () => {
+  const UNREADABLE = "D:/Games/.minecraft/.petalfall/backups/instances/坏的/x";
+
+  const backupOf = (source: WorldSourceDto, world: string, sourceExists = true): SourceWorldBackupsDto => ({
+    world,
+    source,
+    source_exists: sourceExists,
+    backups: [{ file: `${world}.zip`, kind: "manual", created_at: 1700000000000, size_bytes: 512, level_name: null }],
+    total_bytes: 512,
+  });
+
+  const dialogs = () => all('[role="dialog"], [role="alertdialog"]').filter((d) => d.closest("[inert]") === null);
+
+  function buttonIn(root: ParentNode, name: string): HTMLButtonElement {
+    const found = [...root.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.getAttribute("aria-label") === name || b.textContent === name);
+    if (found === undefined) throw new Error(`找不到按钮「${name}」`);
+    return found;
+  }
+
+  async function openManager(data: Pick<AllWorldBackupsDto, "worlds" | "unreadable">) {
+    bootOverrides(ipc, { instances: [instanceDto("甲"), instanceDto("乙")] });
+    ipc.overrides.set("list_all_world_backups", () => ({ backups_dir: "D:/Backups", ...data }));
+    ipc.overrides.set("restore_world_backup", () => new Promise(() => undefined));
+    await mountGame();
+    await click(buttonIn(card(), "管理全部备份…"));
+  }
+
+  function restoreButton(world: string): HTMLButtonElement {
+    const group = [...dialogs()[0].querySelectorAll("section")].find((el) => el.querySelector("strong")?.textContent === world);
+    if (group === undefined) throw new Error(`弹窗里没有存档「${world}」`);
+    return buttonIn(group, "恢复…");
+  }
+
+  async function chooseTarget(option: string) {
+    await click(buttonIn(dialogs()[0], "恢复到实例"));
+    const found = openOptions().find((o) => o.textContent === option);
+    if (found === undefined) throw new Error(`「恢复到实例」里没有「${option}」`);
+    await click(found);
+  }
+
+  async function restoreInto(world: string, instance: string) {
+    await click(restoreButton(world));
+    const box = dialogs().at(-1);
+    if (box === undefined) throw new Error("没有确认框");
+    expect(box.textContent).toContain(`作为「${instance}」中的新存档`);
+    await click(buttonIn(box, "恢复存档"));
+  }
+
+  const restored = () => callsOf(ipc, "restore_world_backup");
+
+  it("默认恢复到备份的来源实例，不是列表里的第一个", async () => {
+    const source: WorldSourceDto = { scope: "instance", id: "乙" };
+    await openManager({ worlds: [backupOf(source, "主城")], unreadable: [] });
+    expect(buttonIn(dialogs()[0], "恢复到实例").textContent).toBe("来源实例");
+    await restoreInto("主城", "乙");
+    expect(restored()).toHaveLength(1);
+    expect(restored()[0]).toMatchObject({ id: "乙", source, world: "主城", file: "主城.zip" });
+  });
+
+  it("明确选了实例：来源是别的实例的备份也恢复到它", async () => {
+    const source: WorldSourceDto = { scope: "instance", id: "乙" };
+    await openManager({ worlds: [backupOf(source, "主城")], unreadable: [] });
+    await chooseTarget("甲");
+    await restoreInto("主城", "甲");
+    expect(restored()).toHaveLength(1);
+    expect(restored()[0]).toMatchObject({ id: "甲", source, world: "主城" });
+  });
+
+  it("共用存档与来源实例已删除的备份：先选实例才能恢复，改回来源实例又不可用", async () => {
+    await openManager({ worlds: [backupOf({ scope: "shared" }, "共用档"), backupOf({ scope: "instance", id: "旧服" }, "旧档", false)], unreadable: [] });
+    for (const world of ["共用档", "旧档"]) {
+      const restore = restoreButton(world);
+      expect(restore.getAttribute("aria-disabled")).toBe("true");
+      act(() => {
+        restore.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      const tipId = restore.getAttribute("aria-describedby");
+      expect(tipId === null ? null : document.getElementById(tipId)?.textContent).toBe("没有可用的来源实例，请先在上方选择实例");
+    }
+    await chooseTarget("乙");
+    expect(restoreButton("共用档").getAttribute("aria-disabled")).not.toBe("true");
+    await chooseTarget("来源实例");
+    expect(restoreButton("共用档").getAttribute("aria-disabled")).toBe("true");
+    await chooseTarget("乙");
+    await restoreInto("旧档", "乙");
+    expect(restored()).toHaveLength(1);
+    expect(restored()[0]).toMatchObject({ id: "乙", source: { scope: "instance", id: "旧服" }, world: "旧档" });
+  });
+
+  it("只有无法解析的备份清单：只提示无法解析，不说暂无备份", async () => {
+    await openManager({ worlds: [], unreadable: [UNREADABLE] });
+    expect(dialogs()[0].textContent).toContain("无法解析 1 个存档的备份清单，这些存档未列出。");
+    expect(dialogs()[0].textContent).not.toContain("暂无存档备份");
   });
 });

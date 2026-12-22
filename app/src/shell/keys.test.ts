@@ -14,13 +14,14 @@ describe("全局快捷键表", () => {
     expect(key({ ctrlKey: true, key: "n", code: "KeyN" })).toEqual({ kind: "create" });
     expect(key({ ctrlKey: true, key: "f", code: "KeyF" })).toEqual({ kind: "find" });
     expect(key({ ctrlKey: true, key: ",", code: "Comma" })).toEqual({ kind: "settings" });
-    expect([1, 2, 3, 4].map((d) => key({ ctrlKey: true, key: String(d), code: `Digit${d}` }))).toEqual([
+    expect([1, 2, 3, 4, 5].map((d) => key({ ctrlKey: true, key: String(d), code: `Digit${d}` }))).toEqual([
       { kind: "page", page: "home" },
       { kind: "page", page: "library" },
       { kind: "page", page: "discover" },
+      { kind: "page", page: "resources" },
       { kind: "page", page: "tasks" },
     ]);
-    expect(key({ ctrlKey: true, key: "5", code: "Digit5" })).toBeNull();
+    expect(key({ ctrlKey: true, key: "6", code: "Digit6" })).toBeNull();
   });
 
   it("Alt 组合：前进后退与侧栏第 1 至 5 个固定实例", () => {

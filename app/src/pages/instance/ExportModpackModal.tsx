@@ -28,8 +28,6 @@ import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
 import { Checkbox } from "../../ui/Checkbox";
 import { Field } from "../../ui/Field";
-import { Inset } from "../../ui/Inset";
-import { KV } from "../../ui/KV";
 import { Loadable } from "../../ui/Loadable";
 import { Modal } from "../../ui/Modal";
 import { SectionTitle } from "../../ui/SectionTitle";
@@ -73,6 +71,12 @@ function statOf(preview: ModpackExportPreviewDto, extra: ExportExtra): ExportExt
   const stat = preview.extras.find((e) => e.extra === extra);
   if (stat === undefined) throw new Error(`导出预览缺少 ${extra} 的统计`);
   return stat;
+}
+
+/** 「一起打包」各行的先后：有文件可勾的在前、没有的在后，两段各自保持界面顺序；没有的行不把能勾的挤到折叠线以下。 */
+export function extraRowOrder(preview: ModpackExportPreviewDto): ExportExtra[] {
+  const present = (extra: ExportExtra) => statOf(preview, extra).files > 0;
+  return [...EXPORT_EXTRAS.filter(present), ...EXPORT_EXTRAS.filter((extra) => !present(extra))];
 }
 
 /** 打包进文件的部分：勾选的额外项 + 不在 Modrinth 上的 Mod + 勾选时的停用 Mod。 */
@@ -136,7 +140,7 @@ export function ExportModpackModal({ inst, lockReason, savesReason, onClose }: E
   const submitReason = !confirming
     ? settled && preview.status === "error"
       ? errorText(preview.error)
-      : EXPORT_COPY.reading
+      : EXPORT_COPY.readingReason
     : draft.name.trim() === ""
       ? EXPORT_COPY.needName
       : draft.version.trim() === ""
@@ -185,6 +189,7 @@ export function ExportModpackModal({ inst, lockReason, savesReason, onClose }: E
       icon="modpack"
       subtitle={EXPORT_COPY.subtitle(inst.name, inst.mcVersion, loader)}
       size="md"
+      footerStart={confirming ? <ExportStats preview={preview.data} extras={effectiveExtras(draft.extras, savesReason)} includeDisabled={draft.includeDisabled} /> : undefined}
       footer={footer}
       layoutKey={layoutKey}
     >
@@ -223,6 +228,27 @@ export function ExportModpackModal({ inst, lockReason, savesReason, onClose }: E
   );
 }
 
+interface ExportStatsProps extends Pick<Draft, "extras" | "includeDisabled"> {
+  preview: ModpackExportPreviewDto;
+}
+
+/** 底栏左侧的统计：在主按钮旁边常驻，正文滚到哪里都看得到这次会打包多少。 */
+function ExportStats({ preview, extras, includeDisabled }: ExportStatsProps) {
+  const totals = bundledTotals(preview, { extras, includeDisabled });
+  return (
+    <dl className={styles.stats}>
+      <div className={styles.statRow}>
+        <dt>{EXPORT_COPY.bundledLabel}</dt>
+        <dd>{EXPORT_COPY.fileStat(totals.files, totals.bytes)}</dd>
+      </div>
+      <div className={styles.statRow}>
+        <dt>{EXPORT_COPY.indexedLabel}</dt>
+        <dd>{EXPORT_COPY.indexedValue(preview.indexed.length)}</dd>
+      </div>
+    </dl>
+  );
+}
+
 interface ExportFormProps {
   preview: ModpackExportPreviewDto;
   draft: Draft;
@@ -241,7 +267,6 @@ function ExportForm({ preview, draft, savesReason, skipped, listOpen, onListOpen
   // 清单展开、跳过说明出没时，排在后面的块从原位置滑过去
   const reflow = useReflow<HTMLDivElement>();
   const extras = effectiveExtras(draft.extras, savesReason);
-  const totals = bundledTotals(preview, { extras, includeDisabled: draft.includeDisabled });
 
   const toggleExtra = (extra: ExportExtra, on: boolean) => {
     const next = new Set(draft.extras);
@@ -264,10 +289,38 @@ function ExportForm({ preview, draft, savesReason, skipped, listOpen, onListOpen
         <Textarea value={draft.summary} onChange={(summary) => onDraft({ ...draft, summary })} rows={2} maxLength={SUMMARY_MAX} placeholder={EXPORT_COPY.summaryPlaceholder} />
       </Field>
 
+      {/* 转载要在导出前确认：排在勾选列表之前，打开弹窗不滚动就看得到 */}
+      {preview.bundled.length > 0 && (
+        <div className={styles.block}>
+          <Callout
+            tone="warn"
+            fullText
+            action={
+              <Button variant="ghost" size="sm" aria-expanded={listOpen} onClick={() => onListOpen(!listOpen)}>
+                {listOpen ? EXPORT_COPY.hideList : EXPORT_COPY.showList}
+              </Button>
+            }
+          >
+            {EXPORT_COPY.unlisted(preview.bundled.length)}
+          </Callout>
+          <Appear>
+            {listOpen && (
+              <ul key="unlisted" className={styles.unlistedList} aria-label={EXPORT_COPY.unlistedListLabel}>
+                {preview.bundled.map((mod) => (
+                  <li key={mod.path} title={mod.file_name}>
+                    {mod.file_name}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Appear>
+        </div>
+      )}
+
       <section className={styles.block}>
         <SectionTitle level={3}>{EXPORT_COPY.bundleTitle}</SectionTitle>
         <ul className={styles.extras}>
-          {EXPORT_EXTRAS.map((extra) => {
+          {extraRowOrder(preview).map((extra) => {
             const stat = statOf(preview, extra);
             const present = stat.files > 0;
             const missing = extra === "options" ? EXPORT_COPY.missingOptions : extra === "tacz" ? EXPORT_COPY.missingGunPacks : EXPORT_COPY.missingFolder;
@@ -306,49 +359,6 @@ function ExportForm({ preview, draft, savesReason, skipped, listOpen, onListOpen
         </div>
       )}
 
-      <Inset as="section">
-        <KV
-          rows={[
-            {
-              label: (
-                <span className={styles.kvLabel}>
-                  {EXPORT_COPY.indexedLabel}
-                  <span className={styles.kvHint}>{EXPORT_COPY.indexedHint}</span>
-                </span>
-              ),
-              value: EXPORT_COPY.indexedValue(preview.indexed.length),
-            },
-            { label: EXPORT_COPY.bundledLabel, value: EXPORT_COPY.fileStat(totals.files, totals.bytes) },
-          ]}
-        />
-      </Inset>
-
-      {preview.bundled.length > 0 && (
-        <div className={styles.block}>
-          <Callout
-            tone="warn"
-            fullText
-            action={
-              <Button variant="ghost" size="sm" aria-expanded={listOpen} onClick={() => onListOpen(!listOpen)}>
-                {listOpen ? EXPORT_COPY.hideList : EXPORT_COPY.showList}
-              </Button>
-            }
-          >
-            {EXPORT_COPY.unlisted(preview.bundled.length)}
-          </Callout>
-          <Appear>
-            {listOpen && (
-              <ul key="unlisted" className={styles.unlistedList} aria-label={EXPORT_COPY.unlistedListLabel}>
-                {preview.bundled.map((mod) => (
-                  <li key={mod.path} title={mod.file_name}>
-                    {mod.file_name}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Appear>
-        </div>
-      )}
       <Appear>{skipped > 0 && <Callout key="skipped" tone="info" fullText>{EXPORT_COPY.skipped(skipped)}</Callout>}</Appear>
     </div>
   );

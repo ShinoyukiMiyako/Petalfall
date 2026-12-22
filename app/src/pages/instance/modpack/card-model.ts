@@ -44,7 +44,7 @@ export interface VersionChoice {
   sameLine: boolean;
   current: boolean;
   newer: boolean;
-  /** 选定后交给 onPlan 的那一条；只为当前版本补进来的一项没有（选中它时主按钮禁用）。 */
+  /** 选定后交给 onPlan 的那一条；只为当前版本补进来的一项没有（选中它时不画主按钮）。 */
   target: ModpackVersionDto | null;
 }
 
@@ -168,10 +168,10 @@ function labelWeight(text: string): number {
 
 /**
  * 主按钮换字时叠在同一格里的候选：此刻这条与估算最宽的一条。整合包的版本可达上百个，不必每条都叠进按钮里，
- * 宽度取两者中较宽的，换选项时按钮不变宽。
+ * 宽度取两者中较宽的，换选项时按钮不变宽。当前版本那项不画主按钮，不占宽度。
  */
 export function planLabelOptions(choices: readonly VersionChoice[], current: string): string[] {
-  const widest = choices.map(planLabel).reduce((a, b) => (labelWeight(b) > labelWeight(a) ? b : a), current);
+  const widest = choices.filter((c) => !c.current).map(planLabel).reduce((a, b) => (labelWeight(b) > labelWeight(a) ? b : a), current);
   return [...new Set([current, widest])];
 }
 
@@ -188,10 +188,10 @@ export function finishBlockReason(ops: Pick<InstanceOps, "modpackUpdateReason">,
   return inst.isolated === false ? MODPACK_CARD_COPY.notIsolated : undefined;
 }
 
-/** 主按钮：文案按所选版本，选的是当前版本时禁用。 */
-export function planButton(choice: VersionChoice, blocked: string | undefined): { label: string; disabledReason: string | undefined } {
-  const same = choice.current || choice.target === null;
-  return { label: planLabel(choice), disabledReason: blocked !== undefined ? blocked : same ? MODPACK_CARD_COPY.sameVersion : undefined };
+/** 主按钮：文案按所选版本，点了把 target 交给 onPlan。选的就是当前版本时没有可换的，不画（null）。 */
+export function planButton(choice: VersionChoice, blocked: string | undefined): { label: string; target: ModpackVersionDto; disabledReason: string | undefined } | null {
+  if (choice.current || choice.target === null) return null;
+  return { label: planLabel(choice), target: choice.target, disabledReason: blocked };
 }
 
 // ---------------------------------------------------------------- 「更新」一行
@@ -211,6 +211,15 @@ export interface CheckState {
   line: CheckLine;
   /** 状态行下写的检查时刻；没有可写的（没查过、这次没查成）为 null。 */
   checkedAt: number | null;
+}
+
+/**
+ * 此刻还算数的检查结果：查不到当前版本与检出恶意只说检查时的那一版，换过版本后不能算到现在这一版头上，按没有结果处理；
+ * 没带版本号的不知道说的是哪一版，同样不算。其余结果原样给出。
+ */
+function currentCheck(status: Pick<ModpackSyncStatusDto, "current">, check: ModpackUpdateCheckDto | undefined): ModpackUpdateCheckDto | undefined {
+  if (check === undefined || (check.kind !== "current_missing" && check.kind !== "platform_malware")) return check;
+  return status.current !== null && check.version_id === status.current.version_id ? check : undefined;
 }
 
 /** 一份检查结果在「更新」一行写什么；后端按盘上的记录回报不检查时没有可写的状态。 */
@@ -235,9 +244,15 @@ function fromCheck(check: ModpackUpdateCheckDto): CheckState | null {
 /**
  * 「更新」一行。on：此刻订阅着检查（跟随级别不是不跟随，或玩家点过「检查更新」）；eligible：实例此刻该不该查（见 checksModpackUpdate）。
  * 订阅着时按检查的资源写，重查期间写正在检查、时刻留着上一次的；不跟随又没点过时写已关闭；此刻不该查（正在更新、损坏）时
- * 写这次会话里已知的结果，没有就不写这一行。
+ * 写这次会话里已知的结果，没有就不写这一行。留着的结果说的是换之前那一版时同样按没有处理（见 currentCheck）。
  */
-export function checkState(on: boolean, eligible: boolean, update: ResourceResult<ModpackUpdateCheckDto>, known: ModpackUpdateCheckDto | undefined): CheckState | null {
+export function checkState(
+  status: Pick<ModpackSyncStatusDto, "current">,
+  on: boolean,
+  eligible: boolean,
+  update: ResourceResult<ModpackUpdateCheckDto>,
+  known: ModpackUpdateCheckDto | undefined,
+): CheckState | null {
   if (on) {
     if (update.status === "loading") return { line: { kind: "checking" }, checkedAt: null };
     if (update.status === "error") {
@@ -245,12 +260,15 @@ export function checkState(on: boolean, eligible: boolean, update: ResourceResul
       const line: CheckLine = networkFailureOf(update.error) !== null ? { kind: "offline" } : { kind: "failed", message: describeError(update.error) };
       return { line, checkedAt: null };
     }
-    const shown = fromCheck(update.data);
+    const own = currentCheck(status, update.data);
+    if (own === undefined) return update.refreshing ? { line: { kind: "checking" }, checkedAt: null } : null;
+    const shown = fromCheck(own);
     if (shown === null) return null;
     return update.refreshing ? { line: { kind: "checking" }, checkedAt: shown.checkedAt } : shown;
   }
   if (eligible) return { line: { kind: "off" }, checkedAt: null };
-  return known === undefined ? null : fromCheck(known);
+  const own = currentCheck(status, known);
+  return own === undefined ? null : fromCheck(own);
 }
 
 export type CheckTone = "accent" | "warn" | "danger";
@@ -292,6 +310,14 @@ export function checkLineTone(line: CheckLine): CheckTone | null {
     default:
       return null;
   }
+}
+
+/**
+ * 卡头下的红色提示在场时，状态行的文字省不省：未找到与检出恶意说的就是提示里那件事，不重复。重查期间也省，
+ * 「检查更新」按钮自己在转，结果多半照旧，只为这一会儿添一行会让下面的内容上下跳。其余几种提示里没写，照常显示。
+ */
+export function checkLineCovered(line: CheckLine, danger: boolean): boolean {
+  return danger && (line.kind === "missing" || line.kind === "malware" || line.kind === "checking");
 }
 
 /** 状态行换字时叠在同一格里的候选：固定的几句加上此刻这句（带版本号或后端原文）。 */
@@ -345,9 +371,14 @@ export type CardNotice =
   | { kind: "unlisted" }
   | { kind: "other_line"; version: ModpackVersionBriefDto };
 
+/** 当前版本被检出恶意：只认说的就是当前版本的那份检查结果。 */
+function flaggedMalware(status: ModpackSyncStatusDto, check: ModpackUpdateCheckDto | undefined): boolean {
+  return currentCheck(status, check)?.kind === "platform_malware";
+}
+
 /** 当前版本被撤下：检查时整个工程或当前版本已查不到，或状态里记着的下架信号指向整个工程或当前版本。 */
 function takenDown(status: ModpackSyncStatusDto, check: ModpackUpdateCheckDto | undefined): boolean {
-  if (check !== undefined && check.kind === "current_missing") return true;
+  if (currentCheck(status, check)?.kind === "current_missing") return true;
   const signal = status.delisted;
   if (signal === null) return false;
   if (signal.kind === "project") return true;
@@ -356,20 +387,26 @@ function takenDown(status: ModpackSyncStatusDto, check: ModpackUpdateCheckDto | 
 
 /**
  * 卡上的提示条，按优先级：未完成 > 检出恶意 > 关了版本隔离 > 当前版本被撤下 > 发布后内容被改 > 作者收起 > 其他线有更新的版本，
- * 至多取前两条。check 是卡此刻显示的那份检查结果（没有为 undefined）。
+ * 至多取前两条。检出恶意时不再出撤下：两条给的是同一套账户安全建议。check 是卡此刻显示的那份检查结果（没有为 undefined）。
  */
 export function cardNotices(status: ModpackSyncStatusDto, inst: Pick<InstanceSummary, "isolated">, check: ModpackUpdateCheckDto | undefined): CardNotice[] {
   const current = status.current;
+  const malware = flaggedMalware(status, check);
   const all: (CardNotice | null)[] = [
     status.pending === null ? null : { kind: "unfinished", pending: status.pending },
-    check !== undefined && check.kind === "platform_malware" ? { kind: "platform_malware" } : null,
+    malware ? { kind: "platform_malware" } : null,
     inst.isolated === false ? { kind: "not_isolated" } : null,
-    takenDown(status, check) ? { kind: "taken_down" } : null,
+    !malware && takenDown(status, check) ? { kind: "taken_down" } : null,
     current !== null && status.modified_versions.includes(current.version_id) ? { kind: "content_changed" } : null,
     check !== undefined && check.kind === "checked" && !check.current_listed ? { kind: "unlisted" } : null,
     check !== undefined && check.kind === "checked" && check.other_line !== null ? { kind: "other_line", version: check.other_line } : null,
   ];
   return all.filter((n): n is CardNotice => n !== null).slice(0, NOTICE_LIMIT);
+}
+
+/** 关系到账户安全的提示：放在卡头正下方，不排在卡底等人滚下去才看见。 */
+export function isDangerNotice(notice: CardNotice): boolean {
+  return notice.kind === "platform_malware" || notice.kind === "taken_down";
 }
 
 /** 其他线那条提示：列出那一版面向的游戏版本（经过滤），后接第一个加载器名。 */
@@ -384,4 +421,15 @@ export function otherLineText(version: ModpackVersionBriefDto): string {
 export function unfinishedBody(pending: PendingApplyDto): string {
   if (pending.kind === "adopt") return MODPACK_CARD_COPY.unfinishedAdoptBody;
   return MODPACK_CARD_COPY.unfinishedBody(versionName(pending.from), versionName(pending.to));
+}
+
+// ---------------------------------------------------------------- 头图标签
+
+/**
+ * 头图上当前版本的警示标签：被平台标记为恶意代码优先于被撤下，都没有为 null。与卡上的两条红色提示同一口径，
+ * 检查结果说的是换之前那一版时不算。
+ */
+export function packAlert(status: ModpackSyncStatusDto, check: ModpackUpdateCheckDto | undefined): "malware" | "taken_down" | null {
+  if (flaggedMalware(status, check)) return "malware";
+  return takenDown(status, check) ? "taken_down" : null;
 }

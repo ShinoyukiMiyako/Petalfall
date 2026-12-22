@@ -11,7 +11,7 @@
   flex: none;
   align-items: center;
   box-sizing: border-box;
-  max-width: 140px;
+  max-width: 180px;
   height: 34px;
   padding: 0 var(--sk-space-12) 0 var(--sk-space-4);
   overflow: hidden;

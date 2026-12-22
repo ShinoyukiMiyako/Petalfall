@@ -37,6 +37,7 @@ export const TASK_KIND_LABEL = {
   resourcepack: "資源包",
   shader: "光影",
   datapack: "資料包",
+  world: "地圖",
   repair: "遊戲",
   world_backup: "存檔",
   world_restore: "存檔",
@@ -101,6 +102,7 @@ export const TASK_TEXT = {
   copyWorldsDetail: (from, to) => (from === to ? instanceMention(from) : `${instanceMention(from)} → ${instanceMention(to)}`),
   switchIsolationTitle: "切換版本隔離",
   backupDetail: instanceMention,
+  sharedSavesDetail: "共用存檔",
   exportTitle: (name) => `匯出整合包 ${name}`,
   exportDetail: (version, instance) => `${version} · ${instanceMention(instance)}`,
   moveTitle: (instance) => `移動${instanceMention(instance)}`,
@@ -277,7 +279,7 @@ export const FAILURE_REASON = {
 
 export const NEXT_LAUNCH_SUFFIX = "，下次啟動時生效" satisfies Copy<typeof zh.NEXT_LAUNCH_SUFFIX>;
 
-export const ALL_MODS_LATEST = "所有模組都已是最新版本" satisfies Copy<typeof zh.ALL_MODS_LATEST>;
+export const ALL_MODS_LATEST = "未發現可用的更新" satisfies Copy<typeof zh.ALL_MODS_LATEST>;
 
 const TEMPLATE_SKIP_REASON: Readonly<Record<TemplateSkipReason, string>> = {
   disabled: `「沿用預設設定」已在「設定 > ${SETTINGS_SECTION_LABEL.game}」中關閉`,
@@ -349,6 +351,7 @@ export const TASK_TOAST = {
   shaderUpdated: (name, body) => ({ title: `已更新光影 ${name}`, body }),
   datapack: (name, body) => ({ title: `已安裝資料包 ${name}`, body }),
   datapackUpdated: (name, body) => ({ title: `已更新資料包 ${name}`, body }),
+  mapImported: (map, folder, instance) => ({ title: `已匯入存檔「${folder}」`, body: `來自地圖 ${map}，已放入「${instance}」` }),
   java: (major) => ({ title: `Java ${major} 已就緒`, body: "需要此 Java 的實例將自動使用" }),
   javaPinned: (major, instance) => ({ title: `Java ${major} 已就緒`, body: `「${instance}」將在下次啟動時使用` }),
   javaUpdated: (major, version) => ({ title: `Java ${major} 已更新至 ${version}` }),

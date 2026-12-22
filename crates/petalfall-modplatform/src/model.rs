@@ -44,10 +44,12 @@ pub enum ResourceType {
     DataPack,
     /// 服务端插件。
     Plugin,
+    /// 地图（下载后导入成存档）。只有 CurseForge 有这一类。
+    World,
 }
 
 impl ResourceType {
-    /// 发现页「全部」所涵盖的类型：客户端启动器不装服务端插件，插件不在其中。
+    /// 发现页「全部」所涵盖的类型：客户端启动器不装服务端插件，插件不在其中；地图只有一个平台有，要单独选。
     pub const DISCOVERABLE: [ResourceType; 5] = [
         ResourceType::Mod,
         ResourceType::Modpack,
@@ -56,15 +58,16 @@ impl ResourceType {
         ResourceType::DataPack,
     ];
 
-    /// Modrinth `project_type` facet 取值（见 `/v2/tag/project_type`）。
-    pub fn modrinth_project_type(self) -> &'static str {
+    /// Modrinth `project_type` facet 取值（见 `/v2/tag/project_type`）；Modrinth 没有的类型（地图）为 `None`。
+    pub fn modrinth_project_type(self) -> Option<&'static str> {
         match self {
-            ResourceType::Mod => "mod",
-            ResourceType::Modpack => "modpack",
-            ResourceType::ResourcePack => "resourcepack",
-            ResourceType::Shader => "shader",
-            ResourceType::DataPack => "datapack",
-            ResourceType::Plugin => "plugin",
+            ResourceType::Mod => Some("mod"),
+            ResourceType::Modpack => Some("modpack"),
+            ResourceType::ResourcePack => Some("resourcepack"),
+            ResourceType::Shader => Some("shader"),
+            ResourceType::DataPack => Some("datapack"),
+            ResourceType::Plugin => Some("plugin"),
+            ResourceType::World => None,
         }
     }
 
@@ -77,6 +80,7 @@ impl ResourceType {
             ResourceType::Shader => 6552,
             ResourceType::DataPack => 6945,
             ResourceType::Plugin => 5,
+            ResourceType::World => 17,
         }
     }
 
@@ -92,7 +96,7 @@ impl ResourceType {
         }
     }
 
-    /// 由 CurseForge classId 精确还原资源类型；不认识的 class（世界、附加包、自定义等）返回 `None`。
+    /// 由 CurseForge classId 精确还原资源类型；不认识的 class（附加包、自定义等）返回 `None`。
     ///
     /// 多类型搜索在 CurseForge 侧不带 classId，结果里会混进这些 class，靠它把它们筛掉。
     pub fn exact_from_curseforge_class_id(class_id: Option<u32>) -> Option<Self> {
@@ -104,6 +108,7 @@ impl ResourceType {
             ResourceType::Shader,
             ResourceType::DataPack,
             ResourceType::Plugin,
+            ResourceType::World,
         ]
         .into_iter()
         .find(|t| t.curseforge_class_id() == class_id)
@@ -117,6 +122,7 @@ impl ResourceType {
             Some(6552) => ResourceType::Shader,
             Some(6945) => ResourceType::DataPack,
             Some(5) => ResourceType::Plugin,
+            Some(17) => ResourceType::World,
             _ => ResourceType::Mod,
         }
     }
@@ -449,12 +455,28 @@ mod tests {
 
     #[test]
     fn resource_type_maps_both_platforms() {
-        assert_eq!(ResourceType::Mod.modrinth_project_type(), "mod");
+        assert_eq!(ResourceType::Mod.modrinth_project_type(), Some("mod"));
         assert_eq!(ResourceType::Mod.curseforge_class_id(), 6);
-        assert_eq!(ResourceType::Shader.modrinth_project_type(), "shader");
+        assert_eq!(ResourceType::Shader.modrinth_project_type(), Some("shader"));
         assert_eq!(ResourceType::Shader.curseforge_class_id(), 6552);
         assert_eq!(ResourceType::DataPack.curseforge_class_id(), 6945);
         assert_eq!(ResourceType::Plugin.curseforge_class_id(), 5);
+        assert_eq!(ResourceType::World.modrinth_project_type(), None);
+        assert_eq!(ResourceType::World.curseforge_class_id(), 17);
+    }
+
+    #[test]
+    fn world_is_named_world_on_the_wire_and_comes_back_from_its_class() {
+        assert_eq!(serde_json::to_value(ResourceType::World).unwrap(), "world");
+        assert_eq!(
+            ResourceType::from_curseforge_class_id(Some(17)),
+            ResourceType::World
+        );
+        assert_eq!(
+            ResourceType::exact_from_curseforge_class_id(Some(17)),
+            Some(ResourceType::World)
+        );
+        assert!(!ResourceType::DISCOVERABLE.contains(&ResourceType::World));
     }
 
     #[test]
@@ -603,8 +625,7 @@ mod tests {
             ResourceType::exact_from_curseforge_class_id(Some(6)),
             Some(ResourceType::Mod)
         );
-        // 17 是「世界」，4546 是「自定义」：发现页不收，不能回落成 Mod。
-        assert_eq!(ResourceType::exact_from_curseforge_class_id(Some(17)), None);
+        // 4546 是「自定义」：发现页不收，不能回落成 Mod。
         assert_eq!(
             ResourceType::exact_from_curseforge_class_id(Some(4546)),
             None

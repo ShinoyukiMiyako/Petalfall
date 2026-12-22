@@ -223,6 +223,12 @@ describe("TextInput", () => {
     expect(css).toMatch(/:global\(\[data-sk-reduced\]\) \.clear:active > svg\s*\{\s*opacity:\s*0\.85;\s*\}/);
   });
 
+  it("省略号只给没聚焦时的占位文字，已有的内容不截出省略号", () => {
+    const css = readFileSync(resolve(__dirname, "TextInput.module.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const rules = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter(([, , body]) => body.includes("text-overflow"));
+    expect(rules.map(([, selector, body]) => [selector.trim(), body.trim()])).toEqual([[".input:placeholder-shown:not(:focus)", "text-overflow: ellipsis;"]]);
+  });
+
   it("只读与禁用时不出现清空按钮", () => {
     mount(
       <>
@@ -316,5 +322,18 @@ describe("Textarea", () => {
     expect(area.getAttribute("aria-invalid")).toBe("true");
     setValue(area, "-XX:+UseZGC");
     expect(onChange).toHaveBeenCalledWith("-XX:+UseZGC");
+  });
+
+  it("最小高度按 rows 算，不写是两行", () => {
+    mount(
+      <>
+        <Textarea value="" onChange={() => undefined} aria-label="简介" />
+        <Textarea value="" onChange={() => undefined} aria-label="环境变量" rows={4} />
+      </>,
+    );
+    const areas = [...document.querySelectorAll("textarea")];
+    expect(areas.map((el) => [el.rows, el.style.getPropertyValue("--textarea-rows")])).toEqual([[2, "2"], [4, "4"]]);
+    const css = readFileSync(resolve(__dirname, "Textarea.module.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(css.match(/min-height:[^;]*;/g)).toEqual(["min-height: calc(var(--textarea-rows) * 1lh + 2 * var(--sk-space-10) + 2px);"]);
   });
 });

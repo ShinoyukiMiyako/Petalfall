@@ -22,6 +22,8 @@ export interface FollowControlsProps {
   instanceId: string;
   level: FollowLevel;
   paused: PauseReason | null;
+  /** 卡上另有提示条写明当前版本已撤下：因撤下而暂停时不再重复原因。 */
+  delistedNoted?: boolean;
   /** 整合包来源平台，用于下架暂停原因文案；未传时默认 Modrinth。 */
   platform?: Platform;
   /** 「新版本发布满 24 小时再自动应用」开关的当前值，未提供时默认关闭。 */
@@ -36,7 +38,7 @@ const FOLLOW_OPTIONS: readonly SelectOption<FollowLevel>[] = [
   { value: "auto", label: MODPACK_CARD_COPY.follow.auto, hint: AUTO_FOLLOW_COPY.followAutoHint },
 ];
 
-export function FollowControls({ instanceId, level, paused, platform = "modrinth", delay24h, lock }: FollowControlsProps) {
+export function FollowControls({ instanceId, level, paused, delistedNoted = false, platform = "modrinth", delay24h, lock }: FollowControlsProps) {
   const actions = useLauncherActions();
   const run = useRunner();
   const requested = useAutoFollowRequest(instanceId);
@@ -110,7 +112,11 @@ export function FollowControls({ instanceId, level, paused, platform = "modrinth
         <div className={styles.controlRow} data-follow-paused={paused}>
           <span className={styles.controlLabel}>{MODPACK_CARD_COPY.pausedTitle}</span>
           <div className={styles.controlValue}>
-            <span>{paused === "delisted" ? PACK_SOURCE_COPY.pausedDelisted(platform) : MODPACK_CARD_COPY.pausedReason[paused]}</span>
+            {paused !== "delisted" ? (
+              <span>{MODPACK_CARD_COPY.pausedReason[paused]}</span>
+            ) : (
+              !delistedNoted && <span>{PACK_SOURCE_COPY.pausedDelisted(platform)}</span>
+            )}
             {effectiveLevel === "prompt" && (
               <Button variant="ghost" size="sm" icon="refresh" disabledReason={lock} onClick={resumeFollow}>
                 {MODPACK_CARD_COPY.resumeFollow}

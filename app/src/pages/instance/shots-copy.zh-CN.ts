@@ -5,7 +5,6 @@ import { formatBytes } from "../../domain/format";
 export const SHOTS_COPY = {
   title: "截图",
   count: (n: number) => `${n} 张截图`,
-  emptySubtitle: "在游戏中按 F2 截图后将显示在此处",
   emptyTitle: "暂无截图",
   emptyBody: "在游戏中按 F2 截图后，截图将显示在此处。",
   error: "无法读取截图",
@@ -18,6 +17,9 @@ export const SHOTS_COPY = {
   summary: (n: number, bytes: number) => `${n} 张 · ${formatBytes(bytes)}`,
   dayCount: (n: number) => `${n} 张`,
   select: (moment: string) => `选择 ${moment} 的截图`,
+  /** 标题行右侧进出多选的按钮。 */
+  startSelecting: "选择",
+  finishSelecting: "完成",
   selected: (n: number) => `已选 ${n} 张`,
   clearSelection: "取消选择",
   trash: "移至回收站",

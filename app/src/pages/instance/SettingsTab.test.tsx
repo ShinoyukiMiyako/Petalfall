@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @module-tag heavy-page
 // 实例设置标签的动效与布局稳定：加载占位、横幅出入、卡内切换与提示出没。
 // jsdom 不做布局、不派发动画结束：这里断言挂载那一刻的入场起点（内联的 opacity / scale）、退场层的 inert，
 // 以及占位槽的结构与样式规则；滑动本身由 lib/reflow 负责，有它自己的测试。
@@ -10,6 +11,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { INSTANCE_NAME_ERROR, SLOW_LOADING_HINT } from "../../copy/flows";
 import { SLOW_HINT_MS } from "../../domain/limits";
+import type { ConfigDto } from "../../ipc/config";
 import type { InstanceDto, InstanceSettingsDto, TemplateInfoDto, WorldDto } from "../../ipc/instances";
 import type { JavaInstallationDto } from "../../ipc/java";
 import { GAME_EXIT_EVENT } from "../../ipc/launch";
@@ -25,9 +27,14 @@ import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../..
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, deferred, emit, instanceDto, memoryAdviceDto, resetRecorder, settle } from "../../test/launcher";
 import { RemoteImageProvider } from "../../ui/remote-image";
-import { SETTINGS_COPY } from "./copy";
+import { MORE_MENU_LABEL } from "../../ui/MoreMenu";
+import { HERO_COPY, LAUNCH_HOOKS_COPY, OVERVIEW_COPY, SETTINGS_COPY } from "./copy";
 import InstancePage from "./index";
 import { ISOLATION_SWITCH_COPY } from "./isolation-copy";
+import { MANAGE_COPY } from "./manage-copy";
+import { REVERT_COPY } from "./revert-copy";
+import { SHARE_SETTINGS_COPY } from "./share-settings-copy";
+import { UPGRADE_COPY } from "./upgrade-copy";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
@@ -199,6 +206,7 @@ beforeEach(() => {
     jvm_args: "",
     resolution: { width: 854, height: 480 },
     fullscreen: false,
+    window_follows_global: null,
   };
   bootOverrides(ipc, { instances, config: configDto({ memory: { max_mb: 4096, min_mb: null, auto: false } }) });
   ipc.overrides.set("list_instances", () => instances);
@@ -218,6 +226,8 @@ beforeEach(() => {
   ipc.overrides.set("list_history", () => []);
   ipc.overrides.set("rollback_checks", () => []);
   ipc.overrides.set("template_info", () => NO_TEMPLATE);
+  ipc.overrides.set("get_upgrade_record", () => null);
+  ipc.overrides.set("game_settings_backup", () => null);
   ipc.overrides.set("launch_game", () => ({ pid: 42 }));
 });
 
@@ -278,6 +288,44 @@ describe("实例设置：内存卡", () => {
     const next = memory.querySelector<HTMLElement>('[data-memory-mode="custom"]');
     expect(next?.style.opacity).toBe("0");
     expect(next?.style.transform ?? "").toBe("");
+  });
+
+  /** 内存卡上在场的警示（退场中的不算）。 */
+  const memoryWarnings = () =>
+    [...card(SETTINGS_COPY.memoryTitle).querySelectorAll<HTMLElement>('[data-tone="warn"][class*="callout"]')].filter((el) => el.closest("[inert]") === null).map(textOf);
+
+  function bootGlobalArgs(args: string[]) {
+    bootOverrides(ipc, { instances, config: configDto({ global_jvm_args: args }) });
+    ipc.overrides.set("list_instances", () => instances);
+  }
+
+  it("全局参数里写了 -Xmx：写明内存设置不生效，单独设置时附去全局设置的按钮", async () => {
+    bootGlobalArgs(["-Xmx8G", "-XX:+UseG1GC"]);
+    settings = { ...settings, memory_mb: 6144 };
+    await openSettings();
+    expect(memoryWarnings()).toEqual([`「设置 · 游戏」的全局 JVM 参数中含有 -Xmx，此处的内存设置不生效${SETTINGS_COPY.globalSettings}`]);
+    act(() => button(SETTINGS_COPY.globalSettings, card(SETTINGS_COPY.memoryTitle)).click());
+    expect(nav.route).toMatchObject({ page: "settings", section: "game" });
+  });
+
+  it("实例自己的参数里也写了 -Xmx：以实例为准，不再提全局参数", async () => {
+    bootGlobalArgs(["-Xmx8G"]);
+    await openSettings();
+    expect(memoryWarnings()).toEqual([SETTINGS_COPY.globalHeapOverride]);
+    const jvm = card(SETTINGS_COPY.jvmTitle);
+    const area = jvm.querySelector("textarea");
+    if (area === null) throw new Error("没有 JVM 参数框");
+    typeInto(area, "-Xmx4G");
+    act(() => button(SETTINGS_COPY.saveArgs, jvm).click());
+    await flush();
+    expect(settings.jvm_args).toBe("-Xmx4G");
+    expect(memoryWarnings()).toEqual([]);
+  });
+
+  it("全局参数里只有 -Xms：内存设置照常生效，不提示", async () => {
+    bootGlobalArgs(["-Xms1G"]);
+    await openSettings();
+    expect(memoryWarnings()).toEqual([]);
   });
 });
 
@@ -362,15 +410,19 @@ describe("实例设置：JVM 参数卡", () => {
     await openSettings();
     const grid = document.querySelector<HTMLElement>('[class*="settingsGrid"]');
     if (grid === null) throw new Error("没有设置网格");
-    expect(grid.hasAttribute(REFLOW_PAUSED_ATTR)).toBe(false);
+    // 参数框所在的左列推动同列下面的命令卡，网格推动通栏的管理卡，两处都要停
+    const column = card(SETTINGS_COPY.jvmTitle).parentElement;
+    if (column === null) throw new Error("JVM 卡没有列容器");
+    const paused = () => [grid.hasAttribute(REFLOW_PAUSED_ATTR), column.hasAttribute(REFLOW_PAUSED_ATTR)];
+    expect(paused()).toEqual([false, false]);
     act(() => {
       area().dispatchEvent(new Event("pointerdown", { bubbles: true }));
     });
-    expect(grid.hasAttribute(REFLOW_PAUSED_ATTR)).toBe(true);
+    expect(paused()).toEqual([true, true]);
     act(() => {
       window.dispatchEvent(new Event("pointerup"));
     });
-    expect(grid.hasAttribute(REFLOW_PAUSED_ATTR)).toBe(false);
+    expect(paused()).toEqual([false, false]);
   });
 
   const grid = () => {
@@ -438,12 +490,55 @@ describe("实例设置：JVM 参数卡", () => {
   });
 });
 
+describe("实例设置：卡片排布", () => {
+  const gridChildren = () => {
+    const grid = document.querySelector<HTMLElement>('[class*="settingsGrid"]');
+    if (grid === null) throw new Error("没有设置网格");
+    return [...grid.children];
+  };
+  /** 网格的每个直接子项里依次有哪几张卡；报错的那张没有卡头，是空的。 */
+  const blocks = () => gridChildren().map((block) => [...block.querySelectorAll("h3")].map(textOf));
+
+  it("外观与实例管理通栏，中间两列各自往下排：左列内存、JVM 参数、启动命令，右列 Java、版本隔离与窗口、环境变量", async () => {
+    await openSettings();
+    expect(blocks()).toEqual([
+      [SETTINGS_COPY.appearanceTitle],
+      [SETTINGS_COPY.memoryTitle, SETTINGS_COPY.jvmTitle, LAUNCH_HOOKS_COPY.commandsTitle],
+      [SETTINGS_COPY.javaTitle, SETTINGS_COPY.windowTitle, LAUNCH_HOOKS_COPY.envTitle],
+      [SETTINGS_COPY.manageTitle],
+    ]);
+  });
+
+  it("命令与环境变量读不出来：两列里都不画这两张卡，通栏报一次；重试读到后各回各列", async () => {
+    ipc.overrides.set("get_launch_hooks", () => Promise.reject({ kind: "io", detail: "磁盘读取失败" }));
+    await openSettings();
+    expect(blocks()).toEqual([
+      [SETTINGS_COPY.appearanceTitle],
+      [SETTINGS_COPY.memoryTitle, SETTINGS_COPY.jvmTitle],
+      [SETTINGS_COPY.javaTitle, SETTINGS_COPY.windowTitle],
+      [],
+      [SETTINGS_COPY.manageTitle],
+    ]);
+    expect(textOf(gridChildren()[3])).toContain(LAUNCH_HOOKS_COPY.loadError);
+    ipc.overrides.set("get_launch_hooks", () => ({ pre_launch: null, wait_pre_launch: true, post_exit: null, env: [] }));
+    act(() => button(OVERVIEW_COPY.retry).click());
+    await flush();
+    expect(blocks().slice(1, 4)).toEqual([
+      [SETTINGS_COPY.memoryTitle, SETTINGS_COPY.jvmTitle, LAUNCH_HOOKS_COPY.commandsTitle],
+      [SETTINGS_COPY.javaTitle, SETTINGS_COPY.windowTitle, LAUNCH_HOOKS_COPY.envTitle],
+      [SETTINGS_COPY.manageTitle],
+    ]);
+  });
+});
+
 describe("实例设置：让位挂在哪里", () => {
-  it("横幅与网格所在的竖排、卡片网格、JVM 卡的警示与操作行一段都挂了让位；参数框不在让位的段里", async () => {
+  it("横幅与网格所在的竖排、卡片网格、左右两列、JVM 卡的警示与操作行一段都挂了让位；参数框不在让位的段里", async () => {
     await openSettings();
     const grid = document.querySelector<HTMLElement>('[class*="settingsGrid"]');
     if (grid === null) throw new Error("没有设置网格");
     expect(reflowed.has(grid)).toBe(true);
+    const columns = [SETTINGS_COPY.jvmTitle, SETTINGS_COPY.windowTitle].map((title) => card(title).parentElement);
+    expect(columns.map((column) => column !== null && column !== grid && reflowed.has(column))).toEqual([true, true]);
     const stack = grid.parentElement;
     if (stack === null) throw new Error("网格没有外层");
     expect(stack.className).toMatch(/stack/);
@@ -486,9 +581,9 @@ describe("实例设置：比平时慢一些", () => {
 });
 
 describe("实例设置：实例管理卡", () => {
-  function typeName(value: string) {
-    const input = row(SETTINGS_COPY.nameTitle).querySelector("input");
-    if (input === null) throw new Error("没有名称输入框");
+  function typeInput(title: string, value: string) {
+    const input = row(title).querySelector("input");
+    if (input === null) throw new Error(`没有「${title}」输入框`);
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
     if (setter === undefined) throw new Error("取不到 value 的 setter");
     act(() => {
@@ -497,16 +592,110 @@ describe("实例设置：实例管理卡", () => {
     });
   }
 
+  it("介绍预填，保存去掉两端空白并刷新实例库，清空写入 null", async () => {
+    settings.description = "Survival";
+    await openSettings();
+    const line = row(MANAGE_COPY.description);
+    expect(row(SETTINGS_COPY.nameTitle).nextElementSibling).toBe(line);
+    const save = button(MANAGE_COPY.save, line);
+    expect(line.querySelector("input")?.value).toBe("Survival");
+    expect(save.disabled).toBe(true);
+    typeInput(MANAGE_COPY.description, " Survival ");
+    expect(save.disabled).toBe(true);
+    const reads = callsOf(ipc, "list_instances").length;
+    const original = settings;
+    typeInput(MANAGE_COPY.description, "  Creative  ");
+    act(() => save.click());
+    await flush();
+    expect(callsOf(ipc, "set_instance_settings")).toEqual([{ id: ID, settings: { ...original, description: "Creative" } }]);
+    expect(callsOf(ipc, "list_instances")).toHaveLength(reads + 1);
+    expect(line.querySelector("input")?.value).toBe("Creative");
+    expect(save.disabled).toBe(true);
+    typeInput(MANAGE_COPY.description, "   ");
+    act(() => save.click());
+    await flush();
+    expect(settings.description).toBeNull();
+    expect(line.querySelector("input")?.value).toBe("");
+    expect(save.disabled).toBe(true);
+  });
+
+  it.each([
+    [MANAGE_COPY.share, SHARE_SETTINGS_COPY.title],
+    [MANAGE_COPY.upgrade, UPGRADE_COPY.title],
+    [MANAGE_COPY.restore, SHARE_SETTINGS_COPY.restoreTitle(ID)],
+    [MANAGE_COPY.revert, REVERT_COPY.title(ID)],
+  ])("从管理卡打开「%s」对应的弹窗，头图和管理卡共用查询", async (label, title) => {
+    ipc.overrides.set("game_settings_plan", () => ({ parts: ["keys"], servers_unreadable: false, targets: [] }));
+    ipc.overrides.set("game_settings_backup", () => ({ source: "Creative", applied_at: Date.now() }));
+    ipc.overrides.set("get_upgrade_record", () => ({
+      started_at: Date.now(),
+      from: { mc_version: "1.20.1", loader: null, loader_version: null, optifine: null },
+      to: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null },
+      stage: "done",
+      migrated: 0,
+      disabled: 0,
+      world_backups: [],
+    }));
+    await openSettings();
+    expect(callsOf(ipc, "get_upgrade_record")).toHaveLength(1);
+    expect(callsOf(ipc, "game_settings_backup")).toHaveLength(1);
+    act(() => button(label, card(SETTINGS_COPY.manageTitle)).click());
+    await flush();
+    expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe(title);
+  });
+
+  it("无记录时隐藏两项恢复操作，补全期间禁止编辑、同步和升级", async () => {
+    instances = [instanceDto(ID, { activity: "repairing" })];
+    await openSettings();
+    const controls = [...card(SETTINGS_COPY.manageTitle).querySelectorAll("button:not([inert] button)")].map(textOf);
+    expect(controls).not.toContain(MANAGE_COPY.restore);
+    expect(controls).not.toContain(MANAGE_COPY.revert);
+    expect(row(MANAGE_COPY.description).querySelector("input")?.disabled).toBe(true);
+    for (const label of [MANAGE_COPY.share, MANAGE_COPY.upgrade]) {
+      const entry = button(label);
+      expect(entry.getAttribute("aria-disabled")).toBe("true");
+      act(() => entry.click());
+    }
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("同步与升级两行在紧凑档不把按钮折到标题下面撑满；恢复与主按钮同在可换行的一组里", async () => {
+    await openSettings();
+    for (const [title, main, history] of [
+      [MANAGE_COPY.shareTitle, MANAGE_COPY.share, MANAGE_COPY.restore],
+      [MANAGE_COPY.upgradeTitle, MANAGE_COPY.upgrade, MANAGE_COPY.revert],
+    ]) {
+      const line = row(title);
+      expect(line.hasAttribute("data-stack")).toBe(false);
+      const actions = button(main, line).closest('[class*="historyActions"]');
+      if (actions === null) throw new Error(`「${title}」的按钮不在可换行的一组里`);
+      expect([...actions.querySelectorAll("button")].map(textOf)).toEqual([history, main]);
+    }
+  });
+
+  it("头图菜单将文件操作、迁移导出、快捷方式和维护操作分隔开", async () => {
+    await openSettings();
+    const more = document.querySelector<HTMLButtonElement>(`button[aria-label="${MORE_MENU_LABEL}"]`);
+    if (more === null) throw new Error("未找到头图菜单按钮");
+    act(() => more.click());
+    const entries = [...document.querySelectorAll('[role="menu"] [role="menuitem"], [role="menu"] [role="separator"]')];
+    const groups = entries.map((entry) => entry.getAttribute("role") === "separator" ? null : textOf(entry));
+    expect(groups[groups.indexOf(HERO_COPY.openFolder) + 1]).toBeNull();
+    expect(groups[groups.indexOf(HERO_COPY.exportModpack) - 1]).toBeNull();
+    expect(groups[groups.indexOf(HERO_COPY.repair) - 1]).toBeNull();
+    expect(groups.slice(-2)).toEqual([null, HERO_COPY.delete]);
+  });
+
   it("名称校验错误换进说明槽：原来的说明留作占位，这一行不变高；错误用危险色，改对后说明换回来", async () => {
     await openSettings();
     const slot = description(row(SETTINGS_COPY.nameTitle)).firstElementChild as HTMLElement;
     expect(textOf(slot)).toBe(SETTINGS_COPY.nameNote);
     expect(slot.hasAttribute("data-tone")).toBe(false);
-    typeName("");
+    typeInput(SETTINGS_COPY.nameTitle, "");
     expect(textOf(slot)).toBe(INSTANCE_NAME_ERROR.empty);
     expect(slot.dataset.reserveA).toBe(SETTINGS_COPY.nameNote);
     expect(slot.dataset.tone).toBe("danger");
-    typeName(ID);
+    typeInput(SETTINGS_COPY.nameTitle, ID);
     expect(textOf(slot)).toBe(SETTINGS_COPY.nameNote);
     expect(slot.hasAttribute("data-tone")).toBe(false);
   });
@@ -612,6 +801,102 @@ describe("实例设置：切换版本隔离", () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(callsOf(ipc, "preview_isolation_switch")).toEqual([]);
     expect(callsOf(ipc, "set_instance_settings")).toMatchObject([{ id: ID, settings: { isolation: "disabled" } }]);
+  });
+});
+
+describe("实例设置：游戏窗口跟随全局或单独设置", () => {
+  const windowCard = () => card(SETTINGS_COPY.windowTitle);
+  const body = (mode: "follow" | "custom") => windowCard().querySelector<HTMLElement>(`[data-window-mode="${mode}"]`);
+  const written = () => callsOf(ipc, "set_instance_settings").map((a) => a.settings as InstanceSettingsDto);
+  const pick = async (name: string) => {
+    const option = radio(name, row(SETTINGS_COPY.windowMode, windowCard()));
+    if (option === null) throw new Error(`没有「${name}」`);
+    act(() => option.click());
+    await flush();
+  };
+  const withGlobal = (overrides: Partial<ConfigDto>) =>
+    bootOverrides(ipc, { instances, config: configDto({ memory: { max_mb: 4096, min_mb: null, auto: false }, ...overrides }) });
+
+  it("没改过窗口的旧实例算跟随，显示此刻生效的全局尺寸，不摆自己的尺寸与全屏开关", async () => {
+    settings = { ...settings, resolution: { width: 1280, height: 720 } };
+    withGlobal({ default_resolution: { width: 1920, height: 1080 } });
+    await openSettings();
+    const follow = body("follow");
+    if (follow === null) throw new Error("应显示跟随全局");
+    expect(follow.textContent).toContain("1920 × 1080");
+    expect(follow.textContent).toContain(SETTINGS_COPY.windowFollowSize);
+    expect(windowCard().querySelector('[role="switch"]')).toBeNull();
+    expect(windowCard().querySelector("input")).toBeNull();
+  });
+
+  it("全局开着全屏：跟随时显示全屏；切到单独设置以全局值起步，关掉全屏后留在 1280×720 的单独设置", async () => {
+    settings = { ...settings, resolution: { width: 1280, height: 720 } };
+    withGlobal({ default_fullscreen: true });
+    await openSettings();
+    expect(body("follow")?.textContent).toContain(SETTINGS_COPY.windowFollowFullscreen);
+
+    await pick(SETTINGS_COPY.windowCustom);
+    expect(written().at(-1)).toMatchObject({ window_follows_global: false, resolution: { width: 1280, height: 720 }, fullscreen: true });
+
+    const toggle = windowCard().querySelector<HTMLButtonElement>('[role="switch"]');
+    if (toggle === null) throw new Error("没有全屏开关");
+    act(() => toggle.click());
+    await flush();
+    expect(written().at(-1)).toMatchObject({ window_follows_global: false, resolution: { width: 1280, height: 720 }, fullscreen: false });
+    expect(body("custom")).not.toBeNull();
+  });
+
+  it("旧实例设过别的尺寸算单独设置；改选 1280×720 记为单独设置，不变回跟随", async () => {
+    await openSettings();
+    expect(body("custom")).not.toBeNull();
+    act(() => button("1280×720", windowCard()).click());
+    await flush();
+    expect(written()).toHaveLength(1);
+    expect(written()[0]).toMatchObject({ window_follows_global: false, resolution: { width: 1280, height: 720 } });
+    expect(body("custom")).not.toBeNull();
+  });
+
+  it("分辨率一行：说明只写范围，预设与输入框同在控件区；四个预设同一种按钮，只有当前尺寸那个按下", async () => {
+    await openSettings();
+    const resolution = row(SETTINGS_COPY.resolution, windowCard());
+    expect(description(resolution).textContent).toBe(SETTINGS_COPY.resolutionNote);
+    const presets = () => [...resolution.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")];
+    const pressed = () => presets().filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.textContent);
+    expect(presets().map((b) => [b.textContent, b.dataset.variant])).toEqual([
+      ["854×480", "secondary"],
+      ["1280×720", "secondary"],
+      ["1600×900", "secondary"],
+      ["1920×1080", "secondary"],
+    ]);
+    expect(pressed()).toEqual(["854×480"]);
+
+    act(() => button("1600×900", resolution).click());
+    await flush();
+    expect(pressed()).toEqual(["1600×900"]);
+    expect([...resolution.querySelectorAll("input")].map((i) => i.value)).toEqual(["1600", "900"]);
+  });
+
+  it("单独设置时「游戏窗口」与「窗口分辨率」之间有分隔线；跟随全局时下面是一块底色框，不画线", async () => {
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "instance.module.css"), "utf8").replace(/\r\n/g, "\n");
+    expect(css).toContain(".windowOwn {\n  border-top: 1px solid var(--sk-line);\n}");
+    await openSettings();
+    const own = body("custom");
+    if (own === null) throw new Error("应是单独设置");
+    expect(own.matches('[class*="windowOwn"]')).toBe(true);
+    expect(own.previousElementSibling).toBe(row(SETTINGS_COPY.windowMode, windowCard()));
+    expect(own.firstElementChild).toBe(row(SETTINGS_COPY.resolution, windowCard()));
+
+    await pick(SETTINGS_COPY.follow);
+    expect(body("follow")?.matches('[class*="windowOwn"]')).toBe(false);
+  });
+
+  it("切回跟随全局：自己的尺寸与全屏回到默认", async () => {
+    settings = { ...settings, fullscreen: true, window_follows_global: false };
+    await openSettings();
+    await pick(SETTINGS_COPY.follow);
+    expect(written()).toHaveLength(1);
+    expect(written()[0]).toMatchObject({ window_follows_global: true, resolution: { width: 1280, height: 720 }, fullscreen: false });
+    expect(body("follow")?.textContent).toContain(SETTINGS_COPY.windowFollowUnspecified);
   });
 });
 
@@ -833,6 +1118,12 @@ describe("实例设置：占位规则（读样式表）", () => {
     if (found === undefined) throw new Error(`样式表里没有 ${selector}`);
     return found[2];
   };
+
+  it("恢复与主按钮并排放不下时换行、仍靠右", () => {
+    const actions = rule(".historyActions");
+    expect(actions).toMatch(/flex-wrap:\s*wrap/);
+    expect(actions).toMatch(/justify-content:\s*flex-end/);
+  });
 
   it("默认设置的第二行常驻一行高", () => {
     expect(rule(".templateLine")).toMatch(/min-height:\s*var\(--sk-lh-small\)/);

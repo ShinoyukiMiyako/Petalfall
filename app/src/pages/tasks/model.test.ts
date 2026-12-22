@@ -243,7 +243,7 @@ describe("行内元信息", () => {
     expect(() => rowMeta(task("q"), ctx())).toThrow("没有队列位次");
   });
 
-  it("已完成：写这一次尝试跨批次的实际传输量，用时从开始运行算起、不含排队等待；右侧相对时间", () => {
+  it("已完成：写这一次尝试跨批次的实际传输量，用时从开始运行算起、不含排队等待；结束时刻写相对时间", () => {
     // 加入队列 90 秒后才开始跑，跑了 20 秒；最后一批只有 2 MB，累计传了 50 MB
     const done = task("d", { status: "done", createdAt: T0, startedAt: T0 + 90_000, finishedAt: T0 + 110_000, bytes: 2 * MB, totalBytes: 2 * MB, doneBytes: 52_400_000, transferredBytes: 52_400_000 });
     expect(rowMeta(done, ctx({ now: T0 + 5 * 60_000 + 110_000 }))).toEqual({ left: "50.0 MB · 用时 20 秒", right: "5 分钟前", danger: false });
@@ -402,26 +402,35 @@ describe("吞吐采样与总览", () => {
     expect(overviewTrack([{ ...next, bytes: 4500, progress: 0.5 }])).toBe(overviewTrack([next]));
   });
 
-  it("曲线：画窗口再多一个点，不足时左侧补 0；最新的一点在右缘外一格，滑一格后正好落在右缘", () => {
+  it("曲线：最多画窗口再多一个点；最新的一点在右缘外一格，滑一格后正好落在右缘；没有采样的时段不画", () => {
     const step = 100 / (THROUGHPUT_SAMPLES - 1);
     const right = (THROUGHPUT_SAMPLES * step).toFixed(2);
-    const empty = chartGeometry([], CHART_MIN_CEILING_BPS);
-    expect(empty.line.split(" ")).toHaveLength(THROUGHPUT_SAMPLES + 1);
-    expect(empty.line.startsWith("M0.00,30.00")).toBe(true);
+    expect(chartGeometry([], CHART_MIN_CEILING_BPS)).toEqual({ line: "", area: "", peak: 0, idle: false });
 
     // 2 MB/s 在 4 MB/s 的上限下画到一半高度：30 - 25 × 0.5
     const low = chartGeometry([CHART_MIN_CEILING_BPS / 2], CHART_MIN_CEILING_BPS);
     expect(low.idle).toBe(false);
-    expect(low.line.endsWith(`L${right},17.50`)).toBe(true);
-    expect(low.area.endsWith(`L${right},30 L0,30 Z`)).toBe(true);
+    expect(low.line).toBe(`M${right},17.50`);
 
-    // 按给的上限画：等于上限的画到顶（距顶 5），其余按比例
+    // 按给的上限画：等于上限的画到顶（距顶 5），其余按比例。两个采样只占最右一格，填充的左边也从第一个采样起
+    const from = (47 * step).toFixed(2);
     const high = chartGeometry([8 * MB, 4 * MB], 8 * MB);
-    const points = high.line.split(" ");
-    expect(points[THROUGHPUT_SAMPLES - 1]).toBe(`L${(47 * step).toFixed(2)},5.00`);
-    expect(points[THROUGHPUT_SAMPLES]).toBe(`L${right},17.50`);
+    expect(high.line).toBe(`M${from},5.00 L${right},17.50`);
+    expect(high.area).toBe(`M${from},5.00 L${right},17.50 L${right},30 L${from},30 Z`);
+
+    // 采满之后从左缘画起，更早的采样不画
+    const full = chartGeometry([9 * MB, ...Array<number>(THROUGHPUT_SAMPLES + 1).fill(MB)], 10 * MB);
+    expect(full.line.split(" ")).toHaveLength(THROUGHPUT_SAMPLES + 1);
+    expect(full.line.startsWith("M0.00,27.50")).toBe(true);
     // 上限比要画的采样低是调用方的错：曲线会画出视图
     expect(() => chartGeometry([8 * MB], 4 * MB)).toThrow("低于要画的采样");
+  });
+
+  it("曲线的峰值取窗口里最大的采样，不取纵轴上限；滑出窗口的不算", () => {
+    // 上限还在从 20 MB/s 往下落，这段时间真的跑到过的只有 3 MB/s
+    expect(chartGeometry([MB, 3 * MB, 2 * MB], 18 * MB).peak).toBe(3 * MB);
+    // 左缘外正滑出去的那一个还画着，但已经不在「最近 48 秒」里
+    expect(chartGeometry([9 * MB, ...Array<number>(THROUGHPUT_SAMPLES).fill(MB)], 9 * MB).peak).toBe(MB);
   });
 
   it("纵轴上限：至少 4 MB/s、不低于画着的采样；峰值滑出窗口后每个采样只回落一成，不一下落到新的最大值", () => {

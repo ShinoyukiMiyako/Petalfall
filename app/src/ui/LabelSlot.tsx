@@ -9,7 +9,10 @@ export interface LabelSlotProps {
   current: string;
   /** 全部可能出现的文案。 */
   options: readonly string[];
-  /** 比最宽那条短的文案在槽里怎么摆。按钮标签居中（默认）；正文里靠左的说明传 start。 */
+  /**
+   * 比最宽那条短的文案在槽里怎么摆。按钮标签居中（默认）；正文里靠左的说明传 start。
+   * 带前置图标的按钮里，居中的槽直接作 Button 的子级，图标与文案才会成组居中；外面再包一层元素就只有文案居中。
+   */
   align?: "center" | "start";
 }
 

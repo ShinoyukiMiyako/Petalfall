@@ -28,8 +28,8 @@ pub struct InstallSpec {
     /// 装好后是否沿用默认设置。记在标记里，失败后重试重装时照样再套一次；旧标记没有这一项，读出 false。
     #[serde(default)]
     pub use_template: bool,
-    /// 一起安装的 OptiFine 版本号（如 `HD_U_I6`）：没有加载器时单独安装，加载器是 Forge 时放进 mods。旧文件没有这一项，
-    /// 读出 `None`；没装 OptiFine 时不写出，文件与之前的版本一样。
+    /// 一起安装的 OptiFine 版本号（如 `HD_U_I6`）：没有加载器时单独安装，加载器是 Forge 或 NeoForge 时放进 mods。旧文件
+    /// 没有这一项，读出 `None`；没装 OptiFine 时不写出，文件与之前的版本一样。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub optifine: Option<String>,
 }

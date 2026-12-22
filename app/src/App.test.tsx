@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
+// @module-tag heavy-page
 // 冒烟测试：装配好的整个应用在浏览器假后端（ipc/mock）下启动，只经界面操作依次走到每个页面
-// （实例详情走遍五个分页、设置走遍六个分区），再打开各个主要弹窗，首次启动时整窗是向导。
+// （实例详情与设置走遍可见分页和分区），再打开各个主要弹窗，首次启动时整窗是向导。
 // 三档宽度（compact、regular、wide）乘日樱、夜樱两套外观各走一遍：按档切换的布局与只在某一档挂载的模块
 // （例如主页 wide 档的第三列）都要真的渲染过，默认宽度下走不到的崩溃才发现得了。
 // 不用 act 包裹、不用假定时器：渲染、懒加载与动画都按真实时间推进，最接近浏览器里 pnpm dev 的样子。
@@ -14,6 +15,7 @@ import App, { prepareApp } from "./App";
 import { stubCanvas } from "./art/illustrations/test-canvas";
 import { INSTANCE_TAB_LABEL, PAGE_LABEL, SETTINGS_SECTION_LABEL } from "./copy/flows";
 import { DEVICE_DIALOG_COPY, OFFLINE_DIALOG_COPY, AUTHLIB_DIALOG_COPY } from "./copy/login";
+import { PACK_LINK_COPY } from "./copy/pack-follow";
 import { UPDATE_COPY } from "./copy/updater";
 import { FOOTER_COPY, STEP_COPY } from "./flows/onboarding/copy";
 import { mockInvoke, resetMocks } from "./ipc/mock";
@@ -287,7 +289,7 @@ describe.each(MATRIX)("应用冒烟：$tier 档（$width px）· $mode", ({ tier
     mode = appearance;
   });
 
-  it("七个页面都被外壳收集，只经界面操作就能逐页走到，每页都正常渲染", async () => {
+  it("八个页面都被外壳收集，只经界面操作就能逐页走到，每页都正常渲染", async () => {
     ipc.overrides.set("is_first_run", () => false);
     await prepareApp();
     mount();
@@ -314,6 +316,9 @@ describe.each(MATRIX)("应用冒烟：$tier 档（$width px）· $mode", ({ tier
 
     click(sidebarItem("discover"));
     await expectPage("discover", null);
+
+    click(sidebarItem("resources"));
+    await expectPage("resources", PAGE_LABEL.resources);
 
     click(sidebarItem("tasks"));
     await expectPage("tasks", PAGE_LABEL.tasks);
@@ -351,6 +356,11 @@ describe.each(MATRIX)("应用冒烟：$tier 档（$width px）· $mode", ({ tier
     await noDialogs();
 
     await openPaletteByShortcut();
+    const subscribe = [...document.querySelectorAll<HTMLElement>("[role='option']")].find((option) => option.textContent === PALETTE_COPY.subscribeModpack);
+    if (subscribe === undefined) throw new Error("命令面板缺少订阅入口");
+    click(subscribe);
+    const subscription = await openedDialog(PACK_LINK_COPY.dialogTitle);
+    expect(subscription.querySelector("input")?.value).toBe("");
     await escape();
 
     click(sidebarItem("discover"));
@@ -438,7 +448,7 @@ describe.each(MATRIX)("应用冒烟：$tier 档（$width px）· $mode", ({ tier
     expectNoFailures();
   }, 60_000);
 
-  it("首次启动：整窗是向导、没有侧栏；第二步「直接开始」收尾后，向导退场再换成主界面", async () => {
+  it("首次启动：整窗是向导、没有侧栏；第二步「跳过其余设置」收尾后，向导退场再换成主界面", async () => {
     // 不改写 is_first_run：假后端初始就是首次启动，complete_first_run 之后才变成 false
     await prepareApp();
     mount();
@@ -450,7 +460,7 @@ describe.each(MATRIX)("应用冒烟：$tier 档（$width px）· $mode", ({ tier
     await vi.waitFor(() => expect(buttonIn(document, FOOTER_COPY.next).disabled).toBe(false), WAIT);
     click(buttonIn(document, FOOTER_COPY.next));
     await vi.waitFor(() => expect(document.body.textContent).toContain(STEP_COPY.java.title), WAIT);
-    click(buttonIn(document, FOOTER_COPY.startNow));
+    click(buttonIn(document, FOOTER_COPY.skipRest));
 
     await expectPage("home", null);
     expect(document.body.textContent).not.toContain(STEP_COPY.gameDir.title);

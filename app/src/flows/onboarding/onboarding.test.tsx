@@ -151,8 +151,8 @@ describe("首次启动向导：第一步", () => {
     expect(text()).toContain("2/2");
     // 收下的文件夹不会自动变成当前目录：说明里要讲清楚得去实例库切过去
     expect(text()).toContain("当前游戏目录不变。如需游玩这些文件夹中的实例，请在实例库中切换");
-    // 第一步没有「跳过」也没有「上一步」
-    expect(all("button").some((b) => b.textContent === "跳过" || b.textContent === "上一步")).toBe(false);
+    // 第一步没有「跳过其余设置」也没有「上一步」
+    expect(all("button").some((b) => b.textContent === "跳过其余设置" || b.textContent === "上一步")).toBe(false);
   });
 
   it("空目录与带「!」的目录在本地拒绝，原因写在输入框下", async () => {
@@ -384,7 +384,7 @@ describe("首次启动向导：推进与收尾", () => {
     expect(announced()).toBe("");
   });
 
-  it("第二步扫描 Java 并能关掉自动下载；跳过后步骤条标「已跳过」，只能点回到过的步", async () => {
+  it("第二步扫描 Java 并能关掉自动下载；只能点回到过的步", async () => {
     await mount();
     await click(button("下一步"));
     expect(title()).toBe("查看本机的 Java");
@@ -392,21 +392,22 @@ describe("首次启动向导：推进与收尾", () => {
     expect(text()).toContain("Java 8");
     await click(button("自动下载 Java"));
     expect(callsOf(ipc, "update_config")).toEqual([{ autoDownloadJava: false }]);
-    await click(button("跳过"));
+    await click(button("下一步"));
     expect(title()).toBe("进入游戏使用的账户");
-    expect(railItem("Java").textContent).toContain("已跳过");
+    expect(railItem("Java").dataset.status).toBe("done");
     expect(railItem("外观").disabled).toBe(true);
     await click(railItem("游戏目录"));
     expect(title()).toBe("游戏文件的存放位置");
   });
 
-  it("第三步加上第一个账户：「已添加」区淡入，三张选项卡原地淡出、换成一行按钮；「继续添加」再交叉换回选项卡", async () => {
+  it("第三步加上第一个账户：「已添加」区淡入，三张选项卡原地淡出，换成标着「添加其他账户」的一行按钮", async () => {
     ipc.overrides.set("list_accounts", () => []);
     ipc.overrides.set("current_account", () => null);
     await mount();
     await click(button("下一步"));
     await click(button("下一步"));
     expect(all("button[data-kind]").every((b) => b.closest("[inert]") === null)).toBe(true);
+    expect(text()).not.toContain("添加其他账户");
 
     // 登录弹窗里添加成功后账户切片重读
     ipc.overrides.delete("list_accounts");
@@ -421,13 +422,11 @@ describe("首次启动向导：推进与收尾", () => {
     expect(all("button[data-kind]").every((b) => b.closest("[inert]") !== null)).toBe(true);
     expect(button("离线账户").closest("div[style]")?.getAttribute("style")).toContain("opacity: 0");
 
-    const addMore = button("继续添加");
-    await click(addMore);
-    expect(all("button").filter((b) => b.textContent?.trim() === "继续添加").every((b) => b.closest("[inert]") !== null)).toBe(true);
-    // 点掉的按钮不离开布局：还是同一颗、留在标题行的常驻槽里淡出，行高由它撑着
-    expect(addMore.isConnected).toBe(true);
-    expect(addMore.closest("[data-spent]")?.hasAttribute("inert")).toBe(true);
-    expect(all("button[data-kind]").some((b) => b.closest("[inert]") === null)).toBe(true);
+    // 按钮上只有登录方式的名称，「添加」由小标题说，分组以它命名；「已添加」区里不再另放一颗添加按钮
+    const group = button("离线账户").closest('[role="group"][aria-labelledby]');
+    expect(document.getElementById(group?.getAttribute("aria-labelledby") ?? "")?.textContent).toBe("添加其他账户");
+    expect([...(group?.querySelectorAll("button") ?? [])].map(visibleText)).toEqual(["微软账户", "离线账户", "外置登录"]);
+    expect(added.querySelectorAll("button")).toHaveLength(0);
   });
 
   it("第三步已添加的账户在本机没有原版材质：头像画这个账户的人偶，不是空白", async () => {
@@ -492,7 +491,7 @@ describe("首次启动向导：推进与收尾", () => {
     const MODERN: ArtStatusDto = { source: { version_id: "1.21.4", degraded: false, legacy_skins: false }, panorama: false };
     const NOTE = "本机暂无原版材质，无法显示默认皮肤。";
     let drawn: string[];
-    /** 「已添加」区下面那一行的说明；退场中（inert）的不算。 */
+    /** 添加按钮下面那一行的说明；退场中（inert）的不算。 */
     const note = () => all("p").find((p) => p.textContent === NOTE && p.closest("[inert]") === null);
     const addedSection = () => all("section").find((section) => section.textContent?.startsWith("已添加") && section.closest("[inert]") === null);
     const avatars = () => [...(addedSection()?.querySelectorAll<HTMLElement>('[data-sk-art="skin"]') ?? [])];
@@ -518,7 +517,7 @@ describe("首次启动向导：推进与收尾", () => {
       expect(getArtDownloadState()).toEqual({ phase: "idle" });
     });
 
-    it("本机没有材质源：「已添加」区下面一行说明加幽灵按钮，排在登录选项之前", async () => {
+    it("本机没有材质源：最下面一行说明加幽灵按钮，已添加的账户与添加按钮挨在一起，它排在两者之后", async () => {
       await mount();
       await click(button("下一步"));
       await click(button("下一步"));
@@ -528,7 +527,7 @@ describe("首次启动向导：推进与收尾", () => {
       expect([download.dataset.variant, download.dataset.size]).toEqual(["ghost", "sm"]);
       const added = addedSection() as HTMLElement;
       const options = button("离线账户");
-      expect([added.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING, line.compareDocumentPosition(options) & Node.DOCUMENT_POSITION_FOLLOWING]).toEqual([
+      expect([added.compareDocumentPosition(options) & Node.DOCUMENT_POSITION_FOLLOWING, options.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING]).toEqual([
         Node.DOCUMENT_POSITION_FOLLOWING,
         Node.DOCUMENT_POSITION_FOLLOWING,
       ]);
@@ -627,7 +626,7 @@ describe("首次启动向导：推进与收尾", () => {
       expect(launcher.state.login).toMatchObject({ kind: "offline" });
     });
 
-    it("已有账户：收起后的按钮行里微软账户同样不可用，点了不发起登录", async () => {
+    it("已有账户：按钮行里微软账户同样不可用，点了不发起登录", async () => {
       await mount();
       await click(button("下一步"));
       await click(button("下一步"));
@@ -639,12 +638,12 @@ describe("首次启动向导：推进与收尾", () => {
     });
   });
 
-  it("直接开始：一次提交游戏目录与勾选的文件夹，向导随之卸载", async () => {
+  it("跳过其余设置：一次提交游戏目录与勾选的文件夹，向导随之卸载", async () => {
     await mount();
     const boxes = all<HTMLButtonElement>('[role="checkbox"]');
     await click(boxes[0]);
     await click(button("下一步"));
-    await click(button("直接开始"));
+    await click(button("跳过其余设置"));
     expect(callsOf(ipc, "complete_first_run")).toEqual([{ gameDir: DEFAULT_DIR, extraDirectories: [{ name: "HMCL", path: "D:\\HMCL\\.minecraft" }] }]);
     expect(launcher.state.firstRun).toBe(false);
     expect(document.querySelector("h1")).toBeNull();
@@ -680,7 +679,7 @@ describe("首次启动向导：推进与收尾", () => {
     expect(callsOf(ipc, "complete_first_run").map((a) => a.gameDir)).toEqual([DEFAULT_DIR, "D:\\Games\\Petal"]);
     expect(title()).toBe("查看本机的 Java");
 
-    await click(button("直接开始"));
+    await click(button("跳过其余设置"));
     expect(callsOf(ipc, "complete_first_run")).toHaveLength(2);
     expect(launcher.state.firstRun).toBe(false);
     expect(document.querySelector("h1")).toBeNull();
@@ -732,7 +731,7 @@ describe("首次启动向导：推进与收尾", () => {
   it("回到第一步改了目录、提交还没回来时点步骤条：不重复提交，提交回来后只前进到下一步", async () => {
     await mount();
     await click(button("下一步"));
-    await click(button("跳过"));
+    await click(button("下一步"));
     await click(railItem("游戏目录"));
     await typePath("D:\\Games\\Petal");
     const pending: (() => void)[] = [];
@@ -753,7 +752,7 @@ describe("首次启动向导：推进与收尾", () => {
     expect(callsOf(ipc, "complete_first_run")).toEqual([{ gameDir: DEFAULT_DIR, extraDirectories: [] }]);
     act(() => found([{ name: "HMCL", path: "D:\\HMCL\\.minecraft" }]));
     await flush();
-    await click(button("直接开始"));
+    await click(button("跳过其余设置"));
     expect(callsOf(ipc, "complete_first_run")).toHaveLength(1);
     expect(launcher.state.firstRun).toBe(false);
   });
@@ -771,11 +770,9 @@ describe("首次启动向导：推进与收尾", () => {
       ["day", "sakura"],
       ["night", "sakura"],
     ]);
-    expect(all('[role="radiogroup"][aria-label="明暗"] [role="radio"]').map((r) => r.textContent)).toEqual([
-      "日樱浅粉白底，适合白天",
-      "夜樱深紫灰底与紫水晶点缀",
-      "跟随系统随 Windows 的浅色、深色模式切换",
-    ]);
+    // 紧凑档不带说明，三项选项才能在默认窗口里一屏看全
+    expect(all('[role="radiogroup"][aria-label="明暗"] [role="radio"]').map((r) => r.textContent)).toEqual(["日樱", "夜樱", "跟随系统"]);
+    expect(all('[role="radiogroup"]').map((g) => g.hasAttribute("data-compact"))).toEqual([true, true]);
     expect(all('[role="radiogroup"][aria-label="强调色"] [data-tint]').map((p) => p.getAttribute("data-tint"))).toEqual(["sakura", "amethyst", "moss"]);
     const night = all<HTMLButtonElement>('[role="radio"]').find((b) => b.textContent?.startsWith("夜樱"));
     if (night === undefined) throw new Error("没有夜樱选项");
@@ -810,8 +807,12 @@ describe("首次启动向导：第四步「下载」", () => {
     expect(text()).toContain(`${APP_NAME}将按文件编号生成地址直接下载。仍无法下载的文件，请到 CurseForge 网页手动下载。`);
     expect(toggle().getAttribute("aria-checked")).toBe("false");
     expect(document.querySelector("[data-step-pane]:not([inert]) [aria-busy='true']")).toBeNull();
-    // 底栏与其他中间步一样：上一步、直接开始、跳过、下一步都在且可点
-    expect(["上一步", "直接开始", "跳过", "下一步"].map((name) => button(name).disabled)).toEqual([false, false, false, false]);
+    // 底栏与其他中间步一样：上一步在左，跳过其余设置挨着下一步在右，都可点
+    expect(all<HTMLButtonElement>("footer button").map((b) => [visibleText(b), b.disabled])).toEqual([
+      ["上一步", false],
+      ["跳过其余设置", false],
+      ["下一步", false],
+    ]);
     expect(callsOf(ipc, "update_config")).toEqual([]);
   });
 
@@ -844,21 +845,21 @@ describe("首次启动向导：第四步「下载」", () => {
     expect(await stored()).toBe(false);
   });
 
-  it("跳过：到外观，步骤条上「下载」标出「已跳过」，配置不变；上一步回到「下载」", async () => {
+  it("不动开关直接下一步：到外观，配置不变，底栏只剩「上一步」与「开始使用」；上一步回到「下载」", async () => {
     await reachDownload();
-    await click(button("跳过"));
+    await click(button("下一步"));
     expect(title()).toBe("选择外观");
-    expect(railItem("下载").textContent).toContain("已跳过");
-    expect(railItem("账户").textContent).not.toContain("已跳过");
+    expect(railItem("下载").dataset.status).toBe("done");
     expect(callsOf(ipc, "update_config")).toEqual([]);
+    expect(all<HTMLButtonElement>("footer button").filter((b) => b.closest("[inert]") === null).map(visibleText)).toEqual(["上一步", "开始使用"]);
     await click(button("上一步"));
     expect(title()).toBe(TITLE);
   });
 
-  it("直接开始：打开开关后在这一步收尾，向导卸载，首次设置只提交过一次，开关的值留在配置里", async () => {
+  it("跳过其余设置：打开开关后在这一步收尾，向导卸载，首次设置只提交过一次，开关的值留在配置里", async () => {
     await reachDownload();
     await click(toggle());
-    await click(button("直接开始"));
+    await click(button("跳过其余设置"));
     expect(callsOf(ipc, "complete_first_run")).toHaveLength(1);
     expect(launcher.state.firstRun).toBe(false);
     expect(document.querySelector("h1")).toBeNull();
@@ -1031,55 +1032,18 @@ describe("首次启动向导：换步动效", () => {
     expect(dot()?.getAttribute("data-glyph")).toBe("check");
   });
 
-  it.each([false, true])("步骤条「已跳过」（减少动画 %s）：跳过时等第一帧画出来才弹出，回到那一步时原地淡出，不一帧没了", async (reduceMotion) => {
-    await mount({ ...DEFAULT_APPEARANCE, reduceMotion });
-    const tag = () => railItem("Java").querySelector<HTMLElement>('[class*="_railSkipped_"]');
-    await click(button("下一步"));
-    await click(button("跳过"));
-    expect(title()).toBe("进入游戏使用的账户");
-    const shown = tag();
-    if (shown === null) throw new Error("跳过之后步骤条上没有「已跳过」");
-    expect(shown.textContent).toBe("已跳过");
-    // 平时从 0.6 弹出；减少动画时只淡入，不缩放
-    const start = reduceMotion ? "" : "scale(0.6)";
-    expect(shown.style.opacity).toBe("0");
-    expect(shown.style.transform).toBe(start);
-    await stepFrames(1);
-    expect(shown.style.opacity).toBe("0");
-    expect(shown.style.transform).toBe(start);
-    await stepFrames(2);
-    expect(Number(shown.style.opacity)).toBeGreaterThan(0);
-    expect(Number(shown.style.opacity)).toBeLessThan(1);
-    await stepFrames(60);
-    expect(shown.style.opacity).toBe("1");
-    expect(shown.style.transform).toBe(reduceMotion ? "" : "none");
-
-    await click(railItem("Java"));
-    expect(title()).toBe("查看本机的 Java");
-    // 状态一离开「已跳过」，标签留在原处淡出，不在同一次提交里卸掉
-    expect(tag()).toBe(shown);
-    await stepFrames(3);
-    expect(shown.isConnected).toBe(true);
-    expect(Number(shown.style.opacity)).toBeGreaterThan(0);
-    expect(Number(shown.style.opacity)).toBeLessThan(1);
-    expect(shown.style.transform).toBe(reduceMotion ? "" : "none");
-    await stepFrames(60);
-    expect(shown.isConnected).toBe(false);
-    expect(tag()).toBeNull();
-  });
-
   it("底栏随步骤出现的按钮淡入，离开的原地淡出并且不可再点", async () => {
     await mount();
     await click(button("下一步"));
     // 出没包裹层是按钮外最近的 div：挂上那一刻从透明开始
-    for (const name of ["上一步", "直接开始", "跳过"]) expect(button(name).closest("div")?.style.opacity).toBe("0");
+    for (const name of ["上一步", "跳过其余设置"]) expect(button(name).closest("div")?.style.opacity).toBe("0");
     // 入场等第一帧画出来才起步。还停在起点时撤掉的那一项与退场目标相同、没有动画在走，不播退场、随即移除；
     // 先推几帧让淡入走起来，再后退，量的才是「已经在淡入的按钮被撤掉」
     await stepFrames(3);
-    for (const name of ["上一步", "直接开始", "跳过"]) expect(Number(button(name).closest("div")?.style.opacity)).toBeGreaterThan(0);
+    for (const name of ["上一步", "跳过其余设置"]) expect(Number(button(name).closest("div")?.style.opacity)).toBeGreaterThan(0);
     await click(button("上一步"));
-    const leaving = all<HTMLButtonElement>("footer button").filter((b) => ["上一步", "直接开始", "跳过"].includes(b.textContent?.trim() ?? ""));
-    expect(leaving).toHaveLength(3);
+    const leaving = all<HTMLButtonElement>("footer button").filter((b) => ["上一步", "跳过其余设置"].includes(b.textContent?.trim() ?? ""));
+    expect(leaving).toHaveLength(2);
     expect(leaving.every((b) => b.closest("[inert]") !== null)).toBe(true);
   });
 
@@ -1147,7 +1111,7 @@ describe("首次启动向导：换步动效", () => {
       expect(button("下一步")).toBe(primary);
     });
 
-    it("点下「开始使用」后按钮文案不换（换成更长的字会撑宽按钮、推走「跳过」），进行中的说法只给读屏", async () => {
+    it("点下「开始使用」后按钮文案不换（换成更长的字会撑宽按钮），进行中的说法只给读屏", async () => {
       await mount();
       for (let i = 0; i < 4; i++) await click(button("下一步"));
       const primary = button("开始使用");

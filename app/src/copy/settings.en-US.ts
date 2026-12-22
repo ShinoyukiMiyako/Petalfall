@@ -7,7 +7,7 @@ import type * as zh from "./settings.zh-CN";
 export const MODE_TEXT = {
   day: { label: "Day", desc: "Pale pink and white, suited to daytime" },
   night: { label: "Night", desc: "Deep purple-gray with amethyst accents" },
-  system: { label: "Match system", desc: "Follows the light or dark mode in Windows" },
+  system: { label: "Match system", desc: "Follows the Windows theme" },
 } satisfies Copy<typeof zh.MODE_TEXT>;
 
 export const ACCENT_LABEL = {

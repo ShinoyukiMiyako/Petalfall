@@ -30,7 +30,7 @@ beforeEach(async () => {
   ipc.overrides.set("list_instances", () => (scan === null ? instances : scan.promise));
   ipc.overrides.set("set_sidebar_pins", (args) => args.pins);
   // 新建实例装好时要写封面：实例设置按传入的原样存下
-  const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
+  const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false, window_follows_global: null };
   ipc.overrides.set("get_instance_settings", () => settings);
   ipc.overrides.set("set_instance_settings", (args) => args.settings);
   store = await startedStore();
@@ -363,6 +363,7 @@ describe("能否清理不再使用的文件", () => {
       task("t2", "install_mods", "mod", "paused"),
       task("t3", "backup_world", "world_backup", "running"),
       task("t4", "export_modpack", "modpack_export", "queued"),
+      task("t5", "export_world_backup_archive", "world_backup", "running", null),
     ];
     expect(busyWith(tasks)).toBe(false);
   });

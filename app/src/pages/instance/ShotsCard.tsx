@@ -32,7 +32,8 @@ export function ShotsCard({ instanceId, queryId, ops }: { instanceId: string; qu
   const [modal, setModal] = useState<{ start: ShotsModalStart; open: boolean; key: number } | null>(null);
   const openModal = (start: ShotsModalStart) => setModal((m) => ({ start, open: true, key: m === null ? 0 : m.key + 1 }));
   const list = shots.status === "ready" ? shots.data : [];
-  const subtitle = load.view === "error" ? undefined : load.view !== "ready" ? null : list.length > 0 ? SHOTS_COPY.count(list.length) : SHOTS_COPY.emptySubtitle;
+  // 一张截图都没有时正文已经写明，卡头不留副标题
+  const subtitle = load.view === "error" ? undefined : load.view !== "ready" ? null : list.length > 0 ? SHOTS_COPY.count(list.length) : undefined;
 
   return (
     <Card>

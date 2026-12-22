@@ -19,7 +19,7 @@ import type { Task } from "../domain/types";
 import { capsuleSwap, fade, lineSwap, lineSwapFade, springs } from "../lib/motion";
 import { useDisplaySpeed } from "../lib/progress-display";
 import { cx } from "../lib/util";
-import { useNow } from "../state/launcher";
+import { useRunningNow } from "../state/launcher";
 import { DOWNLOAD_STAGE, type SessionState } from "../state/session";
 import { isStartedTask, modpackTaskOp, progressTrack } from "../state/tasks";
 import { softDisabledProps } from "../ui/Button";
@@ -564,8 +564,8 @@ function DownloadDetail({ session, speedBps }: { session: SessionState; speedBps
 }
 
 function RunningFace({ face, entry }: { face: Extract<LaunchView, { kind: "running" }>; entry: LaunchEntry }) {
-  const now = useNow(1000);
   const runningSince = face.session.runningSince;
+  const now = useRunningNow(runningSince);
   if (runningSince === null) throw new Error("running 会话缺少运行起点");
   const stopping = entry.stopping && entry.view.kind === "running";
   return (

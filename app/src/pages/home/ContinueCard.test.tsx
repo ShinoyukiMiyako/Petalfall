@@ -13,7 +13,7 @@ import type { ScreenshotDto } from "../../ipc/screenshots";
 import { HERO_SLOT_GAP } from "../../lib/motion";
 import type { PlayDayDto } from "../../state/queries/home";
 import { OverlayRoot } from "../../shell/overlay";
-import { ShellProvider } from "../../shell/shell";
+import { ShellProvider, useNav, useShell, type NavApi, type ShellApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import { DEFAULT_UI_SHAPE, UiShapeProvider } from "../../state/ui-shape";
@@ -37,6 +37,8 @@ const NOW = new Date(2026, 9, 30, 15, 0, 0).getTime();
 const PLAY_DAYS: PlayDayDto[] = [{ date: "2026-10-30", minutes: 95, instances: [{ version_id: "生存", minutes: 95 }] }];
 
 let launcher: LauncherApi;
+let shell: ShellApi;
+let nav: NavApi;
 let sizes: ResizeObserverStub;
 let instances: InstanceDto[];
 /** 实例列表这一次读取怎么回：用例中途换成挂起的读取，控制重试的结果什么时候回来。 */
@@ -44,6 +46,8 @@ let listInstances: () => Promise<InstanceDto[]>;
 
 function Probe() {
   launcher = useLauncher();
+  shell = useShell();
+  nav = useNav();
   return null;
 }
 
@@ -249,6 +253,10 @@ describe("继续游玩卡槽：实心卡隔缝滑替、纵向刻度轨与滚轮�
     const front = frontOf(card);
     expect(front.querySelector(`:scope > .${s.slotClip} > .${s.heroCover}`)).not.toBeNull();
     expect(front.querySelector(`:scope > .${s.slotClip} > .${s.heroFace}`)).not.toBeNull();
+    // 底纹花瓣全部落在左侧标题区（卡面左 55%，viewBox 宽 320 里的 176）以外，不夹进实例名的字母之间
+    const petals = [...front.querySelectorAll<SVGElement>(`.${s.heroCover} svg[data-glyph]`)].map((p) => Number(p.style.getPropertyValue("--px")));
+    expect(petals).toHaveLength(4);
+    expect(Math.min(...petals)).toBeGreaterThanOrEqual(176);
     expect(railDots(card)).toHaveLength(3);
     expect(railDots(card)[0].getAttribute("aria-current")).toBe("true");
     expect(callsOf(ipc, "list_screenshots").map((args) => args.id)).toEqual(["最新"]);
@@ -333,6 +341,30 @@ describe("继续游玩卡槽：实心卡隔缝滑替、纵向刻度轨与滚轮�
       stage.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }));
     });
     expect(titleOf(card)).toBe("最新");
+  });
+
+  it("拖进来的文件默认放进画面上的实例：切卡后跟着换，不改当前选中的实例、不写回配置；它收不了 Mod 时 .jar 放进能收的", async () => {
+    instances = [instances[0], instances[1], instanceDto("最早", { last_played_at: NOW - 8 * HOUR, world_count: 0, loaders: [{ kind: "fabric", version: "0.16.10" }] })];
+    await mount();
+    const card = continueCard();
+    const placed = (place: Parameters<ShellApi["placeLocalFiles"]>[0]) => {
+      act(() => shell.placeLocalFiles(place));
+      const route = nav.route;
+      act(() => nav.go({ page: "home" }));
+      return route.page === "instance" ? route.id : route.page;
+    };
+    const packs = { kind: "packs", files: [{ path: "D:\\a.zip", kind: "resource_pack" }] } as const;
+
+    expect(titleOf(card)).toBe("最新");
+    expect(placed(packs)).toBe("最新");
+    act(() => railDots(card)[1].click());
+    expect(titleOf(card)).toBe("较早");
+    expect(placed(packs)).toBe("较早");
+    expect(placed({ kind: "world", file: "D:\\w.zip" })).toBe("较早");
+    expect(placed({ kind: "mods", paths: ["D:\\a.jar"] })).toBe("最早");
+
+    expect(launcher.state.selectedInstanceId).toBe("最早");
+    expect(callsOf(ipc, "update_config")).toEqual([]);
   });
 
   it("减少动画开启时：切换过程无任何纵向位移与缩放，只做纯透明度交叉淡化", async () => {

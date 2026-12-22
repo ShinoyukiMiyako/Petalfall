@@ -84,7 +84,7 @@ export const CRASH_CATEGORY_TEXT = {
   optifine_incompatible: {
     label: "OptiFine 不相容",
     title: "OptiFine 與目前的載入器不相容",
-    explain: "記錄檔顯示 OptiFine 與此實例的載入器版本不符。OptiFine 只支援特定版本的 Forge，在 Fabric 與 Quilt 上還需另外安裝轉接模組。",
+    explain: "記錄檔顯示 OptiFine 與此實例的載入器版本不符。OptiFine 只支援特定版本的 Forge 與 NeoForge，在 Fabric 與 Quilt 上還需另外安裝轉接模組。",
   },
   native_library_missing: {
     label: "缺少原生程式庫",
@@ -96,11 +96,17 @@ export const CRASH_CATEGORY_TEXT = {
     title: "Intel 內建顯示卡驅動程式出錯",
     explain: "記錄檔指向 Intel 內建顯示卡的驅動程式。請先更新驅動程式，再嘗試讓遊戲改用獨立顯示卡。",
     explainNamed: (file) => `記錄檔指向 Intel 內建顯示卡的驅動程式檔案 ${file}。請先更新驅動程式，再嘗試讓遊戲改用獨立顯示卡。`,
+    cause: "記錄檔指向 Intel 內建顯示卡的驅動程式。",
+    causeNamed: (file) => `記錄檔指向 Intel 內建顯示卡的驅動程式檔案 ${file}。`,
   },
   graphics_driver: {
     label: "顯示卡驅動程式",
-    title: "顯示卡驅動程式或 OpenGL 無法使用",
+    title: "顯示卡驅動程式或圖形 API 無法使用",
     explain: "遊戲無法建立視窗，多見於顯示卡驅動程式過舊，或遊戲在內建顯示卡上執行。",
+    explainNamed: (file) => `記錄檔指向顯示卡的驅動程式檔案 ${file}。請先更新驅動程式，再嘗試讓遊戲改用獨立顯示卡。`,
+    explainNvidia: (file) => `記錄檔指向 NVIDIA 顯示卡的驅動程式檔案 ${file}。請更新顯示卡驅動程式後重試。`,
+    cause: "遊戲無法建立視窗，多見於顯示卡驅動程式過舊，或遊戲在內建顯示卡上執行。",
+    causeNamed: (file) => `記錄檔指向顯示卡的驅動程式檔案 ${file}。`,
   },
   corrupted_jar: {
     label: "檔案損毀",
@@ -115,8 +121,8 @@ export const CRASH_CATEGORY_TEXT = {
   jvm_args_invalid: {
     label: "JVM 參數有誤",
     title: "Java 不接受這些 JVM 參數",
-    explain: "記錄檔指向自訂的 JVM 參數，Java 無法啟動。請在實例設定中更正或刪除有誤的參數後重試。",
-    explainNamed: (arg) => `記錄檔指向 JVM 參數 ${arg}。Java 無法辨識該參數，因此無法啟動。請在實例設定中更正或刪除該參數後重試。`,
+    explain: "記錄檔指向自訂的 JVM 參數，Java 無法啟動。請更正或刪除有誤的參數後重試。",
+    explainNamed: (arg) => `記錄檔指向 JVM 參數 ${arg}。Java 無法辨識該參數，因此無法啟動。請更正或刪除該參數後重試。`,
   },
   native_crash: {
     label: "處理程序異常結束",
@@ -129,6 +135,9 @@ export const CRASH_CATEGORY_TEXT = {
       `結束代碼 ${hex}（${phrase}），記錄檔中沒有符合的已知原因。此問題常見於顯示卡驅動程式、Java 本身或附帶原生程式庫的模組。可先更新顯示卡驅動程式，再更換 Java 版本重試。`,
   },
 } satisfies Copy<typeof zh.CRASH_CATEGORY_TEXT>;
+
+export const explainWithOpengl: Copy<typeof zh.explainWithOpengl> = (cause) =>
+  `${cause}請將圖形 API 變更為 OpenGL 後重試，該設定位於遊戲內的「選項 > 顯示設定 > 圖形 API」。仍然崩潰時，請更新顯示卡驅動程式。`;
 
 export const CLUE_COPY = {
   inSentence: (category) => CRASH_CATEGORY_TEXT[category].label,

@@ -213,6 +213,7 @@ export const LAUNCH_WARNING_ACTION_LABEL = {
   change_game_dir: "Change game directory",
   rename_instance: "Rename instance",
   manage_accounts: "Manage accounts",
+  global_settings: "Global settings",
   open_mods: "View mods",
   repair_instance: "Download missing files",
 } satisfies Copy<typeof zh.LAUNCH_WARNING_ACTION_LABEL>;
@@ -275,3 +276,8 @@ export const LAUNCH_WARNING_TEXT = {
     body: "This instance is expected to need more memory than this computer can allocate, or less memory was free at launch than was allocated. The game may stutter or crash when memory runs low. Close some programs or use fewer mods. If you use 32-bit Java, switch to 64-bit.",
   },
 } satisfies Copy<typeof zh.LAUNCH_WARNING_TEXT>;
+
+export const JVM_WARNING_PLACED = {
+  global: (body) => `${body} The problem is in the additional JVM arguments in Settings > ${SETTINGS_SECTION_LABEL.game}.`,
+  both: (body) => `${body} Check the JVM arguments in the instance settings and in Settings > ${SETTINGS_SECTION_LABEL.game}.`,
+} satisfies Copy<typeof zh.JVM_WARNING_PLACED>;

@@ -379,7 +379,7 @@ function BackupsBody({
                 size="sm"
                 onClick={() => {
                   onClose();
-                  go({ page: "settings", section: autoBackup === "skipped" ? "general" : "game" });
+                  go({ page: "settings", section: autoBackup === "skipped" ? "general" : "storage" });
                 }}
               >
                 {COPY.goSettings}

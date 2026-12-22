@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ExitCodeNoteDto } from "../ipc/diagnostics";
 import { CRASH_CATEGORIES, CRASH_CATEGORY, CRASH_COPY, crashCategoryLabel, cluePointer, DIAG_BUNDLE_COPY, type CrashCategoryName, type CrashExplainContext } from "./crash";
 
-const BLANK: CrashExplainContext = { detail: null, currentJava: null, requiredJava: null, maxMemoryMb: null, exitCode: null, exitNote: null };
+const BLANK: CrashExplainContext = { detail: null, currentJava: null, requiredJava: null, maxMemoryMb: null, exitCode: null, exitNote: null, graphicsApi: false };
 const ACCESS_VIOLATION: ExitCodeNoteDto = { code: -1073741819, hex: "0xC0000005", kind: "access_violation", summary: "访问冲突" };
 const GENERIC: ExitCodeNoteDto = { code: 1, hex: "0x00000001", kind: "generic_failure", summary: "报错退出" };
 

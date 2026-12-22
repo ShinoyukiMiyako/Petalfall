@@ -149,6 +149,8 @@ function progressOf(root: Element): string | null {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(T0);
+  // 并行通道卡只在 regular 以上的档里画，jsdom 默认的窗口宽落在 compact
+  vi.stubGlobal("innerWidth", 1200);
   resetRecorder(ipc);
   stubResizeObserver();
   renders.rows.clear();

@@ -1,8 +1,9 @@
 // 页头：页面大标题 + 副标题 + 右侧动作。动作区里至多一个主按钮（每屏一个），放在最右。
 
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { cx } from "../lib/util";
 import { EntranceBlock } from "./Page";
+import { useTrackedHeading } from "./page-heading";
 import styles from "./PageHeader.module.css";
 
 export interface PageHeaderProps {
@@ -19,10 +20,12 @@ export interface PageHeaderProps {
 }
 
 export function PageHeader({ title, subtitle, actions, titleId, className }: PageHeaderProps) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useTrackedHeading(heading);
   return (
     <EntranceBlock as="header" className={cx(styles.header, className)}>
       <div className={styles.text}>
-        <h1 id={titleId} className={styles.title}>
+        <h1 ref={heading} id={titleId} className={styles.title}>
           {title}
         </h1>
         {subtitle !== undefined && <p className={styles.subtitle}>{subtitle}</p>}

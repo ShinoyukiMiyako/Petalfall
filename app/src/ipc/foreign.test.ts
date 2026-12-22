@@ -13,7 +13,7 @@ import {
   scanForeignLaunchers,
   type ForeignInstanceRef,
 } from "./foreign";
-import { getInstanceSettings, listInstances } from "./instances";
+import { getInstanceSettings, listInstances, setInstanceSettings } from "./instances";
 import { resetMocks } from "./mock";
 import { clearMockEventListeners } from "./mock/events";
 import { mockGameDir } from "./mock/handlers/config";
@@ -219,6 +219,16 @@ describe("其他启动器版本设置的 mock", () => {
     const after = await previewLauncherSettings();
     expect(after.entries.every((e) => Object.entries(e.changes).every(([k, v]) => k === "ignored" || v === null))).toBe(true);
     expect(await applyLauncherSettings(mockGameDir(), ["1.21.1", "樱花生存"])).toEqual({ applied: [] });
+  });
+
+  it("窗口跟随全局的实例写入尺寸后改为单独设置，存着的全屏不带进来；单独设置成默认窗口的保留", async () => {
+    const own = await getInstanceSettings("樱花生存");
+    await setInstanceSettings("樱花生存", { ...own, fullscreen: true, window_follows_global: true });
+    await applyLauncherSettings(mockGameDir(), ["樱花生存"]);
+    expect(await getInstanceSettings("樱花生存")).toMatchObject({ resolution: { width: 1600, height: 900 }, fullscreen: false, window_follows_global: false });
+
+    await setInstanceSettings("樱花生存", { ...own, window_follows_global: false });
+    expect((await previewLauncherSettings()).entries.find((e) => e.id === "樱花生存")?.kept).toEqual(["memory_mb", "resolution"]);
   });
 
   it("写入：ids 为空报 invalid_argument；实例正忙报 instance_busy；读不出的设置文件报 foreign_instance_invalid", async () => {

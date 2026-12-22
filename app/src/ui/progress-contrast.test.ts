@@ -1,5 +1,5 @@
 // 进度条与进度环的灰色（muted）填充：走到哪是要读的图形，不是文字，按非文字 3:1 验收，对的是各自的轨道。
-// 填充色取描边色 line-strong；text-3 是给装饰与禁用的文字色，对轨道只有日樱 1.77、夜樱 2.58，填充一眼看不出走到哪。
+// 填充色取描边色 line-strong；text-3 是给装饰与禁用的文字色，对轨道只有日樱 1.77、夜樱 2.26，填充一眼看不出走到哪。
 import { describe, expect, it } from "vitest";
 import { APPEARANCES, contrast, declarationOf, readCss, resolveColor, tokensOf, type AppearanceName } from "../test/contrast";
 
@@ -39,10 +39,10 @@ describe("灰色进度填充", () => {
     expect(part.track()).toBe("var(--sk-bg-3)");
   });
 
-  it("实际对比度日樱 3.07、夜樱 3.06，强调色不改中性色；text-3 只有 1.77、2.58", () => {
+  it("实际对比度日樱 3.07、夜樱 3.10，强调色不改中性色；text-3 只有 1.77、2.26", () => {
     for (const part of PARTS) {
-      expect(APPEARANCE_NAMES.map((appearance) => round(ratio(appearance, part)))).toEqual([3.07, 3.07, 3.07, 3.06, 3.06, 3.06]);
-      expect([round(ratio("日樱 · 樱粉", part, "var(--sk-text-3)")), round(ratio("夜樱 · 樱粉", part, "var(--sk-text-3)"))]).toEqual([1.77, 2.58]);
+      expect(APPEARANCE_NAMES.map((appearance) => round(ratio(appearance, part)))).toEqual([3.07, 3.07, 3.07, 3.1, 3.1, 3.1]);
+      expect([round(ratio("日樱 · 樱粉", part, "var(--sk-text-3)")), round(ratio("夜樱 · 樱粉", part, "var(--sk-text-3)"))]).toEqual([1.77, 2.26]);
     }
   });
 });

@@ -1,5 +1,6 @@
 // 首次启动向导：依次交代游戏目录、Java、账户、受限的 CurseForge 文件与外观（步骤表见 model.ts 的 STEPS）。只有第一步必填，
-// 之后各步都能跳过，第一步与最后一步之间的各步还能「直接开始」用默认值收尾；每步的默认值就是推荐值，一路「下一步」就能得到可用的启动器。
+// 第一步与最后一步之间的各步都能「跳过其余设置」直接收尾；每步的默认值就是推荐值，一路「下一步」就能得到可用的启动器。
+// 各步的开关一拨就写入，离开时没有什么可放弃的，所以没有单步的「跳过」：它与「下一步」不会有任何差别。
 //
 // 何时落盘：离开第一步时就把游戏目录、收下的文件夹与「向导已走过」一次写下（commitFirstRun），之后中途关掉窗口，
 // 下次打开直接进主界面，不会再从头走一遍；向导仍挂着，接着走后面几步。回到第一步改了目录或勾选再离开时重新提交，
@@ -13,7 +14,7 @@ import { Icon } from "../../art/Icon";
 import { BlossomBranch } from "../../art/illustrations/BlossomBranch";
 import { OFFERED_LANGUAGES } from "../../domain/ui-language";
 import { useLoadingGate } from "../../lib/loading-gate";
-import { fade, popMark, stepPane, stepPaneFade } from "../../lib/motion";
+import { fade, stepPane, stepPaneFade } from "../../lib/motion";
 import { useMounted } from "../../lib/useMounted";
 import { usePaintedOnce } from "../../lib/usePaintedOnce";
 import { cx } from "../../lib/util";
@@ -34,8 +35,7 @@ import {
   back,
   backToStart,
   canJumpTo,
-  canSkip,
-  canStartNow,
+  canSkipRest,
   dirProblem,
   extraCandidates,
   INITIAL_WIZARD,
@@ -72,7 +72,7 @@ const BRANCH_HEIGHT = 200;
 const FINISH_FADE = { opacity: 0, transition: fade.out } as const;
 const FINISH_GROW = { scale: 1.02, transition: fade.out } as const;
 
-type FinishVia = "start_now" | "skip" | "finish";
+type FinishVia = "skip_rest" | "finish";
 
 function errorCode(error: unknown): string | null {
   if (typeof error !== "object" || error === null || !("code" in error)) return null;
@@ -133,22 +133,6 @@ function StepPane({ ref, direction, enter, children }: StepPaneProps) {
   );
 }
 
-/**
- * 步骤条行尾的「已跳过」：跳过那一步时弹出，回到那一步时原地淡出。它在行尾，进出都不挤别的内容，退场不必抽出布局。
- * 按钮里只能放行内元素，所以不用 ui/Appear（它每项外面包一层 div），自己挂 popMark。
- */
-function SkippedTag() {
-  const reduced = useReducedMotionConfig() === true;
-  const mark = reduced ? popMark.reduced : popMark.tag;
-  // 跳过与换步落在同一次提交里，那一帧要挂上整片新的一步：先停在起点，画出第一帧之后才弹出，开头一截不在提交里耗掉
-  const painted = usePaintedOnce("tag", true);
-  return (
-    <motion.span className={s.railSkipped} initial={mark.initial} animate={painted ? mark.animate : mark.initial} exit={mark.exit}>
-      {FOOTER_COPY.skippedTag}
-    </motion.span>
-  );
-}
-
 function StepRail({ wizard, onJump }: { wizard: WizardState; onJump: (index: number) => void }) {
   return (
     <ol className={s.rail} aria-label={FOOTER_COPY.stepsLabel}>
@@ -169,7 +153,6 @@ function StepRail({ wizard, onJump }: { wizard: WizardState; onJump: (index: num
                 <GlyphSlot glyph={status === "done" ? "check" : "index"}>{status === "done" ? <Icon name="check" size={14} /> : i + 1}</GlyphSlot>
               </span>
               <span className={s.railName}>{STEP_COPY[id].name}</span>
-              <AnimatePresence>{status === "skipped" && <SkippedTag key="skipped" />}</AnimatePresence>
             </button>
           </li>
         );
@@ -264,7 +247,7 @@ export default function OnboardingFlow(_props: FlowProps<"onboarding">) {
   const next = () =>
     step(async () => {
       if (wizard.index === 0 && !(await commitStepOne())) return;
-      setWizard((w) => advance(w, "next"));
+      setWizard(advance);
     });
 
   const jump = (index: number) =>
@@ -385,29 +368,18 @@ export default function OnboardingFlow(_props: FlowProps<"onboarding">) {
                     {FOOTER_COPY.back}
                   </Button>
                 )}
-                {canStartNow(wizard.index) && (
-                  <Button key="start-now" variant="ghost" loading={finishing === "start_now"} disabled={busy && finishing !== "start_now"} onClick={() => void finish("start_now")}>
-                    {FOOTER_COPY.startNow}
-                  </Button>
-                )}
               </Appear>
             </div>
             <div className={s.footerEnd}>
               <Appear itemClassName={s.footerItem}>
-                {canSkip(wizard.index) && (
-                  <Button
-                    key="skip"
-                    variant="ghost"
-                    loading={finishing === "skip"}
-                    disabled={busy && finishing !== "skip"}
-                    onClick={() => (last ? void finish("skip") : setWizard((w) => advance(w, "skip")))}
-                  >
-                    {FOOTER_COPY.skip}
+                {canSkipRest(wizard.index) && (
+                  <Button key="skip-rest" variant="ghost" loading={finishing === "skip_rest"} disabled={busy && finishing !== "skip_rest"} onClick={() => void finish("skip_rest")}>
+                    {FOOTER_COPY.skipRest}
                   </Button>
                 )}
               </Appear>
               {/*
-               * 主按钮从头到尾是同一颗按钮（聚焦着的按钮不丢焦点），每一步都一样宽，左边的「跳过」不被推走：
+               * 主按钮从头到尾是同一颗按钮（聚焦着的按钮不丢焦点），每一步都一样宽，左边的「跳过其余设置」不被推走：
                * - 「开始使用」与后置箭头排成一行撑出宽度。箭头常驻，最后一步之前由样式表按 data-face 隐去，到最后一步淡入，
                *   不随按钮的 iconRight 来去一帧出没。
                * - 两条文案各一层叠着交叉淡化；「下一步」铺满按钮居中，停在原来不带图标的按钮上的位置。

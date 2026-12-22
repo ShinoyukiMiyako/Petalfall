@@ -6,7 +6,7 @@ import { cssVars, cx } from "../lib/util";
 import { useNearViewport, useRemoteImage } from "./remote-image";
 import styles from "./Thumb.module.css";
 
-export type ThumbKind = "mod" | "modpack" | "resourcepack" | "shader" | "datapack" | "news" | "server";
+export type ThumbKind = "mod" | "modpack" | "resourcepack" | "shader" | "datapack" | "world" | "news" | "server";
 export type ThumbSize = 32 | 40 | 44 | 48 | 64 | 96;
 
 /** 无图与失败时底座上的类型图标。 */
@@ -16,6 +16,7 @@ export const THUMB_KIND_ICON: Readonly<Record<ThumbKind, IconName>> = {
   resourcepack: "resource-pack",
   shader: "shader",
   datapack: "datapack",
+  world: "world",
   news: "news",
   server: "server",
 };

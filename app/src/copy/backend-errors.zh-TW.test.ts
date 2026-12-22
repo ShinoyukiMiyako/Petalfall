@@ -19,6 +19,7 @@ describe("后端错误的繁体正文", () => {
     expect(text("java_failed", { network: "timeout" })).toBe("等候 Java 下載來源回應逾時");
     expect(text("instance_has_dependents", { id: "1.21", dependents: ["A", "B"] })).toBe("無法重新命名或刪除「1.21」，有其他實例依賴它：「A」、「B」");
     expect(text("instance_has_dependents", { id: "1.21", dependents: ["A", "B", "C", "D"] })).toBe("無法重新命名或刪除「1.21」，有其他實例依賴它：「A」、「B」、「C」等 4 個");
+    expect(text("pack_folder_is_pool", { instances: ["A", "B"], kind: "shader" })).toBe("「A」、「B」的光影資料夾就是共用池，請改為從共用池移除");
   });
 
   it("按原因码、种类分句", () => {
@@ -43,8 +44,8 @@ describe("后端错误的繁体正文", () => {
 
   it("OptiFine 装不上时按原因写出是哪一种", () => {
     expect(text("install_failed", { reason: "optifine_build_not_found", mc_version: "1.20.1", edition: "HD_U_I6" })).toBe("找不到適用於 Minecraft 1.20.1 的 OptiFine HD_U_I6");
-    expect(text("install_failed", { reason: "optifine_loader_unsupported", loader: "Fabric" })).toBe("OptiFine 無法與 Fabric 一起安裝，只能單獨安裝或與 Forge 一起安裝");
-    expect(text("install_failed", { reason: "optifine_forge_incompatible", edition: "HD_U_I6", forge_version: "47.1.0" })).toBe("OptiFine HD_U_I6 不支援 Forge 47.1.0");
+    expect(text("install_failed", { reason: "optifine_loader_unsupported", loader: "Fabric" })).toBe("OptiFine 無法與 Fabric 一起安裝，只能單獨安裝或與 Forge、NeoForge 一起安裝");
+    expect(text("install_failed", { reason: "optifine_loader_incompatible", edition: "HD_U_K3", loader: "NeoForge", loader_version: "26.3.0.118" })).toBe("OptiFine HD_U_K3 不支援 NeoForge 26.3.0.118");
     expect(text("install_failed", { reason: "optifine_jar_mismatch", expected: "OptiFine_1.20.1_HD_U_I6", found: null })).toBe("OptiFine 檔案與所選版本不符：應為 OptiFine_1.20.1_HD_U_I6，無法讀取檔案中的版本");
     expect(text("install_failed", { reason: "optifine_patch_failed", exit_code: 1 })).toBe("OptiFine 修補程式執行失敗（結束代碼 1）");
   });

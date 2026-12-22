@@ -18,6 +18,8 @@ export const PAGE_COPY = {
 export const HERO_COPY = {
   eyebrowVanilla: "原版实例",
   eyebrowModded: "自建 Mod 实例",
+  /** 版本信息读不出来，说不出是原版还是装了加载器：与实例库的加载器标签同一个说法。 */
+  eyebrowUnrecognized: "未识别",
   eyebrowModpack: (source: string) => `整合包 · ${source}`,
   modpackLocal: "本地文件",
   played: (minutes: number) => `已游玩 ${formatPlaytime(minutes)}`,
@@ -54,10 +56,13 @@ export const HERO_COPY = {
   /** 升级游戏版本进行中，安装标签换成这一句。 */
   upgrading: (pct: string) => `升级中 ${pct}`,
   lastCrash: "上次崩溃",
+  /** 整合包的当前版本已被平台撤下，或被平台标记为恶意代码；详情在概览的整合包卡。 */
+  packTakenDown: "版本已撤下",
+  packMalware: "版本已标记为恶意",
   pin: "固定到侧栏",
   unpin: "从侧栏取消固定",
   openFolder: "打开实例文件夹",
-  exportModpack: "导出整合包",
+  exportModpack: "导出整合包…",
   moveInstance: "移动到其他游戏目录…",
   cloneInstance: "复制实例…",
   upgradeInstance: "升级游戏版本…",
@@ -147,7 +152,7 @@ export const LOCK_REASON = {
 
 export const MOVE_COPY = {
   title: "移动到其他游戏目录",
-  subtitle: (name: string) => `「${name}」将连同存档备份整体移动`,
+  subtitle: (name: string) => `连同存档备份整体移动「${name}」`,
   targetsLabel: "目标游戏目录",
   unavailable: "当前无法访问此位置",
   noOthers: "尚未记录其他游戏目录。请选择一个文件夹作为目标。",
@@ -192,10 +197,7 @@ export const MOVE_COPY = {
 
 export const EXPORT_COPY = {
   title: "导出整合包",
-  subtitle: (name: string, mcVersion: string | null, loader: string | null) => {
-    const head = mcVersion === null ? `「${name}」` : `「${name}」· ${mcVersion}`;
-    return loader === null ? head : `${head} · ${loader}`;
-  },
+  subtitle: (name: string, mcVersion: string | null, loader: string | null) => [name, mcVersion, loader].filter((part) => part !== null).join(" · "),
   reading: "正在读取 Mod 与配置…",
   /** 读取中主按钮的禁用原因：悬停提示里是一句原因，不带进行中的省略号。 */
   readingReason: "正在读取 Mod 与配置",
@@ -230,10 +232,8 @@ export const EXPORT_COPY = {
   fileStat: (files: number, bytes: number) => `${files} 个文件 · ${formatBytes(bytes)}`,
   disabledMods: (count: number) => `包含已停用的 ${count} 个 Mod`,
   disabledHint: "导入后仍为停用状态",
-  statsLabel: "导出预览",
-  indexedLabel: "通过 Modrinth 索引",
+  indexedLabel: "导入时从 Modrinth 下载",
   indexedValue: (count: number) => `${count} 个 Mod`,
-  indexedHint: "导入时从 Modrinth 下载",
   bundledLabel: "打包进文件",
   unlisted: (count: number) => `${count} 个 Mod 不在 Modrinth 上，文件将直接打包到整合包中。分享前请确认作者允许转载。`,
   showList: "查看",
@@ -291,8 +291,10 @@ export const OVERVIEW_COPY = {
   dirError: (reason: string) => `无法读取实例目录：${reason}`,
   modsUnit: "个",
   modsVanilla: "原版不加载 Mod",
+  modsUnrecognized: "加载器未识别",
   modsOutdated: (n: number) => `${n} 个有更新`,
-  modsLatest: "均为最新版本",
+  // 认不出来源、设为忽略更新的 Mod 也算查过、只是报不出更新，所以只说没发现，不说都是最新
+  modsLatest: "未发现可用更新",
   modsUnknown: "无法读取 Mod 数量",
   worldsUnit: "个",
   worldsSize: (bytes: number) => `共 ${formatBytes(bytes)}`,
@@ -300,7 +302,6 @@ export const OVERVIEW_COPY = {
 
   worldsTitle: "存档",
   worldsSubtitle: (n: number, bytes: number) => `${n} 个存档 · ${formatBytes(bytes)}`,
-  worldsEmptySubtitle: "进入游戏创建世界后将显示在此处",
   openSaves: "打开存档文件夹",
   openWorld: (name: string) => `打开「${name}」所在文件夹`,
   enterWorld: (name: string) => `进入「${name}」`,
@@ -354,6 +355,8 @@ export const OVERVIEW_COPY = {
   vanillaPeek: "原版实例不加载 Mod。如需安装 Sodium、JEI 等 Mod，请为此实例安装加载器。",
   /** 只装着 OptiFine 或 LiteLoader 的实例：装不了别的加载器。 */
   externalPeek: (loader: string) => `此实例已安装 ${loader}，无法再安装其他加载器。如需安装 Sodium、JEI 等 Mod，请新建带加载器的实例。`,
+  /** 版本信息读不出来的实例：原因与出路在上面的损坏横幅里，这里只说 Mod 为什么列不出来。 */
+  unrecognizedPeek: "无法识别加载器，因此无法列出 Mod。",
   newInstance: "新建实例",
   noModsPeek: "尚未安装任何 Mod。",
   findMods: "去发现查找 Mod",
@@ -430,7 +433,7 @@ export const WORLD_BACKUP_COPY = {
   remove: "删除",
   removeLabel: (moment: string) => `删除 ${moment} 的备份`,
   autoOnNote: (keep: number) => `游戏退出后将自动备份游玩过的存档。每个存档保留 ${keep} 份自动备份。`,
-  autoOffNote: "自动备份已关闭，可在「设置 · 游戏」中开启。",
+  autoOffNote: "自动备份已关闭，可在「设置 · 存储与目录」中开启。",
   autoSkippedNote: `「游戏启动后」已选择「关闭${APP_NAME}」，游戏退出时将不会自动备份存档。可在「设置 · 常规」中更改。`,
   goSettings: "去设置",
   openFolder: "打开备份文件夹",

@@ -3,16 +3,19 @@
 import { joinMixed, LOADER_NAME } from "../../copy/common";
 import { PACK_CHECK_COPY } from "../../copy/pack-follow";
 import { sentence } from "../../copy/session";
-import { formatPlaytime } from "../../domain/format";
+import { formatCount, formatPlaytime } from "../../domain/format";
 import type { LoaderKind } from "../../domain/types";
 import type { Copy } from "../../lib/i18n";
 import type * as zh from "./copy.zh-CN";
 
 export const LIBRARY_COPY = {
-  subtitle: (count: number, pinned: number, minutes: number | null) =>
-    `共 ${count} 個實例 · ${pinned} 個已釘選 · ${minutes === null ? "無法讀取累計時間" : `累計 ${formatPlaytime(minutes)}`}`,
+  subtitle: (count: number, pinned: number | null, minutes: number | null) =>
+    [`共 ${count} 個實例`, ...(pinned === null ? [] : [`${pinned} 個已釘選`]), minutes === null ? "無法讀取累計時間" : `累計 ${formatPlaytime(minutes)}`].join(" · "),
   subtitleEmpty: "尚無實例",
   importModpack: "匯入整合包",
+  settingsAvailable: (count: number) => `目前目錄中有 ${formatCount(count)} 個實例可匯入 PCL 或 HMCL 的版本設定（記憶體、Java 等）。`,
+  reviewSettings: "檢視並匯入",
+  dismissSettings: "略過",
   importLauncher: "從其他啟動器匯入",
   create: "建立實例",
 
@@ -26,11 +29,14 @@ export const LIBRARY_COPY = {
   dirVersionsUnknown: "無法讀取版本數",
 
   repairTitle: (count: number) => `${count} 個實例需要修復`,
+  partlyRepairableTitle: (count: number, repairable: number) => `${count} 個實例無法啟動，其中 ${repairable} 個可修復`,
   unrepairableTitle: (count: number) => `${count} 個實例無法透過補齊檔案修復`,
   unreadableTitle: (count: number) => `${count} 個實例暫時無法啟動`,
   mixedTitle: (count: number) => `${count} 個實例無法啟動`,
   repairOne: "立即修復",
   repairAll: "全部修復",
+  showRepairDetails: "檢視明細",
+  hideRepairDetails: "收合明細",
 
   current: "目前",
   signedPackTag: "自行託管",
@@ -52,6 +58,7 @@ export const LIBRARY_COPY = {
   unpinned: (name: string) => `已從側邊欄取消釘選「${name}」`,
 
   menu: {
+    exportModpack: "匯出整合包…",
     open: "開啟詳細資訊",
     select: "設為目前實例",
     selected: "已是目前實例",
@@ -85,7 +92,7 @@ export const LIBRARY_COPY = {
 
   emptyTitle: "實例庫是空的",
   emptyBody: "請建立實例並選擇版本、載入器與封面，或在探索頁將整合包匯入為實例。",
-  emptyAction: "前往探索頁匯入整合包",
+  emptyAction: "前往探索頁尋找整合包",
 
   noMatchTitle: "沒有符合條件的實例",
   noMatchQuery: (query: string, loader: LoaderKind | null) =>
@@ -103,11 +110,16 @@ export const LIBRARY_COPY = {
   loadingLabel: "正在讀取實例清單",
 } satisfies Copy<typeof zh.LIBRARY_COPY>;
 
-const quoted = (names: readonly string[]) => names.map((name) => `「${name}」`).join("、");
-
 export const REPAIR_BODY_COPY = {
-  repairable: (names: readonly string[]) => `${quoted(names)}缺少遊戲檔案，補齊後即可啟動。`,
-  unrepairable: (names: readonly string[], reason: string) => sentence(`${quoted(names)}無法透過補齊檔案修復：${reason}`),
-  unreadable: (name: string, reason: string) => `${quoted([name])}暫時無法啟動：${sentence(reason)}`,
-  paragraph: (sentences: readonly string[]) => sentences.join(""),
+  kind: {
+    repairable: "缺少遊戲檔案",
+    lost: "版本 JSON 遺失或損毀",
+    unreadable: "版本 JSON 無法讀取",
+  },
+  summary: (parts: readonly { count: number; kind: string }[]) => parts.map(({ count, kind }) => `${count} 個${kind}`).join("，"),
+  summaryOne: (name: string, kind: string) => `「${name}」${kind}`,
+
+  repairable: "缺少遊戲檔案，補齊後即可啟動。",
+  unrepairable: (reason: string) => sentence(`無法透過補齊檔案修復：${reason}`),
+  unreadable: (reason: string, hint: string) => `暫時無法啟動：${sentence(reason)}${hint}`,
 } satisfies Copy<typeof zh.REPAIR_BODY_COPY>;

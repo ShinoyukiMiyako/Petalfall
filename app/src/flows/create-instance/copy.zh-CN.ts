@@ -32,6 +32,10 @@ export const LOADER_DESCRIPTION: Readonly<Record<LoaderKind, string>> = {
 const listNames = (loaders: readonly LoaderKind[]) => loaders.map((k) => LOADER_NAME[k]).join("、");
 
 export const CREATE_COPY = {
+  importLocal: "导入本地整合包…",
+  subscribe: "通过链接订阅整合包…",
+  importLauncher: "从其他启动器导入…",
+  pickFailed: "无法打开文件选择对话框",
   title: "新建实例",
   subtitle: (index: number, total: number, step: StepId) => `第 ${index} 步，共 ${total} 步 · ${STEP_LABEL[step]}`,
   stepsLabel: "新建步骤",
@@ -40,6 +44,7 @@ export const CREATE_COPY = {
   previewMeta: (mcVersion: string, loader: LoaderKind, loaderVersion: string | null) =>
     loaderVersion === null ? `${mcVersion} · ${LOADER_NAME[loader]}` : `${mcVersion} · ${LOADER_NAME[loader]} ${loaderVersion}`,
 
+  hintName: "输入名称后继续",
   hintEnter: "按",
   hintEnterAfter: "继续",
   hintEsc: "Esc 可随时关闭，已填写的内容将不会保存",
@@ -57,7 +62,6 @@ export const CREATE_COPY = {
     hint: "创建后可在实例详情中随时重命名",
     ideasLabel: "建议名称",
     ideas: ["周末生存", "建筑创造", "和朋友联机", "Mod 尝鲜", "空岛挑战"],
-    roadmap: "接下来依次选择游戏版本、加载器与封面。可随时在左侧跳回已完成的步骤。",
   },
 
   version: {
@@ -161,11 +165,11 @@ export const CREATE_COPY = {
       apiMissing: (name: string, mcVersion: string) => `${name} 暂无适配 ${mcVersion} 的版本`,
       apiNotFound: (name: string) => `Modrinth 上未找到 ${name}`,
       optifine: "同时安装 OptiFine（高清修复）",
-      /** 能装时说明装哪一版：原版单独安装，Forge 时作为 Mod 放进 mods。 */
-      optifineNote: (label: string, withForge: boolean) => (withForge ? `将安装 ${label}，作为 Mod 放入 mods 文件夹` : `将安装 ${label}`),
+      /** 能装时说明装哪一版：原版单独安装，Forge 与 NeoForge 时作为 Mod 放进 mods。 */
+      optifineNote: (label: string, asMod: boolean) => (asMod ? `将安装 ${label}，作为 Mod 放入 mods 文件夹` : `将安装 ${label}`),
       optifineNone: (mcVersion: string) => `OptiFine 暂无适配 ${mcVersion} 的正式版`,
-      optifineForgeUnsupported: (mcVersion: string) => `适配 ${mcVersion} 的 OptiFine 不支持与 Forge 一起安装`,
-      optifineForgeNewer: (forge: string) => `OptiFine 不支持 Forge ${forge}。请在「${STEP_LABEL.loaderVersion}」一步选择更新的版本`,
+      optifineLoaderUnsupported: (mcVersion: string, loader: LoaderKind) => `适配 ${mcVersion} 的 OptiFine 不支持与 ${LOADER_NAME[loader]} 一起安装`,
+      optifineLoaderNewer: (loader: LoaderKind, version: string) => `OptiFine 不支持 ${LOADER_NAME[loader]} ${version}。请在「${STEP_LABEL.loaderVersion}」一步选择更新的版本`,
       /** 组合标签里只数能装的项：1、2 项全写出来，3 项及以上写前两个加总数。 */
       performance: (names: readonly string[]) =>
         names.length === 0

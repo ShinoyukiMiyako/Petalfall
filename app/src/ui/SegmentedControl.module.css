@@ -1,10 +1,14 @@
-/* 凹槽外框：外框高 = 项高 + 2 × 内边距 + 2px 描边（md 28 + 6 + 2 = 36，sm 24 + 4 + 2 = 30） */
+/*
+ * 凹槽外框：外框高 = 项高 + 2 × 内边距 + 2px 描边（md 28 + 6 + 2 = 36，sm 24 + 4 + 2 = 30）。
+ * 宽度写明按内容收：直接放进纵向 flex 的卡片时，宽度留作 auto 会被默认的 stretch 拉满整行，选项右边空出一截凹槽
+ */
 .group {
   --segment-item-height: 28px;
   display: inline-flex;
   align-items: center;
   gap: var(--sk-space-2);
   box-sizing: border-box;
+  width: fit-content;
   max-width: 100%;
   padding: 3px;
   border: 1px solid var(--sk-line);
@@ -97,7 +101,7 @@
   scale: none;
 }
 
-/* 夜樱的 surface 与凹槽 bg-2 几乎同色，选中块改用更亮一级的底与更明显的外环 */
+/* 夜樱的 surface 比凹槽 bg-2 暗，选中块改用更亮一级的底与更明显的外环，才像浮在凹槽上 */
 :global([data-sk-mode="night"]) .thumb {
   background: var(--sk-bg-3);
   box-shadow: var(--sk-shadow-sm), 0 0 0 1px var(--sk-line-2);
@@ -121,7 +125,8 @@
 }
 
 /*
- * 计数槽按位数定宽、右对齐，位数在定宽以内变化时项不变宽，后面的项与相邻控件不被推开。
+ * 计数槽按位数定宽，位数在定宽以内变化时项不变宽，后面的项与相邻控件不被推开。
+ * 数字左对齐紧跟标签，没用上的位数留在右侧：右对齐时空位夹在标签与数字之间，数字离自己的标签与离下一项几乎一样远。
  * 1ch 取的是字体里比例数字 0 的宽，不是一位等宽数字：界面字体的 0 比等宽数字宽约一成，按位数乘 1ch 的槽放下这么多位还略有余
  */
 .count {
@@ -129,7 +134,7 @@
   color: var(--sk-text-2);
   font-size: var(--sk-fs-micro);
   font-variant-numeric: tabular-nums;
-  text-align: end;
+  text-align: start;
   transition: color var(--sk-dur-hover) var(--sk-ease);
 }
 

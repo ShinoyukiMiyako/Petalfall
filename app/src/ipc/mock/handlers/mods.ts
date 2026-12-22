@@ -204,17 +204,27 @@ let instances = seedInstances();
 
 // ---- 与 history.ts 共用的工具 ----
 
-/** 实例是否存在以实例 mock 为准；这里只保存 Mod 一侧的状态，没种过数据的实例按空 mods 目录起步。 */
 /** 能加载光影包的 Mod 的 mod_id，与后端 `SHADER_LOADER_MOD_IDS` 同一份。 */
 const SHADER_LOADER_MOD_IDS: ReadonlySet<string> = new Set(["iris", "oculus", "optifabric"]);
 
-/** 与后端同一口径：版本带着 OptiFine，或启用着能加载光影的 Mod。 */
+/**
+ * 与后端同一口径：版本带着 OptiFine，或启用着能加载光影的 Mod；Forge 与 NeoForge 会加载 mods 里的 OptiFine，也算，Fabric 不加载它。
+ * 假后端读不出 jar 的内容，OptiFine 只按描述文件里的 mod_id 认。
+ */
 function hasShaderLoader(id: string, instance: MockInstance): boolean {
   const facts = mockInstanceFacts(id);
   if (facts !== null && facts.loaders.includes("optifine")) return true;
-  return instance.files.some((f) => !f.file_name.endsWith(DISABLED_SUFFIX) && f.file_name.endsWith(".jar") && f.metadata !== null && SHADER_LOADER_MOD_IDS.has(f.metadata.mod_id));
+  const loadsOptifine = instance.loaders.includes("forge") || instance.loaders.includes("neoforge");
+  return instance.files.some(
+    (f) =>
+      !f.file_name.endsWith(DISABLED_SUFFIX) &&
+      f.file_name.endsWith(".jar") &&
+      f.metadata !== null &&
+      (SHADER_LOADER_MOD_IDS.has(f.metadata.mod_id) || (loadsOptifine && f.metadata.mod_id === "optifine")),
+  );
 }
 
+/** 实例是否存在以实例 mock 为准；这里只保存 Mod 一侧的状态，没种过数据的实例按空 mods 目录起步。 */
 export function mockInstance(versionId: unknown): MockInstance {
   const id = requireString(versionId, "versionId");
   const facts = mockInstanceFacts(id);
@@ -335,6 +345,7 @@ function parseMatchType(value: unknown): InstallableResourceType {
     case "resource_pack":
     case "shader":
     case "data_pack":
+    case "world":
       return raw;
     case "modpack":
     case "plugin":
@@ -1412,6 +1423,9 @@ export const handlers: MockHandlers = {
       } else if (type === "data_pack") {
         worldCopies = installedWorldPacks(id, newestFirst(known));
         installed = worldCopies.length === 0 ? null : worldCopies[0];
+      } else if (type === "world") {
+        // 导入后是普通存档，与后端一样认不出来自哪个工程
+        installed = null;
       } else {
         installed = installedPack(id, type, newestFirst(known));
       }

@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { planLocalFiles, type IdentifiedFile } from "./local-files";
+import { canPlaceMods, planLocalFiles, type IdentifiedFile } from "./local-files";
 
 const file = (path: string, kind: IdentifiedFile["kind"], folder: string | null = null): IdentifiedFile => ({ path, kind, folder });
+
+it("Mod 只放进不在安装中的加载器实例，保留原来的顺序", () => {
+  const instances = [
+    { status: "installing", loader: "fabric" },
+    { status: "ready", loader: "forge" },
+    { status: "ready", loader: "vanilla" },
+    { status: "ready", loader: "quilt" },
+  ] as const;
+  expect(instances.filter(canPlaceMods)).toEqual([instances[1], instances[3]]);
+});
 
 describe("planLocalFiles", () => {
   it("整合包与存档只取第一个，其余记为没处理", () => {

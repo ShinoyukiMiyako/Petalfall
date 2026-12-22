@@ -5,6 +5,8 @@ import type * as zh from "./place-copy.zh-CN";
 
 export const PLACE_COPY = {
   target: "Add to",
+  modsTitle: (count) => (count === 1 ? "Add mod" : "Add mods"),
+  noModTargets: "No instances are available. Install an instance with a mod loader first.",
   resourcePacksTitle: (count) => (count === 1 ? "Add resource pack" : "Add resource packs"),
   shadersTitle: (count) => (count === 1 ? "Add shader pack" : "Add shader packs"),
   packsTitle: "Add resource and shader packs",

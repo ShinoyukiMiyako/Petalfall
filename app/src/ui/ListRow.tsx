@@ -2,7 +2,7 @@
 // 多列可比属性且可能超过 20 行时用 Table；卡片网格用 Card。
 //
 // 行必须放在 List 里（ul / li）。两种排布：
-// - inset：放在有内边距的卡片里，行带圆角、行间 2px 微缝、无分隔线；
+// - inset：放在左右内边距不小于 10px 的卡片或弹窗里，行带圆角、行间 2px 微缝、无分隔线；行首与卡片头对齐，底色伸进内边距；
 // - flush：放在无内边距的卡片里贴边，行间 1px 分隔线。
 // 行的交互按场景自动选写法：
 // - 只有 onClick、没有尾部：整行是按钮；
@@ -258,7 +258,7 @@ export interface ListRowProps {
   progress?: ReactNode;
   size?: ListRowSize;
   selected?: boolean;
-  /** 内容失效（停用、已撤销）：前导与主体淡化，尾部操作不变。 */
+  /** 内容失效（停用、已撤销）：前导去色淡化，标题换成次级色，尾部操作不变。前导里的缩略图不用再标失效。 */
   inactive?: boolean;
   disabled?: boolean;
   /** 整行可点；在可选择的列表里不用它，选中经 List 的 onSelect 回报。 */

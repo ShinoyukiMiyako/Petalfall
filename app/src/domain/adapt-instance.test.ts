@@ -252,15 +252,15 @@ describe("实例 DTO 适配：状态", () => {
       isolated: null,
       memoryMb: null,
       isolationSetting: null,
-      settingsError: "解析 版本设置 失败: settings.json：EOF",
+      settingsError: "版本设置无法解析：settings.json：EOF",
       lastCrashAt: null,
-      lastCrashError: "解析 崩溃报告 失败: last-crash.json：格式版本为 9，当前只支持 [1, 2]",
+      lastCrashError: "崩溃报告无法解析：last-crash.json：格式版本为 9，当前只支持 [1, 2]",
     });
   });
 
   it("游玩记录读不出：时长为 null、原因带过；实例目录读不出的原因同样带过", () => {
     const unread = instanceFromDto(instanceDto("坏", { playtime_min: null, last_played_at: null, play_error: { kind: "play_records", path: "playtime.json", error: "EOF" } }), idle);
-    expect(unread).toMatchObject({ playtimeMin: null, lastPlayedAt: null, playError: "解析 游玩记录 失败: playtime.json：EOF", dirError: null });
+    expect(unread).toMatchObject({ playtimeMin: null, lastPlayedAt: null, playError: "游玩记录无法解析：playtime.json：EOF", dirError: null });
     const dir = instanceFromDto(instanceDto("目录", { mod_count: null, world_count: null, resource_pack_count: null, isolated: null, dir_error: { kind: "io", path: "mods", error: "拒绝访问" } }), idle);
     expect(dir).toMatchObject({ modCount: null, worldCount: null, resourcePackCount: null, isolated: null, dirError: "文件 IO 失败: mods：拒绝访问", playtimeMin: 0, playError: null });
   });

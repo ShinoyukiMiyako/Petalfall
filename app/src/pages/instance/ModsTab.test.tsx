@@ -17,6 +17,7 @@ import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav, useShell, type NavApi, type ShellApi } from "../../shell/shell";
 import { WindowPortProvider, browserWindowPort, type WindowDropEvent, type WindowPort } from "../../shell/window";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
+import { disposeCrashBisect } from "../../state/crash-bisect";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import { routeKey, type InstanceTab } from "../../state/route";
 import { fakeAnimate, render, stepFrames, stubMatchMedia, stubResizeObserver, stubSpanAnimations } from "../../test/dom";
@@ -26,7 +27,7 @@ import { modpackSyncStatusDto, modpackUpdateCheckDto } from "../../test/modpack-
 import type { ManagedModDto } from "../../state/queries/modpack";
 import { RemoteImageProvider, type RemoteImageResolver, type RemoteImageScope } from "../../ui/remote-image";
 import { ROW_HEIGHT } from "../../ui/Table";
-import { MODS_COPY, UPDATE_PREVIEW_COPY } from "./copy";
+import { BISECT_COPY, MODS_COPY, UPDATE_PREVIEW_COPY } from "./copy";
 import InstancePage from "./index";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -321,6 +322,7 @@ function checkResult(found: UpdateCandidate[]): ModUpdatesDto {
 }
 
 beforeEach(() => {
+  disposeCrashBisect();
   vi.useFakeTimers({ now: NOW });
   resetRecorder(ipc);
   stubMatchMedia(false);
@@ -374,6 +376,48 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+describe(MODS_COPY.bisect, () => {
+  it(MODS_COPY.vanillaTitle, async () => {
+    instances = [instanceDto(ID, { loaders: [], mod_count: 0 })];
+    await open();
+    expect(document.body.textContent).toContain(MODS_COPY.vanillaTitle);
+    expect(document.querySelector(`button[aria-label="${MODS_COPY.bisect}"]`)).toBeNull();
+  });
+
+  it(BISECT_COPY.start, async () => {
+    mods = mods.slice(0, 2);
+    await open();
+    click(button(MODS_COPY.bisect));
+    await flush();
+    expect(nav.route).toEqual({ page: "instance", id: ID, tab: "crash" });
+    expect(button(BISECT_COPY.start).getAttribute("aria-disabled")).not.toBe("true");
+  });
+
+  it(MODS_COPY.bisectRequiresMods, async () => {
+    mods = [mods[0], modDto("iris.jar.disabled", "Iris")];
+    await open();
+    const entry = button(MODS_COPY.bisect);
+    expect(entry.getAttribute("aria-disabled")).toBe("true");
+    expect(await hoverReason(entry)).toContain(MODS_COPY.bisectRequiresMods);
+    click(entry);
+    expect(nav.route).toEqual({ page: "instance", id: ID, tab: "mods" });
+  });
+
+  it(BISECT_COPY.stop, async () => {
+    mods = [];
+    ipc.overrides.set("crash_bisect_status", () => ({
+      task_id: "bisect-running", game_dir: configDto().game_dir, version_id: ID,
+      phase: "copying", copy: null, current: null, trials: [],
+    }));
+    await open();
+    click(button(MODS_COPY.bisect));
+    await flush();
+    expect(nav.route).toEqual({ page: "instance", id: ID, tab: "crash" });
+    expect(document.body.textContent).toContain(BISECT_COPY.copying);
+    expect([...document.querySelectorAll("button [data-current]")].map(textOf)).toContain(BISECT_COPY.stop);
+  });
 });
 
 describe("把 .jar 拖进 Mod 页", () => {
@@ -492,13 +536,35 @@ describe("把 .jar 拖进 Mod 页", () => {
     expect(toasts()).toEqual([["warning", DROP_COPY.modsLocked, "原版实例不加载 Mod"]]);
   });
 
-  it("实例的别的标签：不收 .jar，说明要到 Mod 页；切走之后 Mod 页也不再收", async () => {
-    await open("overview");
+  it.each<[string, Partial<InstanceDto>, string]>([
+    ["原版", { loaders: [] }, "原版实例不加载 Mod"],
+    ["正在补全", { loaders: [{ kind: "fabric", version: "0.16.10" }], activity: "repairing" }, "实例正在补全文件"],
+    ["版本信息读不出来", { loaders: [], status: "broken", mc_version: null, broken_reason: { kind: "missing_json" } }, "实例需要先修复"],
+  ])("停在%s的实例的别的标签：不提示，松开说明原因，留在这一页，不去别的实例", async (_, over, reason) => {
+    instances = [instanceDto(ID, over), instanceDto("另一个", { loaders: [{ kind: "fabric", version: "0.16.10" }] })];
+    bootOverrides(ipc, { instances, config: configDto() });
+    ipc.overrides.set("list_instances", () => instances);
+    await open("settings");
+
     dragIn(JAR);
     expect(shell.fileDropHint).toBeNull();
     await dropFiles(JAR);
+
+    expect(nav.route).toEqual({ page: "instance", id: ID, tab: "settings" });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(toasts()).toEqual([["warning", DROP_COPY.modsLocked, reason]]);
+  });
+
+  it("实例的别的标签：拖入 .jar 转交外壳选实例（不直接写进当前实例）；切走之后 Mod 页也不再直接收", async () => {
+    await open("overview");
+    dragIn(JAR);
+    expect(shell.fileDropHint).toBe("mods");
+    await dropFiles(JAR);
     expect(callsOf(ipc, "add_local_mods")).toEqual([]);
-    expect(toasts()).toEqual([["warning", DROP_COPY.jarElsewhere.title, DROP_COPY.jarElsewhere.body]]);
+    expect(nav.route.page).toBe("instance");
+    expect(dialog().textContent).toContain("添加 Mod");
+    click(button("取消", dialog()));
+    await flush();
 
     act(() => nav.go({ page: "instance", id: ID, tab: "mods" }));
     await flush();
@@ -507,13 +573,9 @@ describe("把 .jar 拖进 Mod 页", () => {
 
     act(() => nav.go({ page: "instance", id: ID, tab: "settings" }));
     await flush();
-    // 相同的通知会合并成一条，清掉才看得出这一次又提醒了
-    act(() => {
-      for (const toast of launcher.state.toasts) launcher.actions.dismissToast(toast.id);
-    });
     await dropFiles(JAR);
     expect(callsOf(ipc, "add_local_mods")).toHaveLength(1);
-    expect(toasts()).toEqual([["warning", DROP_COPY.jarElsewhere.title, DROP_COPY.jarElsewhere.body]]);
+    expect(dialog().textContent).toContain("添加 Mod");
   });
 
   it("Mod 页上拖整合包：照常去发现页导入，不被 Mod 页吃掉", async () => {
@@ -676,12 +738,22 @@ describe("工具条不随数据到达变宽", () => {
     expect(radioNames()).toEqual(["全部，4 个", "已启用，4 个", "已停用，0 个", "可更新，1 个", "不提示更新，1 个"]);
   });
 
-  it("「检查更新」与「全部更新 · N」是同一个按钮：查到更新只换文案，按两位数留宽，名称取当前这条", async () => {
+  it("「检查更新」与「全部更新 · N」是同一个按钮：查到更新只换文案，留宽到列出来的 Mod 数为止，名称取当前这条", async () => {
     const checking = deferred<ModUpdatesDto>();
     ipc.overrides.set("check_updates", () => checking.promise);
+    const listing = deferred<InstalledMod[]>();
+    ipc.overrides.set("list_mods", () => listing.promise);
     await open();
     const check = button("检查更新");
+    // 列表还没读到：不知道有几个 Mod，按两位数留
     expect(slotOf(check)).toEqual({ options: ["检查更新", "全部更新 · 99"], current: ["检查更新"] });
+    await act(async () => {
+      listing.resolve(mods);
+      await settle(20);
+    });
+    expect(slotOf(check)).toEqual({ options: ["检查更新", "全部更新 · 4"], current: ["检查更新"] });
+    // 槽直接作按钮的标签，图标才会与文案成组居中
+    expect(check.querySelector("[data-align]")?.parentElement?.parentElement).toBe(check);
 
     await act(async () => {
       checking.resolve(checkResult([candidate("sodium.jar", "Sodium", "AANobbMI", "1.0", "1.1"), candidate("handmade.jar", "Handmade", "hand", "1.0", "2.0")]));
@@ -689,7 +761,7 @@ describe("工具条不随数据到达变宽", () => {
     });
     const updateAll = button("全部更新 · 2");
     expect(updateAll).toBe(check);
-    expect(slotOf(updateAll)).toEqual({ options: ["检查更新", "全部更新 · 2", "全部更新 · 99"], current: ["全部更新 · 2"] });
+    expect(slotOf(updateAll)).toEqual({ options: ["检查更新", "全部更新 · 2", "全部更新 · 4"], current: ["全部更新 · 2"] });
   });
 
   it("批量条的「已选 N 个」按三位数留宽", async () => {
@@ -714,9 +786,26 @@ describe("工具条不随数据到达变宽", () => {
     // 吸住时它的位置随滚动变：不参与所在栈的让位
     expect(holder.hasAttribute("data-reflow-skip")).toBe(true);
   });
+
+  // 两条互换时表格不上下跳，靠的是同一行里的控件都取同一档高度
+  it("工具条与批量条里的控件都是 sm 高", async () => {
+    await open();
+    const row = () => {
+      const found = document.querySelector<HTMLElement>('[class*="toolbarRow"]');
+      if (found === null) throw new Error("没有工具条");
+      return found;
+    };
+    const sizes = () => [...row().querySelectorAll<HTMLElement>("[data-size]:not([data-size] [data-size])")].map((el) => el.dataset.size);
+    // 搜索框、筛选分段、排查、文件夹、检查更新、添加 Mod
+    expect(sizes()).toEqual(Array(6).fill("sm"));
+    click(find("checkbox", "选择 Sodium"));
+    expect(row().hasAttribute("data-batch")).toBe(true);
+    // 六个批量动作与「取消选择」
+    expect(sizes()).toEqual(Array(7).fill("sm"));
+  });
 });
 
-describe("摘要行与锁定横幅的出入场", () => {
+describe("说明行、更新进度与锁定横幅的出入场", () => {
   const RUNNING = "游戏正在运行，Mod 文件被占用。结束游戏后才能启用、停用、更新或移除。";
   const stack = (): HTMLElement => {
     const holder = document.querySelector('input[placeholder="名称、作者或文件"]')?.closest('[class*="toolbarRow"]')?.parentElement?.parentElement;
@@ -754,40 +843,44 @@ describe("摘要行与锁定横幅的出入场", () => {
     expect(bannerItem()?.hasAttribute("inert")).toBe(true);
   });
 
-  it("更新进度块随任务出现时淡入；块高按说明行行高算，与总数那一行同高", async () => {
+  it("没有另外要说的时候工具条下面就是表格；更新任务排上后进度行淡入，作为栈的一项让下面的表格卡让位", async () => {
     updates = [candidate("sodium.jar", "Sodium", "AANobbMI", "1.0", "1.1")];
     await open();
+    expect([...stack().children].map((el) => el.querySelector('[role="grid"]') !== null)).toEqual([false, true]);
+
     click(button("更新 Sodium"));
     await flush();
-    const bar = document.querySelector<HTMLElement>('[role="progressbar"]');
-    const item = bar?.closest<HTMLElement>('[class*="modTaskItem"]');
-    if (item === null || item === undefined) throw new Error("更新进度块没有出入场的包裹层");
+    const item = document.querySelector<HTMLElement>('[role="progressbar"]')?.closest('[class*="modTask"]')?.parentElement;
+    if (item === null || item === undefined) throw new Error("更新进度没有出入场的包裹层");
+    expect(item.parentElement).toBe(stack());
+    expect(textOf(item)).toBe("更新 Sodium");
     expect(item.style.opacity).not.toBe("");
     expect(Number(item.style.opacity)).toBeLessThan(1);
-    const css = readFileSync(resolve(__dirname, "instance.module.css"), "utf8");
-    const block = /\.modTask \{([^}]*)\}/.exec(css);
-    if (block === null) throw new Error("没有 .modTask 规则");
-    expect(block[1]).toContain("line-height: var(--sk-lh-caption);");
   });
 
-  it("说明的那一格常驻：列表读到之前格子就占着，读到后文字在同一格里淡入，后面的进度块不被挤动", async () => {
+  it("整合包只列出一部分 Mod 的说明等列表读到才出现，作为栈的一项淡入", async () => {
+    instances = [
+      instanceDto(ID, {
+        loaders: [{ kind: "fabric", version: "0.16.10" }],
+        mod_count: 12,
+        modpack: { platform: "modrinth", project_id: "rlc", version_id: "v1", name: "RLCraft", version: "2.9.3" },
+      }),
+    ];
     const listing = deferred<InstalledMod[]>();
     ipc.overrides.set("list_mods", () => listing.promise);
     await open();
-    const slot = document.querySelector<HTMLElement>('[class*="modSummaryText"]');
-    if (slot === null) throw new Error("列表读到之前摘要行没有说明的那一格");
-    expect(textOf(slot)).toBe("");
+    const note = () => [...stack().children].find((el) => textOf(el).startsWith("整合包「RLCraft」"));
+    expect(note()).toBeUndefined();
 
     await act(async () => {
       listing.resolve(mods);
       await settle(20);
     });
-    expect(document.querySelector('[class*="modSummaryText"]')).toBe(slot);
-    expect(textOf(slot)).toBe("已启用 4 个，停用 0 个。");
-    const note = slot.firstElementChild;
-    if (!(note instanceof HTMLElement)) throw new Error("说明不在出入场的包裹层里");
-    expect(note.style.opacity).not.toBe("");
-    expect(Number(note.style.opacity)).toBeLessThan(1);
+    const item = note();
+    if (!(item instanceof HTMLElement)) throw new Error("列表读到后没有说明");
+    expect(textOf(item)).toBe("整合包「RLCraft」共 12 个 Mod，此处列出 4 个代表。其余由整合包统一管理、随整合包版本更新。");
+    expect(item.style.opacity).not.toBe("");
+    expect(Number(item.style.opacity)).toBeLessThan(1);
   });
 });
 
@@ -2169,11 +2262,11 @@ describe("切到 Mod 页与回到前台时重读 mods 目录", () => {
     await flush();
   };
 
-  /** 摘要行的总数。 */
+  /** 筛选分段「全部」的计数。 */
   function total(): number {
-    const el = document.querySelector('[class*="modTotal"] b');
-    if (el === null) throw new Error("摘要行没有总数");
-    return Number(textOf(el));
+    const all = [...document.querySelectorAll('[role="radio"]')].map(nameOf).find((name) => name.startsWith("全部，"));
+    if (all === undefined) throw new Error("筛选分段没有「全部」的计数");
+    return Number.parseInt(all.slice("全部，".length), 10);
   }
 
   /** 标签条上 Mod 标签的角标：读实例摘要，不读列表。 */

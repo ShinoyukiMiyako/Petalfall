@@ -1,6 +1,6 @@
 // 英文界面上按类型、数量挑句子的地方。
 import { expect, it } from "vitest";
-import { DETAIL_COPY, IMPORT_COPY, INSTALL_COPY, MODPACK_COPY, SEARCH_COPY, ZH_COPY } from "./copy";
+import { CARD_COPY, DETAIL_COPY, IMPORT_COPY, INSTALL_COPY, MODPACK_COPY, SEARCH_COPY, ZH_COPY } from "./copy";
 import { gameVersionSummary } from "./versions";
 import { showsZhName } from "./zh-names";
 
@@ -30,5 +30,7 @@ it("版本行的摘要写出没列出的还有几个，读屏名与列举都用�
   expect(gameVersionSummary(["1.19.2", "1.20.1", "1.20.6", "1.21.1", "1.18.2"], null)).toBe("1.19.2, 1.20.1, 1.20.6, and 2 more");
   expect(gameVersionSummary(["1.19.2", "1.21.1"], null)).toBe("1.19.2, 1.21.1");
   expect(DETAIL_COPY.loaderList(["Fabric", "Quilt"])).toBe("Fabric, Quilt");
+  expect(CARD_COPY.loaders(["Fabric", "Quilt"])).toBe("Supports Fabric, Quilt");
+  expect(CARD_COPY.loadersMore("Fabric", 3)).toBe("Fabric and 2 more");
   expect(INSTALL_COPY.targetLabel("Survival", INSTALL_COPY.verdict.maybe, INSTALL_COPY.viaConnector)).toBe("Survival, Might work, Runs through Sinytra Connector and might not work properly");
 });

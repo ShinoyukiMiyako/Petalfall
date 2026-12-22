@@ -1,0 +1,527 @@
+.tabBar {
+  scroll-margin-top: var(--sk-space-4);
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-gap);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-gap);
+}
+
+/* ---- 工具栏与统计行 ---- */
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sk-space-12);
+}
+
+.toolbarLeft,
+.toolbarRight {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-8);
+}
+
+.filterSelect {
+  width: 210px;
+}
+
+.searchInput {
+  width: 280px;
+  max-width: 100%;
+}
+
+.summaryText {
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 共用截图文件夹：开着时按钮文字换成强调色，收起浮层也看得出 */
+.sharedOn {
+  color: var(--sk-accent-strong);
+}
+
+.sharedPanel {
+  padding: 0 var(--sk-space-16);
+}
+
+.errorBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+}
+
+.errorTitle {
+  font-weight: var(--sk-w-medium);
+}
+
+.errorDetail {
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+/* ---- 截图时间轴与画廊卡片 ---- */
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-8);
+}
+
+.virtualTimeline {
+  position: relative;
+  width: 100%;
+}
+
+.virtualRow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+}
+
+.dayHeader {
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--sk-space-8);
+  height: 100%;
+  padding-bottom: var(--sk-space-8);
+}
+
+.dayHeader[data-next-day] {
+  padding-top: var(--sk-space-12);
+}
+
+.dayTitle {
+  margin: 0;
+  color: var(--sk-text);
+  font-size: var(--sk-fs-section);
+  line-height: var(--sk-lh-section);
+  font-weight: var(--sk-w-title);
+}
+
+.dayCount {
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.shotRow {
+  display: flex;
+  gap: var(--sk-space-8);
+}
+
+.shotCard {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  box-sizing: border-box;
+  border: 1px solid var(--sk-line);
+  border-radius: var(--sk-r);
+  background: var(--sk-bg-2);
+  transition: transform var(--sk-spring-tap-dur) var(--sk-spring-tap);
+}
+
+.shotCard:hover {
+  border-color: var(--sk-line-2);
+}
+
+.shotCard[data-selected] {
+  border-color: var(--sk-accent);
+  box-shadow: var(--sk-focus);
+}
+
+.shotHit {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  outline: none;
+}
+
+.shotHit:focus-visible {
+  box-shadow: var(--sk-focus);
+}
+
+.shotOverlay {
+  position: absolute;
+  inset: auto 0 0 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--sk-space-8);
+  padding: var(--sk-space-20) var(--sk-space-10) var(--sk-space-8);
+  background: var(--sk-shade-bottom);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--sk-dur-out) var(--sk-ease-out);
+}
+
+.shotHit:has([data-view="image"]) .shotOverlay,
+.shotCard:hover .shotOverlay,
+.shotCard:focus-within .shotOverlay {
+  opacity: 1;
+}
+
+.shotMeta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+  min-width: 0;
+}
+
+.shotOwner {
+  overflow: hidden;
+  color: var(--sk-on-media);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  font-weight: var(--sk-w-medium);
+  text-overflow: ellipsis;
+  text-shadow: var(--sk-media-text-shadow);
+  white-space: nowrap;
+}
+
+.shotName {
+  overflow: hidden;
+  color: var(--sk-on-media-2);
+  font-family: var(--sk-mono);
+  font-size: var(--sk-fs-mono-sm);
+  line-height: var(--sk-lh-mono-sm);
+  text-overflow: ellipsis;
+  text-shadow: var(--sk-media-text-shadow);
+  white-space: nowrap;
+}
+
+/* 柔色调标签的底是给浅色卡片用的半透明色，压在底部渐变上字与底分不开：换媒体文字色，自带深色底 */
+.shotOverlay .shotShared {
+  background: var(--sk-media-ink);
+  color: var(--sk-on-media);
+}
+
+.shotQuickActions {
+  position: absolute;
+  top: var(--sk-space-8);
+  right: var(--sk-space-8);
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-4);
+  padding: var(--sk-space-2);
+  border: 1px solid var(--sk-line);
+  border-radius: var(--sk-r-sm);
+  background: var(--sk-card);
+  box-shadow: var(--sk-shadow-sm);
+  opacity: 0;
+  transition: opacity var(--sk-dur-hover) var(--sk-ease);
+}
+
+.shotCard:hover .shotQuickActions,
+.shotCard:focus-within .shotQuickActions {
+  opacity: 1;
+}
+
+.shotCheckWrap {
+  position: absolute;
+  top: var(--sk-space-8);
+  left: var(--sk-space-8);
+  display: grid;
+  place-items: center;
+  padding: var(--sk-space-4);
+  border-radius: var(--sk-r-xs);
+  background: var(--sk-card);
+  box-shadow: var(--sk-shadow-sm);
+}
+
+/* ---- 截图大图预览弹窗 ---- */
+.viewerStage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 360px;
+  padding: var(--sk-space-12);
+  border-radius: var(--sk-r);
+  background: var(--sk-media-ink);
+  overflow: hidden;
+}
+
+.viewerNavPrev,
+.viewerNavNext {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  border-radius: var(--sk-r-pill);
+  background: var(--sk-card);
+  box-shadow: var(--sk-shadow-sm);
+}
+
+.viewerNavPrev {
+  left: var(--sk-space-12);
+}
+
+.viewerNavNext {
+  right: var(--sk-space-12);
+}
+
+.viewerMetaRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sk-space-10);
+  margin-top: var(--sk-space-12);
+}
+
+.viewerFacts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-8);
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+.viewerOwners {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-6);
+}
+
+.viewerFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sk-space-8);
+  width: 100%;
+}
+
+.viewerFooterGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-8);
+}
+
+/* ---- 资源包与光影列表 ---- */
+/* 列表行的元信息默认单行裁切；这里放的是可点的实例标签，裁切会切掉焦点环，标签多时还要能折行 */
+.packItem :has(> .packMeta) {
+  overflow: visible;
+}
+
+/* 上下留白写在内容上：平时不超过行的最小高，标签折行把行撑高时不贴边 */
+.packTitleRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  padding-top: var(--sk-space-8);
+}
+
+/* 说明按一枚实例标签的高度排，标签折行时说明与第一行标签对齐，不落到几行标签的中间 */
+.packMeta {
+  --pack-chip-height: 30px;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sk-space-10);
+  padding: var(--sk-space-2) 0 var(--sk-space-8);
+}
+
+.packName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.packSize {
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.packDesc {
+  min-width: 0;
+  overflow: hidden;
+  line-height: var(--pack-chip-height);
+  text-overflow: ellipsis;
+}
+
+/* 标签先占满自己要的宽度，说明用剩下的、放不下就省略；标签至多占七成，再多折行，说明不会被挤没 */
+.mountsRow {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-6);
+  min-height: var(--pack-chip-height);
+  max-width: 70%;
+}
+
+.mountsRow:only-child {
+  max-width: 100%;
+}
+
+.mountChip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-6);
+  max-width: 100%;
+  padding: var(--sk-space-2) var(--sk-space-8) var(--sk-space-2) var(--sk-space-4);
+  border: 1px solid var(--sk-line);
+  border-radius: var(--sk-r-pill);
+  background: var(--sk-bg-2);
+  color: var(--sk-text);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  cursor: pointer;
+  transition:
+    border-color var(--sk-dur-hover) var(--sk-ease),
+    background-color var(--sk-dur-hover) var(--sk-ease);
+}
+
+.mountChip:hover {
+  border-color: var(--sk-accent-line);
+  background: var(--sk-accent-soft);
+}
+
+.mountChip:focus-visible {
+  outline: none;
+  box-shadow: var(--sk-focus);
+}
+
+.mountChip[data-active] {
+  border-color: var(--sk-ok);
+  background: var(--sk-ok-soft);
+}
+
+.mountName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mountSub {
+  flex: none;
+  color: var(--sk-text-2);
+}
+
+/* 与说明同在一行，垫一层底与说明分开，占实例标签的位置 */
+.unmountedNote {
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  padding: var(--sk-space-2) var(--sk-space-8);
+  border-radius: var(--sk-r-pill);
+  background: var(--sk-bg-2);
+}
+
+.packActions {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+}
+
+/* ---- 挂载与移除弹窗 ---- */
+.modalBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-14);
+}
+
+.modalHint {
+  margin: 0;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+.modalSectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sk-space-8);
+}
+
+.modalSectionTitle {
+  color: var(--sk-text);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  font-weight: var(--sk-w-medium);
+}
+
+.modalSectionLabel {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+.modalSectionCount {
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.modalSectionButtons {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-4);
+}
+
+/* 共用游戏目录的说明写明勾选联动与不能改的原因，折行显示全文；列表行的说明位默认单行省略 */
+.sharedNote {
+  white-space: normal;
+}
+
+.modalFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sk-space-8);
+}
+
+/* ---- 骨架屏 ---- */
+.shotSkeletonGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sk-space-10);
+}
+
+/* 与列表行同高、同内边距、同行距，读到后列表不跳 */
+.packSkeletonList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+}
+
+.packSkeletonRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-12);
+  min-height: 72px;
+  padding: 0 var(--sk-space-10);
+}
+
+:global([data-sk-tier="compact"]) .shotSkeletonGrid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+:global([data-sk-reduced]) .shotCard {
+  transition: border-color var(--sk-dur-hover) var(--sk-ease);
+}

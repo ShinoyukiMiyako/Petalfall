@@ -109,6 +109,7 @@ pub mod plugin_revocation;
 pub mod plugins;
 pub mod reattach;
 pub mod redact;
+pub mod resource_hub;
 pub mod resources;
 pub mod revocation;
 pub mod screenshots;
@@ -180,7 +181,8 @@ pub use foreign::{
     SettingsSource, UnsupportedComponent,
 };
 pub use game_settings::{
-    KeysFit, SettingsApplied, SettingsBackupInfo, SettingsPart, SettingsSharePlan, SettingsTarget,
+    GraphicsBackend, KeysFit, SettingsApplied, SettingsBackupInfo, SettingsPart, SettingsSharePlan,
+    SettingsTarget,
 };
 pub use history::{History, HistoryEvent, HistoryStore, RollbackBlock, RollbackCheck};
 pub use install::{InstallOutcome, LoaderChoice};
@@ -293,7 +295,7 @@ pub use petalfall_auth::{
     AccountCredentials, AccountStatus, CapeRef, MicrosoftCredentials, MinecraftProfile, OwnedCape,
     ProfileTextures, SkinModel, SkinRef, YggdrasilCredentials,
 };
-pub use petalfall_install::{ForgeFit, LoaderSummary, OptiFineBuild, VanillaSummary};
+pub use petalfall_install::{LoaderFit, LoaderSummary, OptiFineBuild, VanillaSummary};
 pub use petalfall_instance::{
     BackupKind, BrokenReason, BrokenVersion, DiscoveredVersion, FileFault, IsolationPolicy,
     VersionScan, WorldScope,

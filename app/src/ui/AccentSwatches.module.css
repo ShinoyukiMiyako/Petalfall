@@ -97,3 +97,17 @@
   line-height: var(--sk-lh-small);
   font-weight: var(--sk-w-medium);
 }
+
+/* 紧凑档：一行小色块，名称在色块右边 */
+.swatches[data-compact] .card {
+  flex-direction: row;
+  justify-content: center;
+  padding: var(--sk-space-8) var(--sk-space-10);
+  border-radius: var(--sk-r);
+}
+
+.swatches[data-compact] .swatch {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}

@@ -19,7 +19,7 @@ import { useMounted } from "../../lib/useMounted";
 import { capsuleSwap, fade, springs } from "../../lib/motion";
 import { cx } from "../../lib/util";
 import { useNav } from "../../shell/shell";
-import { useNow } from "../../state/launcher";
+import { useRunningNow } from "../../state/launcher";
 import { reimportRoute } from "../../state/route";
 import { modpackTaskOp, progressTrack, type ModpackTaskOp } from "../../state/tasks";
 import { Button } from "../../ui/Button";
@@ -232,8 +232,8 @@ function LoadingStatus({ view, entry }: { view: Extract<LaunchView, { kind: "loa
 }
 
 function RunningStatus({ view, entry }: { view: Extract<LaunchView, { kind: "running" }>; entry: LaunchEntry }) {
-  const now = useNow(1000);
   const since = view.session.runningSince;
+  const now = useRunningNow(since);
   if (since === null) throw new Error("running 会话缺少运行起点");
   const stopping = entry.stopping;
   return (

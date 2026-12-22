@@ -76,6 +76,7 @@ const EXTENSION: Readonly<Record<DiscoverableType, (platform: PlatformId) => str
   resource_pack: () => "zip",
   shader: () => "zip",
   data_pack: () => "zip",
+  world: () => "zip",
 };
 
 function downloadUrl(platform: PlatformId, projectId: string, versionId: string, fileName: string): string {
@@ -400,6 +401,53 @@ function seed(): MockProject[] {
         ]),
       ],
     },
+    // 地图只有 CurseForge 有
+    {
+      title: "SkyBlock",
+      description: "从一座漂浮的小岛开始的生存挑战",
+      author: "Noobcrew",
+      hue: 205,
+      categories: [],
+      resourceType: "world",
+      datePublished: "2018-05-02T00:00:00Z",
+      dateModified: "2026-04-18T00:00:00Z",
+      sources: [
+        source("world", "SkyBlock", "curseforge", "292331", "skyblock", 3_200_000, null, [
+          { id: "6418803", number: "4.1", date: "2026-04-18T00:00:00Z", game: ["1.21.1", "1.20.1"], size: 5_242_880 },
+          { id: "5120447", number: "4.0", date: "2024-02-11T00:00:00Z", game: ["1.20.1"], size: 5_033_164 },
+        ]),
+      ],
+    },
+    {
+      title: "Parkour Spiral",
+      description: "沿巨型螺旋塔一路向上的跑酷地图",
+      author: "Hielke",
+      hue: 330,
+      categories: [],
+      resourceType: "world",
+      datePublished: "2016-07-30T00:00:00Z",
+      dateModified: "2025-12-03T00:00:00Z",
+      sources: [
+        source("world", "Parkour Spiral", "curseforge", "247563", "parkour-spiral", 1_850_000, null, [
+          { id: "6093217", number: "2.3", date: "2025-12-03T00:00:00Z", game: ["1.21.1"], size: 18_874_368 },
+        ]),
+      ],
+    },
+    {
+      title: "Diversity",
+      description: "集解谜、跑酷与生存于一体的综合地图",
+      author: "qmagnet",
+      hue: 55,
+      categories: [],
+      resourceType: "world",
+      datePublished: "2017-03-15T00:00:00Z",
+      dateModified: "2024-08-09T00:00:00Z",
+      sources: [
+        source("world", "Diversity", "curseforge", "261945", "diversity", 940_000, null, [
+          { id: "5561208", number: "3.2", date: "2024-08-09T00:00:00Z", game: ["1.20.1"], size: 62_914_560 },
+        ]),
+      ],
+    },
   ];
 }
 
@@ -507,6 +555,7 @@ function zhKindOf(type: DiscoverableType): ZhKind | null {
       return "modpack";
     case "resource_pack":
     case "shader":
+    case "world":
       return null;
   }
 }

@@ -27,6 +27,10 @@
   white-space: normal;
 }
 
+.bubble[data-pass-through] {
+  pointer-events: none;
+}
+
 .sub {
   display: flex;
   align-items: center;

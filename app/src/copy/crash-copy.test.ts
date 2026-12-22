@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { memoryCapMb, memoryLowerTarget, memoryTarget, javaMajorFromDetail, isHeapReserveFailure, requiresLoaderVersion } from "../domain/rules";
+import { hasGraphicsApi, memoryCapMb, memoryLowerTarget, memoryTarget, javaMajorFromDetail, isHeapReserveFailure, requiresLoaderVersion } from "../domain/rules";
 import type { ExitCodeNoteDto } from "../ipc/diagnostics";
 import { APP_NAME } from "../lib/app-info";
 import { CRASH_PAGE_COPY, OVERVIEW_COPY } from "../pages/instance/copy";
@@ -12,7 +12,9 @@ import {
   crashClueLine,
   EXIT_CODE_COPY,
   isForgeBuiltinProvider,
+  isJvmWarning,
   joinCrashLabels,
+  jvmWarningCopy,
   LAUNCH_WARNING,
   LAUNCH_WARNING_CODES,
   launchWarningCopy,
@@ -20,7 +22,7 @@ import {
   type CrashExplainContext,
 } from "./flows";
 
-const BLANK: CrashExplainContext = { detail: null, currentJava: null, requiredJava: null, maxMemoryMb: null, exitCode: null, exitNote: null };
+const BLANK: CrashExplainContext = { detail: null, currentJava: null, requiredJava: null, maxMemoryMb: null, exitCode: null, exitNote: null, graphicsApi: false };
 
 const ACCESS_VIOLATION: ExitCodeNoteDto = { code: -1073741819, hex: "0xC0000005", kind: "access_violation", summary: "访问冲突" };
 const STACK_OVERRUN: ExitCodeNoteDto = { code: -1073740791, hex: "0xC0000409", kind: "stack_buffer_overrun", summary: "紧急中止" };
@@ -49,7 +51,7 @@ describe("崩溃诊断文案", () => {
       "进程异常退出",
     ]);
     expect(CRASH_CATEGORY.out_of_memory.title).toBe("游戏内存不足");
-    expect(CRASH_CATEGORY.graphics_driver.title).toBe("显卡驱动或 OpenGL 不可用");
+    expect(CRASH_CATEGORY.graphics_driver.title).toBe("显卡驱动或图形 API 不可用");
     expect(CRASH_CATEGORY.missing_language_provider.title).toBe("Mod 需要的语言支持库未安装");
     expect(CRASH_CATEGORY.game_version_mismatch.title).toBe("Mod 要求其他游戏或加载器版本");
     expect(CRASH_CATEGORY.optifine_incompatible.title).toBe("OptiFine 与当前加载器不兼容");
@@ -73,9 +75,9 @@ describe("崩溃诊断文案", () => {
     expect(CRASH_CATEGORY.native_crash.explain({ ...BLANK, detail: "0xC0000005", exitCode: ACCESS_VIOLATION.code, exitNote: ACCESS_VIOLATION })).toMatch(/^退出码 0xC0000005（访问冲突）/);
   });
 
-  it("JVM 参数被拒：点名那个参数，指向实例设置", () => {
-    expect(CRASH_CATEGORY.jvm_args_invalid.explain({ ...BLANK, detail: "NotARealFlag" })).toBe("日志指向 JVM 参数 NotARealFlag。Java 无法识别该参数，未能启动。请在实例设置中更正或删除该参数后重试。");
-    expect(CRASH_CATEGORY.jvm_args_invalid.explain(BLANK)).toContain("实例设置");
+  it("JVM 参数被拒：点名那个参数；写在哪一处由一键尝试说，这里不提实例设置", () => {
+    expect(CRASH_CATEGORY.jvm_args_invalid.explain({ ...BLANK, detail: "NotARealFlag" })).toBe("日志指向 JVM 参数 NotARealFlag。Java 无法识别该参数，未能启动。请更正或删除该参数后重试。");
+    expect(CRASH_CATEGORY.jvm_args_invalid.explain(BLANK)).toBe("日志指向自定义的 JVM 参数，Java 未能启动。请更正或删除有误的参数后重试。");
   });
 
   it("未知类别直接抛错，不回落成「未知原因」", () => {
@@ -106,12 +108,40 @@ describe("崩溃诊断文案", () => {
     expect(CRASH_CATEGORY.dependency_version_mismatch.explain({ ...BLANK, detail: "fabric-api" })).toBe("日志指向 fabric-api 已安装，但版本不匹配。");
     expect(CRASH_CATEGORY.dependency_version_mismatch.explain(BLANK)).toBe("日志中有前置 Mod 已安装，但版本不匹配。");
     expect(CRASH_CATEGORY.optifine_incompatible.explain({ ...BLANK, detail: "OptiFine_1.20.1_HD_U_I6" })).toBe(
-      "日志指向 OptiFine 与此实例的加载器版本不匹配。OptiFine 只支持特定版本的 Forge，在 Fabric 与 Quilt 上还需额外安装转接 Mod。",
+      "日志指向 OptiFine 与此实例的加载器版本不匹配。OptiFine 只支持特定版本的 Forge 与 NeoForge，在 Fabric 与 Quilt 上还需额外安装转接 Mod。",
     );
     expect(CRASH_CATEGORY.intel_graphics_driver.explain({ ...BLANK, detail: "ig9icd64.dll" })).toBe(
       "日志指向 Intel 集成显卡的驱动文件 ig9icd64.dll。请先更新驱动，再尝试让游戏改用独立显卡。",
     );
     expect(CRASH_CATEGORY.intel_graphics_driver.explain(BLANK)).toBe("日志指向 Intel 集成显卡的驱动。请先更新驱动，再尝试让游戏改用独立显卡。");
+  });
+
+  it("显卡类线索：能选图形 API 的版本改为建议换成 OpenGL 并写明位置，更早的版本照旧先更新驱动", () => {
+    const OPENGL = "请将图形 API 改为 OpenGL 后重试，该设置位于游戏内的「选项 → 视频设置 → 图形 API」。仍然崩溃时，请更新显卡驱动。";
+    const intel = CRASH_CATEGORY.intel_graphics_driver.explain;
+    expect(intel({ ...BLANK, detail: "igvk64.dll", graphicsApi: true })).toBe(`日志指向 Intel 集成显卡的驱动文件 igvk64.dll。${OPENGL}`);
+    expect(intel({ ...BLANK, graphicsApi: true })).toBe(`日志指向 Intel 集成显卡的驱动。${OPENGL}`);
+    const graphics = CRASH_CATEGORY.graphics_driver.explain;
+    expect(graphics({ ...BLANK, detail: "amdvlk64.dll", graphicsApi: true })).toBe(`日志指向显卡的驱动文件 amdvlk64.dll。${OPENGL}`);
+    expect(graphics({ ...BLANK, graphicsApi: true })).toBe(`游戏未能创建窗口，多见于显卡驱动过旧，或游戏运行在集成显卡上。${OPENGL}`);
+    expect(graphics({ ...BLANK, detail: "amdvlk64.dll" })).toBe("日志指向显卡的驱动文件 amdvlk64.dll。请先更新驱动，再尝试让游戏改用独立显卡。");
+    expect(graphics(BLANK)).toBe("游戏未能创建窗口，多见于显卡驱动过旧，或游戏运行在集成显卡上。");
+  });
+
+  it("崩在只实现 OpenGL 的驱动里时不建议改用 OpenGL；崩在 NVIDIA 驱动里时不建议改用独立显卡", () => {
+    const intel = CRASH_CATEGORY.intel_graphics_driver.explain;
+    const graphics = CRASH_CATEGORY.graphics_driver.explain;
+    for (const graphicsApi of [true, false]) {
+      expect(intel({ ...BLANK, detail: "igxelpicd64.dll", graphicsApi })).toBe("日志指向 Intel 集成显卡的驱动文件 igxelpicd64.dll。请先更新驱动，再尝试让游戏改用独立显卡。");
+      expect(graphics({ ...BLANK, detail: "atio6axx.dll", graphicsApi })).toBe("日志指向显卡的驱动文件 atio6axx.dll。请先更新驱动，再尝试让游戏改用独立显卡。");
+    }
+    expect(graphics({ ...BLANK, detail: "nvoglv64.dll" })).toBe("日志指向 NVIDIA 显卡的驱动文件 nvoglv64.dll。请更新显卡驱动后重试。");
+    expect(graphics({ ...BLANK, detail: "nvoglv64.dll", graphicsApi: true })).toContain("请将图形 API 改为 OpenGL 后重试");
+  });
+
+  it("26.2 起才能选图形 API，含它的快照与预发布版；读不出版本或认不出的版本号不算", () => {
+    for (const version of ["26.2", "26.2-snapshot-1", "26.2-rc1", "26.2.1", "26.3", "26.4", "26.10", "27.1"]) expect(hasGraphicsApi(version), version).toBe(true);
+    for (const version of ["26.1", "26.1.2", "25w41a", "1.21.11", "1.26.2", "b1.7.3", null]) expect(hasGraphicsApi(version), String(version)).toBe(false);
   });
 
   it("进程异常退出：按退出码说明写出十六进制与短语；缺说明或与退出码对不上时抛错", () => {
@@ -218,6 +248,21 @@ describe("启动提醒", () => {
       title: "自动分配的内存可能不足",
       body: "此实例预计所需的内存超过本机可分配的上限，或启动时空闲内存少于分配量。内存紧张时可能出现卡顿或崩溃。请关闭部分程序或减少 Mod。如使用 32 位 Java，请更换为 64 位。",
       action: { kind: "instance_settings", label: "打开实例设置" },
+    });
+  });
+
+  it("JVM 参数的提醒按参数写在哪补位置、换动作；写在实例里照旧", () => {
+    expect(LAUNCH_WARNING_CODES.filter(isJvmWarning)).toEqual(["jvm_memory_unit", "jvm_min_over_max", "jvm_max_too_low"]);
+    const instance = { kind: "instance_settings", label: "打开实例设置" };
+    const global = { kind: "global_settings", label: "全局设置" };
+    expect(jvmWarningCopy("jvm_min_over_max", "instance")).toEqual({ body: "JVM 参数中 -Xms 大于 -Xmx，Java 将拒绝启动。", actions: [instance] });
+    expect(jvmWarningCopy("jvm_min_over_max", "global")).toEqual({
+      body: "JVM 参数中 -Xms 大于 -Xmx，Java 将拒绝启动。有误的参数位于「设置 · 游戏」的全局 JVM 参数中。",
+      actions: [global],
+    });
+    expect(jvmWarningCopy("jvm_min_over_max", "both")).toEqual({
+      body: "JVM 参数中 -Xms 大于 -Xmx，Java 将拒绝启动。请检查实例设置与「设置 · 游戏」中的 JVM 参数。",
+      actions: [instance, global],
     });
   });
 

@@ -12,7 +12,7 @@ import * as zhTW from "./session.zh-TW";
 const COPY = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
 
 export const { PHASE_LABEL, STOPPED_LABEL, LAUNCH_STAGES, AVATAR_LINE, APP_NOT_APPROVED, MSA_CLIENT_ID_MISSING } = COPY;
-const { ADMISSION_REASON, SENTENCE_END, FIX_LABEL, FAILURE_TOAST_LABEL, LAUNCH_FAILURE, LAUNCH_WARNING_ACTION_LABEL, LAUNCH_WARNING_TEXT } = COPY;
+const { ADMISSION_REASON, SENTENCE_END, FIX_LABEL, FAILURE_TOAST_LABEL, LAUNCH_FAILURE, LAUNCH_WARNING_ACTION_LABEL, LAUNCH_WARNING_TEXT, JVM_WARNING_PLACED } = COPY;
 
 // ---------------------------------------------------------------- 启动会话
 
@@ -279,14 +279,19 @@ export const LAUNCH_WARNING_CODES = [
 
 /**
  * 提醒上的动作：更换游戏目录去设置的「游戏」分区，重命名实例在头图就地改名，管理账户去账户页，打开实例设置切到实例的「设置」标签，
- * 查看 Mod 切到实例的 Mod 标签，补全游戏文件直接开始补全。
+ * 全局设置去设置的「游戏」分区，查看 Mod 切到实例的 Mod 标签，补全游戏文件直接开始补全。
  */
-export type LaunchWarningActionKind = "change_game_dir" | "rename_instance" | "manage_accounts" | "instance_settings" | "open_mods" | "repair_instance";
+export type LaunchWarningActionKind = "change_game_dir" | "rename_instance" | "manage_accounts" | "instance_settings" | "global_settings" | "open_mods" | "repair_instance";
+
+export interface LaunchWarningAction {
+  kind: LaunchWarningActionKind;
+  label: string;
+}
 
 export interface LaunchWarningCopy {
   title: string;
   body: string;
-  action: { kind: LaunchWarningActionKind; label: string };
+  action: LaunchWarningAction;
 }
 
 const WARNING_ACTION_LABEL: Readonly<Record<LaunchWarningActionKind, string>> = { ...LAUNCH_WARNING_ACTION_LABEL, instance_settings: CRASH_COPY.openInstanceSettings };
@@ -317,4 +322,29 @@ export const LAUNCH_WARNING: Readonly<Record<LaunchWarningCode, LaunchWarningCop
 export function launchWarningCopy(code: string): LaunchWarningCopy {
   if (!(LAUNCH_WARNING_CODES as readonly string[]).includes(code)) throw new Error(`未知的启动提醒：${code}`);
   return LAUNCH_WARNING[code as LaunchWarningCode];
+}
+
+/** 说的是 JVM 参数的提醒：后端检查的是全局参数接上实例参数的一整串，提醒里不带它写在哪一处。 */
+const JVM_WARNING_CODES = ["jvm_memory_unit", "jvm_min_over_max", "jvm_max_too_low"] as const satisfies readonly LaunchWarningCode[];
+export type JvmWarningCode = (typeof JVM_WARNING_CODES)[number];
+
+export function isJvmWarning(code: LaunchWarningCode): code is JvmWarningCode {
+  return (JVM_WARNING_CODES as readonly LaunchWarningCode[]).includes(code);
+}
+
+/** 有问题的 JVM 参数写在哪：实例设置、「设置 · 游戏」的全局参数；两处都有或分不清时为 both。 */
+export type JvmArgsPlace = "instance" | "global" | "both";
+
+/** JVM 参数的提醒按出处补一句位置、换动作；写在实例里时就是提醒本来的说法。 */
+export function jvmWarningCopy(code: JvmWarningCode, place: JvmArgsPlace): { body: string; actions: readonly LaunchWarningAction[] } {
+  const { body, action } = LAUNCH_WARNING[code];
+  const globalSettings: LaunchWarningAction = { kind: "global_settings", label: WARNING_ACTION_LABEL.global_settings };
+  switch (place) {
+    case "instance":
+      return { body, actions: [action] };
+    case "global":
+      return { body: JVM_WARNING_PLACED.global(body), actions: [globalSettings] };
+    case "both":
+      return { body: JVM_WARNING_PLACED.both(body), actions: [action, globalSettings] };
+  }
 }

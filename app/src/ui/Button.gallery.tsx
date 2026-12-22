@@ -1,6 +1,7 @@
 import type { GalleryEntry } from "../dev/gallery-types";
 import { GalleryRow } from "../dev/GalleryKit";
 import { Button, type ButtonVariant, type ControlSize } from "./Button";
+import { LabelSlot } from "./LabelSlot";
 
 const VARIANTS: { variant: ButtonVariant; label: string }[] = [
   { variant: "primary", label: "新建实例" },
@@ -10,6 +11,8 @@ const VARIANTS: { variant: ButtonVariant; label: string }[] = [
 ];
 
 const SIZES: ControlSize[] = ["sm", "md", "lg"];
+
+const UPDATE_LABELS = ["检查更新", "全部更新 · 3", "全部更新 · 99"] as const;
 
 export const gallery: GalleryEntry = {
   title: "Button",
@@ -63,9 +66,24 @@ export const gallery: GalleryEntry = {
           </Button>
         ))}
       </GalleryRow>
+      {SIZES.map((size) => (
+        <GalleryRow key={size} label={`图标加会换的文案 · ${size}`}>
+          {UPDATE_LABELS.map((label) => (
+            <Button key={label} size={size} icon="refresh">
+              <LabelSlot current={label} options={UPDATE_LABELS} />
+            </Button>
+          ))}
+          <Button size={size} icon="refresh" loading>
+            <LabelSlot current={UPDATE_LABELS[0]} options={UPDATE_LABELS} />
+          </Button>
+        </GalleryRow>
+      ))}
       <GalleryRow label="撑满">
         <Button variant="primary" size="lg" block>
           登录
+        </Button>
+        <Button icon="refresh" block>
+          <LabelSlot current={UPDATE_LABELS[0]} options={UPDATE_LABELS} />
         </Button>
       </GalleryRow>
     </>

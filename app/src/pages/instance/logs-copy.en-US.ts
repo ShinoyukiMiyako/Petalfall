@@ -17,6 +17,7 @@ const otherFiles = (n: number) => (n === 2 ? "1 other file" : `${n - 1} other fi
 
 export const LOGS_COPY = {
   consoleTitle: "Launch log",
+  exportHint: "Exports this instance's redacted logs, crash reports, and mod list regardless of the current filters. Review the contents before sharing.",
   live: (phase) => `Live · ${phase}`,
   sessionEnded: "This session · Ended",
   lastLaunch: (relative) => `Last launch · ${relative}`,
@@ -25,6 +26,7 @@ export const LOGS_COPY = {
   noLatestRecord: "No log found for the last launch",
   levelFilter: "Filter by level",
   sourceFilter: "Filter by source",
+  wrapSaveFailed: "Couldn't save “Wrap lines”",
   noLinesForFilter: "No log lines match the current filters",
   emptyTitle: "No log yet",
   emptyBody: "Once the game starts, its output appears here in real time. The full log is kept after the game exits.",
@@ -91,6 +93,7 @@ export const CRASH_PAGE_COPY = {
   matchedLineIn: (source, line) => `Matched log line · ${source}, line ${line}`,
   exitCodeLine: (code, hex) => `Exit code ${code} (${hex})`,
   scannedTitle: "Files scanned",
+  scannedToggle: (n) => (n === 1 ? "1 file scanned" : `${n} files scanned`),
   copyScannedPath: "Copy path",
   warningsTitle: "Warnings from this launch",
 
@@ -112,9 +115,14 @@ export const CRASH_PAGE_COPY = {
   enabledToast: (names) => `Enabled ${names.join(", ")}`,
   memoryDone: (mb) => `Set to ${formatMemory(mb)}. Takes effect at next launch`,
   memoryInJvmArgsNote: "Maximum memory is set by -Xmx in the JVM arguments, not the memory setting",
+  memoryInGlobalArgsNote: `The additional JVM arguments in Settings > ${SETTINGS_SECTION_LABEL.game} include -Xmx, so the memory setting has no effect`,
   java64Done: "Java is now selected automatically. Takes effect at next launch",
   java64Note: "32-bit Java was used, which can't allocate this much memory",
-  jvmArgsNote: "Fix or remove the invalid JVM argument in the instance settings",
+  jvmArgsNote: {
+    instance: "Fix or remove the invalid JVM argument in the instance settings",
+    global: `Fix or remove the invalid argument under additional JVM arguments in Settings > ${SETTINGS_SECTION_LABEL.game}`,
+    both: `Check the JVM arguments in the instance settings and in Settings > ${SETTINGS_SECTION_LABEL.game}, then fix or remove the invalid one`,
+  },
   enableMod: (name) => `Enable ${name}`,
   enableModNote: "The dependency in the log is installed but disabled",
   installDependencyNote: "Finds and installs the dependencies this instance is missing",
@@ -151,6 +159,12 @@ export const CRASH_PAGE_COPY = {
   gpuToast: "Switched to the dedicated graphics card",
   gpuToastBody: (highPerformance) =>
     `The game will use ${highPerformance} from the next launch. To change this back, see “${GPU_COPY.title}” in Settings > ${SETTINGS_SECTION_LABEL.java}`,
+  graphicsApi: "Graphics API",
+  graphicsApiRunning: "Can't change the graphics API while the game is running",
+  useOpengl: "Use OpenGL",
+  openglNote: "The game may be running on Vulkan",
+  openglDone: "Switched to OpenGL. Takes effect at next launch",
+  openglAlready: "The graphics API is already OpenGL. Nothing was changed",
   memoryItem: "Memory",
   javaItem: "Java",
 

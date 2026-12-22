@@ -29,6 +29,7 @@ export const SELECT_COPY = {
 
 export const READOUT_COPY = {
   vanilla: "Vanilla",
+  loaderUnrecognized: "Unknown",
   segment: (label, count) => `${label}, ${count}`,
   stat: (label, amount) => `${label}: ${amount}`,
   statDelta: (label, amount, delta) => `${label}: ${amount}, ${delta}`,
@@ -57,6 +58,9 @@ export const CALENDAR_COPY = {
   today: (month, day, weekday, play) => `Today, ${WEEKDAY_NAMES[weekday]}, ${MONTHS[month - 1]} ${day}: ${play}`,
   less: "Less",
   more: "More",
+  levelUnder: (max) => `Less than ${formatPlaytime(max)}`,
+  levelBetween: (min, max) => `${formatPlaytime(min)} to ${formatPlaytime(max)}`,
+  levelFrom: (min) => `${formatPlaytime(min)} or more`,
 } satisfies Copy<typeof zh.CALENDAR_COPY>;
 
 export const LOG_COPY = {

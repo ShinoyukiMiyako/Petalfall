@@ -79,8 +79,8 @@ pub struct ModMigrationItem {
     /// 卷宗里的工程标题；没有时取 jar 元数据里的名字；都没有为 None。
     pub title: Option<String>,
     pub source: Option<ModSource>,
-    /// 这个 jar 是 OptiFine 本身（与 Forge 一起安装的、手动放进来的，见 [`is_optifine_jar`]）。OptiFine 不在 Modrinth 与
-    /// CurseForge 上分发，只认没有来源的。
+    /// 这个 jar 是 OptiFine 本身（与 Forge、NeoForge 一起安装的、手动放进来的，见 [`is_optifine_jar`]）。OptiFine 不在
+    /// Modrinth 与 CurseForge 上分发，只认没有来源的。
     pub optifine: bool,
     pub migration: ModMigration,
 }

@@ -11,7 +11,7 @@ import { COPY_FEEDBACK_MS } from "../../domain/limits";
 import { groupShotsByDay, SHOT_GAP, shotGridRows, shotTileHeight, type ShotGridRow } from "../../domain/screenshots";
 import { fade } from "../../lib/motion";
 import { useRunner } from "../../shell/useRunner";
-import { useLauncherActions } from "../../state/launcher";
+import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import { copyScreenshot, revealScreenshot, trashScreenshots, useScreenshots, type Screenshot } from "../../state/screenshots";
 import { Button } from "../../ui/Button";
 import { Checkbox } from "../../ui/Checkbox";
@@ -65,6 +65,8 @@ export function ShotsModal({
     start.kind === "grid" ? { kind: "grid", focus: null } : { kind: "view", fileName: start.fileName, index: Math.max(0, list.findIndex((s) => s.fileName === start.fileName)) },
   );
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  /** 从标题行的「选择」进了多选：一张没选也留在多选里。直接勾悬停出现的复选框进的多选，选空了就结束。 */
+  const [picking, setPicking] = useState(false);
   const [trashing, setTrashing] = useState(false);
   const [gridOpened, setGridOpened] = useState(start.kind === "grid");
   const [origin, setOrigin] = useState(start.kind === "grid" ? null : start.origin ?? null);
@@ -78,6 +80,7 @@ export function ShotsModal({
   const clearFlight = useCallback(() => setFlight(null), []);
   const run = useRunner();
   const actions = useLauncherActions();
+  const instances = useLauncherSelector((s) => s.instances);
 
   // 打开时重读一次：截图窗口开着的这段时间之外，玩家也会在资源管理器里删改截图
   const { refresh } = shots;
@@ -149,7 +152,8 @@ export function ShotsModal({
     if (trashing) return false;
     setTrashing(true);
     try {
-      const outcome = await run(() => trashScreenshots(instanceId, names), SHOTS_COPY.trashFailed);
+      const instanceIds = instances.map((i) => i.id);
+      const outcome = await run(() => trashScreenshots(instanceId, names, instanceIds), SHOTS_COPY.trashFailed);
       if (!outcome.ok) return false;
       if (outcome.value > 0) actions.toast("info", SHOTS_COPY.trashed(outcome.value));
       return true;
@@ -166,6 +170,11 @@ export function ShotsModal({
     setMode({ kind: "view", fileName: shot.fileName, index });
   };
 
+  const finishSelecting = () => {
+    setPicking(false);
+    setSelected(new Set());
+  };
+
   // 批量移走后底栏随多选收起，焦点所在的按钮跟着卸载：焦点交给原位置上留下的那一张，即移走的第一张之后留下的第一张，
   // 之后的都移走了就取它前面那一张。那一行本来就在眼前，不在视口里时才滚
   const trashChosen = async () => {
@@ -173,14 +182,14 @@ export function ShotsModal({
     const first = list.findIndex((s) => gone.has(s.fileName));
     const next = list.slice(first).find((s) => !gone.has(s.fileName)) ?? (first > 0 ? list[first - 1] : undefined);
     if (!(await trash(chosen))) return;
-    setSelected(new Set());
+    finishSelecting();
     setMode({ kind: "grid", focus: next === undefined ? null : { fileName: next.fileName, align: "auto" } });
   };
 
   const total = list.reduce((sum, s) => sum + s.sizeBytes, 0);
   const load = useModuleView(shots);
 
-  const selecting = chosen.length > 0;
+  const selecting = chosen.length > 0 || (picking && list.length > 0);
   // 列表重读期间先不交焦点：移走之后行要按新列表重新划分，这时交出去的格子会随所在的行重挂，焦点又丢了
   const gridFocus = mode.kind === "grid" && !shots.refreshing ? mode.focus : null;
   return (
@@ -193,6 +202,11 @@ export function ShotsModal({
       subtitle={viewing
         ? SHOTS_COPY.detail(currentIndex + 1, list.length, current.size, current.sizeBytes)
         : load.view === "error" ? undefined : load.view !== "ready" ? null : SHOTS_COPY.summary(list.length, total)}
+      headActions={!viewing && load.view === "ready" && list.length > 0 ? (
+        <Button size="sm" onClick={selecting ? finishSelecting : () => setPicking(true)}>
+          <LabelSlot current={selecting ? SHOTS_COPY.finishSelecting : SHOTS_COPY.startSelecting} options={[SHOTS_COPY.startSelecting, SHOTS_COPY.finishSelecting]} />
+        </Button>
+      ) : undefined}
       padded={false}
       className={styles.modal}
       motionMode="fade"
@@ -208,7 +222,7 @@ export function ShotsModal({
         ) : selecting ? (
           <>
             <span className={styles.batchCount}>{SHOTS_COPY.selected(chosen.length)}</span>
-            <Button variant="ghost" onClick={() => setSelected(new Set())}>
+            <Button variant="ghost" disabled={chosen.length === 0} focusableWhenDisabled onClick={() => setSelected(new Set())}>
               {SHOTS_COPY.clearSelection}
             </Button>
           </>
@@ -232,6 +246,7 @@ export function ShotsModal({
             variant="danger"
             icon="trash"
             loading={trashing}
+            disabled={chosen.length === 0}
             onClick={() => void trashChosen()}
           >
             {SHOTS_COPY.trash}
@@ -316,7 +331,7 @@ function ShotsGrid({
       const row = rows[i];
       return row.kind === "day" ? `day:${row.day}` : `tiles:${row.first}`;
     },
-    overscan: 3,
+    overscan: 5,
   });
 
   // 列宽一变（窗口缩放、列数跨档）每行的高度跟着变：丢掉按旧高度记下的尺寸

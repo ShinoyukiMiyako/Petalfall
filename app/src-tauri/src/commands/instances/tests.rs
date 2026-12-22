@@ -2174,8 +2174,9 @@ async fn settings_are_written_whole_and_unknown_or_invalid_fields_are_rejected()
         "memory_mb": 6144,
         "java": "auto",
         "jvm_args": "-XX:+UseG1GC",
-        "resolution": { "width": 1920, "height": 1080 },
-        "fullscreen": false
+        "resolution": { "width": 1280, "height": 720 },
+        "fullscreen": false,
+        "window_follows_global": false
     });
     let saved = set_instance_settings_with(
         &env.facade,
@@ -2212,6 +2213,7 @@ async fn settings_are_written_whole_and_unknown_or_invalid_fields_are_rejected()
         .await
         .unwrap();
     assert_eq!(stored.memory_mb, Some(6144), "非法写入不改动文件");
+    assert_eq!(stored.window_follows_global, Some(false));
 
     let err =
         set_instance_settings_with(&env.facade, &InstanceLocks::default(), "不存在", settings)
@@ -2902,6 +2904,41 @@ async fn folder_paths_resolve_in_rust_and_reject_bad_input() {
         .await
         .unwrap_err();
     assert_eq!(err.code, common::VERSION_NOT_INSTALLED);
+}
+
+/// 系统的下载文件夹直接用系统给的路径，取不到时报 io；别的目标不受它影响。
+#[tokio::test]
+async fn downloads_target_opens_the_system_downloads_folder() {
+    let env = Env::new();
+    let facade = &env.facade;
+    let locks = InstanceLocks::default();
+    let downloads = PathBuf::from("C:/Users/Player/Downloads");
+
+    assert_eq!(
+        open_folder_path(
+            facade,
+            &locks,
+            Ok(downloads.clone()),
+            "downloads_dir",
+            None,
+            None
+        )
+        .await
+        .unwrap(),
+        downloads
+    );
+    let missing = || Err(tauri::Error::UnknownPath);
+    let err = open_folder_path(facade, &locks, missing(), "downloads_dir", None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, common::IO);
+    assert_eq!(err.message, "未找到系统的下载文件夹");
+    assert_eq!(
+        open_folder_path(facade, &locks, missing(), "game_dir", None, None)
+            .await
+            .unwrap(),
+        env.game_dir()
+    );
 }
 
 /// 写设置、为打开文件夹建子目录都占住实例：改名或删除进行中报 instance_busy，什么都不写、不建；

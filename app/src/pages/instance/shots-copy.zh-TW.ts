@@ -7,7 +7,6 @@ import type * as zh from "./shots-copy.zh-CN";
 export const SHOTS_COPY = {
   title: "螢幕截圖",
   count: (n) => `${n} 張螢幕截圖`,
-  emptySubtitle: "在遊戲中按 F2 截圖後將顯示在此處",
   emptyTitle: "尚無螢幕截圖",
   emptyBody: "在遊戲中按 F2 截圖後，螢幕截圖將顯示在此處。",
   error: "無法讀取螢幕截圖",
@@ -18,6 +17,8 @@ export const SHOTS_COPY = {
   summary: (n, bytes) => `${n} 張 · ${formatBytes(bytes)}`,
   dayCount: (n) => `${n} 張`,
   select: (moment) => `選取 ${moment} 的螢幕截圖`,
+  startSelecting: "選取",
+  finishSelecting: "完成",
   selected: (n) => `已選取 ${n} 張`,
   clearSelection: "取消選取",
   trash: "移至資源回收筒",

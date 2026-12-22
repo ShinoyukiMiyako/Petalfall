@@ -1,4 +1,4 @@
-/* 底色随形态过渡：加载失败时从骨架的凹陷底色淡到色相底座，不同帧硬换 */
+/* 底色随形态过渡：加载失败时从骨架的凹陷底色淡到色相底座，不同帧硬换。内容失效与恢复时淡化走透明度过渡，与开关拇指的滑动同拍 */
 .thumb {
   position: relative;
   display: inline-grid;
@@ -6,7 +6,9 @@
   flex: none;
   overflow: hidden;
   box-sizing: border-box;
-  transition: background-color var(--sk-dur-in) var(--sk-ease-out);
+  transition:
+    background-color var(--sk-dur-in) var(--sk-ease-out),
+    opacity var(--sk-dur-hover) var(--sk-ease);
 }
 
 /* ---- 已加载：底色垫在透明图标之下，内描边叠在图片之上，分开白底图标与白卡片 ---- */

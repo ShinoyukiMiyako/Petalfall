@@ -4,8 +4,7 @@ import {
   back,
   backToStart,
   canJumpTo,
-  canSkip,
-  canStartNow,
+  canSkipRest,
   dirProblem,
   extraCandidates,
   INITIAL_WIZARD,
@@ -24,23 +23,20 @@ describe("向导步骤推进", () => {
     expect(LAST_STEP).toBe(4);
   });
 
-  it("第一步不能跳过，第一步与最后一步之间的各步有「直接开始」", () => {
-    expect(ALL.map(canSkip)).toEqual([false, true, true, true, true]);
-    expect(ALL.map(canStartNow)).toEqual([false, true, true, true, false]);
-    expect(() => advance(INITIAL_WIZARD, "skip")).toThrow("第一步不能跳过");
+  it("第一步与最后一步之间的各步有「跳过其余设置」", () => {
+    expect(ALL.map(canSkipRest)).toEqual([false, true, true, true, false]);
   });
 
-  it("下一步与跳过分别记作完成与已跳过；后来用下一步离开时不再算跳过", () => {
-    const s1 = advance(INITIAL_WIZARD, "next");
-    const s2 = advance(s1, "skip");
-    expect(ALL.map((i) => stepStatus(s2, i))).toEqual(["done", "skipped", "current", "future", "future"]);
-    const again = advance(jumpTo(s2, 1), "next");
-    expect(stepStatus(again, 1)).toBe("done");
-    expect(again.index).toBe(2);
+  it("用下一步离开过的步记作完成；到过、还没离开过的步退回来后不算完成", () => {
+    const s = advance(advance(INITIAL_WIZARD));
+    expect(ALL.map((i) => stepStatus(s, i))).toEqual(["done", "done", "current", "future", "future"]);
+    const returned = jumpTo(s, 1);
+    expect(ALL.map((i) => stepStatus(returned, i))).toEqual(["done", "current", "future", "future", "future"]);
+    expect(advance(returned)).toMatchObject({ index: 2, reached: 2, direction: 1 });
   });
 
   it("只能点回到过的步，后退与点回方向为 -1", () => {
-    const s = advance(advance(INITIAL_WIZARD, "next"), "next");
+    const s = advance(advance(INITIAL_WIZARD));
     expect(ALL.map((i) => canJumpTo(s, i))).toEqual([true, true, false, false, false]);
     const jumped = jumpTo(s, 0);
     expect([jumped.index, jumped.direction, jumped.reached]).toEqual([0, -1, 2]);
@@ -52,11 +48,10 @@ describe("向导步骤推进", () => {
   });
 
   it("最后一步不前进；收尾失败时回到第一步", () => {
-    const last = advance(advance(advance(advance(INITIAL_WIZARD, "next"), "skip"), "skip"), "skip");
+    const last = advance(advance(advance(advance(INITIAL_WIZARD))));
     expect(last.index).toBe(4);
-    expect(ALL.map((i) => stepStatus(last, i))).toEqual(["done", "skipped", "skipped", "skipped", "current"]);
-    expect(() => advance(last, "next")).toThrow("最后一步");
-    expect(() => advance(last, "skip")).toThrow("最后一步");
+    expect(ALL.map((i) => stepStatus(last, i))).toEqual(["done", "done", "done", "done", "current"]);
+    expect(() => advance(last)).toThrow("最后一步");
     expect(backToStart(last)).toMatchObject({ index: 0, direction: -1, reached: 4 });
   });
 });

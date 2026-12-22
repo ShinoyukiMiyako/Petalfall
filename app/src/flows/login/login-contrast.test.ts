@@ -48,7 +48,7 @@ describe("登录弹窗里要被读到的次要文字", () => {
     expect(INFO_TEXT.map(({ selector }) => [selector, declarationOf(css, selector, "color")])).toEqual(INFO_TEXT.map(({ selector }) => [selector, "var(--sk-text-2)"]));
   });
 
-  it("等待区与服务器卡是 bg-2 底，其余落在 surface 上：日樱 4.90 与 5.63，夜樱 5.94 与 5.73", () => {
+  it("等待区与服务器卡是 bg-2 底，其余落在 surface 上：日樱 4.90 与 5.63，夜樱 5.13 与 5.73", () => {
     expect(rounded("日樱 · 樱粉")).toEqual({
       ".countdown": 4.9,
       ".chipLine": 5.63,
@@ -60,13 +60,13 @@ describe("登录弹窗里要被读到的次要文字", () => {
       ".code[data-expired] .cell": 5.63,
     });
     expect(rounded("夜樱 · 樱粉")).toEqual({
-      ".countdown": 5.94,
+      ".countdown": 5.13,
       ".chipLine": 5.73,
       ".uuidLabel": 5.73,
       ".uuidValue[data-empty]": 5.73,
       ".note": 5.73,
       ".stepperItem": 5.73,
-      ".serverUrl": 5.94,
+      ".serverUrl": 5.13,
       ".code[data-expired] .cell": 5.73,
     });
   });

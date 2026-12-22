@@ -801,6 +801,7 @@ describe("预取、网络恢复与订阅导入跟进", () => {
       jvm_args: "",
       resolution: { width: 854, height: 480 },
       fullscreen: false,
+      window_follows_global: null,
     }));
     ipc.overrides.set("set_instance_settings", (args) => args.settings);
     ipc.overrides.set("set_sidebar_pins", (args) => args.pins);

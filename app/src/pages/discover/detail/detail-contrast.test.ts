@@ -49,12 +49,12 @@ describe("资源详情里要被读到的说明文字", () => {
     expect(INFO_TEXT.map(({ selector }) => [selector, declarationOf(css, selector, "color")])).toEqual(INFO_TEXT.map(({ selector }) => [selector, "var(--sk-text-2)"]));
   });
 
-  it("三种底上的实际对比度：日樱页脚 5.43、正文 5.63、面板 4.90，夜樱 6.18、5.73、5.94", () => {
+  it("三种底上的实际对比度：日樱页脚 5.43、正文 5.63、面板 4.90，夜樱 6.18、5.73、5.13", () => {
     expect(ratio("日樱 · 樱粉", ".footNote", "footer")).toBeCloseTo(5.43, 2);
     expect(ratio("日樱 · 樱粉", ".statLabel", "dialog")).toBeCloseTo(5.63, 2);
     expect(ratio("日樱 · 樱粉", ".panelHint", "panel")).toBeCloseTo(4.9, 2);
     expect(ratio("夜樱 · 樱粉", ".footNote", "footer")).toBeCloseTo(6.18, 2);
     expect(ratio("夜樱 · 樱粉", ".statLabel", "dialog")).toBeCloseTo(5.73, 2);
-    expect(ratio("夜樱 · 樱粉", ".panelHint", "panel")).toBeCloseTo(5.94, 2);
+    expect(ratio("夜樱 · 樱粉", ".panelHint", "panel")).toBeCloseTo(5.13, 2);
   });
 });

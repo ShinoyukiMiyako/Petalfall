@@ -47,6 +47,7 @@ function Demo() {
   const [source, setSource] = useState<LogSourceFilter>("all");
   const [installing, setInstalling] = useState(false);
   const [query, setQuery] = useState("");
+  const [wrap, setWrap] = useState(false);
 
   useEffect(() => {
     if (!live) return;
@@ -84,6 +85,8 @@ function Demo() {
             lines={lines}
             dropped={buffer.dropped}
             live={live}
+            wrap={wrap}
+            onWrapChange={setWrap}
             level={level}
             source={source}
             query={query}
@@ -116,6 +119,8 @@ function Demo() {
               lines={[]}
               dropped={0}
               live={false}
+              wrap={false}
+              onWrapChange={() => undefined}
               level="all"
               source="all"
               query=""

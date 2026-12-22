@@ -636,7 +636,7 @@ pub(crate) async fn installed_sources_with(
 }
 
 /// 某工程对全部已装实例的落位矩阵（兼容 / 可能可行 / 已安装 / 不兼容）。`mod_version_id` 给出时整个
-/// 矩阵只按这一个版本判定。`resource_type` 决定判定口径：资源包、光影、数据包不看加载器。
+/// 矩阵只按这一个版本判定。`resource_type` 决定判定口径：资源包、光影、数据包、地图不看加载器。
 #[tauri::command]
 pub async fn match_instances(
     platform: String,
@@ -886,6 +886,7 @@ mod tests {
             ResourceType::Shader,
             ResourceType::DataPack,
             ResourceType::Plugin,
+            ResourceType::World,
         ] {
             let name = serde_json::to_value(resource_type).unwrap();
             assert_eq!(

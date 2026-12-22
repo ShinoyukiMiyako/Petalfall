@@ -38,7 +38,7 @@ pub struct PlatformError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SkipReason {
-    /// 用户在筛选里只选了另一个平台。
+    /// 用户的筛选把这个平台排除在外：只选了另一个平台，或选的类型只有另一个平台有（地图只有 CurseForge 有）。
     Filtered,
     /// 没有可用的 CurseForge API key。
     KeyMissing,
@@ -373,7 +373,9 @@ pub async fn aggregate_search(
     let limit = query.limit;
     let mut skipped = Vec::new();
 
-    let modrinth = match modrinth {
+    // 选的类型 Modrinth 一个都没有时不能照发：类型条件会成为空的一组，搜出来的是不限类型的结果。
+    let on_modrinth = types.iter().any(|t| t.modrinth_project_type().is_some());
+    let modrinth = match modrinth.filter(|_| on_modrinth) {
         None => {
             skipped.push(SkippedPlatform {
                 platform: Platform::Modrinth,
@@ -1058,6 +1060,52 @@ mod tests {
         .await;
         assert_eq!(ids(&result), vec!["2"]);
         assert_eq!(result.hits[0].resource_type, ResourceType::Modpack);
+        assert!(result.next_cursor.is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn worlds_are_searched_on_curseforge_only() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "hits": modrinth_hits(&[("m1", "Sodium", "x", 1)]), "offset": 0, "limit": 4, "total_hits": 1
+            })))
+            .expect(0)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/search"))
+            .and(query_param("classId", "17"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": curseforge_mods(&[(1, "SkyBlock", "a", 9, 17), (2, "Parkour", "b", 8, 17)]),
+                "pagination": {"index": 0, "pageSize": 4, "resultCount": 2, "totalCount": 2}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let (modrinth, curseforge) = clients(&server);
+        let result = aggregate_search(
+            Some(&modrinth),
+            CurseForgeSource::Enabled(&curseforge),
+            &SearchQuery::default()
+                .with_resource_type(ResourceType::World)
+                .with_paging(4, 0),
+            None,
+        )
+        .await;
+        assert!(result.is_complete(), "{:?}", result.errors);
+        assert_eq!(ids(&result), vec!["1", "2"]);
+        assert_eq!(result.hits[0].resource_type, ResourceType::World);
+        assert_eq!(result.total, 2);
+        assert_eq!(
+            result.skipped,
+            vec![SkippedPlatform {
+                platform: Platform::Modrinth,
+                reason: SkipReason::Filtered,
+                categories: Vec::new(),
+            }]
+        );
         assert!(result.next_cursor.is_none());
     }
 

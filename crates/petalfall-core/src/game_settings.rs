@@ -55,6 +55,7 @@ const SOUND_KEYS: [&[u8]; 6] = [
     b"musicToast",
     b"showNowPlayingToast",
 ];
+const GRAPHICS_BACKEND_KEY: &[u8] = b"preferredGraphicsBackend";
 
 /// 同一时刻只做一次应用或恢复：不隔离的几个实例共用一个工作目录，各自的实例锁挡不住两次写同一份文件。
 static SETTINGS_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -74,6 +75,26 @@ pub enum SettingsPart {
 
 impl SettingsPart {
     pub const ALL: [Self; 4] = [Self::Keys, Self::Video, Self::Sound, Self::Servers];
+}
+
+/// 游戏渲染用的图形 API，options.txt 里 `preferredGraphicsBackend` 的取值。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphicsBackend {
+    /// 由游戏决定，26.4 起优先用 Vulkan。
+    Default,
+    OpenGl,
+    Vulkan,
+}
+
+impl GraphicsBackend {
+    /// 文件里的写法：游戏按 JSON 字符串写这个值，带引号。
+    fn quoted(self) -> &'static str {
+        match self {
+            Self::Default => "\"default\"",
+            Self::OpenGl => "\"opengl\"",
+            Self::Vulkan => "\"vulkan\"",
+        }
+    }
 }
 
 /// 键位能不能带到目标。
@@ -394,6 +415,33 @@ impl Petalfall {
         tracing::info!(id, dir = %working_dir.display(), saved = ?record.saved, absent = ?record.absent, "已恢复应用之前的游戏设置");
         Ok(())
     }
+
+    /// 更改实例 options.txt 里的图形 API，返回原来的取值；没有这份文件时新建。显卡驱动的 Vulkan 支持有问题时游戏
+    /// 一启动就崩，进不了视频设置，只能从外面改这一行。
+    ///
+    /// 不留备份：只改这一行，按返回的取值再写一次就改回去了，不该顶掉应用游戏设置时留下的那一份。调用方负责游戏
+    /// 没开着，理由见 [`Petalfall::apply_game_settings`]。
+    pub async fn set_graphics_backend(
+        &self,
+        id: &str,
+        backend: GraphicsBackend,
+    ) -> Result<GraphicsBackend> {
+        let _turn = SETTINGS_TURN.lock().await;
+        let path = self
+            .resolve_working_dir(id)
+            .await?
+            .working_dir
+            .join(OPTIONS_FILE);
+        let options = read_optional(&path).await?;
+        let before = options
+            .as_deref()
+            .map_or(GraphicsBackend::Default, written_graphics_backend);
+        if let Some(bytes) = with_graphics_backend(options.as_deref(), backend) {
+            petalfall_base::fs::atomic_write(&path, &bytes).await?;
+            tracing::info!(id, path = %path.display(), ?before, after = ?backend, "已更改图形 API");
+        }
+        Ok(before)
+    }
 }
 
 /// 来源的工作目录、两份文件与键位写法。服务器列表这里不解析，用到时再解析：没选它时，它坏了也不挡别的部分。
@@ -609,6 +657,29 @@ fn merge_options(
         None => body,
     };
     (merged != target).then_some(merged)
+}
+
+/// 这份 options.txt 选的图形 API：写了几行时取最后一行，没写或写了游戏不认的值时游戏用默认值。
+fn written_graphics_backend(options: &[u8]) -> GraphicsBackend {
+    lines(options)
+        .filter_map(|(line, _)| line.strip_prefix(GRAPHICS_BACKEND_KEY)?.strip_prefix(b":"))
+        .last()
+        .and_then(|value| {
+            [
+                GraphicsBackend::Default,
+                GraphicsBackend::OpenGl,
+                GraphicsBackend::Vulkan,
+            ]
+            .into_iter()
+            .find(|backend| backend.quoted().as_bytes() == value.trim_ascii())
+        })
+        .unwrap_or(GraphicsBackend::Default)
+}
+
+/// 图形 API 换成 `backend` 之后的完整内容；本来就是它时为 `None`。
+fn with_graphics_backend(options: Option<&[u8]>, backend: GraphicsBackend) -> Option<Vec<u8>> {
+    let line = [GRAPHICS_BACKEND_KEY, b":", backend.quoted().as_bytes()].concat();
+    merge_options(options, &line, &BTreeSet::from([SettingsPart::Video]))
 }
 
 /// 文件用的换行：第一个 `\n` 前面是 `\r` 时为 `\r\n`。一个换行都没有时为 `None`。
@@ -836,6 +907,64 @@ mod tests {
         assert_eq!(
             merge_options(None, b"fov:0.1\nfov:0.9\n", &chosen(&[SettingsPart::Video])).unwrap(),
             b"fov:0.9\n"
+        );
+    }
+
+    /// 只换图形 API 那一行，其他行与换行符逐字节保留；没有这一行时追加，没有文件时新建。返回的是原来的取值，照它再写
+    /// 一次就改回去。已经是要改成的值时不写，应用游戏设置留下的备份始终不动。
+    #[tokio::test]
+    async fn the_graphics_backend_is_switched_in_place_and_reports_what_it_was() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall(tmp.path(), IsolationPolicy::All);
+        let dir = instance(&petalfall, "樱花生存", "26.4");
+        let options = dir.join(OPTIONS_FILE);
+        let read = || std::fs::read_to_string(&options).unwrap();
+        let set = |backend| petalfall.set_graphics_backend("樱花生存", backend);
+
+        assert_eq!(
+            set(GraphicsBackend::OpenGl).await.unwrap(),
+            GraphicsBackend::Default
+        );
+        assert_eq!(read(), "preferredGraphicsBackend:\"opengl\"\r\n");
+
+        std::fs::write(
+            &options,
+            "version:4900\npreferredGraphicsBackend:\"vulkan\"\nmainHand:\"right\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            set(GraphicsBackend::OpenGl).await.unwrap(),
+            GraphicsBackend::Vulkan
+        );
+        assert_eq!(
+            read(),
+            "version:4900\npreferredGraphicsBackend:\"opengl\"\nmainHand:\"right\"\n"
+        );
+        assert_eq!(
+            set(GraphicsBackend::OpenGl).await.unwrap(),
+            GraphicsBackend::OpenGl
+        );
+        assert_eq!(
+            set(GraphicsBackend::Vulkan).await.unwrap(),
+            GraphicsBackend::OpenGl
+        );
+        assert_eq!(
+            read(),
+            "version:4900\npreferredGraphicsBackend:\"vulkan\"\nmainHand:\"right\"\n"
+        );
+
+        std::fs::write(&options, "version:4900\r\nfov:0.0\r\n").unwrap();
+        assert_eq!(
+            set(GraphicsBackend::OpenGl).await.unwrap(),
+            GraphicsBackend::Default
+        );
+        assert_eq!(
+            read(),
+            "version:4900\r\nfov:0.0\r\npreferredGraphicsBackend:\"opengl\"\r\n"
+        );
+        assert_eq!(
+            petalfall.game_settings_backup("樱花生存").await.unwrap(),
+            None
         );
     }
 

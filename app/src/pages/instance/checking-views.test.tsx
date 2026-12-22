@@ -156,6 +156,7 @@ beforeEach(() => {
     jvm_args: "",
     resolution: { width: 854, height: 480 },
     fullscreen: false,
+    window_follows_global: null,
   }));
   ipc.overrides.set("detect_java", () => []);
   ipc.overrides.set("memory_advice", () => ({
@@ -188,7 +189,7 @@ describe("实例详情页：启动前检查视图", () => {
     const ready: LaunchView = { kind: "ready", admission: null };
     const rendered = render(
       <Providers>
-        <Hero inst={INST} ops={makeOps()} view={checking} crashActive={false} renaming={false} onRenamingChange={vi.fn()} />
+        <Hero inst={INST} queryId={INST.id} ops={makeOps()} view={checking} crashActive={false} renaming={false} onRenamingChange={vi.fn()} />
       </Providers>,
     );
     await flush();
@@ -197,7 +198,7 @@ describe("实例详情页：启动前检查视图", () => {
 
     const renderedReady = render(
       <Providers>
-        <Hero inst={INST} ops={makeOps()} view={ready} crashActive={false} renaming={false} onRenamingChange={vi.fn()} />
+        <Hero inst={INST} queryId={INST.id} ops={makeOps()} view={ready} crashActive={false} renaming={false} onRenamingChange={vi.fn()} />
       </Providers>,
     );
     await flush();

@@ -1,5 +1,5 @@
 // 固定的服务器卡在 compact（span 5）与 wide（span 3）两档最窄。jsdom 不做布局，这里直接读样式表核对让位规则：
-// 这两档里延迟文字先藏起来、只留信号格，「加入」始终是文字按钮，任何一档都不藏。
+// 版本号先于名称让位，状态文字与「加入」任何一档都不藏（在线时的延迟数字由组件按档位省去，见 home.test）。
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
@@ -79,11 +79,22 @@ describe("资讯与服务器的行骨架照真实的行排", () => {
 
 describe("固定的服务器卡在最窄的档位里让位", () => {
   it("核对的前提：服务器卡在 compact 占 5 列、在 wide 占 3 列", () => {
-    expect(page).toMatch(/<ServersCard span=\{\{ compact: 5, wide: 3 \}\} \/>/);
+    expect(page).toMatch(/<ServersCard key="servers" span=\{\{ compact: 5, wide: 3 \}\} \/>/);
   });
 
-  it("延迟文字在 compact 与 wide 两档藏起来，regular 照常显示", () => {
-    expect(hiddenTiers(css, "ping")).toEqual(["compact", "wide"]);
+  it("「无法连接」「测速中」在任何一档都不藏", () => {
+    expect(hiddenTiers(css, "ping")).toEqual([]);
+  });
+
+  it("名称先占位：版本号只用剩下的宽度，放不下就折到第二行，被一行高的名称行裁掉", () => {
+    expect(ruleOf(css, "serverName")).toMatch(/flex-wrap:\s*wrap;/);
+    expect(ruleOf(css, "serverName")).toMatch(/height:\s*var\(--sk-lh-body\);\s*overflow:\s*hidden;/);
+    expect(ruleOf(css, "serverVersion")).toMatch(/flex:\s*1 1 4em;\s*min-width:\s*0;\s*max-width:\s*max-content;/);
+  });
+
+  it("人数只在空格处折行；上面有一行「无法连接」时只占一行，行高仍是三行", () => {
+    expect(ruleOf(css, "serverLastSeen")).toMatch(/word-break:\s*keep-all;/);
+    expect(css).toMatch(/\.ping \+ \.serverLastSeen\s*\{[^}]*white-space:\s*nowrap;/);
   });
 
   it("「加入」在任何一档都不藏", () => {

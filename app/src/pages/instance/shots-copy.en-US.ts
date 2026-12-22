@@ -9,7 +9,6 @@ const shots = (n: number) => `${n} ${n === 1 ? "screenshot" : "screenshots"}`;
 export const SHOTS_COPY = {
   title: "Screenshots",
   count: (n) => shots(n),
-  emptySubtitle: "Screenshots taken with F2 in the game will appear here",
   emptyTitle: "No screenshots yet",
   emptyBody: "Press F2 in the game to take a screenshot, and it will appear here.",
   error: "Couldn't load the screenshots",
@@ -20,6 +19,8 @@ export const SHOTS_COPY = {
   summary: (n, bytes) => `${shots(n)} · ${formatBytes(bytes)}`,
   dayCount: (n) => shots(n),
   select: (moment) => `Select the screenshot from ${moment}`,
+  startSelecting: "Select",
+  finishSelecting: "Done",
   selected: (n) => `${n} selected`,
   clearSelection: "Clear selection",
   trash: "Move to Recycle Bin",

@@ -1412,6 +1412,33 @@ describe("状态岛上的多局", () => {
     expect(document.activeElement).toBe(rowButton(ISLAND_COPY.label("生存", SESSION_COPY.running(65_000))));
   });
 
+  it("各局的时长各按自己的起点满整秒时跳：起点差半秒的两局不同时换字，进到详情也接着按那一局的整秒走", async () => {
+    vi.setSystemTime(NOW);
+    const survivalSince = NOW - 65_400;
+    const creativeSince = NOW - 20_900;
+    const games = [{ ...GAME, running_since: survivalSince }, { ...OTHER, running_since: creativeSince }];
+    bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造")], runningGame: { games, broken_records: [] } });
+    ipc.overrides.set("last_launch_log", () => null);
+    mount();
+    await flush();
+    await openIsland();
+    // 每 100 毫秒看一次：写着的时长与此刻真实的时长逐次相同，不只是平均每秒走一次
+    const sample = async (check: () => void) => {
+      for (let i = 0; i < 20; i++) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(100);
+        });
+        check();
+      }
+    };
+    const runningFor = (since: number) => SESSION_COPY.running(Date.now() - since);
+    await sample(() => expect(rows().map(([name, time]) => [name, time])).toEqual([["创造", runningFor(creativeSince)], ["生存", runningFor(survivalSince)]]));
+
+    act(() => rowButton(ISLAND_COPY.label("生存", runningFor(survivalSince))).click());
+    await flush();
+    await sample(() => expect(liveDetail().querySelector(`.${styles.headPhase}`)?.textContent).toContain(runningFor(survivalSince)));
+  });
+
   it("在单局详情里收起正在看的那一局、还剩两局：退回列表，焦点落在列表的第一行，不掉回页面", async () => {
     vi.setSystemTime(NOW);
     const third = runningGameInfo({ session_id: "reattach-6262-133000000000000002", version_id: "冒险", pid: 6262, started_at: NOW - 10_000, running_since: NOW - 5_000 });

@@ -70,9 +70,9 @@ const FORBIDDEN = ["导致", "引起", "造成", "元凶", "罪魁祸首", "问�
 
 const NOTE = { code: -1073741819, hex: "0xC0000005", kind: "access_violation", summary: "" } as const;
 
-/** 每个类别能走到的解释分支：有 detail、没有 detail、Forge 自带的语言支持。 */
+/** 每个类别能走到的解释分支：有 detail、没有 detail、Forge 自带的语言支持、能选图形 API 的显卡类。 */
 function explanations(): string[] {
-  const full: CrashExplainContext = { detail: "sodium", currentJava: 17, requiredJava: 21, maxMemoryMb: 4096, exitCode: NOTE.code, exitNote: NOTE };
+  const full: CrashExplainContext = { detail: "sodium", currentJava: 17, requiredJava: 21, maxMemoryMb: 4096, exitCode: NOTE.code, exitNote: NOTE, graphicsApi: false };
   const out: string[] = [];
   for (const category of CRASH_CATEGORIES) {
     const copy = CRASH_CATEGORY[category];
@@ -80,6 +80,10 @@ function explanations(): string[] {
     if (category !== "duplicate_mod") out.push(copy.explain({ ...full, detail: null }));
   }
   out.push(CRASH_CATEGORY.missing_language_provider.explain({ ...full, detail: "javafml" }));
+  for (const category of ["graphics_driver", "intel_graphics_driver"] as const) {
+    for (const detail of [null, "igvk64.dll"]) out.push(CRASH_CATEGORY[category].explain({ ...full, detail, graphicsApi: true }));
+  }
+  out.push(CRASH_CATEGORY.graphics_driver.explain({ ...full, detail: "nvoglv64.dll" }));
   return out;
 }
 
@@ -92,9 +96,9 @@ describe("新增文案不用禁用词", () => {
   ];
 
   it("收齐了全部类别、退出码说明与启动提醒", () => {
-    // 17 类各有标签、标题与有 detail 的解释，除重复的 Mod 外再有无 detail 的解释，外加一条自带语言支持的分支
-    expect(explanations()).toHaveLength(17 * 3 + 16 + 1);
-    expect(texts).toHaveLength(68 + 3 * 2 + 4 + 14 * 3);
+    // 17 类各有标签、标题与有 detail 的解释，除重复的 Mod 外再有无 detail 的解释，外加一条自带语言支持的分支、两类显卡线索能选图形 API 时的各两句、NVIDIA 驱动的一句
+    expect(explanations()).toHaveLength(17 * 3 + 16 + 1 + 2 * 2 + 1);
+    expect(texts).toHaveLength(73 + 3 * 2 + 4 + 14 * 3);
   });
 
   it.each(FORBIDDEN)("不含「%s」", (word) => {

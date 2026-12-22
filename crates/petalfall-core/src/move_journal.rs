@@ -28,6 +28,8 @@ const MOVING_DIR: &str = "moving";
 /// 暂存与旧目录里放实例目录与备份目录的位置。
 const INSTANCE_PART: &str = "instance";
 const BACKUPS_PART: &str = "backups";
+/// 旧目录里放共用截图联接的位置。
+const SCREENSHOTS_PART: &str = "screenshots";
 
 /// 同一毫秒内开工的两次移动靠它区分 token。
 static TOKEN_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -59,8 +61,8 @@ pub(crate) struct MoveJournal {
     /// 同卷不复制，为 `None`。
     pub staging_dir: Option<PathBuf>,
     /// 原游戏目录里按 token 收东西的旧目录 `<源>/.petalfall/moving/<token>`：提交时原备份改名进 `backups/`，跨卷
-    /// 时原件改名进 `instance/`。提交之后只按这个路径处理它们，不再按实例 id 去动原游戏目录：那时原目录里可能已经
-    /// 有了同名的新实例和它的备份。
+    /// 时原件改名进 `instance/`，同卷时实例里的共用截图联接改名成 `screenshots`。提交之后只按这个路径处理它们，
+    /// 不再按实例 id 去动原游戏目录：那时原目录里可能已经有了同名的新实例和它的备份。
     pub old_dir: PathBuf,
     /// 跨卷时实例名下的备份复制进了暂存（复制时它有备份）。提交时原备份在不在必须与它一致。
     #[serde(default)]
@@ -114,6 +116,11 @@ impl MoveJournal {
     /// 提交时原备份改名到的位置。
     pub(crate) fn old_backups(&self) -> PathBuf {
         self.old_dir.join(BACKUPS_PART)
+    }
+
+    /// 同卷提交时，实例里指向原游戏目录的共用截图联接改名到的位置。
+    pub(crate) fn old_screenshots(&self) -> PathBuf {
+        self.old_dir.join(SCREENSHOTS_PART)
     }
 
     /// 跨卷时暂存里的实例副本。

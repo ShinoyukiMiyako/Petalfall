@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @module-tag heavy-page
 // 日志与历史标签的加载与换数据：控制台在会话结束、留底读回的交接里不闪骨架、不重挂；加载占位与控制台同一框架；
 // 变更历史两份查询落定后一起换，新条目从入场起点出现。
 import { readFileSync } from "node:fs";
@@ -7,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { act, type ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
-import { SLOW_LOADING_HINT } from "../../copy/flows";
+import { DIAG_BUNDLE_COPY, SLOW_LOADING_HINT } from "../../copy/flows";
 import type { LaunchLogDto, LaunchSessionDto } from "../../ipc/diagnostics";
 import { clock, formatRelativeLabel } from "../../domain/format";
 import { IpcError } from "../../ipc/errors";
@@ -15,6 +16,8 @@ import type { RollbackBlockDto } from "../../ipc/backend-reasons";
 import type { HistoryEvent, RollbackCheck } from "../../ipc/history";
 import type { InstanceSettingsDto } from "../../ipc/instances";
 import { GAME_EXIT_EVENT, GAME_LOG_EVENT } from "../../ipc/launch";
+import { APP_NAME_EN } from "../../lib/app-info";
+import { pickSaveFile } from "../../shell/platform";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
@@ -26,11 +29,16 @@ import { keydown, render, stubMatchMedia, stubResizeObserver, type Rendered } fr
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, deferred, emit, instanceDto, memoryAdviceDto, resetRecorder, settle, type Deferred } from "../../test/launcher";
 import { RemoteImageProvider } from "../../ui/remote-image";
+import { LOGS_COPY } from "./copy";
 import InstancePage from "./index";
 import styles from "./instance.module.css";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
+vi.mock("../../shell/platform", async (orig) => {
+  const actual = await orig<typeof import("../../shell/platform")>();
+  return { ...actual, pickSaveFile: vi.fn(actual.pickSaveFile) };
+});
 // 让位挂到了哪些容器上：jsdom 不做布局，让位本身在这里测不了，只核对它挂对了地方；挂载照常交给真实现
 const reflowed = vi.hoisted(() => new Set<Element>());
 vi.mock("../../lib/reflow", async (orig) => {
@@ -75,6 +83,7 @@ const SETTINGS: InstanceSettingsDto = {
   jvm_args: "",
   resolution: { width: 854, height: 480 },
   fullscreen: false,
+  window_follows_global: null,
 };
 
 let view: Rendered | undefined;
@@ -263,6 +272,88 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("日志控制台：导出诊断包", () => {
+  /** 卡头右侧操作组里最靠右的那个按钮。 */
+  const lastHeadAction = () => {
+    const heading = [...consoleCard().querySelectorAll("h3")].find((h) => !h.classList.contains("sk-sr-only"));
+    return [...(heading?.parentElement?.nextElementSibling?.querySelectorAll("button") ?? [])].at(-1);
+  };
+
+  it("使用当前实例生成默认文件名，导出期间防止重复操作，成功后提示保存路径", async () => {
+    const dest = "D:/exports/logs.zip";
+    const exported = deferred<{ path: string; size_bytes: number; skipped: string[] }>();
+    ipc.overrides.set("export_diagnostic_bundle", () => exported.promise);
+    vi.mocked(pickSaveFile).mockClear().mockResolvedValueOnce(dest);
+    await open();
+    const action = button(DIAG_BUNDLE_COPY.action);
+    expect(logArea()).not.toBeNull();
+    expect(lastHeadAction()).toBe(action);
+    expect(action.textContent).toBe(DIAG_BUNDLE_COPY.action);
+    click(action);
+    await flush();
+    expect(pickSaveFile).toHaveBeenCalledWith({
+      title: DIAG_BUNDLE_COPY.dialogTitle,
+      filter: { name: DIAG_BUNDLE_COPY.filter, extensions: ["zip"] },
+      defaultPath: `${APP_NAME_EN}-diagnostics-${ID}-20261031-120000.zip`,
+    });
+    expect(action.getAttribute("aria-busy")).toBe("true");
+    click(action);
+    await flush();
+    expect(pickSaveFile).toHaveBeenCalledTimes(1);
+    expect(callsOf(ipc, "export_diagnostic_bundle")).toEqual([{ versionId: ID, dest }]);
+    exported.resolve({ path: dest, size_bytes: 2048, skipped: [] });
+    await flush();
+    expect(action.getAttribute("aria-busy")).toBeNull();
+    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["success", DIAG_BUNDLE_COPY.exported(dest, 0).title, dest]);
+  });
+
+  it("暂无日志时也能选择诊断包保存位置，取消后不发起导出", async () => {
+    ipc.overrides.set("last_launch_log", () => null);
+    ipc.overrides.set("list_launch_logs", () => []);
+    vi.mocked(pickSaveFile).mockClear().mockResolvedValueOnce(null);
+    await open();
+    expect(consoleCard().textContent).toContain(LOGS_COPY.emptyTitle);
+    // 与有日志时同一个位置：都是卡头操作组的最右
+    expect(lastHeadAction()).toBe(button(DIAG_BUNDLE_COPY.action));
+    click(button(DIAG_BUNDLE_COPY.action));
+    await flush();
+    expect(pickSaveFile).toHaveBeenCalledTimes(1);
+    expect(callsOf(ipc, "export_diagnostic_bundle")).toEqual([]);
+  });
+});
+
+describe("日志控制台：记住自动换行", () => {
+  const pressed = () => button("自动换行").getAttribute("aria-pressed");
+
+  it("点开后写进外观偏好，离开日志页再回来仍是换行；再点一次写回不换行", async () => {
+    await open();
+    expect(pressed()).toBe("false");
+    click(button("自动换行"));
+    await flush();
+    expect(pressed()).toBe("true");
+    act(() => nav.go({ page: "home" }));
+    await flush();
+    act(() => nav.go({ page: "instance", id: ID, tab: "logs" }));
+    await flush();
+    expect(pressed()).toBe("true");
+    click(button("自动换行"));
+    await flush();
+    expect(pressed()).toBe("false");
+    expect(callsOf(ipc, "set_appearance")).toEqual([{ patch: { log_wrap: true } }, { patch: { log_wrap: false } }]);
+  });
+
+  it("没存住：按钮退回原样，并提示原因", async () => {
+    ipc.overrides.set("set_appearance", () => {
+      throw new IpcError("io", "磁盘空间不足");
+    });
+    await open();
+    click(button("自动换行"));
+    await flush();
+    expect(pressed()).toBe("false");
+    expect(launcher.state.toasts.map((t) => [t.tone, t.title])).toContainEqual(["error", "无法保存「自动换行」"]);
+  });
+});
+
 describe("日志控制台：会话结束与留底的交接", () => {
   /** 启动这一局并推一行输出，交回会话 id。 */
   async function playAndExit(): Promise<string> {
@@ -272,9 +363,8 @@ describe("日志控制台：会话结束与留底的交接", () => {
     return sessionId;
   }
 
-  it("正常退出：一离开实时就去读留底；停留期满会话清空、留底还没回来时接着画这一局，控制台不重挂、换行开关不复位", async () => {
+  it("正常退出：一离开实时就去读留底；停留期满会话清空、留底还没回来时接着画这一局，控制台不重挂", async () => {
     await open();
-    click(button("自动换行"));
     const area = logArea();
     if (area === null) throw new Error("控制台没有画出来");
     const sessionId = await playAndExit();
@@ -296,7 +386,6 @@ describe("日志控制台：会话结束与留底的交接", () => {
     await flush();
     expect(logArea()).toBe(area);
     expect(textOf(consoleCard())).toContain("最近一次启动 · ");
-    expect(button("自动换行").getAttribute("aria-pressed")).toBe("true");
   });
 
   // jsdom 不做布局，控制台的虚拟列表画不出行：按级别筛选上的计数核对画的是哪一份日志
@@ -605,6 +694,19 @@ describe("日志控制台：对局选择、搜索与打开日志文件", () => {
 });
 
 describe("日志控制台：加载占位", () => {
+  it("占位卡头的内边距与控制台卡头一致，上与左右同普通卡片：换成控制台时头部不动，标题与旁边的卡片齐平", () => {
+    const paddingOf = (file: string, selector: string) => {
+      const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+      const block = [...source.matchAll(/([^{}]+)\{([^}]*)\}/g)].find((m) => m[1].trim() === selector);
+      if (block === undefined) throw new Error(`${file} 里没有 ${selector}`);
+      return /padding:\s*([^;]+);/.exec(block[2])?.[1];
+    };
+    const head = "var(--sk-space-16) var(--sk-space-18) var(--sk-space-12)";
+    expect(paddingOf("../../ui/LogConsole.module.css", ".header")).toBe(head);
+    expect(paddingOf("instance.module.css", ".consoleSkeletonHead")).toBe(head);
+    expect(paddingOf("instance.module.css", ".consolePad")).toBe("var(--sk-space-16) var(--sk-space-18)");
+  });
+
   it("留底读得慢：卡片从一开始就是控制台的无内边距框架，副标题先占一行；骨架过加载门后换成控制台", async () => {
     const log = deferred<LaunchLogDto>();
     ipc.overrides.set("last_launch_log", () => log.promise);

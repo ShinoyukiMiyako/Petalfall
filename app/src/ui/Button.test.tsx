@@ -13,6 +13,7 @@ import { emulateFocusFixup } from "../test/focus-fixup";
 import { Button, CONTROL_ICON_SIZE, softDisabledProps } from "./Button";
 import styles from "./Button.module.css";
 import { IconButton } from "./IconButton";
+import { LabelSlot } from "./LabelSlot";
 
 let view: Rendered | undefined;
 afterEach(() => {
@@ -138,6 +139,82 @@ describe("Button", () => {
     expect(icons).toHaveLength(2);
     for (const svg of icons) expect(svg.getAttribute("width")).toBe(String(CONTROL_ICON_SIZE[size]));
     expect(button.dataset.hasIcon).toBe("true");
+  });
+
+  it("前置图标加会换的文案：图标与当前文案各占中间一列、成组居中，没显示的候选横跨整行并让出图标的宽度；没有图标或靠左的槽照旧", () => {
+    // 测试不处理 CSS 模块：把样式表里的类名换成组件实际拿到的类名再挂进文档，按真实的层叠算
+    const sheet = document.createElement("style");
+    sheet.textContent = css.replace(/\.(button|label|glyphSlot)\b/g, (_, name: "button" | "label" | "glyphSlot") => `.${styles[name]}`);
+    document.head.append(sheet);
+    onTestFinished(() => sheet.remove());
+    const placed = (ui: ReactNode) => {
+      const button = mount(ui);
+      const label = button.querySelector<HTMLElement>(`.${styles.label}`);
+      if (label === null) throw new Error("按钮没有标签");
+      return {
+        display: getComputedStyle(button).display,
+        label: getComputedStyle(label).display,
+        glyph: [...button.querySelectorAll(`.${styles.glyphSlot}`)].map((el) => getComputedStyle(el).gridArea),
+        options: [...label.querySelectorAll("[data-align] > span")].map((el) => [el.textContent, getComputedStyle(el).gridArea, getComputedStyle(el).paddingLeft]),
+      };
+    };
+    const options = ["检查更新", "全部更新 · 99"];
+    const reserve = "calc(var(--button-icon) + var(--button-gap))";
+    const grouped = {
+      display: "inline-grid",
+      label: "contents",
+      glyph: ["1 / 2"],
+      options: [
+        ["检查更新", "1 / 3", "0px"],
+        ["全部更新 · 99", "1 / 1 / auto / -1", reserve],
+      ],
+    };
+    expect(
+      placed(
+        <Button icon="refresh">
+          <LabelSlot current="检查更新" options={options} />
+        </Button>,
+      ),
+    ).toEqual(grouped);
+    view?.unmount();
+    // 加载时图标位换成加载指示，排法不变
+    expect(
+      placed(
+        <Button icon="refresh" loading>
+          <LabelSlot current="检查更新" options={options} />
+        </Button>,
+      ),
+    ).toEqual(grouped);
+    view?.unmount();
+    expect(
+      placed(
+        <Button icon="refresh" block>
+          <LabelSlot current="检查更新" options={options} />
+        </Button>,
+      ).display,
+    ).toBe("grid");
+    view?.unmount();
+    expect(
+      placed(
+        <Button>
+          <LabelSlot current="检查更新" options={options} />
+        </Button>,
+      ).display,
+    ).toBe("inline-flex");
+    view?.unmount();
+    expect(
+      placed(
+        <Button icon="refresh">
+          <LabelSlot current="检查更新" options={options} align="start" />
+        </Button>,
+      ).display,
+    ).toBe("inline-flex");
+  });
+
+  it("候选文案让出的图标宽度与图标档一致", () => {
+    expect(ruleOf(".button")).toContain(`--button-icon: ${CONTROL_ICON_SIZE.md}px;`);
+    expect(ruleOf('.button[data-size="sm"]')).toContain(`--button-icon: ${CONTROL_ICON_SIZE.sm}px;`);
+    expect(ruleOf('.button[data-size="lg"]')).toContain(`--button-icon: ${CONTROL_ICON_SIZE.lg}px;`);
   });
 
   it("iconRightFlipped：按钮带翻转标记，转的是后置图标那一个节点（不重挂），前置图标不受影响；没有后置图标时不带标记", () => {

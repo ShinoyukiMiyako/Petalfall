@@ -8,10 +8,13 @@
   min-width: 0;
 }
 
-.lead {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sk-space-10);
+/* 底栏按钮左边的状态：不能应用的原因有长有短，放不下时折行，不截断 */
+.status {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text-2);
 }
 
 .reason[data-tone="warn"] {

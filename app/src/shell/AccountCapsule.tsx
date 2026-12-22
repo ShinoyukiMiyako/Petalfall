@@ -14,12 +14,15 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import { Icon } from "../art/Icon";
 import type { SkinSource } from "../art/skin/layout";
 import { AccountAvatar } from "../art/skin/AccountAvatar";
+import { SKIN_DIALOG_SHORTCUT } from "../copy/accounts";
 import { ACTION_ERROR, TOAST_COPY, accountKindLabel } from "../copy/flows";
 import type { Account } from "../domain/adapt";
 import { useLoadingGate } from "../lib/loading-gate";
 import { fade, popMark, springs } from "../lib/motion";
 import { isImeComposing } from "../lib/util";
+import { canChangeSkin, consumeOpenSkinDialog, requestOpenSkinDialog } from "../state/account-intent";
 import { useLauncherActions, useLauncherSelector } from "../state/launcher";
+import { useOnline } from "../state/online";
 import { skinSource, useSkinInfo } from "../state/queries/home";
 import { activeAccount, anyGameActive } from "../state/selectors";
 import { isModalExiting } from "../ui/Modal";
@@ -105,6 +108,10 @@ export function AccountCapsule() {
   if (gate.view === "skeleton" && !revealed) setRevealed(true);
   const { tier } = useShell();
   const { route, go } = useNav();
+  // 账户页的代码尚未加载完就离开时，取消未送达的请求，避免下次进入时误开。
+  useLayoutEffect(() => {
+    if (route.page !== "accounts") consumeOpenSkinDialog();
+  }, [route.page]);
   const switchTo = useSwitchAccount();
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
@@ -188,7 +195,7 @@ export function AccountCapsule() {
       </Tooltip>
       {account !== null && (
         <Popover open={open} anchor={anchor} onClose={close} placement="bottom-end" role="presentation">
-          <AccountMenu accounts={accounts} currentId={account.uuid} onPick={pick} onManage={manage} />
+          <AccountMenu accounts={accounts} current={account} onPick={pick} onManage={manage} />
         </Popover>
       )}
     </>
@@ -254,12 +261,17 @@ function CapsuleAvatar({ account }: { account: Account }) {
 
 interface AccountMenuProps {
   accounts: readonly Account[];
-  currentId: string;
+  current: Account;
   onPick: (account: Account) => void;
   onManage: () => void;
 }
 
-function AccountMenu({ accounts, currentId, onPick, onManage }: AccountMenuProps) {
+function AccountMenu({ accounts, current, onPick, onManage }: AccountMenuProps) {
+  const online = useOnline();
+  const openSkinDialog = () => {
+    requestOpenSkinDialog(current.uuid);
+    onManage();
+  };
   const listRef = useRef<HTMLDivElement>(null);
   const items = () => (listRef.current === null ? [] : [...listRef.current.querySelectorAll<HTMLElement>("[data-menu-item]")]);
 
@@ -298,9 +310,17 @@ function AccountMenu({ accounts, currentId, onPick, onManage }: AccountMenuProps
   return (
     <div ref={listRef} className={styles.menu} role="menu" aria-label={ACCOUNT_COPY.menuLabel} onKeyDown={onKeyDown}>
       {accounts.map((account) => (
-        <AccountRow key={account.uuid} account={account} current={account.uuid === currentId} onPick={() => onPick(account)} />
+        <AccountRow key={account.uuid} account={account} current={account.uuid === current.uuid} onPick={() => onPick(account)} />
       ))}
       <div className={styles.separator} role="separator" />
+      {online && canChangeSkin(current) && (
+        <button type="button" className={styles.item} role="menuitem" tabIndex={-1} data-menu-item="" onClick={openSkinDialog}>
+          <span className={styles.manageIcon} aria-hidden="true">
+            <Icon name="image" size={16} />
+          </span>
+          <span className={styles.itemName}>{SKIN_DIALOG_SHORTCUT}</span>
+        </button>
+      )}
       <button type="button" className={styles.item} role="menuitem" tabIndex={-1} data-menu-item="" onClick={onManage}>
         <span className={styles.manageIcon} aria-hidden="true">
           <Icon name="users" size={16} />

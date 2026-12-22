@@ -60,12 +60,15 @@ function TaskMeta({ task, context }: { task: Task; context: TaskMetaContext }) {
   const speed = useDisplaySpeed(task.speedBps);
   const etaSpeed = usePacedEtaSpeed(bytes, context.etaSpeed);
   const meta = rowMeta(task, { ...context, etaSpeed, bytes, speed });
+  // 按任务的状态、不按收尾期取：刚完成、还在收尾的行已经写着完成的内容，换到已结束时时刻不再挪位置。
+  // 时刻单独成段、不并进左侧：失败原因太长时只截原因，时刻留着
+  const ended = !isActiveTask(task);
   return (
-    <span className={styles.rowMeta}>
+    <span className={styles.rowMeta} data-ended={ended || undefined}>
       <span className={styles.rowMetaLeft} data-danger={meta.danger ? "" : undefined} title={meta.left}>
         {meta.left}
       </span>
-      <span className={styles.rowMetaRight}>{meta.right}</span>
+      <span className={styles.rowMetaRight}>{ended ? ` · ${meta.right}` : meta.right}</span>
     </span>
   );
 }

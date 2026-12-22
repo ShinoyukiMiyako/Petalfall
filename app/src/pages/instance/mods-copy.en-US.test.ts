@@ -3,10 +3,6 @@ import { describe, expect, it } from "vitest";
 import { DEPS_COPY, MODS_COPY, SETTINGS_COPY } from "./copy";
 
 describe("单复数", () => {
-  it("总数的单位：1 个用单数，0 个、多个与还没读到时用复数", () => {
-    expect([1, 0, 3, null].map(MODS_COPY.totalUnit)).toEqual(["mod", "mods", "mods", "mods"]);
-  });
-
   it("前置与 Mod 的个数写进标题", () => {
     expect(DEPS_COPY.missingTitle(1)).toBe("1 missing dependency");
     expect(DEPS_COPY.missingTitle(2)).toBe("2 missing dependencies");

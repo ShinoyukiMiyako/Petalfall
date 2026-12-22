@@ -60,3 +60,10 @@ export const gameSettingsBackup = (id: string): Promise<SettingsBackupDto | null
 
 /** 把实例的 options.txt 与服务器列表恢复成最近一次应用之前的样子并删掉备份；没有备份时以 game_settings_backup_missing 拒绝。 */
 export const restoreGameSettings = (id: string): Promise<void> => invoke<void>("restore_game_settings", { id });
+
+/** 游戏渲染用的图形 API；default 由游戏决定，26.4 起优先用 Vulkan。 */
+export type GraphicsBackend = "default" | "opengl" | "vulkan";
+
+/** 更改实例 options.txt 里的图形 API，返回原来的取值；没有这份文件时新建。游戏开着时以 instance_busy 拒绝。 */
+export const setGraphicsBackend = (id: string, backend: GraphicsBackend): Promise<GraphicsBackend> =>
+  invoke<GraphicsBackend>("set_graphics_backend", { id, backend });

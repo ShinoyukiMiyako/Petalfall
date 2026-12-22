@@ -12,6 +12,7 @@ import type * as zh from "./logs-copy.zh-CN";
 
 export const LOGS_COPY = {
   consoleTitle: "啟動記錄檔",
+  exportHint: "匯出此實例的記錄檔、崩潰報告與模組清單，會隱藏敏感資訊，不受目前的篩選條件影響。分享前請檢查檔案內容。",
   live: (phase) => `即時 · ${phase}`,
   sessionEnded: "本次遊戲 · 已結束",
   lastLaunch: (relative) => `最近一次啟動 · ${relative}`,
@@ -20,6 +21,7 @@ export const LOGS_COPY = {
   noLatestRecord: "找不到最近一次啟動的記錄檔",
   levelFilter: "依層級篩選",
   sourceFilter: "依來源篩選",
+  wrapSaveFailed: "無法儲存「自動換行」",
   noLinesForFilter: "沒有符合篩選條件的記錄",
   emptyTitle: "尚無記錄檔",
   emptyBody: "遊戲啟動後，此處將即時捲動顯示輸出，並在遊戲結束後保留完整記錄檔。",
@@ -86,6 +88,7 @@ export const CRASH_PAGE_COPY = {
   matchedLineIn: (source, line) => `符合的記錄行 · ${source}第 ${line} 行`,
   exitCodeLine: (code, hex) => `結束代碼 ${code}（${hex}）`,
   scannedTitle: "已掃描的檔案",
+  scannedToggle: (n) => `已掃描 ${n} 個檔案`,
   copyScannedPath: "複製路徑",
   warningsTitle: "本次啟動時的提醒",
 
@@ -107,9 +110,14 @@ export const CRASH_PAGE_COPY = {
   enabledToast: (names) => `已啟用 ${names.join("、")}`,
   memoryDone: (mb) => `已調整為 ${formatMemory(mb)}，下次啟動時生效`,
   memoryInJvmArgsNote: "本次遊戲的最大記憶體由 JVM 參數中的 -Xmx 指定，不受記憶體設定控制",
+  memoryInGlobalArgsNote: `「設定 > ${SETTINGS_SECTION_LABEL.game}」的全域 JVM 參數中含有 -Xmx，記憶體設定不生效`,
   java64Done: "已改為自動選擇 Java，下次啟動時生效",
   java64Note: "本次使用的是 32 位元 Java，無法配置這麼多記憶體",
-  jvmArgsNote: "自訂 JVM 參數位於實例設定中，請更正或刪除有誤的參數",
+  jvmArgsNote: {
+    instance: "自訂 JVM 參數位於實例設定中，請更正或刪除有誤的參數",
+    global: `有誤的參數位於「設定 > ${SETTINGS_SECTION_LABEL.game}」的全域 JVM 參數中，請更正或刪除`,
+    both: `請檢查實例設定與「設定 > ${SETTINGS_SECTION_LABEL.game}」中的 JVM 參數，更正或刪除有誤的參數`,
+  },
   enableMod: (name) => `啟用 ${name}`,
   enableModNote: "記錄檔指向的前置已安裝，但處於停用狀態",
   installDependencyNote: "自動尋找此實例缺少的前置並安裝",
@@ -145,6 +153,12 @@ export const CRASH_PAGE_COPY = {
   gpuToast: "已改用獨立顯示卡",
   gpuToastBody: (highPerformance) =>
     `下次啟動遊戲時將使用 ${highPerformance}。如需改回，請參閱「設定 > ${SETTINGS_SECTION_LABEL.java}」中的「${GPU_COPY.title}」`,
+  graphicsApi: "圖形 API",
+  graphicsApiRunning: "遊戲正在執行，結束後才能變更圖形 API",
+  useOpengl: "改用 OpenGL",
+  openglNote: "遊戲可能在 Vulkan 上執行",
+  openglDone: "已改用 OpenGL，下次啟動時生效",
+  openglAlready: "圖形 API 已是 OpenGL，未做變更",
   memoryItem: "記憶體",
   javaItem: "Java",
 

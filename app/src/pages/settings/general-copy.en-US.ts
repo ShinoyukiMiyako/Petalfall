@@ -9,6 +9,8 @@ import type * as zh from "./general-copy.zh-CN";
 export const SETTINGS_TITLE = "Settings";
 export const SETTINGS_NAV_LABEL = "Settings sections";
 export const settingsSubtitle = (section: string) => `${section} · Changes apply immediately`;
+export const UNSAVED_LABEL = "Unsaved";
+export const gameSettingsSubtitle = (section: string) => `${section} · Most changes apply immediately; items marked “${UNSAVED_LABEL}” apply once saved`;
 
 export const saveFailed = (name: string) => `Couldn't save “${name}”`;
 
@@ -16,8 +18,9 @@ export const saveFailed = (name: string) => `Couldn't save “${name}”`;
 export const SECTION_HINT = {
   general: "Launch and language",
   download: "Sources, speed, proxy",
-  java: "Runtimes, auto-select",
-  game: "Memory and folders",
+  java: "Runtimes and graphics",
+  game: "Memory and launch",
+  storage: "Folders, backups, disk",
   appearance: "Theme, color, motion",
   plugins: "Third-party plugins",
 } satisfies Copy<typeof zh.SECTION_HINT>;
@@ -216,11 +219,16 @@ export const ABOUT_COPY = {
   docs: "Documentation",
   docsDesc: `User guides on the ${APP_NAME_EN} website, opened in the system browser. Available in Simplified Chinese only`,
   docsFailed: "Couldn't open the documentation",
+  diagnosticsHint: "When reporting a game issue, select the affected instance to include its game logs, crash reports, and mod list. Check the contents before sharing",
+  diagnosticsScope: "Diagnostic bundle contents",
+  launcherOnly: `${APP_NAME_EN} logs only`,
+  includeInstance: (name: string) => `Include instance “${name}”`,
   exportDiagnostics: "Export",
   openLogs: "Open log folder",
   openLogsDesc: "Raw log files, which contain player names and paths on this computer. Attach a diagnostic bundle when you report a problem",
   open: "Open",
   openLogsFailed: "Couldn't open the log folder",
+  legalTitle: "Notices and licenses",
   licenses: "Third-party licenses",
   licensesDesc: "The fonts and dependencies distributed with the app, with their versions and licenses",
   view: "View",
