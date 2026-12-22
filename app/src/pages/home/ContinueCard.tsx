@@ -661,7 +661,7 @@ function SlotCardBody({
       style={{ zIndex: isTarget ? 20 : isParked ? 0 : 10, y, scale, opacity }}
     >
       <div className={s.slotClip}>
-        <Cover hue={cover.hue} seed={inst.id} height={measuredHeight} {...backdrop} retainBitmap shade="left" className={s.heroCover} />
+        <Cover hue={cover.hue} seed={inst.id} height={measuredHeight} {...backdrop} retainBitmap shade="left" petalsClearLeft className={s.heroCover} />
         <motion.span className={s.slotScrim} aria-hidden="true" style={{ opacity: scrimOpacity }} />
         <HeroDetails inst={inst} cover={cover} position={position} total={total} />
       </div>

@@ -249,6 +249,10 @@ describe("继续游玩卡槽：实心卡隔缝滑替、纵向刻度轨与滚轮�
     const front = frontOf(card);
     expect(front.querySelector(`:scope > .${s.slotClip} > .${s.heroCover}`)).not.toBeNull();
     expect(front.querySelector(`:scope > .${s.slotClip} > .${s.heroFace}`)).not.toBeNull();
+    // 底纹花瓣全部落在左侧标题区（卡面左 55%，viewBox 宽 320 里的 176）以外，不夹进实例名的字母之间
+    const petals = [...front.querySelectorAll<SVGElement>(`.${s.heroCover} svg[data-glyph]`)].map((p) => Number(p.style.getPropertyValue("--px")));
+    expect(petals).toHaveLength(4);
+    expect(Math.min(...petals)).toBeGreaterThanOrEqual(176);
     expect(railDots(card)).toHaveLength(3);
     expect(railDots(card)[0].getAttribute("aria-current")).toBe("true");
     expect(callsOf(ipc, "list_screenshots").map((args) => args.id)).toEqual(["最新"]);

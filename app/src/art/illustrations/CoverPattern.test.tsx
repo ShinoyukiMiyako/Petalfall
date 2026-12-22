@@ -91,6 +91,15 @@ describe("CoverPattern 换种子", () => {
     });
   });
 
+  it("让开左侧时换种子，位移按让开后的新旧位置算", () => {
+    const waapi = stubSpanAnimations();
+    view = render(<CoverPattern hue={345} seed="inst-1" clearLeft />);
+    size(pattern(), 640, 128);
+    view.rerender(<CoverPattern hue={345} seed="inst-2" clearLeft />);
+    const [from, to] = [coverPetals("inst-1", true)[0], coverPetals("inst-2", true)[0]];
+    expect(waapi.running(laneOf("P2"), "translate").frames[0]).toEqual({ translate: `${(from.x - to.x) * 2}px ${(from.y - to.y) * 2}px` });
+  });
+
   it("途中再换种子：带着此刻的位移与速度转向，旧的那一段取消", () => {
     const waapi = stubSpanAnimations();
     view = render(ui("inst-1"));
