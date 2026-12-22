@@ -566,15 +566,14 @@
   gap: var(--sk-space-10);
 }
 
+/*
+ * 折不折行按基准宽算，剩下的宽度再分给搜索框。160 让 regular 档从最窄处（1100）起都排成一行：
+ * 英文的筛选与按钮最宽，基准宽取 180 时默认窗口只剩 6px 余量，窗口再窄一点按钮组就掉到第二行
+ */
 .toolSearch {
-  flex: 1 1 220px;
-  min-width: 180px;
+  flex: 1 1 160px;
+  min-width: 160px;
   max-width: 320px;
-}
-
-/* 默认窗口宽度下工具条排成一行：英文的筛选与按钮比中文宽，搜索框让到最窄 */
-.toolSearch:lang(en) {
-  flex-basis: 180px;
 }
 
 .toolRight {
@@ -873,7 +872,7 @@
   white-space: nowrap;
 }
 
-/* 批量操作条与工具条是同一个吸顶容器，控件同为 md 高，互换时高度不变 */
+/* 批量操作条与工具条是同一个吸顶容器，控件同为 sm 高，互换时高度不变 */
 .batchCount {
   color: var(--sk-text);
   font-size: var(--sk-fs-small);
