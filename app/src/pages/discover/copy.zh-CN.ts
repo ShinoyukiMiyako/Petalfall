@@ -133,6 +133,9 @@ export const CATEGORY_GROUP_LABEL = {
   performance: "性能",
 } as const;
 
+/** 紧凑档收起时放几枚热门分类：最窄的窗口里连同「更多」排得进一行，枚数按各语言分类名的长短定。 */
+export const COMPACT_HOT_COUNT: number = 5;
+
 export const SORT_LABEL: Readonly<Record<SortField, string>> = {
   relevance: "相关度",
   downloads: "下载量",
@@ -144,7 +147,6 @@ export const SORT_LABEL: Readonly<Record<SortField, string>> = {
 export const SEARCH_COPY = {
   eyebrow: "Modrinth · CurseForge",
   importButton: "导入整合包文件",
-  heroTitle: "寻找让世界更有趣的内容",
   placeholder: "搜索 Mod、整合包、资源包、光影…",
   label: "搜索资源",
   hotCategories: "热门分类",
