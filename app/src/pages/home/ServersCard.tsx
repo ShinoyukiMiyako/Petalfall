@@ -330,11 +330,12 @@ export function ServersCard({ span }: { span: ResponsiveValue }) {
           </span>
         )}
       </Appear>
-      {picker !== null && <ServerPicker key={picker.session} open={picker.open} known={known} onPin={pin} onClose={closePicker} />}
-      {manual !== null && <PinAddressDialog key={manual.session} open={manual.open} onClose={closeManual} />}
+      {/* 三个弹窗各自从 1 数 session，又是同一层的兄弟：key 带上前缀才不会重复 */}
+      {picker !== null && <ServerPicker key={`picker-${picker.session}`} open={picker.open} known={known} onPin={pin} onClose={closePicker} />}
+      {manual !== null && <PinAddressDialog key={`manual-${manual.session}`} open={manual.open} onClose={closeManual} />}
       {edit !== null && pinned.status === "ready" && (
         <EditServerDialog
-          key={edit.session}
+          key={`edit-${edit.session}`}
           open={edit.open}
           server={edit.server}
           servers={pinned.data}

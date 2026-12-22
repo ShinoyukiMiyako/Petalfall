@@ -1299,6 +1299,27 @@ describe("主页：固定的服务器", () => {
     expect(form.closest("[inert]")).not.toBeNull();
   });
 
+  it("先后打开过输入地址、全部服务器与编辑三个弹窗：React 不报重复的 key", async () => {
+    const many: KnownServerDto[] = Array.from({ length: MENU_MAX_ACTIONS + 2 }, (_, i) => ({ name: `服${i + 1}`, address: `s${i + 1}.example`, pinned: false }));
+    ipc.overrides.set("list_known_servers", () => many);
+    const consoleError = vi.spyOn(console, "error");
+    await mount();
+    for (const label of ["输入地址…", `全部 ${many.length} 台服务器`]) {
+      await openMenu(buttonByLabel("固定服务器"));
+      click(menuItem(label));
+      await flush();
+      const opened = dialog();
+      if (opened === null) throw new Error(`「${label}」的弹窗没有打开`);
+      act(() => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      await flush();
+      expect(opened.closest("[inert]")).not.toBeNull();
+    }
+    await openEditor("晨星");
+    expect(consoleError.mock.calls.filter(([message]) => String(message).includes("same key"))).toEqual([]);
+  });
+
   it("多人列表里没固定的超过菜单上限：菜单列前几台加「全部 N 台服务器…」，弹窗里每台都能固定，固定一台少一台", async () => {
     const total = MENU_MAX_ACTIONS + 2;
     const inlineCount = MENU_MAX_ACTIONS - 2;
