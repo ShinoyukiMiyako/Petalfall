@@ -925,6 +925,7 @@ fn file_page_without_website_is_built_from_class_and_slug() {
         (12, "texture-packs"),
         (6552, "shaders"),
         (6945, "data-packs"),
+        (17, "worlds"),
         (4471, "modpacks"),
     ] {
         let item = project(serde_json::json!({ "classId": class_id }));
@@ -952,7 +953,7 @@ fn file_page_without_website_is_built_from_class_and_slug() {
 fn file_page_for_unknown_class_falls_back_to_mods() {
     for extra in [
         serde_json::json!({ "classId": 5 }),
-        serde_json::json!({ "classId": 17 }),
+        serde_json::json!({ "classId": 4546 }),
         serde_json::json!({}),
     ] {
         assert_eq!(

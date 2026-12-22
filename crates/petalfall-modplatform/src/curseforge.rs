@@ -884,6 +884,7 @@ pub fn file_page_url(project: &CurseForgeMod, file_id: u32) -> String {
         Some(12) => "texture-packs",
         Some(6552) => "shaders",
         Some(6945) => "data-packs",
+        Some(17) => "worlds",
         Some(CLASS_MODPACKS) => "modpacks",
         other => {
             tracing::warn!(

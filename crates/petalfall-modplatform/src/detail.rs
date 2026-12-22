@@ -279,13 +279,11 @@ pub async fn modrinth_detail(client: &ModrinthClient, id_or_slug: &str) -> Resul
         game_versions: project.game_versions.clone(),
         date_published: project.published.clone(),
         date_modified: project.updated.clone(),
-        page_url: project.slug.as_ref().map(|slug| {
-            format!(
-                "https://modrinth.com/{}/{}",
-                resource_type.modrinth_project_type(),
-                slug
-            )
-        }),
+        page_url: project
+            .slug
+            .as_ref()
+            .zip(resource_type.modrinth_project_type())
+            .map(|(slug, project_type)| format!("https://modrinth.com/{project_type}/{slug}")),
         source_url: project.source_url.clone(),
         issues_url: project.issues_url.clone(),
         wiki_url: project.wiki_url.clone(),
@@ -818,6 +816,42 @@ mod tests {
             detail.source_url.as_deref(),
             Some("https://github.com/mezz/JustEnoughItems")
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn curseforge_world_detail_is_typed_world() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/52500"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"data": {
+                "id": 52500, "name": "SkyBlock", "slug": "skyblock", "summary": "空岛生存", "classId": 17,
+                "links": {"websiteUrl": "https://www.curseforge.com/minecraft/worlds/skyblock"},
+                "latestFilesIndexes": [{"gameVersion": "1.20.1", "fileId": 7, "modLoader": null}],
+                "latestFiles": [
+                    {"id": 7, "modId": 52500, "displayName": "SkyBlock 2.1", "fileName": "SkyBlock.zip",
+                     "releaseType": 1, "fileDate": "2026-01-01T00:00:00Z", "gameVersions": ["1.20.1"]}
+                ]
+            }})))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/52500/description"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"data": "<p>map</p>"})),
+            )
+            .mount(&server)
+            .await;
+
+        let http = petalfall_base::http::build_client().unwrap();
+        let client = CurseForgeClient::new(http, "k")
+            .with_base_url(server.uri())
+            .with_retry(no_retry());
+        let detail = curseforge_detail(&client, 52500).await.unwrap();
+
+        assert_eq!(detail.resource_type, ResourceType::World);
+        assert!(detail.loaders.is_empty());
+        assert_eq!(detail.game_versions, vec!["1.20.1".to_string()]);
+        assert_eq!(detail.latest_version.unwrap().file_name, "SkyBlock.zip");
     }
 
     #[test]

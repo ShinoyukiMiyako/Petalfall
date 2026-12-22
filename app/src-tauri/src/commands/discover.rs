@@ -478,7 +478,7 @@ pub(crate) async fn install_resource_with(
     // 先解析全部入参再登记任务：参数非法不该占用任务 id。
     let resource_type = parse_resource_type(args.resource_type)?;
     match resource_type {
-        ResourceType::Modpack | ResourceType::Plugin => {
+        ResourceType::Modpack | ResourceType::Plugin | ResourceType::World => {
             return Err(CommandError::invalid_argument(format!(
                 "{} 不能作为单个资源安装到实例",
                 args.resource_type
@@ -621,6 +621,7 @@ pub(crate) fn parse_resource_type(name: &str) -> Result<ResourceType, CommandErr
         "shader" => Ok(ResourceType::Shader),
         "data_pack" => Ok(ResourceType::DataPack),
         "plugin" => Ok(ResourceType::Plugin),
+        "world" => Ok(ResourceType::World),
         other => Err(CommandError::invalid_argument(format!(
             "未知资源类型 {other}"
         ))),
@@ -723,6 +724,7 @@ mod tests {
             ResourceType::Shader,
             ResourceType::DataPack,
             ResourceType::Plugin,
+            ResourceType::World,
         ] {
             let name = serde_json::to_value(resource_type).unwrap();
             assert_eq!(
@@ -1540,11 +1542,17 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.code, code::INVALID_ARGUMENT);
         let err = parse_search(SearchArgs {
-            resource_types: vec!["world".into()],
+            resource_types: vec!["addon".into()],
             ..args()
         })
         .unwrap_err();
         assert_eq!(err.code, code::INVALID_ARGUMENT);
+        let (worlds, _, _) = parse_search(SearchArgs {
+            resource_types: vec!["world".into()],
+            ..args()
+        })
+        .unwrap();
+        assert_eq!(worlds.resource_types, vec![ResourceType::World]);
         let err = parse_search(SearchArgs {
             platform: Some("planetminecraft".into()),
             ..args()
