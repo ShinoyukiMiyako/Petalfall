@@ -305,16 +305,17 @@ function MovePreview({ preview, stale, busy, pinned, onRename }: { preview: Move
           </ul>
         )}
         {!preview.isolated && <WarnNote key="isolated">{MOVE_COPY.notIsolated}</WarnNote>}
-      </Appear>
-      <Inset>
-        <KV rows={summaryRows(preview)} />
-      </Inset>
-      <Appear>
+        {/* 排在摘要之前：跨盘移动会永久删除原文件，小窗口下不滚动也要看得到 */}
         {!blocked && (
           <Callout key="volume" tone="info">
             {preview.same_volume ? MOVE_COPY.sameVolume : MOVE_COPY.crossVolume}
           </Callout>
         )}
+      </Appear>
+      <Inset>
+        <KV rows={summaryRows(preview)} />
+      </Inset>
+      <Appear>
         {preview.missing_in_source > 0 && <WarnNote key="missing">{MOVE_COPY.missingInSource(preview.missing_in_source)}</WarnNote>}
         {pinned && !blocked && <WarnNote key="pinned">{MOVE_COPY.pinned}</WarnNote>}
       </Appear>
