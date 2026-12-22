@@ -272,6 +272,12 @@ afterEach(() => {
 });
 
 describe("日志控制台：导出诊断包", () => {
+  /** 卡头右侧操作组里最靠右的那个按钮。 */
+  const lastHeadAction = () => {
+    const heading = [...consoleCard().querySelectorAll("h3")].find((h) => !h.classList.contains("sk-sr-only"));
+    return [...(heading?.parentElement?.nextElementSibling?.querySelectorAll("button") ?? [])].at(-1);
+  };
+
   it("使用当前实例生成默认文件名，导出期间防止重复操作，成功后提示保存路径", async () => {
     const dest = "D:/exports/logs.zip";
     const exported = deferred<{ path: string; size_bytes: number; skipped: string[] }>();
@@ -279,7 +285,9 @@ describe("日志控制台：导出诊断包", () => {
     vi.mocked(pickSaveFile).mockClear().mockResolvedValueOnce(dest);
     await open();
     const action = button(DIAG_BUNDLE_COPY.action);
-    expect(consoleCard().contains(action)).toBe(true);
+    expect(logArea()).not.toBeNull();
+    expect(lastHeadAction()).toBe(action);
+    expect(action.textContent).toBe(DIAG_BUNDLE_COPY.action);
     click(action);
     await flush();
     expect(pickSaveFile).toHaveBeenCalledWith({
@@ -304,6 +312,8 @@ describe("日志控制台：导出诊断包", () => {
     vi.mocked(pickSaveFile).mockClear().mockResolvedValueOnce(null);
     await open();
     expect(consoleCard().textContent).toContain(LOGS_COPY.emptyTitle);
+    // 与有日志时同一个位置：都是卡头操作组的最右
+    expect(lastHeadAction()).toBe(button(DIAG_BUNDLE_COPY.action));
     click(button(DIAG_BUNDLE_COPY.action));
     await flush();
     expect(pickSaveFile).toHaveBeenCalledTimes(1);

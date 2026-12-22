@@ -371,6 +371,8 @@ export interface LogConsoleProps {
   openFolderDisabledReason?: string;
   /** 在文件夹中定位正在显示的这一份日志：头部的文件按钮与省略说明条上的按钮都走它。 */
   onOpenLogFile?: () => void;
+  /** 卡头操作组末尾的操作，由页面放入。排在最右：页面不画控制台的状态里卡头也放着它，两边是同一个位置。 */
+  actions?: ReactNode;
   className?: string;
 }
 
@@ -396,6 +398,7 @@ export function LogConsole({
   onOpenFolder,
   openFolderDisabledReason,
   onOpenLogFile,
+  actions,
   className,
 }: LogConsoleProps) {
   if (!Number.isInteger(dropped) || dropped < 0) throw new Error(`LogConsole 的 dropped 必须是非负整数，收到 ${dropped}`);
@@ -805,6 +808,7 @@ export function LogConsole({
                 <IconButton icon="folder" label={LOG_COPY.openFolder} size="sm" disabledReason={openFolderDisabledReason} onClick={onOpenFolder} />
               )}
               <IconButton icon="text-wrap" label={LOG_COPY.wrap} size="sm" pressed={wrap} onClick={() => onWrapChange(!wrap)} />
+              {actions}
             </>
           }
         />
