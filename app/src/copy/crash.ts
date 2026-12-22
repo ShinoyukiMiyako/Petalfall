@@ -9,7 +9,7 @@ import * as zhTW from "./crash.zh-TW";
 const COPY = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
 
 export const { CRASH_SOURCE_LABEL, EXIT_CODE_COPY } = COPY;
-const { CRASH_CATEGORY_TEXT: TEXT, CLUE_COPY, EXIT_LINE, MEMORY_NOTE, DIAG_BUNDLE_EXPORTED } = COPY;
+const { CRASH_CATEGORY_TEXT: TEXT, explainWithOpengl, CLUE_COPY, EXIT_LINE, MEMORY_NOTE, DIAG_BUNDLE_EXPORTED } = COPY;
 
 // ---------------------------------------------------------------- 崩溃诊断
 
@@ -48,6 +48,8 @@ export interface CrashExplainContext {
   exitCode: number | null;
   /** 退出码在对照表里时的说明。 */
   exitNote: ExitCodeNoteDto | null;
+  /** 这个游戏版本能选图形 API，可以改用 OpenGL。 */
+  graphicsApi: boolean;
 }
 
 interface CrashCategoryCopy {
@@ -93,6 +95,12 @@ function categoryWithDetail(text: { readonly label: string; readonly title: stri
   return categoryCopy(text, (c) => (c.detail === null ? text.explain : text.explainNamed(c.detail)));
 }
 
+/** 显卡类线索：能选图形 API 的版本默认可能用 Vulkan，先换成 OpenGL 比更新驱动、换显卡见效快。 */
+function graphicsCategory(text: typeof TEXT.intel_graphics_driver | typeof TEXT.graphics_driver): CrashCategoryCopy {
+  const plain = categoryWithDetail(text);
+  return categoryCopy(text, (c) => (c.graphicsApi ? explainWithOpengl(c.detail === null ? text.cause : text.causeNamed(c.detail)) : plain.explain(c)));
+}
+
 export const CRASH_CATEGORY: Readonly<Record<CrashCategoryName, CrashCategoryCopy>> = {
   manual_debug_crash: categoryCopy(TEXT.manual_debug_crash, () => TEXT.manual_debug_crash.explain),
   java_version_mismatch: categoryCopy(TEXT.java_version_mismatch, (c) =>
@@ -112,8 +120,8 @@ export const CRASH_CATEGORY: Readonly<Record<CrashCategoryName, CrashCategoryCop
   game_version_mismatch: categoryWithDetail(TEXT.game_version_mismatch),
   optifine_incompatible: categoryCopy(TEXT.optifine_incompatible, () => TEXT.optifine_incompatible.explain),
   native_library_missing: categoryCopy(TEXT.native_library_missing, () => TEXT.native_library_missing.explain),
-  intel_graphics_driver: categoryWithDetail(TEXT.intel_graphics_driver),
-  graphics_driver: categoryCopy(TEXT.graphics_driver, () => TEXT.graphics_driver.explain),
+  intel_graphics_driver: graphicsCategory(TEXT.intel_graphics_driver),
+  graphics_driver: graphicsCategory(TEXT.graphics_driver),
   corrupted_jar: categoryCopy(TEXT.corrupted_jar, () => TEXT.corrupted_jar.explain),
   loopback_unavailable: categoryCopy(TEXT.loopback_unavailable, () => TEXT.loopback_unavailable.explain),
   jvm_args_invalid: categoryWithDetail(TEXT.jvm_args_invalid),

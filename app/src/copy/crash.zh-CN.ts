@@ -99,11 +99,16 @@ export const CRASH_CATEGORY_TEXT = {
     title: "Intel 集成显卡驱动出错",
     explain: "日志指向 Intel 集成显卡的驱动。请先更新驱动，再尝试让游戏改用独立显卡。",
     explainNamed: (file: string) => `日志指向 Intel 集成显卡的驱动文件 ${file}。请先更新驱动，再尝试让游戏改用独立显卡。`,
+    cause: "日志指向 Intel 集成显卡的驱动。",
+    causeNamed: (file: string) => `日志指向 Intel 集成显卡的驱动文件 ${file}。`,
   },
   graphics_driver: {
     label: "显卡驱动",
-    title: "显卡驱动或 OpenGL 不可用",
+    title: "显卡驱动或图形 API 不可用",
     explain: "游戏未能创建窗口，多见于显卡驱动过旧，或游戏运行在集成显卡上。",
+    explainNamed: (file: string) => `日志指向显卡的驱动文件 ${file}。请先更新驱动，再尝试让游戏改用独立显卡。`,
+    cause: "游戏未能创建窗口，多见于显卡驱动过旧，或游戏运行在集成显卡上。",
+    causeNamed: (file: string) => `日志指向显卡的驱动文件 ${file}。`,
   },
   corrupted_jar: {
     label: "文件损坏",
@@ -133,6 +138,10 @@ export const CRASH_CATEGORY_TEXT = {
       `退出码 ${hex}（${phrase}），日志中未匹配到已知原因。此问题常见于显卡驱动、Java 本体或带本地库的 Mod。可先更新显卡驱动，再更换 Java 版本重试。`,
   },
 } as const;
+
+/** 游戏能换图形 API 时，显卡类线索的解释：cause 是上面表里的同名一句，后面接改用 OpenGL 的办法与设置所在的位置。 */
+export const explainWithOpengl = (cause: string) =>
+  `${cause}请将图形 API 改为 OpenGL 后重试，该设置位于游戏内的「选项 → 视频设置 → 图形 API」。仍然崩溃时，请更新显卡驱动。`;
 
 /** 崩溃通用句式「日志指向 A 与 B」的各段。 */
 export const CLUE_COPY = {

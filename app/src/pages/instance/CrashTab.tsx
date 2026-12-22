@@ -167,7 +167,14 @@ function ReportDetails({ inst, queryId, ops, report, onTab, onRename }: Omit<Cra
     <div className={styles.crashGrid}>
       <div ref={clues} className={styles.stack}>
         {report.diagnoses.map((clue, i) => (
-          <ClueCard key={`${clue.category}-${clue.line}-${i}`} index={i} clue={clue} report={report} required={required.status === "ready" ? required.value : null} />
+          <ClueCard
+            key={`${clue.category}-${clue.line}-${i}`}
+            index={i}
+            clue={clue}
+            report={report}
+            required={required.status === "ready" ? required.value : null}
+            mcVersion={inst.mcVersion}
+          />
         ))}
       </div>
       <div ref={side} className={styles.stack}>

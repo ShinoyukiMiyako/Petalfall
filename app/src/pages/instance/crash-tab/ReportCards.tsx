@@ -17,7 +17,7 @@ import { PACK_CHECK_COPY } from "../../../copy/pack-follow";
 import type { InstanceSummary } from "../../../domain/adapt";
 import { clock, formatDate, formatRelative } from "../../../domain/format";
 import { COPY_FEEDBACK_MS } from "../../../domain/limits";
-import { javaMajorFromDetail } from "../../../domain/rules";
+import { hasGraphicsApi, javaMajorFromDetail } from "../../../domain/rules";
 import type { LaunchView } from "../../../launch/launchView";
 import { useReflow } from "../../../lib/reflow";
 import { useNav, useShell } from "../../../shell/shell";
@@ -234,7 +234,19 @@ function LaunchWarnings({ warnings, ops, onTab, onRename }: { warnings: CrashRep
 
 // ---------------------------------------------------------------- 线索
 
-export function ClueCard({ index, clue, report, required }: { index: number; clue: CrashClueDto; report: CrashReportDto; required: number | null }) {
+export function ClueCard({
+  index,
+  clue,
+  report,
+  required,
+  mcVersion,
+}: {
+  index: number;
+  clue: CrashClueDto;
+  report: CrashReportDto;
+  required: number | null;
+  mcVersion: string | null;
+}) {
   const label = crashCategoryLabel(clue.category);
   const copy = CRASH_CATEGORY[clue.category as CrashCategoryName];
   const fromDetail = javaMajorFromDetail(clue.detail);
@@ -245,6 +257,7 @@ export function ClueCard({ index, clue, report, required }: { index: number; clu
     maxMemoryMb: report.max_memory_mb,
     exitCode: report.exit_code,
     exitNote: report.exit_code_note,
+    graphicsApi: hasGraphicsApi(mcVersion),
   });
   return (
     <Card padding="lg">
