@@ -375,6 +375,28 @@ describe("资源详情：合并卡切换来源", () => {
     expect(callsOf(ipc, "match_instances").map((a) => a.platform)).toContain("curseforge");
   });
 
+  it("统计条的下载量与关注数写明是哪个平台的，换来源后随新平台的详情一起换", async () => {
+    const counts = () => [...dialog().querySelectorAll(`.${styles.stat}`)].slice(0, 2).map((stat) => [...stat.children].map((part) => part.textContent));
+    await mount();
+    expect(counts()).toEqual([
+      ["Modrinth 下载量", "100"],
+      ["Modrinth 关注数", "1"],
+    ]);
+
+    act(() => radio("CurseForge").click());
+    await flush();
+    // 新平台的详情还没到，显示的仍是 Modrinth 的数，标签不能先换
+    expect(counts()[0]).toEqual(["Modrinth 下载量", "100"]);
+    await act(async () => {
+      curseforge.resolve({ ...detail("curseforge", CF_ID, "Sodium"), downloads: 41, follows: null });
+      await settle();
+    });
+    expect(counts()).toEqual([
+      ["CurseForge 下载量", "41"],
+      ["CurseForge 关注数", "平台未提供"],
+    ]);
+  });
+
   it("换来源后介绍正文整段重挂：新平台的段落是新元素，不复用旧段落（让位会把旧段落当成同一段变高了去滑）", async () => {
     ipc.overrides.set("project_detail", (args: IpcArgs) =>
       args.platform === "modrinth" ? { ...detail("modrinth", "AANobbMI", "Sodium"), body: "Modrinth 第一段\n\nModrinth 第二段" } : curseforge.promise,

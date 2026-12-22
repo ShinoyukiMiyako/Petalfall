@@ -226,8 +226,9 @@ export const DETAIL_COPY = {
   back: (name: string) => `返回 ${name}`,
   loadFailed: "无法加载资源详情",
   by: (author: string | null, summary: string) => `by ${author === null ? CARD_COPY.authorUnknown : author} · ${summary}`,
-  statDownloads: "下载量",
-  statFollows: "关注",
+  /** 详情里是当前来源一个平台的数，搜索结果的合并卡是两个平台之和：写明平台，免得看成同一个数前后不一。 */
+  statDownloads: (platform: string) => `${platform} 下载量`,
+  statFollows: (platform: string) => `${platform} 关注数`,
   statLatest: "最新版本",
   statUpdated: "更新于",
   statFileSize: "文件大小",
