@@ -113,7 +113,6 @@ export const GLOBAL_PACKS_COPY = {
   unmountedHint: "Not used by any instance",
   activeTag: "Enabled",
   inactiveTag: "Not enabled",
-  sharedWorkdirTag: "Shared folder",
   unlinkedHint: "Separate copy",
   manageMounts: "Choose instances…",
   promoteToPool: "Add to shared pool…",

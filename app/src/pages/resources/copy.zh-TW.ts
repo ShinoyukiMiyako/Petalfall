@@ -110,7 +110,6 @@ export const GLOBAL_PACKS_COPY = {
   unmountedHint: "尚無實例使用",
   activeTag: "已啟用",
   inactiveTag: "未啟用",
-  sharedWorkdirTag: "共用目錄",
   unlinkedHint: "獨立副本",
   manageMounts: "選擇使用的實例…",
   promoteToPool: "加入共用池…",
