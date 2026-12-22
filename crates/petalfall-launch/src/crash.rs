@@ -134,8 +134,11 @@ const MIXIN_NAMED_MOD: &str = r"(?i)mixin (?:apply|prepare) for mod ([a-z0-9_\-]
 /// 一句，中文两种写法都认。
 const JVM_ARG_REJECTED: &str = r"(?i)^(?:unrecognized option: \S+|error: could not find or load main class [^\s.]+\s*$|错误: 找不到或无法加载主类 [^\s.]+\s*$|錯誤: 找不到或無法載入主要類別 [^\s.]+\s*$)";
 
-/// Intel OpenGL 驱动（ig4icd64、ig75icd64、ig9icd64、igxelpicd64 等）出现在原生调用栈帧行里。
-const INTEL_ICD_FRAME: &str = r"(?i)^\s*#?\s*C\s+\[(ig[0-9a-z]{0,8}icd(?:32|64)\.dll)\+";
+/// Intel 的 OpenGL 驱动（ig4icd64、ig75icd64、ig9icd64、igxelpicd64 等）与 Vulkan 驱动（igvk64）出现在原生调用栈帧行里。
+const INTEL_DRIVER_FRAME: &str = r"(?i)^\s*#?\s*C\s+\[(ig(?:[0-9a-z]{0,8}icd|vk)(?:32|64)\.dll)\+";
+
+/// AMD 的 Vulkan 驱动出现在原生调用栈帧行里。
+const AMD_VULKAN_FRAME: &str = r"(?i)^\s*#?\s*C\s+\[(amdvlk(?:32|64)\.dll)\+";
 
 const RULES: &[Rule] = &[
     Rule {
@@ -310,10 +313,10 @@ const RULES: &[Rule] = &[
         // 只认 JVM 错误日志里 Problematic frame（`# C  [ig9icd64.dll+0x57a41c]`）与 Native frames 的帧行：
         // 同一份文件的 Dynamic libraries 段也会列出这个 dll，那只说明它被加载过。
         patterns: &[],
-        regex: Some(INTEL_ICD_FRAME),
-        extract: Some(INTEL_ICD_FRAME),
+        regex: Some(INTEL_DRIVER_FRAME),
+        extract: Some(INTEL_DRIVER_FRAME),
         summary: "Intel 集成显卡驱动出错",
-        advice: "请更新 Intel 显卡驱动，并尝试让游戏改用独立显卡运行。",
+        advice: "请更新 Intel 显卡驱动，并尝试让游戏改用独立显卡运行。Minecraft 26.3 及以上版本请先将图形 API 改为 OpenGL（options.txt 中的 preferredGraphicsBackend:\"opengl\"）。",
     },
     Rule {
         category: CrashCategory::GraphicsDriver,
@@ -324,10 +327,10 @@ const RULES: &[Rule] = &[
             "wgl: the driver does not appear to support opengl",
             "could not create context",
         ],
-        regex: None,
-        extract: None,
-        summary: "显卡驱动或 OpenGL 支持异常",
-        advice: "请更新显卡驱动，并确认游戏使用独立显卡运行。过旧的显卡可尝试安装 OpenGL 兼容运行库。",
+        regex: Some(AMD_VULKAN_FRAME),
+        extract: Some(AMD_VULKAN_FRAME),
+        summary: "显卡驱动或图形 API 支持异常",
+        advice: "请更新显卡驱动，并确认游戏使用独立显卡运行。过旧的显卡可尝试安装 OpenGL 兼容运行库。Minecraft 26.3 及以上版本请先将图形 API 改为 OpenGL（options.txt 中的 preferredGraphicsBackend:\"opengl\"）。",
     },
     Rule {
         category: CrashCategory::CorruptedJar,
@@ -1926,14 +1929,44 @@ More details:\n\
             CrashCategory::IntelGraphicsDriver,
         );
         assert_eq!(native.detail.as_deref(), Some("igxelpicd64.dll"));
+        let vulkan = find(
+            "# C  [igvk64.dll+0x3c1e20]",
+            CrashCategory::IntelGraphicsDriver,
+        );
+        assert_eq!(vulkan.detail.as_deref(), Some("igvk64.dll"));
 
         // Dynamic libraries 段只说明 dll 被加载过；别家驱动的帧不归 Intel。
         for other in [
             "0x00007ffb49000000 - 0x00007ffb4a9f6000 \tC:\\WINDOWS\\System32\\DriverStore\\FileRepository\\iigd_dch.inf_amd64_f1c2\\ig9icd64.dll",
+            "0x00007ffb49000000 - 0x00007ffb4a9f6000 \tC:\\WINDOWS\\System32\\DriverStore\\FileRepository\\iigd_dch.inf_amd64_f1c2\\igvk64.dll",
             "# C  [nvoglv64.dll+0xe1d8b5]",
+            "# C  [amdvlk64.dll+0x5d210]",
         ] {
             assert_absent(other, CrashCategory::IntelGraphicsDriver);
         }
+    }
+
+    /// 帧行点得出是 AMD 的 Vulkan 驱动时归显卡驱动并带上文件名；没有帧行、只是窗口建不起来时没有文件名可带。
+    #[test]
+    fn amd_vulkan_driver_frame_is_a_graphics_driver_clue() {
+        let frame = find("# C  [amdvlk64.dll+0x5d210]", CrashCategory::GraphicsDriver);
+        assert_eq!(frame.detail.as_deref(), Some("amdvlk64.dll"));
+        assert!(
+            frame.advice.contains(
+                "将图形 API 改为 OpenGL（options.txt 中的 preferredGraphicsBackend:\"opengl\"）"
+            ),
+            "{}",
+            frame.advice
+        );
+        let window = find(
+            "java.lang.IllegalStateException: Failed to create window",
+            CrashCategory::GraphicsDriver,
+        );
+        assert_eq!(window.detail, None);
+        assert_absent(
+            "0x00007ffb49000000 - 0x00007ffb4a9f6000 \tC:\\WINDOWS\\System32\\DriverStore\\FileRepository\\u0400000.inf_amd64_1a2b\\B400000\\amdvlk64.dll",
+            CrashCategory::GraphicsDriver,
+        );
     }
 
     #[test]
