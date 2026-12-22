@@ -131,7 +131,7 @@ export const LOCK_REASON = {
 
 export const MOVE_COPY = {
   title: "Move to another game directory",
-  subtitle: (name) => `“${name}” will be moved along with its world backups`,
+  subtitle: (name) => `Move “${name}” along with its world backups`,
   targetsLabel: "Target game directory",
   unavailable: "Can't access this location right now",
   noOthers: "No other game directories have been added yet. Choose a folder as the target.",
@@ -175,10 +175,7 @@ export const MOVE_COPY = {
 
 export const EXPORT_COPY = {
   title: "Export modpack",
-  subtitle: (name, mcVersion, loader) => {
-    const head = mcVersion === null ? `“${name}”` : `“${name}” · ${mcVersion}`;
-    return loader === null ? head : `${head} · ${loader}`;
-  },
+  subtitle: (name, mcVersion, loader) => [name, mcVersion, loader].filter((part) => part !== null).join(" · "),
   reading: "Reading mods and config files…",
   readingReason: "Reading mods and config files",
   retry: "Retry",

@@ -5,7 +5,7 @@ import { formatBytes } from "../../domain/format";
 
 export const ADD_LOADER_COPY = {
   title: "安装加载器",
-  subtitle: (name: string, mcVersion: string) => `「${name}」· 游戏版本 ${mcVersion}`,
+  subtitle: (name: string, mcVersion: string) => `${name} · 游戏版本 ${mcVersion}`,
   /** 入口按钮。 */
   action: "安装加载器",
   /** 入口按钮的禁用原因：读不出游戏版本时不知道该装哪一版加载器。 */

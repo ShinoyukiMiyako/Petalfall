@@ -6,7 +6,7 @@ import type * as zh from "./upgrade-copy.zh-CN";
 
 export const UPGRADE_COPY = {
   title: "升級遊戲版本",
-  subtitle: (name, current) => (current === null ? `「${name}」` : `「${name}」· 目前版本 ${current}`),
+  subtitle: (name, current) => (current === null ? name : `${name} · 目前版本 ${current}`),
 
   targetLabel: "目標版本",
   gameVersion: "遊戲版本",

@@ -343,7 +343,7 @@ describe("导出整合包弹窗", () => {
     ipc.overrides.set("preview_modpack_export", () => new Promise<ModpackExportPreviewDto>((resolve) => (release = () => resolve(preview()))));
     await openPage();
     await openExport();
-    expect(dialog().textContent).toContain("「樱花生存」· 1.21.1 · Fabric 0.16.10");
+    expect(dialog().querySelector("h2 + p")?.textContent).toBe("樱花生存 · 1.21.1 · Fabric 0.16.10");
     // 等待期里读取块照常占位、标成不可见：读取很快回来时不闪一下转圈
     expect(readingBlock().closest("[data-pending]")).not.toBeNull();
     // 读取块对读屏隐藏，「正在读取」另由骨架外的播报区念：等待期先空着，与转圈同一时机写字

@@ -124,7 +124,7 @@ export const LOCK_REASON = {
 
 export const MOVE_COPY = {
   title: "移動到其他遊戲目錄",
-  subtitle: (name) => `「${name}」將連同存檔備份一併移動`,
+  subtitle: (name) => `連同存檔備份一併移動「${name}」`,
   targetsLabel: "目標遊戲目錄",
   unavailable: "目前無法存取此位置",
   noOthers: "尚未記錄其他遊戲目錄。請選擇一個資料夾作為目標。",
@@ -166,10 +166,7 @@ export const MOVE_COPY = {
 
 export const EXPORT_COPY = {
   title: "匯出整合包",
-  subtitle: (name, mcVersion, loader) => {
-    const head = mcVersion === null ? `「${name}」` : `「${name}」· ${mcVersion}`;
-    return loader === null ? head : `${head} · ${loader}`;
-  },
+  subtitle: (name, mcVersion, loader) => [name, mcVersion, loader].filter((part) => part !== null).join(" · "),
   reading: "正在讀取模組與設定檔…",
   readingReason: "正在讀取模組與設定檔",
   retry: "重試",

@@ -6,7 +6,7 @@ import type * as zh from "./add-loader-copy.zh-CN";
 
 export const ADD_LOADER_COPY = {
   title: "Install loader",
-  subtitle: (name, mcVersion) => `“${name}” · Game version ${mcVersion}`,
+  subtitle: (name, mcVersion) => `${name} · Game version ${mcVersion}`,
   action: "Install loader",
   versionUnknown: "This instance's game version can't be identified",
   installing: (pct) => `Installing loader ${pct}`,
