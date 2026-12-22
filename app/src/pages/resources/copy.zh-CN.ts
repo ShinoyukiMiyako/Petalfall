@@ -119,7 +119,7 @@ export const GLOBAL_PACKS_COPY = {
     importTitle: (noun: string, count: number) => `导入 ${count} 个${noun}到共享池`,
     promoteTitle: (name: string) => `将「${name}」加入共享池`,
     manageTitle: (name: string) => `选择使用「${name}」的实例`,
-    importHint: "文件将存入当前游戏目录的共享池，并为下方勾选的实例建立硬链接（不额外占用磁盘空间）。也可以不勾选任何实例，仅收入共享池备用。",
+    importHint: "文件将存入当前游戏目录的共享池，供下方勾选的实例使用。同一磁盘上的实例不重复占用空间，其他磁盘上的实例将各存一份。也可以不勾选任何实例，仅收入共享池备用。",
     promoteHint: (source: string) => `来自实例「${source}」的文件将收入共享池并原位转为硬链接。可同时勾选其他需要此包的实例。`,
     manageHint: "勾选需要此包的实例，取消勾选将从对应实例中移除（共享池中的主文件仍保留）。正在运行游戏的实例暂不可更改。",
     instancesHeading: "使用的实例",
