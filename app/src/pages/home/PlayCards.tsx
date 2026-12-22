@@ -344,7 +344,8 @@ function MonthTopInstances({ entries, list }: { entries: readonly MonthInstanceP
             size="sm"
             leading={<InstanceAvatar instance={inst} size={DAY_AVATAR} status={false} />}
             title={inst.name}
-            trailing={<span className={s.dayRowTime}>{formatPlaytime(minutes)}</span>}
+            // 详情栏最窄时只有 150 多宽，时长排在行尾会把名称挤没；两行仍在这一档的行高之内，与骨架同高
+            meta={formatPlaytime(minutes)}
             ariaLabel={HOME_COPY.openInstance(inst.name)}
             onClick={() => go({ page: "instance", id: inst.id, tab: "overview" })}
           />

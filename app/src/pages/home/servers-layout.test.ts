@@ -79,7 +79,7 @@ describe("资讯与服务器的行骨架照真实的行排", () => {
 
 describe("固定的服务器卡在最窄的档位里让位", () => {
   it("核对的前提：服务器卡在 compact 占 5 列、在 wide 占 3 列", () => {
-    expect(page).toMatch(/<ServersCard span=\{\{ compact: 5, wide: 3 \}\} \/>/);
+    expect(page).toMatch(/<ServersCard key="servers" span=\{\{ compact: 5, wide: 3 \}\} \/>/);
   });
 
   it("「无法连接」「测速中」在任何一档都不藏", () => {

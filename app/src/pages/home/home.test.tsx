@@ -582,7 +582,17 @@ describe("主页：游玩日历与近 7 天花期", () => {
     const cards = [...document.querySelectorAll<HTMLElement>("[data-span]")];
     expect(cards).toHaveLength(5);
     expect(cards.map((c) => c.style.getPropertyValue("--card-span-wide"))).toEqual(["4", "8", "5", "4", "3"]);
-    expect(cards.map((c) => c.style.getPropertyValue("--card-span-compact"))).toEqual(["4", "8", "12", "7", "5"]);
+  });
+
+  it.each([
+    ["compact", 960],
+    ["regular", 1200],
+  ])("%s 档：服务器紧接日历 7:5 同排，资讯排在最后占满下一排", async (tier, width) => {
+    vi.stubGlobal("innerWidth", width);
+    await mount();
+    const cards = [...document.querySelectorAll<HTMLElement>("[data-span]")];
+    expect(cards.slice(2).map((c) => c.querySelector("h2")?.textContent)).toEqual(["游玩日历", "固定的服务器", "资讯"]);
+    expect(cards.map((c) => c.style.getPropertyValue(`--card-span-${tier}`))).toEqual(["4", "8", "7", "5", "12"]);
   });
 
   it("副标题是当月天数与合计；当日详情列出当天玩的实例", async () => {
@@ -642,8 +652,11 @@ describe("主页：游玩日历与近 7 天花期", () => {
     const detail = document.querySelector<HTMLElement>(`.${s.dayDetail}`) as HTMLElement;
     expect(detail.textContent).toContain("当天未游玩");
     expect(detail.textContent).toContain("当月常玩");
-    expect(detail.textContent).toContain("3 小时 35 分钟");
-    expect(detail.textContent).toContain("55 分钟");
+    // 时长写在名称下一行，不排在行尾与名称争宽度
+    expect([...detail.querySelectorAll("button")].map((row) => [...row.querySelectorAll("span")].flatMap((el) => (el.children.length === 0 && el.textContent !== "" ? [el.textContent] : [])))).toEqual([
+      ["生存", "3 小时 35 分钟"],
+      ["创造", "55 分钟"],
+    ]);
     click(buttonByLabel("打开「创造」"));
     expect(nav.route).toEqual({ page: "instance", id: "创造", tab: "overview" });
   });

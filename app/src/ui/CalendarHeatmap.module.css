@@ -161,3 +161,7 @@
   line-height: var(--sk-lh-caption);
   color: var(--sk-text-2);
 }
+
+.legendLevel {
+  display: flex;
+}

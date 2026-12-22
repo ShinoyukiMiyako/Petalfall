@@ -3,19 +3,36 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MotionConfig } from "framer-motion";
-import { act, useState } from "react";
+import { act, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import data from "../art/blossom-branch.json";
 import type { BloomMode } from "../art/illustrations/BloomStage";
 import { stubCanvas, type CanvasStub } from "../art/illustrations/test-canvas";
-import { keydown, render, stubMatchMedia, waitForFrames, type Rendered } from "../test/dom";
+import { TOOLTIP_TIMING } from "../lib/motion";
+import { OverlayProvider, OverlayRoot } from "../shell/overlay";
+import { focusByKeyboard, keydown, render as renderBare, stubMatchMedia, waitForFrames, type Rendered } from "../test/dom";
 import { addDays, addMonths, CALENDAR_WEEKS, CalendarHeatmap, calendarDayLabel, daysInMonth, heatLevel, shiftMonthKeepDay, weekdayIndex } from "./CalendarHeatmap";
 import styles from "./CalendarHeatmap.module.css";
+import { resetTooltipState } from "./Tooltip";
+
+/** 日格与图例带悬停提示，要有浮层根才画得出来。 */
+function render(ui: ReactNode): Rendered {
+  const inOverlay = (children: ReactNode) => (
+    <OverlayProvider>
+      {children}
+      <OverlayRoot />
+    </OverlayProvider>
+  );
+  const rendered = renderBare(inOverlay(ui));
+  return { ...rendered, rerender: (next) => rendered.rerender(inOverlay(next)) };
+}
 
 let view: Rendered | undefined;
 let canvases: CanvasStub;
 // 花期图形画在 canvas 上、按设备像素比取格：jsdom 两样都没有
 beforeEach(() => {
+  // 预热时刻是全站共享的模块状态，前一个用例留下的不能带进来
+  resetTooltipState();
   stubMatchMedia(false);
   canvases = stubCanvas();
 });
@@ -275,12 +292,75 @@ describe("CalendarHeatmap", () => {
     const legend = document.querySelector<HTMLElement>(`.${styles.legend}`);
     if (legend === null) throw new Error("没有图例");
     const items = [...legend.children].map((el) => {
-      const item = el as HTMLElement;
-      return item.dataset.level === undefined ? item.textContent : `${item.dataset.level}:${item.style.width}x${item.style.height}`;
+      const bloom = el.querySelector<HTMLElement>("[data-level]");
+      return bloom === null ? el.textContent : `${bloom.dataset.level}:${bloom.style.width}x${bloom.style.height}`;
     });
     expect(items).toEqual(["少", "1:18pxx20px", "2:18pxx20px", "3:18pxx20px", "4:18pxx20px", "多"]);
     expect(legend.querySelectorAll('[data-level][aria-hidden="true"]')).toHaveLength(4);
     expect(legend.textContent).toBe("少多");
+  });
+
+  describe("悬停提示", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** 这个元素此刻关联着的气泡；上一个气泡可能还在淡出，不能直接取页面上的第一个。 */
+    const bubbleOf = (el: Element) => {
+      const id = el.getAttribute("aria-describedby");
+      return id === null ? null : document.getElementById(id);
+    };
+    /** 悬停到这个元素上，等过出现的延迟，读出气泡里的字，再移开。 */
+    const tipOf = (el: Element) => {
+      act(() => {
+        el.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+      });
+      act(() => {
+        vi.advanceTimersByTime(TOOLTIP_TIMING.delay);
+      });
+      const shown = bubbleOf(el)?.textContent;
+      act(() => {
+        el.dispatchEvent(new PointerEvent("pointerout", { bubbles: true, relatedTarget: document.body }));
+      });
+      return shown;
+    };
+
+    it("日格写日期与时长，没玩与没有记录的日子分别写明；键盘停在日格上立即显示", () => {
+      view = render(<Harness />);
+      expect(tipOf(day("2026-10-05"))).toBe("10月5日 周一，游玩 4 小时");
+      expect(tipOf(day("2026-10-01"))).toBe("10月1日 周四，未游玩");
+      expect(tipOf(day("2026-10-06"))).toBe("10月6日 周二，无记录");
+      focusByKeyboard(day("2026-10-30"));
+      expect(bubbleOf(day("2026-10-30"))?.textContent).toBe("10月30日 周五，游玩 2 小时 15 分钟，今天");
+    });
+
+    it("游玩数据还没到时日格不提示，不把没读完说成「无记录」", () => {
+      const base = { today: "2026-10-30", selected: null, onSelect: () => undefined, onMonthChange: () => undefined, month: "2026-10", minMonth: "2026-10", maxMonth: "2026-10", mode: "day" as const };
+      view = render(<CalendarHeatmap {...base} minutes={new Map()} />);
+      expect(tipOf(day("2026-10-05"))).toBeUndefined();
+      view.rerender(<CalendarHeatmap {...base} minutes={DATA} />);
+      expect(tipOf(day("2026-10-05"))).toBe("10月5日 周一，游玩 4 小时");
+    });
+
+    it("图例每一档写出时长范围，读屏名相同，范围的端点与分档一致", () => {
+      view = render(<Harness />);
+      const levels = [...document.querySelectorAll<HTMLElement>(`.${styles.legendLevel}`)];
+      const ranges = ["不到 1 小时", "1 小时至 2 小时", "2 小时至 3 小时 20 分钟", "3 小时 20 分钟以上"];
+      expect(levels.map((el) => el.getAttribute("aria-label"))).toEqual(ranges);
+      expect(levels.map(tipOf)).toEqual(ranges);
+      expect([59, 60, 119, 120, 199, 200].map(heatLevel)).toEqual([1, 2, 2, 3, 3, 4]);
+    });
+
+    it("气泡不接指针：盖住上一行的格子时，指针与点击照样落到那一格", () => {
+      view = render(<Harness />);
+      focusByKeyboard(day("2026-10-30"));
+      expect(bubbleOf(day("2026-10-30"))?.dataset.passThrough).toBe("true");
+      const tooltipCss = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "Tooltip.module.css"), "utf8");
+      expect(tooltipCss).toMatch(/\.bubble\[data-pass-through\] \{\s*pointer-events: none;\s*\}/);
+    });
   });
 
   it("日格与图例里的花期图形都按传入的明暗画；换成夜樱时每一枚原地换一张位图重贴，节点不换", () => {
@@ -312,7 +392,7 @@ describe("CalendarHeatmap", () => {
     expect(today.getAttribute("aria-label")).toBe("10月30日 周五，游玩 2 小时 15 分钟，今天");
     act(() => day("2026-10-05").click());
     expect(day("2026-10-05").dataset.selected).toBe("true");
-    expect(day("2026-10-05").parentElement?.getAttribute("aria-selected")).toBe("true");
+    expect(day("2026-10-05").closest('[role="gridcell"]')?.getAttribute("aria-selected")).toBe("true");
     expect(bloomOf("2026-10-05")?.dataset.level).toBe("4");
     expect(today.dataset.selected).toBeUndefined();
     expect(today.dataset.today).toBe("true");
@@ -323,8 +403,8 @@ describe("CalendarHeatmap", () => {
     view = render(<Harness />);
     expect(day("2026-10-30").getAttribute("aria-current")).toBe("date");
     expect(day("2026-10-30").dataset.today).toBe("true");
-    expect(day("2026-10-30").parentElement?.getAttribute("aria-selected")).toBe("true");
-    expect(day("2026-10-29").parentElement?.getAttribute("aria-selected")).toBe("false");
+    expect(day("2026-10-30").closest('[role="gridcell"]')?.getAttribute("aria-selected")).toBe("true");
+    expect(day("2026-10-29").closest('[role="gridcell"]')?.getAttribute("aria-selected")).toBe("false");
     expect([...document.querySelectorAll<HTMLButtonElement>("button[data-date]")].filter((b) => b.tabIndex === 0).map((b) => b.dataset.date)).toEqual(["2026-10-30"]);
   });
 

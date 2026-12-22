@@ -55,6 +55,9 @@ export const CALENDAR_COPY = {
   today: (month, day, weekday, play) => `${month}月${day}日 週${WEEKDAYS[weekday]}，${play}，今天`,
   less: "少",
   more: "多",
+  levelUnder: (max) => `不到 ${formatPlaytime(max)}`,
+  levelBetween: (min, max) => `${formatPlaytime(min)}至 ${formatPlaytime(max)}`,
+  levelFrom: (min) => `${formatPlaytime(min)}以上`,
 } satisfies Copy<typeof zh.CALENDAR_COPY>;
 
 export const LOG_COPY = {
