@@ -100,15 +100,29 @@
   min-width: 0;
 }
 
-.kvLabel {
-  display: flex;
-  flex-direction: column;
+/* 底栏左侧的统计：两行各 18，合起来与 36 高的按钮一样高，读到预览时底栏不变高 */
+.stats {
+  margin: 0;
+  /* 底栏左内边距比正文少 4，补上后与正文左边对齐 */
+  padding-left: var(--sk-space-4);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
 }
 
-.kvHint {
-  font-size: var(--sk-fs-small);
-  line-height: var(--sk-lh-small);
+.statRow {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--sk-space-8);
+}
+
+.statRow > dt {
   color: var(--sk-text-2);
+}
+
+.statRow > dd {
+  margin: 0;
+  font-weight: var(--sk-w-medium);
+  font-variant-numeric: tabular-nums;
 }
 
 /* 直接打包进去的 Mod：最多 6 行高，超出在列表内滚动 */
