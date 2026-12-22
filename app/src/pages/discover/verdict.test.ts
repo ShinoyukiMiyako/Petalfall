@@ -28,7 +28,7 @@ describe("单个目标的判定", () => {
       resourceType: "mod",
       bridging: false,
     });
-    expect([v.kind, v.selectable, v.reason, v.version?.version_id]).toEqual(["updatable", true, "已安装 1.0.0，将更换为 1.1.0", "v2"]);
+    expect([v.kind, v.selectable, v.reason, v.version?.version_id]).toEqual(["updatable", true, "1.0.0 → 1.1.0", "v2"]);
   });
 
   it("已装的就是最佳版本、或最佳版本不匹配：已安装，不可勾选", () => {
@@ -169,7 +169,7 @@ describe("单个目标的判定", () => {
 
     it("装着旧版本的存档可更新；每个存档都装着这一版时已安装，写出存档个数", () => {
       const up = judge([copy("Alpha", "dp-1"), copy("Beta", "dp-1"), copy("Gamma", "dp-2")]);
-      expect([up.kind, up.selectable, up.reason, kinds(up)]).toEqual(["updatable", true, "已安装 1.0，将更换为 2.0", ["update", "update", "current"]]);
+      expect([up.kind, up.selectable, up.reason, kinds(up)]).toEqual(["updatable", true, "1.0 → 2.0", ["update", "update", "current"]]);
       const all = judge([copy("Alpha", "dp-2"), copy("Beta", "dp-2"), copy("Gamma", "dp-2")]);
       expect([all.kind, all.selectable, all.reason, all.worlds]).toEqual(["installed", false, "已安装到 3 个存档", null]);
     });
@@ -259,7 +259,7 @@ describe("单个目标的判定", () => {
 
     it("已装经桥接跑的旧版、实例里有 Connector：可更新到矩阵给的 Fabric 构建；已是这一版或没有 Connector 时仍是已安装", () => {
       const up = targetVerdict({ instance: forge, match: installedAs("fabric-10", true), resourceType: "mod", bridging: false });
-      expect([up.kind, up.selectable, up.reason, up.version?.version_id, up.bridged]).toEqual(["updatable", true, "已安装 1.0.0，将更换为 1.2.0", "fabric-12", true]);
+      expect([up.kind, up.selectable, up.reason, up.version?.version_id, up.bridged]).toEqual(["updatable", true, "1.0.0 → 1.2.0", "fabric-12", true]);
       const same = targetVerdict({ instance: forge, match: installedAs("fabric-12", true), resourceType: "mod", bridging: true });
       expect([same.kind, same.selectable, same.bridged]).toEqual(["installed", false, false]);
       const noConnector = targetVerdict({ instance: forge, match: installedAs("fabric-10", false), resourceType: "mod", bridging: true });

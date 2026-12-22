@@ -489,18 +489,38 @@
   color: var(--sk-warn);
 }
 
-/* 英文的原因一行只放得下开头两三个词：折到三行，更长的照旧悬停看全文。行随文字变高时上下留出边距 */
-.targetReason:lang(en) {
+/* 原因的后半句常是关键（实例装的是哪个加载器、缺哪个版本），一行放不下：折到两行，更长的照旧悬停看全文。
+   英文一行只放得下开头两三个词，折到三行。行随文字变高时上下留出边距 */
+.targetReason {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   white-space: normal;
   overflow-wrap: anywhere;
 }
 
-.target:lang(en) > * {
+.targetReason:lang(en) {
+  -webkit-line-clamp: 3;
+}
+
+.targets .target > * {
   padding-block: var(--sk-space-6);
+}
+
+/* 右栏收窄后按原来的间距，「需要 Fabric/NeoForge，该实例安装的是 Forge」要折三行：行内间距收到 8，两行放得下。
+   英文同一句仍要四行，多给一行 */
+:global(:root[data-sk-tier="compact"]) .targetReason:lang(en) {
+  -webkit-line-clamp: 4;
+}
+
+:global(:root[data-sk-tier="compact"]) .targets .target > * {
+  gap: var(--sk-space-8);
+  padding-inline: var(--sk-space-8);
+}
+
+:global(:root[data-sk-tier="compact"]) .targetLead {
+  gap: var(--sk-space-8);
 }
 
 .worldRow {

@@ -423,7 +423,7 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
   };
 
   const versionSelect: SelectOption<string>[] = [
-    { value: AUTO, label: INSTALL_COPY.versionAuto },
+    { value: AUTO, label: INSTALL_COPY.versionAuto, hint: INSTALL_COPY.versionAutoHint },
     ...(versions.status === "ready" ? versionOptions(versions.data.versions) : []),
   ];
 

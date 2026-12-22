@@ -35,6 +35,15 @@ describe("窄窗口下的两栏", () => {
   });
 });
 
+describe("目标实例的原因", () => {
+  it("中文最多折两行、英文三行（窄窗口右栏更窄，四行），不是一行截断", () => {
+    expect(decls(':global(:root[data-sk-tier="compact"]) .targetReason:lang(en)').get("-webkit-line-clamp")).toBe("4");
+    expect(decls(".targetReason").get("white-space")).toBe("normal");
+    expect(decls(".targetReason").get("-webkit-line-clamp")).toBe("2");
+    expect(decls(".targetReason:lang(en)").get("-webkit-line-clamp")).toBe("3");
+  });
+});
+
 describe("换参数重取期间旧内容压暗", () => {
   it("与全站同一种：透明度取禁用令牌，压暗走退场时长、恢复走入场时长，只过渡透明度", () => {
     expect(decls(".dimmable[data-stale]").get("opacity")).toBe("var(--sk-disabled)");

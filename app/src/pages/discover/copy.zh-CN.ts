@@ -276,7 +276,9 @@ export const INSTALL_COPY = {
   noneSuitsVersionBridgeable: "现有实例均不原生支持此版本，也可经 Connector 安装。",
   createForMod: "新建可安装此 Mod 的实例",
   versionLabel: "版本",
-  versionAuto: "自动（每个实例取最合适的版本）",
+  versionAuto: "自动",
+  /** 展开后「自动」一项的第二行；收起时只写「自动」，触发器旁边还有「另存为…」，放不下解释。 */
+  versionAutoHint: "每个实例取最合适的版本",
   /** 版本选择旁的按钮：把选定版本的文件存到玩家选的文件夹，不装进实例。 */
   saveAs: "另存为…",
   /** 「另存为…」在「自动」时不可用的原因：自动是每个实例各取一个版本，没有单独的一个文件。 */
@@ -297,7 +299,8 @@ export const INSTALL_COPY = {
   },
   /** 目标行复选框的无障碍名：实例名、判定与原因。 */
   targetLabel: (instance: string, verdict: string, reason: string | null) => (reason === null ? `${instance}，${verdict}` : `${instance}，${verdict}，${reason}`),
-  updateReason: (from: string, to: string) => `已安装 ${from}，将更换为 ${to}`,
+  /** 行尾的标签或存档的勾选框已说明是更新，只写版本的变化，窄栏里两个版本号都看得到。 */
+  updateReason: (from: string, to: string) => `${from} → ${to}`,
   installedInWorld: (world: string) => `已安装到存档「${world}」`,
   installedInWorlds: (count: number) => `已安装到 ${count} 个存档`,
   instanceInstalling: "实例正在安装",
