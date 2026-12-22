@@ -104,7 +104,7 @@
 }
 
 .dayCount {
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
   font-variant-numeric: tabular-nums;
@@ -356,7 +356,7 @@
 }
 
 .packSize {
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
   font-variant-numeric: tabular-nums;
@@ -417,7 +417,7 @@
 }
 
 .unmountedNote {
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
 }
