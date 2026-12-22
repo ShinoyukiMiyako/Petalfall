@@ -196,7 +196,7 @@ pub fn read_package(bytes: &[u8]) -> Result<Package, PackageError> {
         let (name, is_dir, is_symlink, encrypted) = {
             let entry = archive.by_index_raw(index).map_err(not_zip)?;
             (
-                entry.name().to_owned(),
+                entry.name().map_err(not_zip)?.into_owned(),
                 entry.is_dir(),
                 entry.is_symlink(),
                 entry.encrypted(),

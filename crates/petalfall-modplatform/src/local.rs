@@ -361,10 +361,10 @@ pub async fn scan_mods_dir_cached(
 pub(crate) fn is_transient_read_failure(error: &Error) -> bool {
     let source = match error {
         Error::Base(petalfall_base::Error::Io { source, .. }) => source,
-        Error::Zip {
-            source: zip::result::ZipError::Io(source),
-            ..
-        } => source,
+        Error::Zip { source, .. } => match source.as_ref() {
+            zip::result::ZipError::Io(source) => source,
+            _ => return false,
+        },
         _ => return false,
     };
     !matches!(
@@ -628,7 +628,12 @@ pub async fn read_jar_entry(
         let mut archive = match zip::ZipArchive::new(file) {
             Ok(archive) => archive,
             Err(zip::result::ZipError::InvalidArchive(_)) => return Ok(None),
-            Err(source) => return Err(Error::Zip { path: jar, source }),
+            Err(source) => {
+                return Err(Error::Zip {
+                    path: jar,
+                    source: Box::new(source),
+                });
+            }
         };
         read_entry(&mut archive, &entry, &jar)
     })
@@ -680,7 +685,7 @@ fn extract_metadata_blocking(path: &Path, reading: &mut Reading) -> Result<Optio
         Err(source) => {
             return Err(Error::Zip {
                 path: path.to_owned(),
-                source,
+                source: Box::new(source),
             });
         }
     };
@@ -909,7 +914,7 @@ fn read_nested_mods<R: Read + Seek>(
             let mut inner =
                 zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|source| Error::Zip {
                     path: nested_path.clone(),
-                    source,
+                    source: Box::new(source),
                 })?;
             read_archive_metadata(&mut inner, &nested_path, layer, reading)
         });
@@ -980,7 +985,7 @@ pub(crate) fn read_nested_jar<R: Read + Seek>(
         Err(source) => {
             return Err(Error::Zip {
                 path: path.to_owned(),
-                source,
+                source: Box::new(source),
             });
         }
     };
@@ -1001,7 +1006,7 @@ pub(crate) fn read_nested_jar<R: Read + Seek>(
         .read_to_end(&mut buf)
         .map_err(|source| Error::Zip {
             path: path.to_owned(),
-            source: zip::result::ZipError::Io(source),
+            source: Box::new(zip::result::ZipError::Io(source)),
         })?;
     if buf.len() as u64 > max_bytes {
         tracing::warn!(
@@ -1046,14 +1051,14 @@ fn read_entry<R: Read + Seek>(
             let mut buf = Vec::new();
             entry.read_to_end(&mut buf).map_err(|source| Error::Zip {
                 path: path.to_owned(),
-                source: zip::result::ZipError::Io(source),
+                source: Box::new(zip::result::ZipError::Io(source)),
             })?;
             Ok(Some(buf))
         }
         Err(zip::result::ZipError::FileNotFound) => Ok(None),
         Err(source) => Err(Error::Zip {
             path: path.to_owned(),
-            source,
+            source: Box::new(source),
         }),
     }
 }

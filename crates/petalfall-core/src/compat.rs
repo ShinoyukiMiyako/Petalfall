@@ -166,7 +166,7 @@ pub(crate) async fn is_optifine_jar(jar: &InstalledMod) -> Result<bool> {
     match petalfall_install::optifine::jar_version(&jar.path).await {
         Ok(found) => Ok(found.is_some()),
         Err(petalfall_install::Error::Zip { source, .. })
-            if !matches!(source, zip::result::ZipError::Io(_)) =>
+            if !matches!(*source, zip::result::ZipError::Io(_)) =>
         {
             Ok(false)
         }

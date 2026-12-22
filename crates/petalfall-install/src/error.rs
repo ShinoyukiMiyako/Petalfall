@@ -65,7 +65,7 @@ pub enum Error {
     Zip {
         path: PathBuf,
         #[source]
-        source: zip::result::ZipError,
+        source: Box<zip::result::ZipError>,
     },
 
     /// 本地文件读写失败，附带具体路径。
@@ -473,7 +473,7 @@ pub(crate) fn io_err(path: impl Into<PathBuf>, source: std::io::Error) -> Error 
 pub(crate) fn zip_err(path: impl Into<PathBuf>, source: zip::result::ZipError) -> Error {
     Error::Zip {
         path: path.into(),
-        source,
+        source: Box::new(source),
     }
 }
 

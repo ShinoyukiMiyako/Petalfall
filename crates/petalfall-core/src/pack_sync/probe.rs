@@ -9,6 +9,7 @@
 //! 任一读取没有完整成功，整次报 [`SyncError::Unverified`]：内容门槛是「放入之前先问」的依据，读不全就无从判断，
 //! 不当成没命中放行。哪个落点、为什么没读成记进日志，不进给玩家看的原文。
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::future::{Future, poll_fn};
 use std::io::{BufReader, Cursor, Read, Seek};
@@ -327,8 +328,8 @@ fn read_pack_entries(
                 .by_index(target.entry.index)
                 .map_err(|err| failed(format!("打开条目失败：{}", describe(&err))))?;
             // 序号对不上名字说明暂存包已不是列目录时的那一个。
-            let name = petalfall_modpack::decode_entry_name(file.name_raw())
-                .unwrap_or_else(|| file.name().to_owned());
+            let name = petalfall_modpack::entry_name(&file)
+                .map_err(|err| failed(format!("读条目名失败：{}", describe(&err))))?;
             if name != target.entry.entry_name {
                 return Err(failed(format!(
                     "第 {} 个条目是 {name}，不是 {}",
@@ -489,7 +490,11 @@ fn blob_names(blob: &Path) -> std::result::Result<Vec<String>, String> {
 fn zip_names(reader: impl Read + Seek) -> std::result::Result<Vec<String>, String> {
     let archive = zip::ZipArchive::new(reader)
         .map_err(|err| format!("内层压缩包读不出目录：{}", describe(&err)))?;
-    Ok(archive.file_names().map(str::to_owned).collect())
+    archive
+        .file_names()
+        .map(|name| name.map(Cow::into_owned))
+        .collect::<std::result::Result<_, _>>()
+        .map_err(|err| format!("内层压缩包读不出条目名：{}", describe(&err)))
 }
 
 type Job<'a, T> = Pin<Box<dyn Future<Output = std::result::Result<T, ReadFailure>> + Send + 'a>>;

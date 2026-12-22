@@ -288,7 +288,7 @@ fn legacy_installer_bytes() -> Vec<u8> {
     let mut buf = Vec::new();
     {
         let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
-        let opts: zip::write::FileOptions<'_, ()> =
+        let opts: zip::write::SimpleFileOptions =
             zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
         writer.start_file("install_profile.json", opts).unwrap();
         writer
@@ -678,7 +678,7 @@ fn write_installer(dir: &Path, entries: &[(&str, &[u8])]) -> PathBuf {
     use std::io::Write;
     let path = dir.join("installer.jar");
     let mut writer = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
-    let opts: zip::write::FileOptions<'_, ()> =
+    let opts: zip::write::SimpleFileOptions =
         zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
     for (name, bytes) in entries {
         writer.start_file(*name, opts).unwrap();
@@ -1340,7 +1340,7 @@ fn put_processor_jar(f: &Fixture) {
     let path = library(f, PROCESSOR_JAR);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let mut writer = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
-    let opts: zip::write::FileOptions<'_, ()> =
+    let opts: zip::write::SimpleFileOptions =
         zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
     writer.start_file("META-INF/MANIFEST.MF", opts).unwrap();
     writer

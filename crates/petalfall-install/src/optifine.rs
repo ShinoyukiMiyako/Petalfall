@@ -700,7 +700,8 @@ fn read_jar_version(jar: &Path) -> Result<Option<JarVersion>> {
             Err(zip::result::ZipError::FileNotFound) => continue,
             Err(source) => return Err(zip_err(jar, source)),
         };
-        let mut bytes = Vec::with_capacity(entry.size() as usize);
+        // 不按声明的大小预分配，理由同 forge.rs 的 read_zip_entry。
+        let mut bytes = Vec::new();
         entry
             .read_to_end(&mut bytes)
             .map_err(|source| io_err(jar, source))?;

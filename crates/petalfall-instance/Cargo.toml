@@ -16,7 +16,7 @@ tokio = { version = "1", default-features = false, features = ["fs", "rt"] }
 # 存档的 level.dat 是 gzip 压缩的 NBT；flate2 已经在工作区里（zip 的 deflate 后端），用它的纯 Rust 后端。
 flate2 = "1"
 # 存档备份把存档文件夹打成 zip、从 zip 恢复。只留纯 Rust 的 deflate 后端，与 petalfall-modpack、petalfall-core 同一选择。
-zip = { version = "8", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2"] }
 # 存档备份的清理失败不该盖过本来要返回的结果，但也不能悄无声息，记日志。
 tracing = "0.1"
 

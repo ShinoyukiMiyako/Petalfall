@@ -13,7 +13,7 @@ petalfall-download = { path = "../petalfall-download" }
 # 报文一律走 serde_json 自行解析（与 petalfall-java 保持一致）。
 reqwest = { version = "0.13.4", default-features = false }
 # natives 解压与 Forge installer jar 解包只需读 zip（jar 用 store/deflate），关掉其余压缩算法。
-zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # 运行时：异步落盘(fs/io-util)、并发池 spawn(rt)、进度 watch(sync)、Forge processors 子进程(process)，

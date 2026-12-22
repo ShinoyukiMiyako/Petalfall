@@ -201,10 +201,14 @@ fn identify(path: &Path) -> Result<PackContent> {
         path: path.to_path_buf(),
         source,
     })?;
-    match zip::ZipArchive::new(BufReader::new(file)) {
-        Ok(archive) => Ok(classify_pack_entries(
-            archive.file_names().map(|name| name.replace('\\', "/")),
-        )),
+    let names = zip::ZipArchive::new(BufReader::new(file)).and_then(|archive| {
+        archive
+            .file_names()
+            .map(|name| Ok(name?.replace('\\', "/")))
+            .collect::<zip::result::ZipResult<Vec<_>>>()
+    });
+    match names {
+        Ok(names) => Ok(classify_pack_entries(names.into_iter())),
         Err(err) => {
             tracing::info!(path = %path.display(), error = %err, "拖入或选择的文件不是能读的压缩包");
             Ok(PackContent::Unreadable)

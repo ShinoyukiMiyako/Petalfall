@@ -1070,7 +1070,8 @@ fn read_zip_entry(archive: &Path, entry: &str) -> Result<Vec<u8>> {
         }
         Err(source) => return Err(zip_err(archive, source)),
     };
-    let mut buf = Vec::with_capacity(entry_reader.size() as usize);
+    // 不按条目声明的大小预分配：那个数由压缩包自己写，写得离谱时分配失败会让整个程序退出。
+    let mut buf = Vec::new();
     entry_reader
         .read_to_end(&mut buf)
         .map_err(|source| io_err(archive, source))?;
