@@ -7,7 +7,7 @@ import { stubCanvas } from "../../art/illustrations/test-canvas";
 import type { InstanceDto } from "../../ipc/instances";
 import { mockInvoke, resetMocks } from "../../ipc/mock";
 import { acquireMockInstance, mockPackContent } from "../../ipc/mock/handlers/instances";
-import type { GlobalPackCatalogDto, GlobalPackItemDto, GlobalPackMountDto, GlobalScreenshotListDto } from "../../ipc/resource-hub";
+import type { GlobalPackCatalogDto, GlobalPackItemDto, GlobalPackMountDto, GlobalScreenshotDto, GlobalScreenshotListDto } from "../../ipc/resource-hub";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
@@ -72,24 +72,81 @@ describe("资源库主页面", () => {
     resetRecorder(ipc);
   });
 
-  it("默认显示跨实例截图时间轴与共用截图文件夹开关，并支持切换共用截图配置", async () => {
+  it("打开共用截图文件夹前确认一次，取消不改设置；关闭时不再确认", async () => {
     mountPage("screenshots");
     await waitForFrames(() => {
       expect(document.querySelector("#resources-title")?.textContent).toBe("资源库");
-      expect(document.body.textContent).toContain("隔离实例共用截图文件夹");
       expect(document.body.textContent).toContain("2026-12-18_19.30.00.png");
+      expect(buttonWithText("共用文件夹").getAttribute("aria-expanded")).toBe("false");
     });
 
-    const toggle = document.querySelector<HTMLElement>('[role="switch"]');
-    expect(toggle).not.toBeNull();
-    expect(toggle!.getAttribute("aria-checked")).toBe("false");
-    act(() => {
-      toggle!.click();
-    });
+    // 开关与说明收在工具栏按钮的浮层里；浮层与确认框不同时在场，按标题区分
+    const dialogs = () => [...document.querySelectorAll('[role="alertdialog"]:not([inert]), [role="dialog"]:not([inert])')];
+    const toggle = () => dialogs().flatMap((el) => [...el.querySelectorAll<HTMLElement>('[role="switch"]')])[0];
+    const openPanel = async (button: string) => {
+      act(() => buttonWithText(button).click());
+      await waitForFrames(() => {
+        expect(dialogs().map((el) => el.getAttribute("aria-label"))).toEqual(["隔离实例共用截图文件夹"]);
+      });
+    };
+    expect(dialogs()).toHaveLength(0);
+
+    await openPanel("共用文件夹");
+    expect(dialogs()[0].textContent).toContain("关闭后，已移入的截图不会移回");
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    act(() => toggle().click());
     await waitForFrames(() => {
-      expect(toggle!.getAttribute("aria-checked")).toBe("true");
+      expect(dialogs()).toHaveLength(1);
+      expect(dialogs()[0].textContent).toContain("开启共用截图文件夹？");
+      expect(dialogs()[0].textContent).toContain("关闭此设置后也不会移回");
     });
-    expect(ipc.calls.some((c) => c.cmd === "update_config")).toBe(true);
+    act(() => buttonWithText("取消").click());
+    await waitForFrames(() => {
+      expect(dialogs()).toHaveLength(0);
+    });
+    expect(callsOf(ipc, "update_config")).toHaveLength(0);
+
+    await openPanel("共用文件夹");
+    act(() => toggle().click());
+    await waitForFrames(() => {
+      expect(dialogs()[0]?.textContent).toContain("开启共用截图文件夹？");
+    });
+    act(() => buttonWithText("开启").click());
+    await waitForFrames(() => {
+      expect(dialogs()).toHaveLength(0);
+      expect(buttonWithText("共用文件夹：已开启")).toBeDefined();
+    });
+    expect(callsOf(ipc, "update_config")).toEqual([{ sharedScreenshots: true }]);
+
+    await openPanel("共用文件夹：已开启");
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    act(() => toggle().click());
+    await waitForFrames(() => {
+      expect(toggle().getAttribute("aria-checked")).toBe("false");
+      expect(buttonWithText("共用文件夹")).toBeDefined();
+    });
+    expect(callsOf(ipc, "update_config")).toEqual([{ sharedScreenshots: true }, { sharedScreenshots: false }]);
+  });
+
+  it("截图卡只在有归属实例时另标「共用」，没有归属实例时左侧文字已写明", async () => {
+    const shot = (n: number, instanceIds: string[], shared: boolean): GlobalScreenshotDto => ({
+      key: String(n).repeat(40),
+      file_name: `${n}.png`,
+      instance_ids: instanceIds,
+      shared,
+      size_bytes: 1024,
+      modified_ms: new Date(2026, 11, 18, 19, n).getTime(),
+      width: 1920,
+      height: 1080,
+    });
+    ipc.overrides.set("list_all_screenshots", () => ({ items: [shot(1, [], true), shot(2, ["甲", "乙"], true), shot(3, ["甲"], false)], unreadable: [] }));
+    mountPage("screenshots");
+    const card = (label: string) => document.querySelector(`button[aria-label="${label}"]`)?.textContent;
+    await waitForFrames(() => {
+      expect(card("1.png，共用")).toBe("共用1.png");
+    });
+    expect(card("2.png，甲 +1")).toBe("甲 +12.png共用");
+    expect(card("3.png，甲")).toBe("甲3.png");
   });
 
   it("没打开过的页签不请求数据也不显示角标，打开之后角标留着；切换共用截图不丢资源包的角标", async () => {
@@ -116,11 +173,20 @@ describe("资源库主页面", () => {
 
     switchTab("截图");
     await waitForFrames(() => {
+      expect(buttonWithText("共用文件夹")).toBeDefined();
+    });
+    act(() => buttonWithText("共用文件夹").click());
+    await waitForFrames(() => {
       expect(document.querySelector('[role="switch"]')).not.toBeNull();
     });
     act(() => document.querySelector<HTMLElement>('[role="switch"]')!.click());
     await waitForFrames(() => {
-      expect(document.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("true");
+      expect(document.querySelectorAll('[role="dialog"]').length).toBeGreaterThan(0);
+      expect(buttonWithText("开启")).toBeDefined();
+    });
+    act(() => buttonWithText("开启").click());
+    await waitForFrames(() => {
+      expect(buttonWithText("共用文件夹：已开启")).toBeDefined();
       expect(callsOf(ipc, "list_all_screenshots")).toHaveLength(2);
     });
     expect(tabText()[1]).toBe(`资源包${packs}`);

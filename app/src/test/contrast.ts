@@ -28,6 +28,32 @@ function splitSelectorList(list: string): string[] {
   return parts;
 }
 
+/** 去掉 @container、@media 这类块级 at 规则，只留顶层：它们只在特定条件下生效，不该盖掉平时的取值。 */
+function topLevelOnly(css: string): string {
+  let out = "";
+  let at = 0;
+  while (at < css.length) {
+    const start = css.indexOf("@", at);
+    if (start < 0) return out + css.slice(at);
+    out += css.slice(at, start);
+    const open = css.indexOf("{", start);
+    const semi = css.indexOf(";", start);
+    if (open < 0 || (semi >= 0 && semi < open)) {
+      if (semi < 0) return out;
+      at = semi + 1;
+      continue;
+    }
+    let depth = 0;
+    let end = open;
+    for (; end < css.length; end++) {
+      if (css[end] === "{") depth++;
+      else if (css[end] === "}" && --depth === 0) break;
+    }
+    at = end + 1;
+  }
+  return out;
+}
+
 /**
  * 一个选择器的生效声明：选择器列表里含它的各条顶层规则按出现顺序合并，后面的覆盖前面的。
  * 只认没有嵌套的「选择器 { 声明 }」，也不比特异性，适用于单类名与它的逗号分组这类特异性相同的规则。
@@ -35,7 +61,7 @@ function splitSelectorList(list: string): string[] {
 export function declarationsOf(css: string, selector: string): Map<string, string> {
   const out = new Map<string, string>();
   let found = false;
-  for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+  for (const m of topLevelOnly(css).matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     if (!splitSelectorList(m[1]).some((s) => s.trim() === selector)) continue;
     found = true;
     for (const part of m[2].split(";")) {

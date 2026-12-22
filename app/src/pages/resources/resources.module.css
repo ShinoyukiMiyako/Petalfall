@@ -47,6 +47,15 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 共用截图文件夹：开着时按钮文字换成强调色，收起浮层也看得出 */
+.sharedOn {
+  color: var(--sk-accent-strong);
+}
+
+.sharedPanel {
+  padding: 0 var(--sk-space-16);
+}
+
 .errorBody {
   display: flex;
   flex-direction: column;
@@ -104,7 +113,7 @@
 }
 
 .dayCount {
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
   font-variant-numeric: tabular-nums;
@@ -198,6 +207,12 @@
   text-overflow: ellipsis;
   text-shadow: var(--sk-media-text-shadow);
   white-space: nowrap;
+}
+
+/* 柔色调标签的底是给浅色卡片用的半透明色，压在底部渐变上字与底分不开：换媒体文字色，自带深色底 */
+.shotOverlay .shotShared {
+  background: var(--sk-media-ink);
+  color: var(--sk-on-media);
 }
 
 .shotQuickActions {
@@ -356,7 +371,7 @@
 }
 
 .packSize {
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
   font-variant-numeric: tabular-nums;
@@ -417,7 +432,7 @@
 }
 
 .unmountedNote {
-  color: var(--sk-text-3);
+  color: var(--sk-text-2);
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
 }
