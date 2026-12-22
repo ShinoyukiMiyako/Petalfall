@@ -10,6 +10,7 @@ import {
   COPY_WORLDS_COMMAND,
   copyWorldsTarget,
   DOWNLOADS_WHEN_RUNNING,
+  EXPORT_WORLD_BACKUP_COMMAND,
   GAME_DIR_FREE_COMMANDS,
   IMPORT_WORLDS_COMMAND,
   INSTANCE_TASK_COMMANDS,
@@ -149,6 +150,7 @@ export function gameDirInUse(state: LauncherState): boolean {
 const CLEANUP_ADMITTED_COMMANDS: ReadonlySet<string> = new Set([
   ...GAME_DIR_FREE_COMMANDS,
   ...WORLD_TASK_COMMANDS,
+  EXPORT_WORLD_BACKUP_COMMAND,
   "install_mod",
   "install_mods",
   "install_resource",

@@ -15,6 +15,7 @@ import { describeError } from "../errors";
 import { invalidate as invalidateResources } from "../resource";
 import {
   COPY_WORLDS_COMMAND,
+  EXPORT_WORLD_BACKUP_COMMAND,
   findDuplicate,
   IMPORT_WORLDS_COMMAND,
   modFilesBeingUpdated,
@@ -468,6 +469,22 @@ export function createResourceActions(store: StoreRuntime) {
     async exportWorld(instanceId, world, name, dest) {
       if (store.instances.sessionActiveFor(instanceId)) throw new Error(STATE_ERROR_COPY.gameRunningExport(instanceId));
       store.queue.enqueueWorld(instanceId, world, name, "export", { command: "export_world", args: { id: instanceId, world, dest } });
+    },
+    async exportWorldBackup(source, world, name, file, dest) {
+      // 来源 id 取自备份文件夹名，大小写可能与实例不同；任务按实例自己的写法挂上去，改名、删除与「查看实例」才认得出
+      const owner = source.scope === "shared" ? null : (store.raw.scanned.find((i) => i.id.toLowerCase() === source.id.toLowerCase())?.id ?? source.id);
+      const title = TASK_TEXT.exportWorldTitle(name);
+      store.queue.enqueue(
+        {
+          kind: "world_backup",
+          title,
+          detail: owner === null ? TASK_TEXT.sharedSavesDetail : TASK_TEXT.backupDetail(owner),
+          instanceId: owner,
+          spec: { command: EXPORT_WORLD_BACKUP_COMMAND, args: { source, world, file, destination: dest } },
+        },
+        { type: "world_backup_export", name },
+        title,
+      );
     },
     async findImportableWorlds(source) {
       return worldsIpc.findImportableWorlds(source);

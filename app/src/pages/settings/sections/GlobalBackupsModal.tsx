@@ -9,7 +9,6 @@ import { errorText } from "../../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
 import {
   deleteSourceWorldBackup,
-  exportWorldBackupArchive,
   useAllWorldBackups,
   type SourceWorldBackupsDto as World,
   type WorldBackupDto as Backup,
@@ -52,16 +51,13 @@ export function GlobalBackupsModal({ open, onClose }: { open: boolean; onClose: 
   const noTargetReason = available.length === 0 ? c.noTarget : c.noSource;
   const [busy, setBusy] = useState(false);
 
-  const exportZip = async (w: World, b: Backup) => {
-    setBusy(true);
-    await run(async () => {
-      const dialog = { title: worldCopy.exportDialogTitle(b.level_name ?? w.world), filter: { name: worldCopy.exportFilter, extensions: ["zip"] } };
-      const destination = await saveFile(dialog, b.file);
+  const exportZip = (w: World, b: Backup) => {
+    const name = b.level_name ?? w.world;
+    void run(async () => {
+      const destination = await saveFile({ title: worldCopy.exportDialogTitle(name), filter: { name: worldCopy.exportFilter, extensions: ["zip"] } }, b.file);
       if (destination === null) return;
-      const result = await exportWorldBackupArchive(w.source, w.world, b.file, destination);
-      actions.toast("success", c.exported, result.path);
+      await actions.exportWorldBackup(w.source, w.world, name, b.file, destination);
     }, ACTION_ERROR.exportWorld);
-    setBusy(false);
   };
 
   const restore = async (w: World, b: Backup) => {
@@ -141,7 +137,7 @@ export function GlobalBackupsModal({ open, onClose }: { open: boolean; onClose: 
                   </div>
                 </div>
                 <div className={s.inlineActions}>
-                  <Button size="sm" disabled={busy} onClick={() => void exportZip(w, b)}>{c.export}</Button>
+                  <Button size="sm" disabled={busy} onClick={() => exportZip(w, b)}>{c.export}</Button>
                   <Button size="sm" disabled={busy} disabledReason={targetOf(w) === undefined ? noTargetReason : undefined} onClick={() => void restore(w, b)}>
                     {c.restore}
                   </Button>

@@ -361,7 +361,6 @@ export const GLOBAL_BACKUPS_COPY = {
   manage: "管理全部备份…",
   empty: "当前游戏目录中暂无存档备份",
   export: "导出压缩包…",
-  exported: "已导出备份",
   target: "恢复到实例",
   /** 没有明确选实例时的选项：每个存档恢复到它自己的来源实例。 */
   targetSource: "来源实例",

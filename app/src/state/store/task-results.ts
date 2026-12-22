@@ -40,6 +40,7 @@ import {
   CLONE_TASK_COMMAND,
   copyWorldsTarget,
   dropSuperseded,
+  EXPORT_WORLD_BACKUP_COMMAND,
   followMove,
   INSTANCE_TASK_COMMANDS,
   isStartedTask,
@@ -184,7 +185,7 @@ export function createTaskResults(store: StoreRuntime) {
         unseenFailures: [...raw.unseenFailures, attemptTaskId(before)],
         ...landing(raw),
       }));
-      if (WORLD_TASK_COMMANDS.has(before.spec.command)) worldFailureToast(before, taskFailureReason(record));
+      if (WORLD_TASK_COMMANDS.has(before.spec.command) || before.spec.command === EXPORT_WORLD_BACKUP_COMMAND) worldFailureToast(before, taskFailureReason(record));
       else failureToast(before, record);
     }
     store.queue.tasksChanged();
@@ -231,6 +232,11 @@ export function createTaskResults(store: StoreRuntime) {
       store.instances.modsChanged(before.instanceId);
       store.background(ACTION_ERROR.refreshInstances, store.fetchInstances());
     }
+  }
+
+  function worldExportedToast(name: string, outcome: ExportResultDto): void {
+    const copy = TASK_TOAST.worldExported(name, outcome.path);
+    store.pushToast("success", copy.title, copy.body, { label: TASK_TOAST.openContainingAction, run: () => store.actions.revealPath(outcome.path), errorTitle: ACTION_ERROR.openFolder });
   }
 
   /** 备份、导出、恢复存档失败：各自一条，不并进下载失败的合并通知（它们不是下载）。 */
@@ -659,9 +665,7 @@ export function createTaskResults(store: StoreRuntime) {
           return;
         }
         if (meta.op === "export") {
-          const outcome = result as ExportResultDto;
-          const copy = TASK_TOAST.worldExported(meta.name, outcome.path);
-          store.pushToast("success", copy.title, copy.body, { label: TASK_TOAST.openContainingAction, run: () => store.actions.revealPath(outcome.path), errorTitle: ACTION_ERROR.openFolder });
+          worldExportedToast(meta.name, result as ExportResultDto);
           return;
         }
         const outcome = result as RestoreResultDto;
@@ -670,6 +674,10 @@ export function createTaskResults(store: StoreRuntime) {
         store.pushToast("success", copy.title, "body" in copy ? copy.body : undefined);
         return;
       }
+      case "world_backup_export":
+        // 只读备份区：没有要失效的缓存
+        worldExportedToast(meta.name, result as ExportResultDto);
+        return;
       case "worlds": {
         invalidateResources(`content:${meta.instanceId}`);
         invalidateResources(`content:${meta.target}`);

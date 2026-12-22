@@ -535,6 +535,8 @@ export interface LauncherActions {
   recoverWorld(instanceId: string, source: WorldSourceDto, world: string, name: string, file: string): Promise<void>;
   /** 入队一个导出任务：把存档打包到 dest（系统保存对话框选定的 .zip）。 */
   exportWorld(instanceId: string, world: string, name: string, dest: string): Promise<void>;
+  /** 入队一个导出任务：把 source 名下存档 world 的 file 这份备份原样另存到 dest（系统保存对话框选定的 .zip）。来源实例可以已删除。 */
+  exportWorldBackup(source: WorldSourceDto, world: string, name: string, file: string, dest: string): Promise<void>;
   /** 找压缩包或文件夹里能导入的存档；source 是对话框选定的绝对路径。 */
   findImportableWorlds(source: string): Promise<ImportableWorldDto[]>;
   /** 认出拖进窗口或选到的本地压缩包装的是什么（整合包、存档、资源包、光影、数据包或都不是）；只读。 */

@@ -346,7 +346,6 @@ export const GLOBAL_BACKUPS_COPY = {
   manage: "管理所有備份…",
   empty: "目前的遊戲目錄中沒有存檔備份",
   export: "匯出壓縮檔…",
-  exported: "已匯出備份",
   target: "還原至實例",
   targetSource: "來源實例",
   restore: "還原…",

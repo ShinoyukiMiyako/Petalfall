@@ -580,6 +580,36 @@ async function exportWorld(args: MockArgs): Promise<ExportResultDto> {
   return result;
 }
 
+/** 复制的是打好的包，不碰存档：来源是实例时只以「改动」占住它，来源是共用存档时什么都不占。 */
+async function exportWorldBackupArchive(args: MockArgs): Promise<ExportResultDto> {
+  const taskId = str(args, "taskId");
+  const source = sourceArg(args);
+  if (source === null) throw invalid("source", "missing", "缺少存档来源");
+  const world = worldArg(args);
+  const file = str(args, "file");
+  const dest = str(args, "destination");
+  if (!/^([A-Za-z]:[\\/]|\\\\)/.test(dest)) throw invalid("dest", "not_absolute", `导出位置须是绝对路径：${dest}`);
+  if (!dest.toLowerCase().endsWith(".zip")) throw invalid("dest", "not_zip", `导出文件须是 .zip：${dest}`);
+  ensureMockGameDir(args, "export_world_backup_archive");
+  const scope = source.scope === "shared" ? SHARED_BACKUPS : source.id;
+  const release = source.scope === "shared" ? () => undefined : acquire(source.id, "modifying");
+  try {
+    beginMockTask(taskId);
+    try {
+      ensureBackupIndexReadable(scope, world);
+      const found = scopedBackups(scope, world).find((b) => b.file === file);
+      if (found === undefined) throw backupNotFound(scope, world, file);
+      await fakePack(taskId, found.size_bytes);
+      recordMockExport(dest);
+      return { path: dest, size_bytes: found.size_bytes };
+    } finally {
+      endMockTask(taskId);
+    }
+  } finally {
+    release();
+  }
+}
+
 /**
  * 在资源管理器里选中过的路径，按调用先后。浏览器里没有资源管理器，测试据此断言「打开所在文件夹」选中的是哪个文件。
  * 导出的是同一个数组，reset 只清空不换引用，测试模块里早先拿到的引用一直有效。
@@ -664,32 +694,7 @@ export const backupHandlers = {
 
   open_world_backups_dir: (): void => undefined,
 
-  export_world_backup_archive: (args): ExportResultDto => {
-    const source = sourceArg(args);
-    if (source === null) throw invalid("source", "missing", "缺少存档来源");
-    const world = worldArg(args);
-    const file = str(args, "file");
-    const dest = str(args, "destination");
-    if (!/^([A-Za-z]:[\\/]|\\\\)/.test(dest)) throw invalid("dest", "not_absolute", `导出位置须是绝对路径：${dest}`);
-    if (!dest.toLowerCase().endsWith(".zip")) throw invalid("dest", "not_zip", `导出文件须是 .zip：${dest}`);
-    const scope = source.scope === "shared" ? SHARED_BACKUPS : source.id;
-    const runExport = () => {
-      ensureBackupIndexReadable(scope, world);
-      const found = scopedBackups(scope, world).find((b) => b.file === file);
-      if (found === undefined) throw backupNotFound(scope, world, file);
-      recordMockExport(dest);
-      return { path: dest, size_bytes: found.size_bytes };
-    };
-    if (source.scope === "instance") {
-      const guard = acquire(source.id, "modifying");
-      try {
-        return runExport();
-      } finally {
-        guard();
-      }
-    }
-    return runExport();
-  },
+  export_world_backup_archive: exportWorldBackupArchive,
 
   delete_source_world_backup: (args): void => {
     const source = sourceArg(args);

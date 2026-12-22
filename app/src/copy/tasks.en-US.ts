@@ -116,6 +116,7 @@ export const TASK_TEXT = {
   copyWorldsDetail: (from, to) => (from === to ? instanceMention(from) : `${instanceMention(from)} → ${instanceMention(to)}`),
   switchIsolationTitle: "Change version isolation",
   backupDetail: instanceMention,
+  sharedSavesDetail: "Shared worlds",
   exportTitle: (name) => `Export modpack ${name}`,
   exportDetail: (version, instance) => `${version} · ${instanceMention(instance)}`,
   moveTitle: (instance) => `Move ${instanceMention(instance)}`,

@@ -363,6 +363,7 @@ describe("能否清理不再使用的文件", () => {
       task("t2", "install_mods", "mod", "paused"),
       task("t3", "backup_world", "world_backup", "running"),
       task("t4", "export_modpack", "modpack_export", "queued"),
+      task("t5", "export_world_backup_archive", "world_backup", "running", null),
     ];
     expect(busyWith(tasks)).toBe(false);
   });

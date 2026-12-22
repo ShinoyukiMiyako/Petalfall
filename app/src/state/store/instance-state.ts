@@ -19,6 +19,7 @@ import { activeSession } from "../selectors";
 import {
   CLONE_TASK_COMMAND,
   COPY_WORLDS_COMMAND,
+  EXPORT_WORLD_BACKUP_COMMAND,
   IMPORT_WORLDS_COMMAND,
   inGameDir,
   isActiveTask,
@@ -231,10 +232,15 @@ function renamedTask(task: Task, from: string, to: string): Task {
       ? { ...task, detail: TASK_TEXT.renamedDetail(task.detail, from, to), spec: { ...task.spec, args: { ...task.spec.args, target: to } } }
       : task;
   if (retargeted.instanceId !== from) return retargeted;
-  const key = INSTANCE_ARG[retargeted.spec.command];
-  const args = key !== undefined && retargeted.spec.args[key] === from ? { ...retargeted.spec.args, [key]: to } : retargeted.spec.args;
   const title = renamedTitle(retargeted, to);
-  return { ...retargeted, instanceId: to, title, detail: TASK_TEXT.renamedDetail(retargeted.detail, from, to), spec: { ...retargeted.spec, args } };
+  return { ...retargeted, instanceId: to, title, detail: TASK_TEXT.renamedDetail(retargeted.detail, from, to), spec: { ...retargeted.spec, args: renamedArgs(retargeted.spec, from, to) } };
+}
+
+/** 挂在改名实例上的任务的命令参数。备份随实例改名挪到新名字下：导出备份的来源跟着换，否则重试时在旧名字下找不到那一份。 */
+function renamedArgs({ command, args }: Task["spec"], from: string, to: string): Record<string, unknown> {
+  if (command === EXPORT_WORLD_BACKUP_COMMAND) return { ...args, source: { scope: "instance", id: to } satisfies instancesIpc.WorldSourceDto };
+  const key = INSTANCE_ARG[command];
+  return key !== undefined && args[key] === from ? { ...args, [key]: to } : args;
 }
 
 /** 入队上下文里指向实例的字段：落地时的失效、通知文案与装好后的启动、固定都按它走。 */
@@ -263,6 +269,7 @@ function renamedMeta(meta: TaskMeta, from: string, to: string): TaskMeta {
       return meta.name === from ? { ...meta, name: to } : meta;
     case "repair":
     case "export":
+    case "world_backup_export":
     case "saved":
     case "java_update":
       return meta;

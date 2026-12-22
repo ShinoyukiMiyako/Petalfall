@@ -1863,12 +1863,13 @@ describe("设置页：全局启动参数与备份", () => {
   const archive = { file: "backup.zip", kind: "manual", created_at: 1700000000000, size_bytes: 512, level_name: "Level" };
   const world = { source, world: "world", source_exists: false, backups: [archive], total_bytes: 512 };
 
-  it("没有实例仍可打开目录和导出已删除实例的备份，恢复按钮禁用", async () => {
+  it("没有实例仍可打开目录和导出已删除实例的备份，恢复按钮禁用；导出排进任务队列，进行中弹窗照常可用、可关", async () => {
     ipc.overrides.set("list_instances", () => []);
     ipc.overrides.set("list_all_world_backups", () => ({ worlds: [world], unreadable: [], backups_dir: "D:\\Backups" }));
     ipc.overrides.set("open_world_backups_dir", () => null);
     const destination = "D:\\Backup.zip";
-    ipc.overrides.set("export_world_backup_archive", () => ({ path: destination, size_bytes: 512 }));
+    const copied = deferred<{ path: string; size_bytes: number }>();
+    ipc.overrides.set("export_world_backup_archive", () => copied.promise);
     onTestFinished(() => void vi.mocked(pickSaveFile).mockClear());
     vi.mocked(pickSaveFile).mockResolvedValueOnce(destination);
     await mount("storage");
@@ -1881,8 +1882,19 @@ describe("设置页：全局启动参数与备份", () => {
     expect(openDialogs()[0].querySelector('[data-tone="warn"]')?.textContent).toBe(backups.deleted);
     expect(button(backups.restore).getAttribute("aria-disabled")).toBe("true");
     await click(button(backups.export));
-    expect(callsOf(ipc, "export_world_backup_archive")).toEqual([{ source, world: "world", file: archive.file, destination }]);
-    expect(toasts()).toContainEqual({ tone: "success", title: backups.exported, body: destination });
+    const task = launcher.state.tasks[launcher.state.tasks.length - 1];
+    expect(task).toMatchObject({ kind: "world_backup", title: "导出「Level」", detail: "「Old」", instanceId: "Old", status: "running" });
+    expect(callsOf(ipc, "export_world_backup_archive")).toEqual([{ taskId: `${task.id}#1`, gameDir: task.gameDir, source, world: "world", file: archive.file, destination }]);
+    // 复制还没做完：各按钮已放开，弹窗关得掉
+    for (const label of [backups.export, backups.remove]) expect(button(label).getAttribute("aria-disabled")).not.toBe("true");
+    act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    await settle();
+    expect(openDialogs()).toHaveLength(0);
+    await act(async () => {
+      copied.resolve({ path: destination, size_bytes: 512 });
+      await settle();
+    });
+    expect(toasts()).toContainEqual({ tone: "success", title: "已导出「Level」", body: destination });
   });
 
   it("确认恢复到现存实例时保留共用存档的来源与文件名", async () => {

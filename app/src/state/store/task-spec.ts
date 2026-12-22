@@ -14,6 +14,7 @@ import { errorRecord } from "../errors";
 import {
   CLONE_TASK_COMMAND,
   COPY_WORLDS_COMMAND,
+  EXPORT_WORLD_BACKUP_COMMAND,
   IMPORT_WORLDS_COMMAND,
   MODPACK_SYNC_COMMANDS,
   modpackTaskOp,
@@ -99,6 +100,8 @@ export type TaskMeta =
    * 存档名；target 是存档落进的实例：导入与切换隔离就是 instanceId，复制可以是别的实例。
    */
   | { type: "worlds"; instanceId: string; target: string; names: string[]; op: "import" | "copy" | "isolate" }
+  /** 导出一份已有的存档备份：name 是完成通知里写的存档名。不改实例，来源实例可能已删除，不记它。 */
+  | { type: "world_backup_export"; name: string }
   /** name：整合包名称（完成通知用），与命令参数 options.name 相同。 */
   | { type: "export"; name: string }
   /** 移到别的游戏目录。目标名与路径以命令的返回为准，这里只记挂在哪个实例上。 */
@@ -141,6 +144,7 @@ export const TASK_COMMANDS = new Set([
   "update_mod",
   "update_mods",
   ...WORLD_TASK_COMMANDS,
+  EXPORT_WORLD_BACKUP_COMMAND,
   "export_modpack",
   MOVE_TASK_COMMAND,
   "import_foreign_instance",
@@ -274,6 +278,8 @@ export function metaFromSpec(task: Task): TaskMeta | null {
       const op = command === "backup_world" ? "backup" : command === "export_world" ? "export" : "restore";
       return { type: "world", instanceId: strArg(args, "id", command), world, name: world, op };
     }
+    case EXPORT_WORLD_BACKUP_COMMAND:
+      return { type: "world_backup_export", name: strArg(args, "world", command) };
     // 同样只记了位置：复制的按文件夹名称呼，导入的按来源里那一层的文件夹名（存档就是来源本身时按来源的名字）
     case IMPORT_WORLDS_COMMAND: {
       const id = strArg(args, "id", command);

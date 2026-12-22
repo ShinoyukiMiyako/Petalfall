@@ -11,6 +11,7 @@ import {
   deleteInstance,
   deleteWorldBackup,
   exportWorld,
+  exportWorldBackupArchive,
   getInstanceSettings,
   getSidebarPins,
   importCoverImage,
@@ -1470,6 +1471,35 @@ describe("mock：存档备份", () => {
     await vi.advanceTimersByTimeAsync(PACK_SPAN_MS);
     expect(await done).toEqual({ path: "D:\\out\\樱花谷.ZIP", size_bytes: Math.round(180 * MB * 0.9) });
     expect((await listWorldBackups(ID, WORLD)).backups).toHaveLength(3);
+  });
+
+  it("导出已有的备份：游戏开着也能导出，进度推到头、期间实例算改动中；取消以 cancelled 拒绝并放开实例；没有的备份报 world_backup_not_found", async () => {
+    vi.useFakeTimers();
+    const events: CoreEvent[] = [];
+    await onCoreEvent((e) => events.push(e));
+    const [first] = (await listWorldBackups(ID, WORLD)).backups;
+    const source = { scope: "instance", id: ID } as const;
+    const activity = async () => (await listInstances()).find((i) => i.id === ID)?.activity;
+    const playing = acquireMockInstance(ID, "running");
+    const done = exportWorldBackupArchive("t-archive", mockGameDir(), source, WORLD, first.file, "D:\\out\\a.zip");
+    playing.release();
+    await vi.advanceTimersByTimeAsync(MOCK_STEP_MS);
+    expect(await activity()).toBe("modifying");
+    await vi.advanceTimersByTimeAsync(PACK_SPAN_MS);
+    expect(await done).toEqual({ path: "D:\\out\\a.zip", size_bytes: first.size_bytes });
+    expect(await activity()).toBeNull();
+    const last = events.filter((e) => e.task_id === "t-archive").at(-1);
+    expect(last).toMatchObject({ kind: "download", finished: 24, total: 24 });
+
+    const cancelled = rejection(exportWorldBackupArchive("t-archive-cancel", mockGameDir(), source, WORLD, first.file, "D:\\out\\b.zip"));
+    await vi.advanceTimersByTimeAsync(MOCK_STEP_MS);
+    expect(await cancelTask("t-archive-cancel")).toBe(true);
+    await vi.advanceTimersByTimeAsync(MOCK_STEP_MS);
+    expect(isCancelled(await cancelled)).toBe(true);
+    expect(await activity()).toBeNull();
+
+    const missing = await rejection(exportWorldBackupArchive("t-archive-missing", mockGameDir(), source, WORLD, "0-auto.zip", "D:\\out\\c.zip"));
+    expect(missing.code).toBe("world_backup_not_found");
   });
 
   it("删除预览带上备份目录与份数；删除实例不动备份，改名时备份跟着挪到新名字下", async () => {
