@@ -82,8 +82,8 @@ export const SKIN_COPY = {
   noticeMicrosoft: "上傳的圖片將傳送至 Mojang 的伺服器，所有玩家都能看到。請僅上傳有權使用的圖片，並遵守 Minecraft 社群準則。",
   noticeAuthlib: (server) =>
     `上傳的圖片將傳送至 ${server}，所有玩家都能看到。請僅上傳有權使用的圖片，並遵守 Minecraft 社群準則。部分皮膚站上傳時將扣除積分，圖片也將存入該站的衣櫃。`,
-  upload: "上傳",
-  cancel: "取消",
+  upload: "上傳皮膚",
+  close: "關閉",
   noDraft: "請先選擇圖片",
   busy: "正在更換皮膚…",
   needsNetwork: "連上網路後才能更換皮膚",

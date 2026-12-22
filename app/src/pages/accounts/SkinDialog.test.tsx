@@ -158,6 +158,10 @@ const stageIn = (slot: "current" | "next") => skinDialog().querySelector<HTMLEle
 const figureIn = (slot: "current" | "next") => stageIn(slot).querySelector<HTMLElement>('[data-sk-art="skin"]') as HTMLElement;
 const radios = () => [...skinDialog().querySelectorAll<HTMLButtonElement>('[role="radio"]')].map((r) => [r.textContent, r.getAttribute("aria-checked"), r.disabled]);
 const pickLine = () => skinDialog().querySelector("p[aria-live]")?.textContent;
+/** 披风区的标题：它之前的都属于皮肤区。 */
+const capeHeading = () => [...skinDialog().querySelectorAll("h3")].find((h) => h.textContent === "披风") as HTMLElement;
+/** 几个元素在文档里是否依次排开。 */
+const inOrder = (...els: Element[]) => els.every((el, i) => i === 0 || (els[i - 1].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
 const toasts = () => launcher.state.toasts.map((t) => [t.tone, t.title, t.body]);
 
 beforeEach(() => {
@@ -212,11 +216,23 @@ describe("更换皮肤弹窗：选图与预览", () => {
       ["宽臂（Steve）", "true", true],
       ["细臂（Alex）", "false", true],
     ]);
-    const upload = buttonIn(dialog, "上传");
+    const upload = buttonIn(dialog, "上传皮肤");
     expect(upload.getAttribute("aria-disabled")).toBe("true");
     expect(await reasonOf(upload)).toBe("请先选择图片");
     expect(pickLine()).toBe("请拖入或选择一张 64x64 或 64x32 的 PNG 图片");
     expect(fetched.filter((url) => url.includes("/draft/"))).toEqual([]);
+  });
+
+  it("上传须知排在体型与上传按钮之间，上传与恢复默认都在披风区之前；关闭是披风区之后唯一的提交区按钮", async () => {
+    await mount();
+    const dialog = await openFromSpotlight();
+    const notice = [...dialog.querySelectorAll("p")].find((p) => p.textContent?.startsWith("上传的图片将发送到 Mojang 的服务器")) as HTMLElement;
+    const model = dialog.querySelector('[role="radiogroup"]') as HTMLElement;
+    const upload = buttonIn(dialog, "上传皮肤");
+    const reset = buttonIn(dialog, "恢复默认皮肤");
+    expect(inOrder(model, notice, upload, reset, capeHeading(), buttonIn(dialog, "关闭"))).toBe(true);
+    const last = [...dialog.querySelectorAll("button")].filter((b) => inOrder(capeHeading(), b) && b.closest("section") === null);
+    expect(last.map((b) => b.textContent)).toEqual(["关闭"]);
   });
 
   it("选图后后端做成草稿：右边的立绘按草稿键经材质协议取图，体型取建议值；上传交的是草稿键与体型", async () => {
@@ -232,7 +248,7 @@ describe("更换皮肤弹窗：选图与预览", () => {
       ["细臂（Alex）", "true", false],
     ]);
     await click(skinDialog().querySelectorAll<HTMLButtonElement>('[role="radio"]')[0]);
-    await click(buttonIn(skinDialog(), "上传"));
+    await click(buttonIn(skinDialog(), "上传皮肤"));
     expect(callsOf(ipc, "upload_skin")).toEqual([{ accountUuid: hanami.uuid, draftKey: KEY, model: "wide" }]);
   });
 
@@ -263,7 +279,7 @@ describe("更换皮肤弹窗：选图与预览", () => {
     expect(pickLine()).toBe(text);
     expect(launcher.state.toasts).toEqual([]);
     expect(figureIn("next").dataset.art).toBe("mannequin");
-    expect(buttonIn(skinDialog(), "上传").getAttribute("aria-disabled")).toBe("true");
+    expect(buttonIn(skinDialog(), "上传皮肤").getAttribute("aria-disabled")).toBe("true");
   });
 
   it("图片原因只认 path 上的那几种；别的参数错误与别的码交给外层", () => {
@@ -282,8 +298,8 @@ describe("更换皮肤弹窗：结局", () => {
     await openFromSpotlight();
     await choose(PATH, () => MODERN);
     const skinReads = callsOf(ipc, "skin_info").length;
-    await click(buttonIn(skinDialog(), "上传"));
-    expect(buttonIn(skinDialog(), "上传").getAttribute("aria-busy")).toBe("true");
+    await click(buttonIn(skinDialog(), "上传皮肤"));
+    expect(buttonIn(skinDialog(), "上传皮肤").getAttribute("aria-busy")).toBe("true");
     expect(buttonIn(spot(), SKIN_COPY.entry).getAttribute("aria-busy")).toBe("true");
     reply.resolve(CHANGED);
     await flush();
@@ -319,7 +335,7 @@ describe("更换皮肤弹窗：结局", () => {
     await openFromSpotlight();
     await choose(PATH, () => MODERN);
     const reads = callsOf(ipc, "list_accounts").length;
-    await click(buttonIn(skinDialog(), "上传"));
+    await click(buttonIn(skinDialog(), "上传皮肤"));
     expect(skinDialogOpen()).toBe(false);
     expect(callsOf(ipc, "list_accounts").length).toBeGreaterThan(reads);
     expect(buttonIn(spot(), "重新登录")).toBeDefined();
@@ -337,12 +353,12 @@ describe("更换皮肤弹窗：结局", () => {
     await mount();
     await openFromSpotlight();
     await choose(PATH, () => MODERN);
-    await click(buttonIn(skinDialog(), "上传"));
+    await click(buttonIn(skinDialog(), "上传皮肤"));
     expect(skinDialogOpen()).toBe(false);
     expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.action])).toEqual([["error", title, { label: "打开设置", to: { page: "settings", section: "general" } }]]);
   });
 
-  it("其他失败留在弹窗里：底栏上方写动作与原文，可复制错误信息；草稿与体型不动，可以直接再传", async () => {
+  it("其他失败留在弹窗里：上传按钮下方写动作与原文，可复制错误信息；草稿与体型不动，可以直接再传", async () => {
     let rejected = true;
     ipc.overrides.set("upload_skin", () => {
       if (rejected) throw new IpcError("TextureRejected", "皮肤服务拒绝了这次更换（HTTP 400）：Invalid skin", { status: 400, error: null, error_message: "Invalid skin" });
@@ -351,16 +367,17 @@ describe("更换皮肤弹窗：结局", () => {
     await mount();
     await openFromSpotlight();
     await choose(PATH, () => MODERN);
-    await click(buttonIn(skinDialog(), "上传"));
+    await click(buttonIn(skinDialog(), "上传皮肤"));
     const alert = skinDialog().querySelector<HTMLElement>('[role="alert"]') as HTMLElement;
     expect(alert.textContent).toContain("无法更换皮肤");
     expect(alert.textContent).toContain("皮肤服务拒绝了这次更换（HTTP 400）：Invalid skin");
+    expect(inOrder(buttonIn(skinDialog(), "上传皮肤"), alert, capeHeading())).toBe(true);
     expect(launcher.state.toasts).toEqual([]);
     await click(buttonIn(alert, "复制错误信息"));
     expect(net.clipboard.writeText.mock.calls[0][0]).toMatch(/^IpcError\(TextureRejected\): 皮肤服务拒绝了这次更换（HTTP 400）：Invalid skin\n详情：/);
     expect(figureIn("next").dataset.art).toBe("skin");
     rejected = false;
-    await click(buttonIn(skinDialog(), "上传"));
+    await click(buttonIn(skinDialog(), "上传皮肤"));
     expect(callsOf(ipc, "upload_skin")).toEqual([
       { accountUuid: hanami.uuid, draftKey: KEY, model: "slim" },
       { accountUuid: hanami.uuid, draftKey: KEY, model: "slim" },
@@ -375,7 +392,7 @@ describe("更换皮肤弹窗：结局", () => {
     await mount();
     await openFromSpotlight();
     await choose(PATH, () => MODERN);
-    await click(buttonIn(skinDialog(), "上传"));
+    await click(buttonIn(skinDialog(), "上传皮肤"));
     act(() => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
@@ -401,7 +418,7 @@ describe("更换皮肤弹窗：外置登录账户", () => {
     expect(pick.getAttribute("aria-disabled")).toBe("true");
     expect(await reasonOf(pick)).toBe(`Example Skin 不允许从${APP_NAME}上传皮肤`);
     expect(radios().map(([, , disabled]) => disabled)).toEqual([true, true]);
-    expect(buttonIn(dialog, "上传").getAttribute("aria-disabled")).toBe("true");
+    expect(buttonIn(dialog, "上传皮肤").getAttribute("aria-disabled")).toBe("true");
     expect(buttonIn(dialog, "恢复默认皮肤").hasAttribute("aria-disabled")).toBe(false);
   });
 
@@ -417,10 +434,10 @@ describe("更换皮肤弹窗：外置登录账户", () => {
     await openFromSpotlight();
     expect(skinDialog().textContent).toContain("无法确认服务器是否允许上传皮肤");
     await choose(PATH, () => MODERN);
-    expect(buttonIn(skinDialog(), "上传").getAttribute("aria-disabled")).toBe("true");
+    expect(buttonIn(skinDialog(), "上传皮肤").getAttribute("aria-disabled")).toBe("true");
     fails = false;
     await click(buttonIn(skinDialog(), "重试"));
-    await click(buttonIn(skinDialog(), "上传"));
+    await click(buttonIn(skinDialog(), "上传皮肤"));
     expect(callsOf(ipc, "upload_skin")).toEqual([{ accountUuid: kumo.uuid, draftKey: KEY, model: "slim" }]);
   });
 });
@@ -464,7 +481,7 @@ describe("更换皮肤弹窗：拖放", () => {
     expect(callsOf(ipc, "prepare_skin_file")).toEqual([{ path: PATH }]);
     expect(pickLine()).toBe("只支持 PNG 图片");
     expect(figureIn("next").dataset.art).toBe("mannequin");
-    expect(buttonIn(skinDialog(), "上传").getAttribute("aria-disabled")).toBe("true");
+    expect(buttonIn(skinDialog(), "上传皮肤").getAttribute("aria-disabled")).toBe("true");
   });
 
   it("服务器不允许从本应用上传：拖进来的图片不理，也不高亮", async () => {
@@ -487,7 +504,7 @@ describe("更换皮肤弹窗：拖放", () => {
     expect(warnings()).toEqual(["无法导入拖入的文件"]);
     act(() => launcher.actions.dismissToast(launcher.state.toasts[0].id));
     await openFromSpotlight();
-    await click(buttonIn(skinDialog(), "取消"));
+    await click(buttonIn(skinDialog(), "关闭"));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
@@ -513,7 +530,7 @@ describe("更换皮肤弹窗：换好之后的通知", () => {
     await mount();
     await openFromSpotlight();
     await choose(PATH, () => MODERN);
-    await click(buttonIn(skinDialog(), "上传"));
+    await click(buttonIn(skinDialog(), "上传皮肤"));
     expect(skinDialogOpen()).toBe(false);
   }
 
@@ -598,28 +615,28 @@ describe("更换皮肤弹窗：限流冷却", () => {
     await mount();
     await openFromSpotlight();
     await choose(PATH, () => MODERN);
-    await click(buttonIn(skinDialog(), "上传"));
+    await click(buttonIn(skinDialog(), "上传皮肤"));
     const dialog = skinDialog();
     expect(dialog.querySelector('[role="alert"]')?.textContent).toContain("更换皮肤的请求过于频繁，服务器暂时拒绝，请稍后重试");
     const layoutKey = () => visualElementStore.get(dialog)?.projection?.options.layoutDependency;
     const key = layoutKey();
     expect(typeof key).toBe("string");
     // 每次悬停看原因要等 1 秒提示气泡才出来，倒计时随之走一秒
-    expect(await reasonOf(buttonIn(dialog, "上传"))).toBe(`请求过于频繁，请在 ${first} 秒后重试`);
+    expect(await reasonOf(buttonIn(dialog, "上传皮肤"))).toBe(`请求过于频繁，请在 ${first} 秒后重试`);
     expect(await reasonOf(buttonIn(dialog, "恢复默认皮肤"))).toBe(`请求过于频繁，请在 ${second} 秒后重试`);
     expect(layoutKey()).toBe(key);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(second * 1000 - 1);
     });
-    expect(buttonIn(dialog, "上传").getAttribute("aria-disabled")).toBe("true");
+    expect(buttonIn(dialog, "上传皮肤").getAttribute("aria-disabled")).toBe("true");
     expect(buttonIn(dialog, "恢复默认皮肤").getAttribute("aria-disabled")).toBe("true");
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1);
     });
-    expect(buttonIn(dialog, "上传").hasAttribute("aria-disabled")).toBe(false);
+    expect(buttonIn(dialog, "上传皮肤").hasAttribute("aria-disabled")).toBe(false);
     expect(buttonIn(dialog, "恢复默认皮肤").hasAttribute("aria-disabled")).toBe(false);
     limited = false;
-    await click(buttonIn(dialog, "上传"));
+    await click(buttonIn(dialog, "上传皮肤"));
     expect(callsOf(ipc, "upload_skin")).toHaveLength(2);
     expect(skinDialogOpen()).toBe(false);
   });
@@ -633,8 +650,8 @@ describe("更换皮肤弹窗：限流冷却", () => {
     await mount();
     await openFromSpotlight();
     await choose(PATH, () => MODERN);
-    await click(buttonIn(skinDialog(), "上传"));
-    await click(buttonIn(skinDialog(), "取消"));
+    await click(buttonIn(skinDialog(), "上传皮肤"));
+    await click(buttonIn(skinDialog(), "关闭"));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
@@ -648,7 +665,7 @@ describe("更换皮肤弹窗：限流冷却", () => {
     expect(buttonIn(reopened, "恢复默认皮肤").hasAttribute("aria-disabled")).toBe(false);
     limited = false;
     await choose(PATH, () => MODERN);
-    await click(buttonIn(reopened, "上传"));
+    await click(buttonIn(reopened, "上传皮肤"));
     expect(callsOf(ipc, "upload_skin")).toHaveLength(2);
     expect(skinDialogOpen()).toBe(false);
   });

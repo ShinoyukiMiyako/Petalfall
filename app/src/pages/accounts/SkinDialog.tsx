@@ -1,5 +1,5 @@
 // 「皮肤与披风」弹窗：左边是此账户当前的皮肤，右边是新皮肤（没选图片时仍是当前皮肤），下面选图片与体型，
-// 底栏上传与恢复默认，最下方常驻上传须知。图片字节只在后端：选好的文件先做成草稿，预览按草稿键经材质协议取，上传也只交草稿键。
+// 再往下是上传须知、上传与恢复默认，底栏只有关闭。图片字节只在后端：选好的文件先做成草稿，预览按草稿键经材质协议取，上传也只交草稿键。
 // 账户页在 act.skinDialog 指向的账户还在列表里时挂上它（AnimatePresence 包着），关闭即卸载。
 //
 // 开着时独占窗口拖放：拖进来的文件取第一张 PNG 做成草稿，与「选择图片」同一条路。账户页本身不收拖放。
@@ -9,8 +9,9 @@
 // 换皮肤的进行中状态在状态层（useSkinChanging）：弹窗关掉再打开仍看得到，按钮照样忙。结果回来时弹窗已关：
 // 成功照样弹通知，失败交给外层统一报错，不落空；不再替它关弹窗，那时开着的可能是别的账户的弹窗。
 //
-// 皮肤区下方、上传须知之上是披风区（CapeSection）：披风与皮肤各自一次请求，结果不关弹窗。它的状态由这里调 useCapeSection
-// 持有，高度签名并进 layoutKey，披风区变高变矮时面板照样形变。账户类的三种结局与换皮肤同样关弹窗、分流。
+// 最下面是披风区（CapeSection）：披风与皮肤各自一次请求，结果不关弹窗。它点中就生效，所以皮肤的上传与恢复默认留在皮肤区里、
+// 不进底栏，免得看着像披风也要等底栏那一下才提交。它的状态由这里调 useCapeSection 持有，
+// 高度签名并进 layoutKey，披风区变高变矮时面板照样形变。账户类的三种结局与换皮肤同样关弹窗、分流。
 
 import { useIsPresent } from "framer-motion";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -57,7 +58,7 @@ const PNG_EXTENSION = /\.png$/i;
 /** 这个账户能不能从本应用传皮肤与披风：打开时问一次后端（外置账户要读会话档案，失败可重试）。 */
 type UploadOptions = { status: "loading" } | { status: "ready"; skin: boolean; cape: boolean } | { status: "error"; error: unknown };
 
-/** 写在底栏上方的失败：标题说明是哪个动作，正文是后端原文。 */
+/** 写在上传与恢复默认下方的失败：标题说明是哪个动作，正文是后端原文。 */
 interface Failure {
   title: string;
   error: unknown;
@@ -90,7 +91,7 @@ export function skinFileProblem(error: unknown): string | null {
 
 /**
  * 弹窗的布局签名，交给 Modal 的 layoutKey：只放会改变弹窗高度的东西（两条提示框、选择区下方那一行的文字、旧格式的说明、
- * 底栏上方的失败、披风区自己的签名）。冷却期间每秒重渲染一次，只换按钮的原因提示，不进签名，免得逐秒量布局。
+ * 上传按钮下方的失败、披风区自己的签名）。冷却期间每秒重渲染一次，只换按钮的原因提示，不进签名，免得逐秒量布局。
  */
 export function skinLayoutKey(parts: { blocked: boolean; optionsFailed: boolean; hint: string; legacy: boolean; failure: string | null; cape: string }): string {
   return [parts.blocked ? "blocked" : "", parts.optionsFailed ? "options" : "", parts.hint, parts.legacy ? "legacy" : "", parts.failure ?? "", parts.cape].join("\n");
@@ -383,17 +384,6 @@ export function SkinDialog({ account, online, onClose }: SkinDialogProps) {
       if (ok) submit({ kind: "reset" });
     });
 
-  const footer = (
-    <>
-      <Button variant="ghost" onClick={onClose}>
-        {SKIN_COPY.cancel}
-      </Button>
-      <Button variant="primary" icon="upload" loading={pending === "upload"} disabledReason={uploadReason} onClick={upload}>
-        {SKIN_COPY.upload}
-      </Button>
-    </>
-  );
-
   return (
     <Modal
       open
@@ -411,12 +401,11 @@ export function SkinDialog({ account, online, onClose }: SkinDialogProps) {
         failure: failure === null ? null : `${failure.title}\n${describeError(failure.error)}`,
         cape: cape.layout,
       })}
-      footerStart={
-        <Button variant="ghost" icon="rollback" loading={pending === "reset"} disabledReason={resetReason} onClick={reset}>
-          {SKIN_COPY.reset}
+      footer={
+        <Button variant="secondary" onClick={onClose}>
+          {SKIN_COPY.close}
         </Button>
       }
-      footer={footer}
     >
       <div className={styles.body}>
         <Appear>
@@ -477,8 +466,15 @@ export function SkinDialog({ account, online, onClose }: SkinDialogProps) {
             {legacy && <p className={styles.hint}>{SKIN_COPY.slimNeedsModern}</p>}
           </div>
         </div>
-        <CapeSection state={cape} />
         <p className={styles.notice}>{server === null ? SKIN_COPY.noticeMicrosoft : SKIN_COPY.noticeAuthlib(server)}</p>
+        <div className={styles.row}>
+          <Button variant="primary" icon="upload" loading={pending === "upload"} disabledReason={uploadReason} onClick={upload}>
+            {SKIN_COPY.upload}
+          </Button>
+          <Button variant="ghost" icon="rollback" loading={pending === "reset"} disabledReason={resetReason} onClick={reset}>
+            {SKIN_COPY.reset}
+          </Button>
+        </div>
         <Appear>
           {failure !== null && (
             <Callout
@@ -497,6 +493,7 @@ export function SkinDialog({ account, online, onClose }: SkinDialogProps) {
             </Callout>
           )}
         </Appear>
+        <CapeSection state={cape} />
       </div>
     </Modal>
   );

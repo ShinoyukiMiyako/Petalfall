@@ -262,7 +262,7 @@ describe("披风区：正版账户", () => {
   it("每次打开弹窗都向服务器现查：关掉再打开时重读一次，列表换成服务器此刻的样子", async () => {
     await mount();
     await openFromSpotlight();
-    await click(buttonIn(skinDialog(), "取消"));
+    await click(buttonIn(skinDialog(), "关闭"));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
