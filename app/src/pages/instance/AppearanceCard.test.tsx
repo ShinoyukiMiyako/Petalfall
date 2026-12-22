@@ -214,6 +214,7 @@ beforeEach(() => {
     jvm_args: "",
     resolution: { width: 854, height: 480 },
     fullscreen: false,
+    window_follows_global: null,
   };
   bootOverrides(ipc, { instances, config: configDto() });
   ipc.overrides.set("list_instances", () => instances);

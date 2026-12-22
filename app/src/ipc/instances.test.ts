@@ -142,6 +142,7 @@ describe("Tauri 窗口里参数键与 Rust 形参一致", () => {
       jvm_args: "",
       resolution: { width: 1280, height: 720 },
       fullscreen: false,
+      window_follows_global: null,
     };
     await listInstances();
     await getInstanceSettings("a");
@@ -729,6 +730,12 @@ describe("mock：实例设置", () => {
     const next: InstanceSettingsDto = { ...current, memory_mb: 6144, isolation: "enabled", java: "C:\\Java\\jdk-21\\bin\\javaw.exe" };
     expect(await setInstanceSettings("1.21.1", next)).toEqual(next);
     expect(await getInstanceSettings("1.21.1")).toEqual(next);
+    // 默认尺寸也能记成单独设置：标记原样存下，不按尺寸改写
+    expect(current.window_follows_global).toBeNull();
+    const pinned: InstanceSettingsDto = { ...next, window_follows_global: false };
+    expect(await setInstanceSettings("1.21.1", pinned)).toEqual(pinned);
+    expect(await setInstanceSettings("1.21.1", next)).toEqual(next);
+    expect(detail(await rejection(setInstanceSettings("1.21.1", { ...next, window_follows_global: "yes" } as never)))).toMatchObject({ field: "settings", reason: "malformed" });
 
     const extra = await rejection(setInstanceSettings("1.21.1", { ...next, colour: "pink" } as never));
     expect(detail(extra)).toMatchObject({ field: "settings", reason: "malformed" });

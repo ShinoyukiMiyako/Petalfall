@@ -13,7 +13,7 @@ import { SettingRow } from "../../../ui/SettingRow";
 import { Skeleton } from "../../../ui/Skeleton";
 import { useJavaInfo, useMemoryInfo } from "../hooks";
 import styles from "../instance.module.css";
-import { JVM_PRESET_KEYS, RESOLUTION_PRESETS } from "../model";
+import { JVM_PRESET_KEYS } from "../model";
 import type { InstanceOps } from "../ops";
 
 export interface SettingsTabProps {
@@ -157,8 +157,6 @@ function useSettingsGrid() {
 export const SMALL_CONTROL_HEIGHT = 30;
 /** 中号控件（撑满的分段、下拉）的高。 */
 const CONTROL_HEIGHT = 36;
-/** 开关的外框。 */
-const TOGGLE_SKELETON = { width: 40, height: 24 } as const;
 /** JVM 参数框的最小高：三行等宽字装得下，取它的下限。 */
 const JVM_TEXTAREA_HEIGHT = 84;
 /** Java 状态说明块：上下内边距、描边加两行字（标题一行、说明一行，最多两行）。 */
@@ -167,11 +165,26 @@ const JAVA_STATE_HEIGHT = 62;
 const TITLE_SKELETON_WIDTH = 64;
 
 /** 一条设置行的骨架：标题一行、说明若干行，右侧是给定的控件占位。 */
-function RowSkeleton({ lines, description, children }: { lines?: number; description?: ReactNode; children: ReactNode }) {
+function RowSkeleton({ lines, children }: { lines: number; children: ReactNode }) {
   return (
-    <SettingRow title={<Skeleton shape="text" width={TITLE_SKELETON_WIDTH} />} description={description === undefined ? <Skeleton shape="text" lines={lines} /> : description}>
+    <SettingRow title={<Skeleton shape="text" width={TITLE_SKELETON_WIDTH} />} description={<Skeleton shape="text" lines={lines} />}>
       {children}
     </SettingRow>
+  );
+}
+
+/** 「跟随全局」框：真实的外框与行高，只把底色去掉，骨架条才看得见。 */
+function FollowSkeleton() {
+  return (
+    <div className={cx(styles.followBox, styles.followSkeleton)}>
+      <div className={styles.followText}>
+        <span className={styles.followValue}>
+          <Skeleton shape="text" width={96} />
+        </span>
+        <Skeleton shape="text" width="70%" />
+      </div>
+      <Skeleton shape="block" width={88} height={SMALL_CONTROL_HEIGHT} radius="sm" />
+    </div>
   );
 }
 
@@ -179,16 +192,7 @@ export function MemorySkeleton() {
   return (
     <div className={styles.cardBody}>
       <Skeleton shape="block" width="100%" height={CONTROL_HEIGHT} radius="sm" />
-      {/* 「跟随全局」框：真实的外框与行高，只把底色去掉，骨架条才看得见 */}
-      <div className={cx(styles.followBox, styles.followSkeleton)}>
-        <div className={styles.followText}>
-          <span className={styles.followValue}>
-            <Skeleton shape="text" width={96} />
-          </span>
-          <Skeleton shape="text" width="70%" />
-        </div>
-        <Skeleton shape="block" width={88} height={SMALL_CONTROL_HEIGHT} radius="sm" />
-      </div>
+      <FollowSkeleton />
     </div>
   );
 }
@@ -228,23 +232,10 @@ export function WindowSkeleton() {
       <RowSkeleton lines={2}>
         <Skeleton shape="block" width={150} height={SMALL_CONTROL_HEIGHT} radius="sm" />
       </RowSkeleton>
-      <RowSkeleton
-        description={
-          <span className={styles.resolutionNote}>
-            <Skeleton shape="text" />
-            <span className={styles.chips}>
-              {RESOLUTION_PRESETS.map((p) => (
-                <Skeleton key={`${p.width}x${p.height}`} shape="block" width={88} height={SMALL_CONTROL_HEIGHT} radius="sm" />
-              ))}
-            </span>
-          </span>
-        }
-      >
-        <Skeleton shape="block" width={200} height={SMALL_CONTROL_HEIGHT} radius="sm" />
+      <RowSkeleton lines={1}>
+        <Skeleton shape="block" width={150} height={SMALL_CONTROL_HEIGHT} radius="sm" />
       </RowSkeleton>
-      <RowSkeleton lines={2}>
-        <Skeleton shape="block" width={TOGGLE_SKELETON.width} height={TOGGLE_SKELETON.height} radius="pill" />
-      </RowSkeleton>
+      <FollowSkeleton />
     </div>
   );
 }

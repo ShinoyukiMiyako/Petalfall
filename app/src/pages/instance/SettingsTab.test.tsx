@@ -11,6 +11,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { INSTANCE_NAME_ERROR, SLOW_LOADING_HINT } from "../../copy/flows";
 import { SLOW_HINT_MS } from "../../domain/limits";
+import type { ConfigDto } from "../../ipc/config";
 import type { InstanceDto, InstanceSettingsDto, TemplateInfoDto, WorldDto } from "../../ipc/instances";
 import type { JavaInstallationDto } from "../../ipc/java";
 import { GAME_EXIT_EVENT } from "../../ipc/launch";
@@ -205,6 +206,7 @@ beforeEach(() => {
     jvm_args: "",
     resolution: { width: 854, height: 480 },
     fullscreen: false,
+    window_follows_global: null,
   };
   bootOverrides(ipc, { instances, config: configDto({ memory: { max_mb: 4096, min_mb: null, auto: false } }) });
   ipc.overrides.set("list_instances", () => instances);
@@ -700,6 +702,68 @@ describe("实例设置：切换版本隔离", () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(callsOf(ipc, "preview_isolation_switch")).toEqual([]);
     expect(callsOf(ipc, "set_instance_settings")).toMatchObject([{ id: ID, settings: { isolation: "disabled" } }]);
+  });
+});
+
+describe("实例设置：游戏窗口跟随全局或单独设置", () => {
+  const windowCard = () => card(SETTINGS_COPY.windowTitle);
+  const body = (mode: "follow" | "custom") => windowCard().querySelector<HTMLElement>(`[data-window-mode="${mode}"]`);
+  const written = () => callsOf(ipc, "set_instance_settings").map((a) => a.settings as InstanceSettingsDto);
+  const pick = async (name: string) => {
+    const option = radio(name, row(SETTINGS_COPY.windowMode, windowCard()));
+    if (option === null) throw new Error(`没有「${name}」`);
+    act(() => option.click());
+    await flush();
+  };
+  const withGlobal = (overrides: Partial<ConfigDto>) =>
+    bootOverrides(ipc, { instances, config: configDto({ memory: { max_mb: 4096, min_mb: null, auto: false }, ...overrides }) });
+
+  it("没改过窗口的旧实例算跟随，显示此刻生效的全局尺寸，不摆自己的尺寸与全屏开关", async () => {
+    settings = { ...settings, resolution: { width: 1280, height: 720 } };
+    withGlobal({ default_resolution: { width: 1920, height: 1080 } });
+    await openSettings();
+    const follow = body("follow");
+    if (follow === null) throw new Error("应显示跟随全局");
+    expect(follow.textContent).toContain("1920 × 1080");
+    expect(follow.textContent).toContain(SETTINGS_COPY.windowFollowSize);
+    expect(windowCard().querySelector('[role="switch"]')).toBeNull();
+    expect(windowCard().querySelector("input")).toBeNull();
+  });
+
+  it("全局开着全屏：跟随时显示全屏；切到单独设置以全局值起步，关掉全屏后留在 1280×720 的单独设置", async () => {
+    settings = { ...settings, resolution: { width: 1280, height: 720 } };
+    withGlobal({ default_fullscreen: true });
+    await openSettings();
+    expect(body("follow")?.textContent).toContain(SETTINGS_COPY.windowFollowFullscreen);
+
+    await pick(SETTINGS_COPY.windowCustom);
+    expect(written().at(-1)).toMatchObject({ window_follows_global: false, resolution: { width: 1280, height: 720 }, fullscreen: true });
+
+    const toggle = windowCard().querySelector<HTMLButtonElement>('[role="switch"]');
+    if (toggle === null) throw new Error("没有全屏开关");
+    act(() => toggle.click());
+    await flush();
+    expect(written().at(-1)).toMatchObject({ window_follows_global: false, resolution: { width: 1280, height: 720 }, fullscreen: false });
+    expect(body("custom")).not.toBeNull();
+  });
+
+  it("旧实例设过别的尺寸算单独设置；改选 1280×720 记为单独设置，不变回跟随", async () => {
+    await openSettings();
+    expect(body("custom")).not.toBeNull();
+    act(() => button("1280×720", windowCard()).click());
+    await flush();
+    expect(written()).toHaveLength(1);
+    expect(written()[0]).toMatchObject({ window_follows_global: false, resolution: { width: 1280, height: 720 } });
+    expect(body("custom")).not.toBeNull();
+  });
+
+  it("切回跟随全局：自己的尺寸与全屏回到默认", async () => {
+    settings = { ...settings, fullscreen: true, window_follows_global: false };
+    await openSettings();
+    await pick(SETTINGS_COPY.follow);
+    expect(written()).toHaveLength(1);
+    expect(written()[0]).toMatchObject({ window_follows_global: true, resolution: { width: 1280, height: 720 }, fullscreen: false });
+    expect(body("follow")?.textContent).toContain(SETTINGS_COPY.windowFollowUnspecified);
   });
 });
 

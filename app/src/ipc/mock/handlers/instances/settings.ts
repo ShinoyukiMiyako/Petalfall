@@ -20,7 +20,7 @@ const SIDEBAR_PIN_MAX = 5;
 
 // ---------------------------------------------------------------- 设置校验（与后端逐项一致）
 
-const SETTINGS_KEYS = ["description", "cover", "cover_image", "background", "background_image", "isolation", "memory_mb", "java", "jvm_args", "resolution", "fullscreen"] as const;
+const SETTINGS_KEYS = ["description", "cover", "cover_image", "background", "background_image", "isolation", "memory_mb", "java", "jvm_args", "resolution", "fullscreen", "window_follows_global"] as const;
 
 function malformed(message: string): IpcError {
   return invalid("settings", "malformed", `实例设置格式无效：${message}`);
@@ -59,6 +59,8 @@ function parseSettings(raw: unknown): InstanceSettingsDto {
   ) {
     throw malformed("resolution 应为 { width, height } 非负整数");
   }
+  const windowFollows = s.window_follows_global;
+  if (windowFollows !== null && windowFollows !== undefined && typeof windowFollows !== "boolean") throw malformed("window_follows_global 应为布尔值或 null");
   return {
     description: nullableString("description"),
     cover: nullableString("cover"),
@@ -72,6 +74,7 @@ function parseSettings(raw: unknown): InstanceSettingsDto {
     jvm_args: s.jvm_args,
     resolution: { width: resolution.width as number, height: resolution.height as number },
     fullscreen: s.fullscreen,
+    window_follows_global: typeof windowFollows === "boolean" ? windowFollows : null,
   };
 }
 

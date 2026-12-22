@@ -1,10 +1,11 @@
 import { AnimatePresence, motion, useReducedMotionConfig } from "framer-motion";
 import { useEffect, useState, type KeyboardEvent } from "react";
-import type { InstanceSettings, InstanceSummary } from "../../../domain/adapt";
+import type { InstanceSettings, InstanceSummary, Settings } from "../../../domain/adapt";
 import { isolationByPolicy } from "../../../domain/rules";
 import type { LoadingView } from "../../../lib/loading-gate";
-import { popMark } from "../../../lib/motion";
+import { fade, popMark } from "../../../lib/motion";
 import { useReflow } from "../../../lib/reflow";
+import { useNav } from "../../../shell/shell";
 import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
 import { isolationMoveKey, readIsolationMove } from "../../../state/queries/instance";
 import { invalidate } from "../../../state/resource";
@@ -27,7 +28,22 @@ import { JVM_PRESET_LABEL, SETTINGS_COPY } from "../copy";
 import type { useJavaInfo } from "../hooks";
 import styles from "../instance.module.css";
 import { IsolationSwitchModal } from "../IsolationSwitchModal";
-import { effectiveJavaMajor, hasFlags, isolationSwitchStep, JVM_PRESET_KEYS, overridesHeap, parseDimension, presetFlags, RESOLUTION_LIMITS, RESOLUTION_PRESETS, toggleFlags, ZGC_MIN_JAVA } from "../model";
+import {
+  DEFAULT_RESOLUTION,
+  effectiveJavaMajor,
+  followsGlobalWindow,
+  globalWindow,
+  hasFlags,
+  isolationSwitchStep,
+  JVM_PRESET_KEYS,
+  overridesHeap,
+  parseDimension,
+  presetFlags,
+  RESOLUTION_LIMITS,
+  RESOLUTION_PRESETS,
+  toggleFlags,
+  ZGC_MIN_JAVA,
+} from "../model";
 import type { InstanceOps } from "../ops";
 import { SlowHint } from "../parts";
 import { useWorldOps } from "../WorldBackupsModal";
@@ -266,10 +282,76 @@ function WindowRows({ inst, editor, ops }: { inst: InstanceSummary; editor: Sett
           />
         )}
       </AnimatePresence>
-      <ResolutionRow editor={editor} />
-      <SettingRow title={SETTINGS_COPY.fullscreen} description={SETTINGS_COPY.fullscreenNote}>
-        <Toggle checked={s.fullscreen} onChange={(fullscreen) => void editor.save({ fullscreen })} ariaLabel={SETTINGS_COPY.fullscreen} disabledReason={editor.locked} />
+      <GameWindowRows editor={editor} />
+    </div>
+  );
+}
+
+function GameWindowRows({ editor }: { editor: SettingsEditor }) {
+  const global = useLauncherSelector((state) => state.settings);
+  const mode = followsGlobalWindow(editor.value) ? "follow" : "custom";
+  // 与内存卡一样：挂载时的正文跟着卡片出现，之后每切一次模式，新正文只淡入、不位移
+  const [firstMode] = useState(mode);
+  const [switched, setSwitched] = useState(false);
+  if (!switched && mode !== firstMode) setSwitched(true);
+  if (global === null) throw new Error("版本隔离与窗口卡：加载门放行时全局设置必定已读到");
+
+  const changeMode = (next: "follow" | "custom") => {
+    // 切到单独设置以此刻生效的全局值为初值，窗口不因切换而变；切回跟随时自己的值回到默认，不留一份看不见、也不生效的尺寸
+    if (next === "custom") void editor.save({ windowFollowsGlobal: false, ...globalWindow(global) });
+    else void editor.save({ windowFollowsGlobal: true, resolution: DEFAULT_RESOLUTION, fullscreen: false });
+  };
+
+  return (
+    <>
+      <SettingRow title={SETTINGS_COPY.windowMode} description={SETTINGS_COPY.windowModeNote}>
+        <SegmentedControl
+          size="sm"
+          value={mode}
+          disabled={editor.locked !== undefined}
+          onChange={changeMode}
+          ariaLabel={SETTINGS_COPY.windowMode}
+          options={[
+            { value: "follow", label: SETTINGS_COPY.follow },
+            { value: "custom", label: SETTINGS_COPY.windowCustom },
+          ]}
+        />
       </SettingRow>
+      <motion.div key={mode} data-window-mode={mode} initial={switched ? { opacity: 0 } : false} animate={{ opacity: 1, transition: fade.in }}>
+        {mode === "follow" ? (
+          <GlobalWindowBox settings={global} />
+        ) : (
+          <>
+            <ResolutionRow editor={editor} />
+            <SettingRow title={SETTINGS_COPY.fullscreen} description={SETTINGS_COPY.fullscreenNote}>
+              <Toggle
+                checked={editor.value.fullscreen}
+                onChange={(fullscreen) => void editor.save({ windowFollowsGlobal: false, fullscreen })}
+                ariaLabel={SETTINGS_COPY.fullscreen}
+                disabledReason={editor.locked}
+              />
+            </SettingRow>
+          </>
+        )}
+      </motion.div>
+    </>
+  );
+}
+
+function GlobalWindowBox({ settings }: { settings: Settings }) {
+  const { go } = useNav();
+  const { resolution, fullscreen } = globalWindow(settings);
+  return (
+    <div className={styles.followBox}>
+      <div className={styles.followText}>
+        <span className={styles.followValue}>{fullscreen ? SETTINGS_COPY.windowFullscreen : `${resolution.width} × ${resolution.height}`}</span>
+        <span className={styles.soft}>
+          {fullscreen ? SETTINGS_COPY.windowFollowFullscreen : settings.defaultResolution === null ? SETTINGS_COPY.windowFollowUnspecified : SETTINGS_COPY.windowFollowSize}
+        </span>
+      </div>
+      <Button variant="ghost" size="sm" iconRight="arrow-right" onClick={() => go({ page: "settings", section: "game" })}>
+        {SETTINGS_COPY.globalSettings}
+      </Button>
     </div>
   );
 }
@@ -291,7 +373,7 @@ function ResolutionRow({ editor }: { editor: SettingsEditor }) {
       setH(String(height));
       return;
     }
-    if (wValue !== width || hValue !== height) void editor.save({ resolution: { width: wValue, height: hValue } });
+    if (wValue !== width || hValue !== height) void editor.save({ windowFollowsGlobal: false, resolution: { width: wValue, height: hValue } });
   };
 
   return (
@@ -311,7 +393,7 @@ function ResolutionRow({ editor }: { editor: SettingsEditor }) {
                   aria-pressed={on}
                   disabled={fullscreen}
                   disabledReason={locked}
-                  onClick={() => void editor.save({ resolution: { width: p.width, height: p.height } })}
+                  onClick={() => void editor.save({ windowFollowsGlobal: false, resolution: { width: p.width, height: p.height } })}
                 >
                   {`${p.width}×${p.height}`}
                 </Button>
