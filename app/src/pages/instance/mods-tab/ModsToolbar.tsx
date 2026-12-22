@@ -250,9 +250,7 @@ export function ModsToolbar({ id, queryId, ops, list, report, openPreview }: Mod
               disabledReason={counts.outdated > 0 ? lock : checkReason}
               onClick={counts.outdated > 0 ? () => openPreview(null) : checkUpdates}
             >
-              <span className={styles.num}>
-                <LabelSlot current={updateLabel} options={[MODS_COPY.checkUpdates, updateLabel, MODS_COPY.updateAll(UPDATE_COUNT_WIDEST)]} />
-              </span>
+              <LabelSlot current={updateLabel} options={[MODS_COPY.checkUpdates, updateLabel, MODS_COPY.updateAll(UPDATE_COUNT_WIDEST)]} />
             </Button>
             <Button icon="plus" onClick={() => go({ page: "discover", kind: "mod", forInstance: id })}>
               {MODS_COPY.addMod}

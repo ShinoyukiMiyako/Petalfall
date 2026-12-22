@@ -160,12 +160,10 @@ export default function TasksPage({ route }: PageProps<"tasks">) {
           </Appear>
           <Button variant="secondary" icon="trash" disabled={finishedCount === 0} onClick={() => actions.clearFinishedTasks()}>
             {/* 带不带计数、计数几位，按钮都按最宽的那条占位：首个任务结束时不会把全部取消推开 */}
-            <span className={styles.countLabel}>
-              <LabelSlot
-                current={TASKS_COPY.clearFinished(finishedCount)}
-                options={[TASKS_COPY.clearFinished(0), TASKS_COPY.clearFinished(finishedCount), TASKS_COPY.clearFinished(TASK_HISTORY_LIMIT)]}
-              />
-            </span>
+            <LabelSlot
+              current={TASKS_COPY.clearFinished(finishedCount)}
+              options={[TASKS_COPY.clearFinished(0), TASKS_COPY.clearFinished(finishedCount), TASKS_COPY.clearFinished(TASK_HISTORY_LIMIT)]}
+            />
           </Button>
         </div>
       }

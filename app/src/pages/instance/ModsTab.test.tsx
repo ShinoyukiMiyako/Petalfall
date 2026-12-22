@@ -725,6 +725,8 @@ describe("工具条不随数据到达变宽", () => {
     await open();
     const check = button("检查更新");
     expect(slotOf(check)).toEqual({ options: ["检查更新", "全部更新 · 99"], current: ["检查更新"] });
+    // 槽直接作按钮的标签，图标才会与文案成组居中
+    expect(check.querySelector("[data-align]")?.parentElement?.parentElement).toBe(check);
 
     await act(async () => {
       checking.resolve(checkResult([candidate("sodium.jar", "Sodium", "AANobbMI", "1.0", "1.1"), candidate("handmade.jar", "Handmade", "hand", "1.0", "2.0")]));

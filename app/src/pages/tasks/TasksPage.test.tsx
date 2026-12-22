@@ -326,6 +326,8 @@ describe("下载任务页：历史", () => {
     const slot = buttonIn(header(), "清除已结束（3）").querySelector("[data-current]")?.parentElement;
     if (slot === null || slot === undefined) throw new Error("清除按钮的文案不在定宽槽里");
     expect([...slot.children].map((el) => el.textContent)).toEqual(["清除已结束", "清除已结束（3）", "清除已结束（100）"]);
+    // 槽直接作按钮的标签，图标才会与文案成组居中
+    expect(slot.parentElement?.parentElement).toBe(buttonIn(header(), "清除已结束（3）"));
     const filter = page().querySelector<HTMLElement>('[role="radiogroup"]');
     if (filter === null) throw new Error("页面没有状态筛选");
     expect(filter.style.getPropertyValue("--segment-count-digits")).toBe("3");
