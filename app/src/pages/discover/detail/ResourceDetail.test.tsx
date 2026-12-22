@@ -1508,18 +1508,12 @@ describe("资源详情：正文两栏的让位", () => {
     return el;
   };
 
-  it("紧凑档两栏叠成一列：右栏排在左栏下面，左栏换标签变高变矮时右栏从原位置滑过去，两栏本身是让位项", async () => {
-    // jsdom 的窗口宽 1024，按外壳的分档是紧凑档
-    await mount(SINGLE);
-    const grid = column(styles.bodyGrid);
-    expect(reflowing.has(grid)).toBe(true);
-    expect([...grid.children]).toEqual([column(styles.mainColumn), column(styles.sideColumn)]);
-    // 左栏里的子项照旧各自让位
-    expect(reflowing.has(column(styles.mainColumn))).toBe(true);
-  });
-
-  it("常规档两栏并排、右栏吸顶：正文网格不挂让位，吸住的右栏随滚动换位置，挂上会被当成位移从滚动前的位置滑回来", async () => {
-    vi.stubGlobal("innerWidth", 1440);
+  // jsdom 的窗口默认宽 1024，按外壳的分档是紧凑档
+  it.each([
+    ["紧凑档", 1024],
+    ["常规档", 1440],
+  ])("%s两栏并排、右栏吸顶：正文网格不挂让位，吸住的右栏随滚动换位置，挂上会被当成位移从滚动前的位置滑回来", async (_tier, width) => {
+    vi.stubGlobal("innerWidth", width);
     await mount(SINGLE);
     expect(reflowing.has(column(styles.bodyGrid))).toBe(false);
     expect(reflowing.has(column(styles.mainColumn))).toBe(true);

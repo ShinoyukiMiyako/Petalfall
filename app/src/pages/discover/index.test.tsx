@@ -1634,7 +1634,7 @@ describe("发现页：资源详情与安装", () => {
     await mount();
     act(() => card("地形扩展").click());
     await flush();
-    expect(dialog().querySelector('[role="checkbox"][aria-label^="甲，可更新，已安装 1.0.0，将更换为 1.1.0"]')?.getAttribute("aria-checked")).toBe("true");
+    expect(dialog().querySelector('[role="checkbox"][aria-label^="甲，可更新，1.0.0 → 1.1.0"]')?.getAttribute("aria-checked")).toBe("true");
     const worldBox = (name: string) => {
       const box = [...dialog().querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="甲：安装到存档"] [role="checkbox"]')].find((b) => b.textContent === name);
       if (box === undefined) throw new Error(`没有存档「${name}」的勾选框`);
