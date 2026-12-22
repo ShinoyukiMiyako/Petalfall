@@ -83,12 +83,12 @@ export function checkMockModpackUpdate(id: string, projectId: string, currentId:
   const versions = syncVersionsFor(projectId);
   if (versions === undefined) {
     markDelisted(state, { kind: "project", version_id: currentId, seen_at: now });
-    return { kind: "current_missing", checked_at_ms: now };
+    return { kind: "current_missing", checked_at_ms: now, version_id: currentId };
   }
   const current = versions.find((v) => v.brief.version_id === currentId && fetchable(v, currentId));
   if (current === undefined) {
     markDelisted(state, { kind: "version", version_id: currentId, seen_at: now });
-    return { kind: "current_missing", checked_at_ms: now };
+    return { kind: "current_missing", checked_at_ms: now, version_id: currentId };
   }
   // 又查得到了：之前记下的撤下信号不再成立；暂停只显示，本步没有恢复入口，留着
   state.delisted = null;

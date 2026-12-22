@@ -225,7 +225,7 @@ export function ModpackCard({ inst, queryId, ops, onPlan, onOpenHistory, onRollb
             }}
           </Loadable>
           <Loadable view={view} skeleton={<Skeleton shape="text" lines={2} width={160} />} className={styles.checkLoad}>
-            {() => <CheckBlock platform={platform} state={checkState(on, eligible, update, known)} danger={danger.length > 0} onRetry={() => recheckModpack(inst.id)} />}
+            {() => <CheckBlock platform={platform} state={checkState(need(data, "整合包状态"), on, eligible, update, known)} danger={danger.length > 0} onRetry={() => recheckModpack(inst.id)} />}
           </Loadable>
           <Loadable view={view} skeleton={<ActionsSkeleton />}>
             {() => (
