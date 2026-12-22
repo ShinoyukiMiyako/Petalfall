@@ -2873,6 +2873,16 @@ describe("实例详情：概览", () => {
     }
   });
 
+  it("两列各自往下排：左列存档、Mod，右列实例信息、资源包，每列各自挂让位", async () => {
+    await open("overview");
+    const columns = [...document.querySelectorAll('[class*="_overviewColumn_"]')];
+    expect(columns.map((column) => [...column.children].map((card) => card.querySelector("h3")?.textContent))).toEqual([
+      ["存档", "Mod"],
+      ["实例信息", "资源包与光影"],
+    ]);
+    expect(columns.map((column) => reflowed.get(column))).toEqual(["settle", "settle"]);
+  });
+
   it("存档按最近游玩排序，极限模式标红；资源包与「资源」标签同序，启用的越优先越靠上，未启用的在后", async () => {
     ipc.overrides.set("list_instance_content", () => ({
       ...contentDto(),

@@ -1,4 +1,4 @@
-// 概览：状态横幅（至多一条）→ 四格数据 →（整合包实例）整合包卡 → 存档与实例信息 → Mod 速览与资源包光影。
+// 概览：状态横幅（至多一条）→ 四格数据 →（整合包实例）整合包卡 → 两列（左：存档、Mod 速览；右：实例信息、资源包光影）→ 截图。
 // 每个模块各自加载、各自出错，不互相等待。
 
 import { useEffect } from "react";
@@ -55,7 +55,8 @@ export function OverviewTab({ inst, queryId, ops, view, crash, crashAt, crashAct
   const outdated = updates.status === "ready" ? updates.data.candidates.length : null;
   // 横幅出现、消失与各模块数据晚到撑高时，下面的卡片从原位置滑过去（标签面板里的栈不在页面一级，要自己挂）
   const stack = useReflow<HTMLDivElement>();
-  const grid = useReflow<HTMLDivElement>();
+  const left = useReflow<HTMLDivElement>();
+  const right = useReflow<HTMLDivElement>();
   // 上次崩溃由列表时刻先判定：报告还在读就先画横幅（正文写正在读取），不等报告到了再插进来把下面整块推下去。
   // 报告读不到或读出来是空的时不画，与读到之前的口径一致
   const crashShown = banner === "crashed" && (crash.status === "loading" || (crash.status === "ready" && crash.data !== null));
@@ -95,11 +96,15 @@ export function OverviewTab({ inst, queryId, ops, view, crash, crashAt, crashAct
       {(inst.modpack !== null || inst.signedPack === true) && (
         <ModpackSection inst={inst} queryId={queryId} ops={ops} openHistory={openModpackHistory} onHistoryOpened={onModpackHistoryOpened} />
       )}
-      <div ref={grid} className={styles.overviewGrid}>
-        <WorldsCard inst={inst} view={view} content={content} ops={ops} />
-        <InfoCard inst={inst} queryId={queryId} onTab={onTab} />
-        <ModsPeekCard inst={inst} queryId={queryId} mods={mods} updates={updates} ops={ops} onTab={onTab} />
-        <PacksCard inst={inst} content={content} onTab={onTab} />
+      <div className={styles.overviewGrid}>
+        <div ref={left} className={styles.overviewColumn}>
+          <WorldsCard inst={inst} view={view} content={content} ops={ops} />
+          <ModsPeekCard inst={inst} queryId={queryId} mods={mods} updates={updates} ops={ops} onTab={onTab} />
+        </div>
+        <div ref={right} className={styles.overviewColumn}>
+          <InfoCard inst={inst} queryId={queryId} onTab={onTab} />
+          <PacksCard inst={inst} content={content} onTab={onTab} />
+        </div>
       </div>
       <ShotsCard instanceId={inst.id} queryId={queryId} ops={ops} />
     </div>

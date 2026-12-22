@@ -301,6 +301,14 @@
   grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
 }
 
+/* 两列各自按内容高度往下排：按行配对的话，矮的一张下面会空出两张卡的高度差 */
+.overviewColumn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-gap);
+  min-width: 0;
+}
+
 .statSkeleton {
   min-width: 0;
 }
