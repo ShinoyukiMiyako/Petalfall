@@ -103,6 +103,8 @@ export const HOME_COPY = {
   instanceCount: (n: number) => `${n} 个实例`,
   weekBloomLabel: "近 7 天每日游玩时长",
   weekBloomToday: "今",
+  /** 日位窄、星期放不下时的写法，只占一个字；weekday 周一为 0。 */
+  weekBloomDayShort: (weekday: number, isToday: boolean) => (isToday ? "今" : WEEKDAY_CHAR[weekday]),
 
   // ---- 资讯
   newsTitle: "资讯",

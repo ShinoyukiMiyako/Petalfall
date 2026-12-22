@@ -181,13 +181,18 @@
   padding-right: var(--home-figure-room);
 }
 
-/* 查询容器：近 7 天花期按这一块的宽度决定写几天的时长（见 .weekBloom 末尾的容器查询） */
+/* 查询容器：近 7 天花期按这一块的宽度决定写几天的时长、星期写全还是写一个字（见 .weekBloom 末尾的容器查询） */
 .greetCareer {
   container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-8);
   min-width: 0;
+}
+
+/* 随宽度换写法的文字（FitText）平时写全；换成短写的宽度由各处自己的容器查询定。没显示的那一种不留在无障碍树里 */
+.fitShort {
+  display: none;
 }
 
 .greetStats {
@@ -868,12 +873,23 @@ button.weekDay:focus-visible {
   color: var(--sk-accent-strong);
 }
 
+/* 日位窄于 34px（七个日位加六道 4px 间距不到 262px）时放不下加粗的「Today」：七天一起换成一个字的写法 */
+@container (width < 262px) {
+  .weekLabel .fitFull {
+    display: none;
+  }
+
+  .weekLabel .fitShort {
+    display: inline;
+  }
+}
+
 /*
- * 日位窄于 24px（七个日位加六道 4px 间距不到 192px）时，「1.5h」比日位还宽，逐天都写会首尾相叠：只写选中那天的，
- * 其余看花的档位与悬停提示。间距并进日位，选中环改成向内画、从时长下面起，不再压到相邻的日位与自己的时长；
- * 花比环内略宽，排在环的上层，不被环边切掉。
+ * 日位窄于 28px（七个日位加六道 4px 间距不到 220px）时，最宽的「10.5h」（29px）两天并排就会首尾相接、也贴到选中环上，
+ * 再窄连「1.5h」都比日位宽：只写选中那天的，其余看花的档位与悬停提示。间距并进日位，选中环改成向内画、从时长下面起，
+ * 不再压到相邻的日位与自己的时长；花比环内略宽，排在环的上层，不被环边切掉。
  */
-@container (width < 192px) {
+@container (width < 220px) {
   .weekBloom {
     gap: 0;
   }

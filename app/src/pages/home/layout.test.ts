@@ -198,13 +198,25 @@ describe("样式表里的动效约定", () => {
     expect(() => block(home, ".weekDay[data-today] .weekValue")).toThrow();
   });
 
-  it("近 7 天花期的日位窄于 24px 时只写选中那天的时长；间距并进日位，选中环从时长下面起、向内画", () => {
-    expect(declaration(block(home, ".greetCareer"), "container-type")).toBe("inline-size");
-    const query = /@container \(width < (\d+)px\) \{((?:[^{}]*\{[^{}]*\})*)\s*\}/.exec(home);
-    if (query === null) throw new Error("样式表里没有按问候卡统计区宽度的容器查询");
-    expect(Number(query[1])).toBe(24 * 7 + tokenPx("--sk-space-4") * 6);
+  /** 问候卡统计区窄于 width 时生效的那一组规则。 */
+  const narrower = (width: number): string => {
+    const query = [...home.matchAll(/@container \(width < (\d+)px\) \{((?:[^{}]*\{[^{}]*\})*)\s*\}/g)].find((m) => Number(m[1]) === width);
+    if (query === undefined) throw new Error(`样式表里没有问候卡统计区窄于 ${width}px 的容器查询`);
+    return query[2];
+  };
+  /** 七个日位各宽 day 时统计区的宽。 */
+  const careerAt = (day: number) => day * 7 + tokenPx("--sk-space-4") * 6;
 
-    const narrow = query[2];
+  it("近 7 天花期的日位窄于 34px 时，星期从全写换成一个字的写法；平时只露出全写", () => {
+    expect(declaration(block(home, ".fitShort"), "display")).toBe("none");
+    const narrow = narrower(careerAt(34));
+    expect(declaration(block(narrow, ".weekLabel .fitFull"), "display")).toBe("none");
+    expect(declaration(block(narrow, ".weekLabel .fitShort"), "display")).toBe("inline");
+  });
+
+  it("近 7 天花期的日位窄于 28px 时只写选中那天的时长；间距并进日位，选中环从时长下面起、向内画", () => {
+    expect(declaration(block(home, ".greetCareer"), "container-type")).toBe("inline-size");
+    const narrow = narrower(careerAt(28));
     expect(declaration(block(narrow, ".weekDay:not([data-picked]) .weekValue"), "opacity")).toBe("0");
     expect(declaration(block(narrow, ".weekBloom"), "gap")).toBe("0");
     const ring = block(narrow, ".weekDay::before");

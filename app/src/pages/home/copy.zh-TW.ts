@@ -96,6 +96,7 @@ export const HOME_COPY = {
   instanceCount: (n: number) => `${n} 個實例`,
   weekBloomLabel: "近 7 天每日遊玩時間",
   weekBloomToday: "今",
+  weekBloomDayShort: (weekday: number, isToday: boolean) => (isToday ? "今" : WEEKDAY_CHAR[weekday]),
 
   // ---- 资讯
   newsTitle: "最新消息",
