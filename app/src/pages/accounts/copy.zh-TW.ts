@@ -36,9 +36,9 @@ export const ACCOUNTS_COPY = {
 
   addCard: "新增帳號",
   addOptions: {
-    microsoft: { name: "Microsoft 帳號", description: "正版驗證，可進入所有線上伺服器" },
-    offline: { name: "離線帳號", description: "無需連網，適用於單人遊戲與離線伺服器" },
-    authlib: { name: "外置登入", description: "LittleSkin 等第三方驗證伺服器" },
+    microsoft: { name: "Microsoft 帳號", description: "可進入正版伺服器" },
+    offline: { name: "離線帳號", description: "單人與離線伺服器" },
+    authlib: { name: "外置登入", description: "LittleSkin 等皮膚站" },
   },
 
   empty: {

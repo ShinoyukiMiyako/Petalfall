@@ -376,6 +376,12 @@
   color: var(--sk-text-2);
 }
 
+/* 说明折行时行高被撑满，只靠列表自己的 2px 微缝，下一项的名称会像是接着上一条说明写的。
+   选择器带上添加卡一层与列表自己的属性，特异性高于列表样式表里的行距规则，不依赖样式表的加载顺序 */
+.addCard .addList[data-variant] {
+  gap: var(--sk-space-12);
+}
+
 .addIcon {
   display: grid;
   place-items: center;
@@ -400,7 +406,7 @@
   font-weight: var(--sk-w-title);
 }
 
-/* 说明在窄卡里折行而不是省略：三档下卡宽都放不下一整行 */
+/* 平时的说明一行放得下；断网或缺 client_id 时换上的原因更长，折行而不是省略 */
 .addDescription {
   white-space: normal;
 }

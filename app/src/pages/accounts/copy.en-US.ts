@@ -37,9 +37,9 @@ export const ACCOUNTS_COPY = {
 
   addCard: "Add account",
   addOptions: {
-    microsoft: { name: "Microsoft", description: "Verified ownership, works on all servers" },
-    offline: { name: "Offline", description: "For singleplayer and offline-mode servers" },
-    authlib: { name: "authlib-injector", description: "Skin sites such as LittleSkin" },
+    microsoft: { name: "Microsoft", description: "For all servers" },
+    offline: { name: "Offline", description: "Offline-mode play" },
+    authlib: { name: "authlib-injector", description: "Sites like LittleSkin" },
   },
 
   empty: {

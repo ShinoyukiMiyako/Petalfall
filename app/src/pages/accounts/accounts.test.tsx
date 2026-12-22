@@ -838,9 +838,9 @@ describe("账户页：添加", () => {
     const add = [...page().querySelectorAll("h3")].find((h) => h.textContent === "添加账户")?.parentElement as HTMLElement;
     const rows = [...add.querySelectorAll<HTMLButtonElement>("li > button")];
     expect(rows.map((r) => r.textContent)).toEqual([
-      "微软账户正版验证，可进入所有在线服务器",
-      "离线账户无需联网，适用于单人游戏与离线服务器",
-      "外置登录LittleSkin 等第三方认证服务器",
+      "微软账户可进入正版服务器",
+      "离线账户单人与离线服务器",
+      "外置登录LittleSkin 等皮肤站",
     ]);
     await click(rows[1]);
     expect(launcher.state.login).toEqual({ kind: "offline", intent: { kind: "manual" } });
@@ -930,7 +930,7 @@ describe("账户页：断网、加载与读取失败", () => {
     const rows = [...add.querySelectorAll<HTMLButtonElement>("li > button")];
     expect(rows.map((r) => [r.textContent, r.disabled])).toEqual([
       ["微软账户联网后才能登录", true],
-      ["离线账户无需联网，适用于单人游戏与离线服务器", false],
+      ["离线账户单人与离线服务器", false],
       ["外置登录联网后才能登录", true],
     ]);
     await click(rows[1]);
@@ -982,8 +982,8 @@ describe("账户页：断网、加载与读取失败", () => {
     const rows = [...add.querySelectorAll<HTMLButtonElement>("li > button")];
     expect(rows.map((r) => [r.textContent, r.disabled])).toEqual([
       ["微软账户此版本未内置微软登录，在设置中填入 client_id 后可用", true],
-      ["离线账户无需联网，适用于单人游戏与离线服务器", false],
-      ["外置登录LittleSkin 等第三方认证服务器", false],
+      ["离线账户单人与离线服务器", false],
+      ["外置登录LittleSkin 等皮肤站", false],
     ]);
     await click(rows[0]);
     expect(callsOf(ipc, "microsoft_login")).toEqual([]);
