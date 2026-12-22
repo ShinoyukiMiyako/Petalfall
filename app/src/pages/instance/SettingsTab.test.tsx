@@ -27,7 +27,7 @@ import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, deferred, emit, instanceDto, memoryAdviceDto, resetRecorder, settle } from "../../test/launcher";
 import { RemoteImageProvider } from "../../ui/remote-image";
 import { MORE_MENU_LABEL } from "../../ui/MoreMenu";
-import { HERO_COPY, SETTINGS_COPY } from "./copy";
+import { HERO_COPY, LAUNCH_HOOKS_COPY, OVERVIEW_COPY, SETTINGS_COPY } from "./copy";
 import InstancePage from "./index";
 import { ISOLATION_SWITCH_COPY } from "./isolation-copy";
 import { MANAGE_COPY } from "./manage-copy";
@@ -370,15 +370,19 @@ describe("实例设置：JVM 参数卡", () => {
     await openSettings();
     const grid = document.querySelector<HTMLElement>('[class*="settingsGrid"]');
     if (grid === null) throw new Error("没有设置网格");
-    expect(grid.hasAttribute(REFLOW_PAUSED_ATTR)).toBe(false);
+    // 参数框所在的左列推动同列下面的命令卡，网格推动通栏的管理卡，两处都要停
+    const column = card(SETTINGS_COPY.jvmTitle).parentElement;
+    if (column === null) throw new Error("JVM 卡没有列容器");
+    const paused = () => [grid.hasAttribute(REFLOW_PAUSED_ATTR), column.hasAttribute(REFLOW_PAUSED_ATTR)];
+    expect(paused()).toEqual([false, false]);
     act(() => {
       area().dispatchEvent(new Event("pointerdown", { bubbles: true }));
     });
-    expect(grid.hasAttribute(REFLOW_PAUSED_ATTR)).toBe(true);
+    expect(paused()).toEqual([true, true]);
     act(() => {
       window.dispatchEvent(new Event("pointerup"));
     });
-    expect(grid.hasAttribute(REFLOW_PAUSED_ATTR)).toBe(false);
+    expect(paused()).toEqual([false, false]);
   });
 
   const grid = () => {
@@ -446,12 +450,55 @@ describe("实例设置：JVM 参数卡", () => {
   });
 });
 
+describe("实例设置：卡片排布", () => {
+  const gridChildren = () => {
+    const grid = document.querySelector<HTMLElement>('[class*="settingsGrid"]');
+    if (grid === null) throw new Error("没有设置网格");
+    return [...grid.children];
+  };
+  /** 网格的每个直接子项里依次有哪几张卡；报错的那张没有卡头，是空的。 */
+  const blocks = () => gridChildren().map((block) => [...block.querySelectorAll("h3")].map(textOf));
+
+  it("外观与实例管理通栏，中间两列各自往下排：左列内存、JVM 参数、启动命令，右列 Java、版本隔离与窗口、环境变量", async () => {
+    await openSettings();
+    expect(blocks()).toEqual([
+      [SETTINGS_COPY.appearanceTitle],
+      [SETTINGS_COPY.memoryTitle, SETTINGS_COPY.jvmTitle, LAUNCH_HOOKS_COPY.commandsTitle],
+      [SETTINGS_COPY.javaTitle, SETTINGS_COPY.windowTitle, LAUNCH_HOOKS_COPY.envTitle],
+      [SETTINGS_COPY.manageTitle],
+    ]);
+  });
+
+  it("命令与环境变量读不出来：两列里都不画这两张卡，通栏报一次；重试读到后各回各列", async () => {
+    ipc.overrides.set("get_launch_hooks", () => Promise.reject({ kind: "io", detail: "磁盘读取失败" }));
+    await openSettings();
+    expect(blocks()).toEqual([
+      [SETTINGS_COPY.appearanceTitle],
+      [SETTINGS_COPY.memoryTitle, SETTINGS_COPY.jvmTitle],
+      [SETTINGS_COPY.javaTitle, SETTINGS_COPY.windowTitle],
+      [],
+      [SETTINGS_COPY.manageTitle],
+    ]);
+    expect(textOf(gridChildren()[3])).toContain(LAUNCH_HOOKS_COPY.loadError);
+    ipc.overrides.set("get_launch_hooks", () => ({ pre_launch: null, wait_pre_launch: true, post_exit: null, env: [] }));
+    act(() => button(OVERVIEW_COPY.retry).click());
+    await flush();
+    expect(blocks().slice(1, 4)).toEqual([
+      [SETTINGS_COPY.memoryTitle, SETTINGS_COPY.jvmTitle, LAUNCH_HOOKS_COPY.commandsTitle],
+      [SETTINGS_COPY.javaTitle, SETTINGS_COPY.windowTitle, LAUNCH_HOOKS_COPY.envTitle],
+      [SETTINGS_COPY.manageTitle],
+    ]);
+  });
+});
+
 describe("实例设置：让位挂在哪里", () => {
-  it("横幅与网格所在的竖排、卡片网格、JVM 卡的警示与操作行一段都挂了让位；参数框不在让位的段里", async () => {
+  it("横幅与网格所在的竖排、卡片网格、左右两列、JVM 卡的警示与操作行一段都挂了让位；参数框不在让位的段里", async () => {
     await openSettings();
     const grid = document.querySelector<HTMLElement>('[class*="settingsGrid"]');
     if (grid === null) throw new Error("没有设置网格");
     expect(reflowed.has(grid)).toBe(true);
+    const columns = [SETTINGS_COPY.jvmTitle, SETTINGS_COPY.windowTitle].map((title) => card(title).parentElement);
+    expect(columns.map((column) => column !== null && column !== grid && reflowed.has(column))).toEqual([true, true]);
     const stack = grid.parentElement;
     if (stack === null) throw new Error("网格没有外层");
     expect(stack.className).toMatch(/stack/);

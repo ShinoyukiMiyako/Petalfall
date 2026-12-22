@@ -10,7 +10,6 @@ import { useReflow } from "../../lib/reflow";
 import { useRunner } from "../../shell/useRunner";
 import { useLauncherActions } from "../../state/launcher";
 import type { LaunchHooksDto } from "../../state/queries/instance";
-import type { ResourceResult } from "../../state/resource";
 import { Appear } from "../../ui/Appear";
 import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
@@ -26,31 +25,14 @@ import { UnsavedMark } from "../../ui/UnsavedMark";
 import { LAUNCH_HOOKS_COPY, SETTINGS_COPY } from "./copy";
 import shared from "./instance.module.css";
 import styles from "./LaunchHooksCards.module.css";
-import { ModuleError } from "./parts";
 
-interface LaunchHooksCardsProps {
+interface LaunchHooksCardProps {
   id: string;
-  hooks: ResourceResult<LaunchHooksDto>;
+  /** 磁盘上的值；还没读到时为 null。读不出来时两张卡都不画，由设置页报错。 */
+  saved: LaunchHooksDto | null;
   /** 此刻写不了实例设置的原因，与其他设置卡同一把锁；能写为 undefined。 */
   locked: string | undefined;
   view: LoadingView;
-}
-
-export function LaunchHooksCards({ id, hooks, locked, view }: LaunchHooksCardsProps) {
-  if (hooks.status === "error") {
-    return (
-      <Card padding="lg" className={shared.settingsWide}>
-        <ModuleError title={LAUNCH_HOOKS_COPY.loadError} error={hooks.error} onRetry={hooks.reload} />
-      </Card>
-    );
-  }
-  const saved = hooks.status === "ready" ? hooks.data : null;
-  return (
-    <>
-      <CommandsCard id={id} saved={saved} locked={locked} view={view} />
-      <EnvCard id={id} saved={saved} locked={locked} view={view} />
-    </>
-  );
 }
 
 /** 草稿跟着磁盘上的值走：读到、保存回来时以磁盘为准。base 是按值比较的键，只含这张卡自己的几项。 */
@@ -74,7 +56,7 @@ function commandDraft(saved: LaunchHooksDto): CommandDraft {
   return { pre: saved.pre_launch === null ? "" : saved.pre_launch, wait: saved.wait_pre_launch, post: saved.post_exit === null ? "" : saved.post_exit };
 }
 
-function CommandsCard({ id, saved, locked, view }: { id: string; saved: LaunchHooksDto | null; locked: string | undefined; view: LoadingView }) {
+export function CommandsCard({ id, saved, locked, view }: LaunchHooksCardProps) {
   const actions = useLauncherActions();
   const run = useRunner();
   const base = saved === null ? null : JSON.stringify([saved.pre_launch, saved.wait_pre_launch, saved.post_exit]);
@@ -168,7 +150,7 @@ function envProblemText(problem: EnvProblem): string {
   }
 }
 
-function EnvCard({ id, saved, locked, view }: { id: string; saved: LaunchHooksDto | null; locked: string | undefined; view: LoadingView }) {
+export function EnvCard({ id, saved, locked, view }: LaunchHooksCardProps) {
   const actions = useLauncherActions();
   const run = useRunner();
   // 问题提示出入时，下面的说明与操作行从旧位置滑过去
