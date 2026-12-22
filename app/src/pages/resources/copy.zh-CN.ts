@@ -62,7 +62,8 @@ export const GLOBAL_SHOTS_COPY = {
 export const GLOBAL_PACKS_COPY = {
   resourcePack: {
     noun: "资源包",
-    searchPlaceholder: "搜索资源包名称、说明或所在实例…",
+    searchPlaceholder: "搜索名称、说明或实例",
+    searchLabel: "搜索资源包名称、说明或所在实例",
     emptyTitle: "还没有任何资源包",
     emptyBody: "导入本地 .zip 资源包到共享池，或前往发现页下载后，即可在多个实例间一键挂载复用。",
     importButton: "导入资源包到共享池…",
@@ -70,7 +71,8 @@ export const GLOBAL_PACKS_COPY = {
   },
   shader: {
     noun: "光影",
-    searchPlaceholder: "搜索光影名称、说明或所在实例…",
+    searchPlaceholder: "搜索名称、说明或实例",
+    searchLabel: "搜索光影名称、说明或所在实例",
     emptyTitle: "还没有任何光影",
     emptyBody: "导入本地 .zip 光影到共享池，或前往发现页下载后，即可在多个实例间一键挂载复用。",
     importButton: "导入光影到共享池…",

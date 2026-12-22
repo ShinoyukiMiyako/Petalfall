@@ -99,6 +99,8 @@ describe("资源库主页面", () => {
       expect(document.body.textContent).toContain("已共享");
       expect(document.body.textContent).toContain("Faithful 32x.zip");
     });
+    const search = document.querySelector<HTMLInputElement>('input[placeholder="搜索名称、说明或实例"]');
+    expect(search?.getAttribute("aria-label")).toBe("搜索资源包名称、说明或所在实例");
 
     const manageBtn = buttonWithText("管理挂载…");
     act(() => {

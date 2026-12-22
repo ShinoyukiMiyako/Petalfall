@@ -150,7 +150,7 @@ export function PacksTab({ kind }: { kind: PackKindDto }) {
               className={styles.searchInput}
               value={query}
               placeholder={kindCopy.searchPlaceholder}
-              aria-label={kindCopy.searchPlaceholder}
+              aria-label={kindCopy.searchLabel}
               shortcut={["Ctrl", "F"]}
               onChange={setQuery}
             />

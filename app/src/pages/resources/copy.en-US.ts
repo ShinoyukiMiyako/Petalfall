@@ -64,7 +64,8 @@ export const GLOBAL_SHOTS_COPY = {
 export const GLOBAL_PACKS_COPY = {
   resourcePack: {
     noun: "resource pack",
-    searchPlaceholder: "Search resource packs by name, description, or instance…",
+    searchPlaceholder: "Name, description, instance",
+    searchLabel: "Search resource packs by name, description, or instance",
     emptyTitle: "No resource packs yet",
     emptyBody: "Import local .zip packs into the shared pool or download from Discover to mount them across instances with one click.",
     importButton: "Import to shared pool…",
@@ -72,7 +73,8 @@ export const GLOBAL_PACKS_COPY = {
   },
   shader: {
     noun: "shader pack",
-    searchPlaceholder: "Search shader packs by name, description, or instance…",
+    searchPlaceholder: "Name, description, instance",
+    searchLabel: "Search shader packs by name, description, or instance",
     emptyTitle: "No shader packs yet",
     emptyBody: "Import local .zip shader packs into the shared pool or download from Discover to mount them across instances with one click.",
     importButton: "Import to shared pool…",
