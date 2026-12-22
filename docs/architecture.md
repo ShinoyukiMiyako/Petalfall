@@ -1125,7 +1125,7 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 `clean_unused_files` 先在当前游戏目录上占住整张占用表（`ScopedLocks::sweep`，见「实例互斥」），门面再以「使用」方式核对数据格式记号、按此刻的盘面重算一遍，不沿用统计时的结果。文件直接删除，不移至回收站：这些文件都能重新下载，数量常常上万，逐个交给回收站要很久，超过回收站容量时系统也会直接删除。已经不在的跳过；删不掉的（多半正被别的程序占用）计入 `failed_files` 并记 warn（只逐条记前 10 个），其余照删；删空的目录逐层往上删到清理范围的根为止。出参 `{ deleted_files, deleted_bytes, failed_files, unresolved }`，前端结束后重新统计。
 
-`clean_launcher_cache` 清理磁盘占用卡统计的缓存，范围与统计一致：数据目录的 `cache/`，设了缓存目录时那里的 `modpacks/` 与 `meta/`，以及当前游戏目录元数据区里的 `modpacks/`；缓存根目录、认领到的受限文件（`modpacks/claims/`）与手动下载的原版材质（`vanilla-art/.download-cache/`）留着，后两样落樱不会自己重新下载，统计时也不算。占用同 `clean_unused_files`。数据目录、自定义缓存目录与游戏目录本身可以在联接后面，照常清理；它们以下的层级是联接的跳过，与实例、存档、备份、日志、账户、托管 Java 等目录互相包含的也跳过（缓存目录由玩家指定，可能就选在实例里）。出参 `{ files, bytes, skipped }`，`skipped` 的每项为 `{ path, reason }`，`reason` 取 `linked` 或 `protected`。
+`clean_launcher_cache` 清理磁盘占用卡统计的缓存，范围与统计一致：数据目录的 `cache/`，设了缓存目录时那里的 `modpacks/` 与 `meta/`，以及当前游戏目录元数据区里的 `modpacks/`；缓存根目录、认领到的受限文件（`modpacks/claims/`）与手动下载的原版材质（`vanilla-art/.download-cache/`）留着，后两样落樱不会自己重新下载，统计时也不算。占用同 `clean_unused_files`。数据目录、自定义缓存目录与游戏目录本身可以在联接后面，照常清理；它们以下的层级是联接的跳过，与实例、存档、备份、日志、账户、托管 Java 等目录互相包含的也跳过（缓存目录由玩家指定，可能就选在实例里）。删不掉的文件（正被别的程序占用等）跳过并计入 `failed_files`，其余照删，日志最多逐条记前 10 个。出参 `{ files, bytes, failed_files, skipped }`，`skipped` 的每项为 `{ path, reason }`，`reason` 取 `linked` 或 `protected`。
 
 改名在目录、版本 JSON、jar 与 natives 都换成新名字之后，才删暂存的旧 JSON（旧 JSON 先挪到元数据目录里暂存，只改大小写时新旧文件名在 Windows 上指向同一个文件，先挪开才不会互相覆盖）。这一步删不掉只记 warn，改名照成功走：到这里已经回滚不了也不该回滚，报错的话调用方就不再同步游玩记录、备份与配置引用，它们全都还指着旧名字。留下的暂存文件在元数据目录里，不影响实例，下次改名时被覆盖。
 
