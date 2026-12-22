@@ -204,7 +204,10 @@ export function ModpackCard({ inst, queryId, ops, onPlan, onOpenHistory, onRollb
             </Fact>
             <Fact label={MODPACK_CARD_COPY.kvBackups} control>
               <Loadable view={view} skeleton={<Skeleton shape="text" width={120} />} contentClassName={styles.inline}>
-                {() => <BackupsValue instanceId={inst.id} status={need(data, "整合包状态")} lock={clearBlockReason(ops, need(data, "整合包状态"))} />}
+                {() => {
+                  const ready = need(data, "整合包状态");
+                  return <BackupsValue instanceId={inst.id} status={ready} lock={clearBlockReason(ops, ready)} />;
+                }}
               </Loadable>
             </Fact>
           </dl>
