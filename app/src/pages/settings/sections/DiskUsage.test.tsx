@@ -15,9 +15,9 @@ import { LauncherProvider, useLauncher, type LauncherApi } from "../../../state/
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../../test/dom";
 import type { IpcRecorder } from "../../../test/fake-bridge";
 import { callsOf, resetRecorder, settle } from "../../../test/launcher";
-import kvStyles from "../../../ui/KV.module.css";
 import { DISK_USAGE_COPY as c } from "../copy";
 import SettingsPage from "../index";
+import styles from "./DiskUsage.module.css";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../../../ipc/bridge", async (orig) => (await import("../../../test/fake-bridge")).fakeBridge(await orig(), ipc));
@@ -110,11 +110,16 @@ const click = async (el: HTMLElement) => {
 function group(title: string): { head: string; rows: string[][] } {
   const section = card().querySelector<HTMLElement>(`section[aria-label="${title}"]`);
   if (section === null) throw new Error(`找不到「${title}」一组`);
-  const pairs = [...section.querySelectorAll(`.${kvStyles.pair}`)];
   return {
     head: section.firstElementChild?.textContent ?? "",
-    rows: pairs.map((pair) => [pair.querySelector(`.${kvStyles.key}`)?.textContent ?? "", pair.querySelector(`.${kvStyles.value}`)?.textContent ?? ""]),
+    rows: [...section.querySelectorAll("dl > div")].map((row) => [row.querySelector("dt")?.textContent ?? "", row.querySelector("dd")?.textContent ?? ""]),
   };
+}
+
+/** 一组各行细条的长度：占满长的百分数，保留一位小数；没有占用的行写「空」。 */
+function bars(title: string): string[] {
+  const fills = [...card().querySelectorAll<HTMLElement>(`section[aria-label="${title}"] .${styles.fill}`)];
+  return fills.map((fill) => (fill.hasAttribute("data-empty") ? "空" : (Number(fill.style.getPropertyValue("--share")) * 100).toFixed(1)));
 }
 
 const toasts = () => launcher.state.toasts.map((t) => [t.tone, t.title, t.body]);
@@ -198,6 +203,24 @@ describe("设置 · 存储与目录：磁盘占用", () => {
     usage = usageOf({ cache_bytes: 0 });
     await click(buttonIn(card(), "重新计算"));
     expect(card().textContent).toContain("缓存清理后，需要的文件将在下次使用时重新下载。暂无可清理的缓存");
+  });
+
+  it("每行的细条按字节数定长，以本组合计为满长；没有占用的行是空轨道", async () => {
+    usage = usageOf({ base_versions_bytes: 0, java_bytes: 36 * MB });
+    await mountStorage();
+    // 游戏目录合计 640 + 0 + 500 + 800 + 100 + 30 = 2070 MB
+    expect(bars("游戏目录")).toEqual(["30.9", "空", "24.2", "38.6", "4.8", "1.4"]);
+    expect(bars("实例")).toEqual(["93.8", "6.3"]);
+    expect(bars(`${APP_NAME}的文件`)).toEqual(["75.0", "25.0"]);
+  });
+
+  it("展开的实例沿用全部实例的合计定长，整组没有占用时各行都是空轨道", async () => {
+    usage = usageOf({ instances: [40, 20, 10, 10, 10, 5, 5].map((mb, i) => ({ id: `实例 ${i}`, bytes: mb * MB })), java_bytes: 0, cache_bytes: 0 });
+    await mountStorage();
+    expect(bars("实例")).toEqual(["40.0", "20.0", "10.0", "10.0", "10.0"]);
+    await click(buttonIn(card(), "显示全部 7 个收起"));
+    expect(bars("实例")).toEqual(["40.0", "20.0", "10.0", "10.0", "10.0", "5.0", "5.0"]);
+    expect(bars(`${APP_NAME}的文件`)).toEqual(["空", "空"]);
   });
 
   it("实例多于 5 个时只列占用最大的 5 个，其余收起，展开后按原顺序列出全部", async () => {
