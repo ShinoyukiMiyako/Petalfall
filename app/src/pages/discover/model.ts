@@ -124,11 +124,15 @@ export function categoryLabel(kind: DiscoverKind, key: string): string {
   throw new Error(`分类 ${key} 不在「${kind}」的分类里`);
 }
 
-/** 收起时那一排：热门分类，再接上选中却不在热门里的分类（按展开后的先后），收起了也看得到选了什么。 */
-export function collapsedCategories(kind: DiscoverKind, selected: readonly string[]): CategoryChip[] {
-  const hotKeys = new Set(HOT_CATEGORIES[kind].map((c) => c.key));
+/**
+ * 收起时那一排：热门分类，再接上选中却没排进来的分类（按展开后的先后），收起了也看得到选了什么。
+ * hotCount 给窄窗口用：一行放不下全部热门分类时只放前几枚，其余的点「更多」展开后可选。不传为全部。
+ */
+export function collapsedCategories(kind: DiscoverKind, selected: readonly string[], hotCount?: number): CategoryChip[] {
+  const hot = HOT_CATEGORIES[kind].slice(0, hotCount);
+  const hotKeys = new Set(hot.map((c) => c.key));
   const extra = selected.filter((key) => !hotKeys.has(key)).map((key) => ({ key, label: categoryLabel(kind, key) }));
-  return [...HOT_CATEGORIES[kind], ...extra];
+  return [...hot, ...extra];
 }
 
 /** 详情标签行的分类名。平台新加的分类与 CurseForge 的英文分类名没有中文名，为 null，界面上不显示：标签行不夹英文原文。 */

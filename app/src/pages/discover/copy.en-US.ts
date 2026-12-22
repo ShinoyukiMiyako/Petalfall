@@ -132,6 +132,8 @@ export const CATEGORY_GROUP_LABEL = {
   performance: "Performance",
 } satisfies Copy<typeof zh.CATEGORY_GROUP_LABEL>;
 
+export const COMPACT_HOT_COUNT: number = 3;
+
 export const SORT_LABEL = {
   relevance: "Relevance",
   downloads: "Downloads",
@@ -143,8 +145,7 @@ export const SORT_LABEL = {
 export const SEARCH_COPY = {
   eyebrow: "Modrinth · CurseForge",
   importButton: "Import modpack file",
-  heroTitle: "Find something to liven up your world",
-  placeholder: "Search mods, modpacks, resource packs, shader packs…",
+  placeholder: "Search mods, modpacks, and more…",
   label: "Search content",
   hotCategories: "Popular categories",
   moreCategories: "Show more",

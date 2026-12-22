@@ -18,12 +18,9 @@
   min-width: 0;
 }
 
-.eyebrowRow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sk-space-8);
+/* 紧凑档收紧行距：英文工具条要折成两行，最矮的窗口里第一屏仍放得下一张完整的结果卡 */
+:global(:root[data-sk-tier="compact"]) .heroMain {
+  gap: var(--sk-space-10);
 }
 
 .eyebrow {
@@ -36,23 +33,18 @@
   color: var(--sk-accent-strong);
 }
 
-.heroTitle {
-  margin: 0;
-  font-size: var(--sk-fs-hero);
-  line-height: var(--sk-lh-hero);
-  letter-spacing: var(--sk-ls-hero);
-  font-weight: var(--sk-w-title);
-  color: var(--sk-text);
-}
-
-:global(:root[data-sk-tier="compact"]) .heroTitle {
-  font-size: var(--sk-fs-title);
-  line-height: var(--sk-lh-title);
-  letter-spacing: var(--sk-ls-title);
+/* 导入按钮紧跟搜索框：宽窗口里搜索框到了上限，按钮也不会独自停在远处的右边 */
+.searchRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-10);
+  min-width: 0;
 }
 
 .heroSearch {
+  flex: 1;
   max-width: 680px;
+  min-width: 0;
 }
 
 /* 分类：收起时一排，展开后按组一排一排往下；排与排之间与同排折行的间距相同 */

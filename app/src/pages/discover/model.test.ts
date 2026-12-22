@@ -305,6 +305,11 @@ describe("筛选状态的变换", () => {
     expect(labels("shader", ["realistic", "shadows", "low"])).toEqual(["原版风", "写实", "半写实", "卡通", "幻想", "低配友好", "截图向", "阴影", "低负载"]);
   });
 
+  it("窄窗口只放前几枚热门分类：排不进来的热门分类选中后也接在后面，不会选了却看不到", () => {
+    expect(collapsedCategories("mod", [], 5).map((c) => c.label)).toEqual(["优化", "科技", "魔法", "冒险", "装饰"]);
+    expect(collapsedCategories("mod", ["technology", "utility", "food"], 5).map((c) => c.label)).toEqual(["优化", "科技", "魔法", "冒险", "装饰", "实用", "食物"]);
+  });
+
   it("选适配实例带入版本与加载器；原版实例加载器回到不限；认不出版本的实例不能选", () => {
     const fabric = withFitInstance(DEFAULT_FILTERS, summary("生存", { mcVersion: "1.20.4", loader: "quilt" }));
     expect([fabric.fitInstance, fabric.gameVersion, fabric.loader]).toEqual(["生存", "1.20.4", "quilt"]);
