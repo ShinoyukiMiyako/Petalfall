@@ -2,13 +2,17 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use petalfall_base::error_with_causes;
 use petalfall_instance::{
     PETALFALL_META_DIR, PackEntry, PackInfo, PackKind, is_pack_active, read_instance_packs,
 };
 use serde::Serialize;
 
 use super::storage::{FileId, Identity, PackDigests, identify, link_volume};
-use super::{Petalfall, Result, TextureService, canonical, invalid};
+use super::{
+    CoreError, Petalfall, ResourceDirs, Result, TextureService, UnreadableInstance, canonical,
+    invalid, unreadable_list,
+};
 use crate::pack_folder;
 
 #[derive(Debug, Serialize)]
@@ -42,6 +46,7 @@ pub struct GlobalPackCatalog {
     pub total_reclaimable_bytes: u64,
     /// 共用同一个包文件夹的实例，每组至少两个。它们的挂载只能一起改。
     pub shared_folders: Vec<Vec<String>>,
+    pub unreadable: Vec<UnreadableInstance>,
 }
 
 #[derive(Clone)]
@@ -124,30 +129,54 @@ async fn entries(work: &Path, kind: PackKind) -> Result<Vec<(PackEntry, PackInfo
     })
 }
 
+/// 一组共用的包文件夹里的包，连同组里每个工作目录是否启用它。
+async fn group_entries(
+    work: &Path,
+    members: &[WorkDir],
+    kind: PackKind,
+) -> Result<Vec<(PackEntry, PackInfo, Vec<(WorkDir, bool)>)>> {
+    let mut found = Vec::new();
+    for (pack, info, active) in entries(work, kind).await? {
+        let mut users = Vec::with_capacity(members.len());
+        for dir in members {
+            let active = if dir.work == work {
+                active
+            } else {
+                is_pack_active(&dir.work, kind, &pack.file_name).await?
+            };
+            users.push((dir.clone(), active));
+        }
+        found.push((pack, info, users));
+    }
+    Ok(found)
+}
+
 /// 长度不同内容必然不同，只有一样长的文件才读内容算摘要。`incoming` 是还没落盘的导入文件的长度，与它们一样长的也要算。
+/// 包列表读不出的工作目录（例如 options.txt 写坏了）不进分组，连同原因一并返回；共享池读不出时整体报错。
 pub(super) async fn scan(
     pool: &Path,
     dirs: &PackDirs,
     kind: PackKind,
     digests: &PackDigests,
     incoming: &[u64],
-) -> Result<Vec<Group>> {
+) -> Result<(Vec<Group>, BTreeMap<PathBuf, CoreError>)> {
     let mut found = Vec::new();
+    let mut failed = BTreeMap::new();
 
     for (work, members) in std::iter::once((pool, &[][..]))
         .chain(dirs.iter().map(|(w, m)| (w.as_path(), m.as_slice())))
     {
-        for (pack, info, active) in entries(work, kind).await? {
-            let name = pack.file_name;
-            let mut users = Vec::with_capacity(members.len());
-            for dir in members {
-                let active = if dir.work == work {
-                    active
-                } else {
-                    is_pack_active(&dir.work, kind, &name).await?
-                };
-                users.push((dir.clone(), active));
+        let packs = match group_entries(work, members, kind).await {
+            Ok(packs) => packs,
+            Err(err) if !members.is_empty() => {
+                tracing::warn!(work = %work.display(), error = %error_with_causes(&err), "工作目录的包列表读不出来，资源库不列出它");
+                failed.insert(work.to_owned(), err);
+                continue;
             }
+            Err(err) => return Err(err),
+        };
+        for (pack, info, users) in packs {
+            let name = pack.file_name;
             let file = if pack.is_dir {
                 None
             } else {
@@ -193,7 +222,7 @@ pub(super) async fn scan(
             }),
         }
     }
-    Ok(groups)
+    Ok((groups, failed))
 }
 
 /// 一组里能并成一份的副本，首项作来源；没有可并的为空。别的盘上的副本换不成链接，算进来只会在池所在的盘多占一份。
@@ -225,19 +254,25 @@ pub(super) fn reclaimable(group: &[Entry], size: u64, volume: Option<u64>) -> u6
 
 impl Petalfall {
     /// 只按工作目录归组会把联接到同一处的包文件夹算成几份，从一个实例移除时另一个实例的包也会消失。
-    pub(super) async fn pack_dirs(&self, kind: PackKind) -> Result<PackDirs> {
+    /// 连同读不出工作目录的实例与原因一起返回。
+    pub(super) async fn pack_dirs(
+        &self,
+        kind: PackKind,
+    ) -> Result<(PackDirs, BTreeMap<String, CoreError>)> {
+        let ResourceDirs { dirs, unreadable } = self.resource_dirs().await?;
         let mut folders = BTreeMap::<PathBuf, Vec<WorkDir>>::new();
-        for (work, ids) in self.resource_dirs().await? {
+        for (work, ids) in dirs {
             let folder = canonical(&work.join(pack_folder(kind))).await?;
             folders
                 .entry(folder)
                 .or_default()
                 .push(WorkDir { work, ids });
         }
-        Ok(folders
+        let dirs = folders
             .into_values()
             .map(|members| (members[0].work.clone(), members))
-            .collect())
+            .collect();
+        Ok((dirs, unreadable))
     }
 
     /// 列出资源包或光影，图标与实例侧共用 /pack/ 登记表。
@@ -246,11 +281,21 @@ impl Petalfall {
         kind: PackKind,
         textures: &TextureService,
     ) -> Result<GlobalPackCatalog> {
-        let dirs = self.pack_dirs(kind).await?;
+        let (dirs, unreadable) = self.pack_dirs(kind).await?;
         let pool = pool_root(self.game_dir());
-        let groups = scan(&pool, &dirs, kind, &self.pack_digests, &[]).await?;
+        let (groups, failed) = scan(&pool, &dirs, kind, &self.pack_digests, &[]).await?;
         let folder = pool.join(pack_folder(kind));
         let volume = tokio::task::spawn_blocking(move || link_volume(&folder)).await??;
+        let mut unreadable = unreadable_list(&unreadable);
+        for (work, err) in &failed {
+            unreadable.extend(dirs[work].iter().flat_map(|dir| &dir.ids).map(|id| {
+                UnreadableInstance {
+                    instance_id: id.clone(),
+                    reason: err.into(),
+                }
+            }));
+        }
+        unreadable.sort_by(|a, b| a.instance_id.cmp(&b.instance_id));
         let mut items = Vec::new();
         let mut seen = HashSet::new();
         for Group {
@@ -315,6 +360,7 @@ impl Petalfall {
                 .filter(|ids| ids.len() > 1)
                 .collect(),
             items,
+            unreadable,
         })
     }
 }

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use petalfall_core::resource_hub::{
     DeduplicatePacksResult as DeduplicatePacksResultDto, GlobalPackCatalog as GlobalPackCatalogDto,
-    GlobalPackTarget as GlobalPackTargetDto, GlobalScreenshot as GlobalScreenshotDto,
+    GlobalPackTarget as GlobalPackTargetDto, GlobalScreenshotList as GlobalScreenshotListDto,
     GlobalScreenshotTarget as GlobalScreenshotTargetDto, PackPlan,
 };
 use petalfall_core::{
@@ -46,7 +46,7 @@ impl From<PackKindDto> for PackKind {
 pub async fn list_all_screenshots(
     facade: State<'_, Facade>,
     textures: State<'_, TextureService>,
-) -> Result<Vec<GlobalScreenshotDto>, CommandError> {
+) -> Result<GlobalScreenshotListDto, CommandError> {
     facade
         .snapshot()
         .await

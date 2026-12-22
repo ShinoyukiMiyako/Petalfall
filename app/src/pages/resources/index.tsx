@@ -42,7 +42,7 @@ export default function ResourcesPage({ route }: PageProps<"resources">) {
       value: "screenshots",
       label: RESOURCES_PAGE_COPY.tabs.screenshots,
       icon: "camera",
-      badge: countBadge(shots?.length),
+      badge: countBadge(shots?.items.length),
     },
     {
       value: "resourcepacks",

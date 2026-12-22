@@ -1,5 +1,5 @@
 //! 先生成本次要改动的目录与文件清单，外壳占齐实例后才执行。池锁覆盖计划到落盘的整个过程。
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -11,7 +11,7 @@ use tokio::sync::OwnedMutexGuard;
 
 use super::catalog::{Entry, Group, PackDirs, WorkDir, mergeable, pool_root, scan};
 use super::storage::{FileId, PackDigests, identify, link_volume, place, replace};
-use super::{GuardMode, Petalfall, Result, invalid, io_error};
+use super::{CoreError, GuardMode, Petalfall, Result, invalid, io_error};
 use crate::modfs::{ensure_not_held, is_plain_file_name};
 use crate::pack_folder;
 use crate::resources::{SETTINGS_LOCKS, dispose};
@@ -56,6 +56,8 @@ pub struct PackPlan {
     _lock: OwnedMutexGuard<()>,
     kind: PackKind,
     dirs: PackDirs,
+    /// 读不出工作目录的实例，点名到它才报错。
+    unreadable: BTreeMap<String, CoreError>,
     affected: BTreeSet<String>,
     pool: PathBuf,
     /// 池所在的卷，见 [`link_volume`]。
@@ -123,7 +125,10 @@ impl PackPlan {
     }
 
     /// 只换算成工作目录，不算作受影响：已经挂载好、无需改动的实例可能正在运行游戏，不该拦住对其他实例的更改。
-    fn selected(&self, ids: &[String]) -> Result<BTreeSet<PathBuf>> {
+    fn selected(&mut self, ids: &[String]) -> Result<BTreeSet<PathBuf>> {
+        if let Some(err) = ids.iter().find_map(|id| self.unreadable.remove(id)) {
+            return Err(err);
+        }
         ids.iter().map(|id| self.work(id).cloned()).collect()
     }
 
@@ -136,15 +141,20 @@ impl PackPlan {
             .collect()
     }
 
-    async fn scan(&self, incoming: &[u64]) -> Result<Vec<Group>> {
-        scan(
+    /// `required` 是这次点名要改的工作目录，其中有读不出的就报错；其余读不出的不参与这次改动。`incoming` 见 [`scan`]。
+    async fn scan(&self, required: &BTreeSet<PathBuf>, incoming: &[u64]) -> Result<Vec<Group>> {
+        let (groups, mut failed) = scan(
             self.pool.parent().expect("共享池的分类目录有父目录"),
             &self.dirs,
             self.kind,
             &self.digests,
             incoming,
         )
-        .await
+        .await?;
+        match required.iter().find_map(|work| failed.remove(work)) {
+            Some(err) => Err(err),
+            None => Ok(groups),
+        }
     }
 
     async fn add(&mut self, from: &Path, to: &Path, copy: bool) -> Result<()> {
@@ -357,10 +367,12 @@ impl Petalfall {
         let lock = SETTINGS_LOCKS.slot(&pool).lock_owned().await;
         let folder = pool.clone();
         let volume = tokio::task::spawn_blocking(move || link_volume(&folder)).await??;
+        let (dirs, unreadable) = self.pack_dirs(kind).await?;
         Ok(PackPlan {
             _lock: lock,
             kind,
-            dirs: self.pack_dirs(kind).await?,
+            dirs,
+            unreadable,
             affected: BTreeSet::new(),
             pool,
             volume,
@@ -395,7 +407,7 @@ impl Petalfall {
             files.push((path, name, file));
         }
         let lengths: Vec<_> = files.iter().map(|(_, _, file)| file.len).collect();
-        let groups = plan.scan(&lengths).await?;
+        let groups = plan.scan(&selected, &lengths).await?;
         let mut added = HashSet::new();
         for (path, name, file) in files {
             let unique = lengths.iter().filter(|len| **len == file.len).count() == 1
@@ -441,7 +453,7 @@ impl Petalfall {
         let mut in_use = plan.in_use(running);
         in_use.remove(plan.work(source)?);
         plan.dirs.retain(|w, _| selected.contains(w));
-        let groups = plan.scan(&[]).await?;
+        let groups = plan.scan(&selected, &[]).await?;
         let group = groups
             .iter()
             .map(|g| &g.entries)
@@ -478,7 +490,7 @@ impl Petalfall {
         let mut plan = self.pack_plan(kind).await?;
         let selected = plan.selected(ids)?;
         let in_use = plan.in_use(running);
-        let groups = plan.scan(&[]).await?;
+        let groups = plan.scan(&selected, &[]).await?;
         let group = groups
             .iter()
             .map(|g| &g.entries)
@@ -499,7 +511,7 @@ impl Petalfall {
     ) -> Result<PackPlan> {
         let mut plan = self.pack_plan(kind).await?;
         plan.dirs.retain(|_, group| !any_running(group, skip));
-        for Group { entries, .. } in plan.scan(&[]).await? {
+        for Group { entries, .. } in plan.scan(&BTreeSet::new(), &[]).await? {
             let group = mergeable(&entries, plan.volume);
             let Some((first, origin)) = group.first().and_then(|e| Some((e, e.file?))) else {
                 continue;
@@ -551,7 +563,7 @@ impl Petalfall {
                 .collect::<Vec<_>>(),
         )?;
         plan.dirs.retain(|w, _| selected.contains(w));
-        let groups = plan.scan(&[]).await?;
+        let groups = plan.scan(&selected, &[]).await?;
         let mut seen = HashSet::new();
         for target in targets {
             check_name(&target.file_name)?;

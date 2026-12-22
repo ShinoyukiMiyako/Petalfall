@@ -1,6 +1,7 @@
 // 全局资源库的假后端：聚合模拟实例与共享池中的截图、资源包与光影，模拟硬链接挂载、转入共享池与一键去重。
 
 import { IpcError } from "../../errors";
+import type { InstanceDto } from "../../instances";
 import type {
   DeduplicatePacksResultDto,
   GlobalPackCatalogDto,
@@ -8,8 +9,10 @@ import type {
   GlobalPackMountDto,
   GlobalPackTargetInput,
   GlobalScreenshotDto,
+  GlobalScreenshotListDto,
   GlobalScreenshotTargetInput,
   PackKindDto,
+  UnreadableInstanceDto,
 } from "../../resource-hub";
 import type { ScreenshotDto } from "../../screenshots";
 import type { MockArgs, MockHandlers } from "../types";
@@ -101,9 +104,16 @@ function parseKind(value: string): PackKindDto {
   throw new IpcError("invalid_argument", `未知的包种类：${value}`);
 }
 
+/** 版本 JSON 可用、设置也读得出的实例。 */
 function readyInstanceIds(): string[] {
-  const list = instanceHandlers.list_instances({}) as { id: string; status: string }[];
-  return list.filter((i) => i.status === "ready").map((i) => i.id);
+  const list = instanceHandlers.list_instances({}) as InstanceDto[];
+  return list.filter((i) => i.status === "ready" && i.settings_error === null).map((i) => i.id);
+}
+
+/** 与后端一致：设置读不出的实例不列出，连同原因随列表返回。 */
+function unreadableInstances(): UnreadableInstanceDto[] {
+  const list = instanceHandlers.list_instances({}) as InstanceDto[];
+  return list.flatMap((i) => (i.status === "ready" && i.settings_error !== null ? [{ instance_id: i.id, reason: i.settings_error }] : []));
 }
 
 function instanceIsolatedMap(): Map<string, boolean> {
@@ -253,6 +263,7 @@ function buildCatalog(kind: PackKindDto): GlobalPackCatalogDto {
     pooled_items: pooledCount,
     total_reclaimable_bytes: totalReclaimable,
     shared_folders: workingDirs().filter((ids) => ids.length > 1),
+    unreadable: unreadableInstances(),
   };
 }
 
@@ -276,7 +287,7 @@ function unmountPackFromInstance(kind: PackKindDto, id: string, fileName: string
 }
 
 export const handlers: MockHandlers = {
-  list_all_screenshots: (): GlobalScreenshotDto[] => listAllShots(),
+  list_all_screenshots: (): GlobalScreenshotListDto => ({ items: listAllShots(), unreadable: unreadableInstances() }),
 
   reveal_global_screenshot: (args): void => {
     const instanceId = optStr(args, "instanceId");

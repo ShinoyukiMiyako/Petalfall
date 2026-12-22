@@ -7,7 +7,7 @@ import { stubCanvas } from "../../art/illustrations/test-canvas";
 import type { InstanceDto } from "../../ipc/instances";
 import { mockInvoke, resetMocks } from "../../ipc/mock";
 import { acquireMockInstance, mockPackContent } from "../../ipc/mock/handlers/instances";
-import type { GlobalPackCatalogDto, GlobalPackItemDto, GlobalPackMountDto } from "../../ipc/resource-hub";
+import type { GlobalPackCatalogDto, GlobalPackItemDto, GlobalPackMountDto, GlobalScreenshotListDto } from "../../ipc/resource-hub";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
@@ -99,7 +99,7 @@ describe("资源库主页面", () => {
       if (target === undefined) throw new Error(`找不到页签：${name}`);
       act(() => target.click());
     };
-    const shots = (await mockInvoke<unknown[]>("list_all_screenshots")).length;
+    const shots = (await mockInvoke<GlobalScreenshotListDto>("list_all_screenshots")).items.length;
     const packs = (await mockInvoke<GlobalPackCatalogDto>("list_global_packs", { kind: "resource_pack" })).total_items;
 
     mountPage();
@@ -170,6 +170,39 @@ describe("资源库主页面", () => {
       expect(document.querySelector('[role="dialog"]:not([inert])')?.textContent).toContain("将「ComplementaryReimagined_r5.3.zip」加入共享池");
     });
   });
+
+  it("设置读不出的实例写在列表上方，其余条目照常列出", async () => {
+    const reason = (id: string) => ({ kind: "instance_settings", path: `${id}\\settings.json`, error: "EOF" });
+    const unreadable = ["甲", "乙"].map((id) => ({ instance_id: id, reason: reason(id) }));
+    ipc.overrides.set("list_all_screenshots", async () => ({
+      ...(await mockInvoke<GlobalScreenshotListDto>("list_all_screenshots", {})),
+      unreadable,
+    }));
+    ipc.overrides.set("list_global_packs", async (args) => ({
+      ...(await mockInvoke<GlobalPackCatalogDto>("list_global_packs", args)),
+      unreadable: args.kind === "shader" ? unreadable.slice(0, 1) : [],
+    }));
+    const notice = () => [...document.querySelectorAll<HTMLElement>('[data-tone="warn"]')].find((el) => !el.closest("[inert]"));
+
+    mountPage("screenshots");
+    await waitForFrames(() => {
+      expect(document.body.textContent).toContain("2026-12-18_19.30.00.png");
+      expect(notice()?.textContent).toContain("2 个实例的设置无法读取，未列出：甲、乙");
+      expect(notice()?.textContent).toContain("甲\\settings.json：EOF");
+    });
+
+    act(() => document.querySelectorAll<HTMLElement>('[role="tab"]')[2].click());
+    await waitForFrames(() => {
+      expect(document.body.textContent).toContain("BSL_v8.2.09.zip");
+      expect(notice()?.textContent).toContain("1 个实例的设置无法读取，未列出：甲");
+    });
+
+    act(() => document.querySelectorAll<HTMLElement>('[role="tab"]')[1].click());
+    await waitForFrames(() => {
+      expect(document.body.textContent).toContain("Stay_True_1.21.zip");
+      expect(notice()).toBeUndefined();
+    });
+  });
 });
 
 describe("挂载弹窗里共用包文件夹的实例", () => {
@@ -218,6 +251,7 @@ describe("挂载弹窗里共用包文件夹的实例", () => {
       pooled_items: inPool ? 1 : 0,
       total_reclaimable_bytes: 0,
       shared_folders: sharedFolders,
+      unreadable: [],
     };
     ipc.overrides.set("list_instances", () => instances);
     ipc.overrides.set("list_global_packs", () => catalog);

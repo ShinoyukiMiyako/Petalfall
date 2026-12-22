@@ -1,6 +1,6 @@
 // 全局资源库（截图、资源包、光影）的数据入口：页面统一经此读写，不直接引用 ipc/。
 
-import { globalScreenshotFromDto, type GlobalScreenshot } from "../../domain/screenshots";
+import { globalScreenshotListFromDto, type GlobalScreenshotList } from "../../domain/screenshots";
 import * as hubIpc from "../../ipc/resource-hub";
 import { DISK_USAGE_RESOURCE } from "../disk-usage";
 import { invalidate, usePeekResource, useResource, type ResourceResult } from "../resource";
@@ -13,14 +13,15 @@ export type {
   GlobalPackTargetInput,
   GlobalScreenshotTargetInput,
   PackKindDto,
+  UnreadableInstanceDto,
 } from "../../ipc/resource-hub";
 
 export const RESOURCE_HUB_RESOURCE = "resource-hub";
 
 export const GLOBAL_SCREENSHOTS_RESOURCE = `${RESOURCE_HUB_RESOURCE}:screenshots`;
 
-export function useGlobalScreenshots(): ResourceResult<GlobalScreenshot[]> {
-  return useResource(GLOBAL_SCREENSHOTS_RESOURCE, async () => (await hubIpc.listAllScreenshots()).map(globalScreenshotFromDto));
+export function useGlobalScreenshots(): ResourceResult<GlobalScreenshotList> {
+  return useResource(GLOBAL_SCREENSHOTS_RESOURCE, async () => globalScreenshotListFromDto(await hubIpc.listAllScreenshots()));
 }
 
 export function useGlobalPacks(kind: hubIpc.PackKindDto): ResourceResult<hubIpc.GlobalPackCatalogDto> {
@@ -28,8 +29,8 @@ export function useGlobalPacks(kind: hubIpc.PackKindDto): ResourceResult<hubIpc.
 }
 
 /** 此刻已经取到的截图，只看不取：页签角标用。列一次要读遍全部实例的文件，不为显示一个数字发请求。 */
-export function useKnownGlobalScreenshots(): GlobalScreenshot[] | undefined {
-  return usePeekResource<GlobalScreenshot[]>(GLOBAL_SCREENSHOTS_RESOURCE);
+export function useKnownGlobalScreenshots(): GlobalScreenshotList | undefined {
+  return usePeekResource<GlobalScreenshotList>(GLOBAL_SCREENSHOTS_RESOURCE);
 }
 
 /** 此刻已经取到的资源包或光影目录，只看不取，用途同上。 */
