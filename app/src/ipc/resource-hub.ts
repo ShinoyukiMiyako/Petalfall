@@ -36,8 +36,9 @@ export interface GlobalPackMountDto {
   shared_workdir: boolean;
 }
 
-/** 全局汇总的一项资源包或光影（相同 SHA-1 与大小的 .zip 归为同一项；文件夹形式的包按工作目录独立列出）。 */
+/** 全局汇总的一项资源包或光影（内容相同的 .zip 归为同一项；文件夹形式的包按工作目录独立列出）。 */
 export interface GlobalPackItemDto {
+  /** 列表里认行用，收进共享池、合并副本之后不变；不是摘要，不能拿来比对内容。 */
   key: string;
   file_name: string;
   description: string | null;
