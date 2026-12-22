@@ -154,6 +154,7 @@ export const ACTION_ERROR = {
   installJava: "Couldn't start downloading Java",
   updateJava: "Couldn't start updating Java",
   dedicatedGpu: "Couldn't switch to the dedicated graphics card",
+  graphicsApi: "Couldn't change the graphics API",
   servers: "Couldn't save the server list",
   firstRun: "Couldn't save the first-time setup",
   saveJournal: "Couldn't save the download records",

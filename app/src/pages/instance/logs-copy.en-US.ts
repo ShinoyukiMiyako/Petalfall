@@ -155,6 +155,12 @@ export const CRASH_PAGE_COPY = {
   gpuToast: "Switched to the dedicated graphics card",
   gpuToastBody: (highPerformance) =>
     `The game will use ${highPerformance} from the next launch. To change this back, see “${GPU_COPY.title}” in Settings > ${SETTINGS_SECTION_LABEL.java}`,
+  graphicsApi: "Graphics API",
+  graphicsApiRunning: "Can't change the graphics API while the game is running",
+  useOpengl: "Use OpenGL",
+  openglNote: "The game may be running on Vulkan",
+  openglDone: "Switched to OpenGL. Takes effect at next launch",
+  openglAlready: "The graphics API is already OpenGL. Nothing was changed",
   memoryItem: "Memory",
   javaItem: "Java",
 

@@ -153,6 +153,7 @@ export const ACTION_ERROR = {
   installJava: "无法开始下载 Java",
   updateJava: "无法开始更新 Java",
   dedicatedGpu: "无法改用独立显卡",
+  graphicsApi: "无法更改图形 API",
   servers: "服务器列表未保存",
   firstRun: "无法保存首次设置",
   saveJournal: "下载任务记录未保存",

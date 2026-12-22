@@ -381,6 +381,7 @@ pub fn run() {
             commands::game_settings::apply_game_settings,
             commands::game_settings::game_settings_backup,
             commands::game_settings::restore_game_settings,
+            commands::game_settings::set_graphics_backend,
             commands::instances::backup_world,
             commands::instances::list_world_backups,
             commands::instances::list_all_world_backups,

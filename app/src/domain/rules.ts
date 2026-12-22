@@ -199,6 +199,16 @@ export function javaMajorFromDetail(detail: string | null): number | null {
   return named === null ? null : Number(named[1]);
 }
 
+// ---------------------------------------------------------------- 崩溃一键尝试：图形 API
+
+/** 这个游戏版本能在 Vulkan 与 OpenGL 之间选图形 API：26.3 起（含它的快照与预发布版）。读不出版本、版本号认不出的不算。 */
+export function hasGraphicsApi(mcVersion: string | null): boolean {
+  const match = mcVersion === null ? null : /^(\d+)\.(\d+)/.exec(mcVersion);
+  if (match === null) return false;
+  const [year, drop] = [Number(match[1]), Number(match[2])];
+  return year > 26 || (year === 26 && drop >= 3);
+}
+
 // ---------------------------------------------------------------- 本机 Java 的自动挑选
 
 function compareJavaVersion(a: JavaInstallationDto["version"], b: JavaInstallationDto["version"]): number {

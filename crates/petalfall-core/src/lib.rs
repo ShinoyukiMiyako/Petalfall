@@ -181,7 +181,8 @@ pub use foreign::{
     SettingsSource, UnsupportedComponent,
 };
 pub use game_settings::{
-    KeysFit, SettingsApplied, SettingsBackupInfo, SettingsPart, SettingsSharePlan, SettingsTarget,
+    GraphicsBackend, KeysFit, SettingsApplied, SettingsBackupInfo, SettingsPart, SettingsSharePlan,
+    SettingsTarget,
 };
 pub use history::{History, HistoryEvent, HistoryStore, RollbackBlock, RollbackCheck};
 pub use install::{InstallOutcome, LoaderChoice};

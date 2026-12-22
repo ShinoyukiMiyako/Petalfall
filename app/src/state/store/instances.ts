@@ -479,6 +479,9 @@ export function createInstanceActions(store: StoreRuntime) {
         invalidateResources(GAME_SETTINGS_BACKUP_KEY);
       }
     },
+    async setGraphicsBackend(id, backend) {
+      return gameSettingsIpc.setGraphicsBackend(id, backend);
+    },
     async openFolder(target, id = null, world = null) {
       await instancesIpc.openFolder(target, id, world);
     },

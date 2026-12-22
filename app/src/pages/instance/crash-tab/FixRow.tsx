@@ -41,6 +41,7 @@ const FIX_ICON: Readonly<Record<CrashFix["kind"], "memory" | "java" | "mod" | "d
   view_mod: "mod",
   keep_latest: "mod",
   repair: "wrench",
+  use_opengl: "monitor",
   driver_steps: "monitor",
   compare_log: "terminal",
 };
@@ -72,6 +73,8 @@ function fixTitle(fix: CrashFix): string {
     case "repair":
     case "driver_steps":
       return CRASH_CATEGORY[fix.category].label;
+    case "use_opengl":
+      return CRASH_PAGE_COPY.graphicsApi;
     case "keep_latest":
       return CRASH_CATEGORY.duplicate_mod.label;
     case "compare_log":
@@ -112,6 +115,8 @@ export function FixRow({
   const [upgrading, setUpgrading] = useState(false);
   const modLock = ops.modsReason;
   const settingsLock = ops.settingsReason;
+  // options.txt 是游戏自己的文件：开着的游戏退出时会按内存里的状态重写它，写进去的留不住
+  const optionsLock = settingsLock !== undefined ? settingsLock : ops.busy ? CRASH_PAGE_COPY.graphicsApiRunning : undefined;
 
   /** 改实例设置的一键尝试：可撤销，成功后通知「某某已改为」。 */
   const changeSetting = (patch: Partial<InstanceSettings>, item: string, value: string, note: string) => {
@@ -127,6 +132,30 @@ export function FixRow({
         note,
         undo: () => {
           void run(() => actions.updateInstanceSettings(inst.id, before), ACTION_ERROR.instanceSettings).then((back) => {
+            if (back.ok) onUndone();
+          });
+        },
+      });
+    });
+  };
+
+  /** 改用 OpenGL：撤销是写回原来的取值；本来就是 OpenGL 时什么都没改，也就没有可撤销的。 */
+  const useOpengl = () => {
+    setBusy(true);
+    void run(() => actions.setGraphicsBackend(inst.id, "opengl"), ACTION_ERROR.graphicsApi).then((outcome) => {
+      setBusy(false);
+      if (!outcome.ok) return;
+      const before = outcome.value;
+      if (before === "opengl") {
+        onDone({ note: CRASH_PAGE_COPY.openglAlready, undo: null });
+        return;
+      }
+      const toast = TOAST_COPY.settingChanged(inst.name, CRASH_PAGE_COPY.graphicsApi, "OpenGL");
+      actions.toast("success", toast.title, toast.body);
+      onDone({
+        note: CRASH_PAGE_COPY.openglDone,
+        undo: () => {
+          void run(() => actions.setGraphicsBackend(inst.id, before), ACTION_ERROR.graphicsApi).then((back) => {
             if (back.ok) onUndone();
           });
         },
@@ -291,6 +320,10 @@ export function FixRow({
         </>
       );
       break;
+    case "use_opengl":
+      note = CRASH_PAGE_COPY.openglNote;
+      action = button(CRASH_PAGE_COPY.useOpengl, useOpengl, optionsLock);
+      break;
     case "driver_steps": {
       // 箭头始终是同一个朝下的图标，展开时翻转朝上（样式按 aria-expanded 转它），不换图标
       const toggle = (
@@ -341,8 +374,8 @@ export function FixRow({
         <div className={styles.rowActions}>
           {isDone
             ? done.undo !== null && (
-                // 能撤销的只有改实例设置的那几项，撤销同样是写实例设置
-                <Button variant="ghost" size="sm" disabledReason={settingsLock} onClick={done.undo}>
+                // 能撤销的只有改实例设置的那几项与图形 API，撤销写的是同一处，挡着它们的也是同一个原因
+                <Button variant="ghost" size="sm" disabledReason={fix.kind === "use_opengl" ? optionsLock : settingsLock} onClick={done.undo}>
                   {CRASH_PAGE_COPY.undo}
                 </Button>
               )

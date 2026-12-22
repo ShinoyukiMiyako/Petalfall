@@ -23,7 +23,7 @@ import { Toggle } from "../../../ui/Toggle";
 import { CRASH_PAGE_COPY, CRASH_READ_ERROR, MODS_COPY, suspectToggleLabel } from "../copy";
 import { useMemoryInfo, useRequiredMajor } from "../hooks";
 import styles from "../instance.module.css";
-import { crashFixes, crashFixKey, disabledFileName, enabledFileName, hasGraphicsClue, matchSuspect, modName, type CrashFix } from "../model";
+import { crashFixes, crashFixKey, disabledFileName, enabledFileName, hasGraphicsClue, matchSuspect, modName, offersOpengl, type CrashFix } from "../model";
 import type { InstanceOps } from "../ops";
 import { ModuleError } from "../parts";
 import { type Done, FixRow } from "./FixRow";
@@ -82,6 +82,7 @@ export function FixesCard({
     preferDedicatedGpu !== null &&
     globalJvmArgs !== null
       ? crashFixes(report, {
+          mcVersion: inst.mcVersion,
           memoryMb: memory.value.effectiveMb,
           followsGlobal: memory.value.followsGlobal,
           physicalMb: memory.value.advice.total_mb,
@@ -116,7 +117,7 @@ export function FixesCard({
       {failure !== null ? (
         <ModuleError title={failure.title} error={failure.error} onRetry={failure.reload} />
       ) : (
-        <Loadable view={gate.view} skeleton={<RowSkeletons count={fixSkeletonRows(report)} lead={FIX_LEAD_SKELETON} trail={FIX_TRAIL_SKELETON} />}>
+        <Loadable view={gate.view} skeleton={<RowSkeletons count={fixSkeletonRows(report, inst.mcVersion)} lead={FIX_LEAD_SKELETON} trail={FIX_TRAIL_SKELETON} />}>
           {() => {
             if (fixes === null || settings.status !== "ready") throw new Error("加载门放行时一键尝试不可能还没推出来");
             return (
@@ -159,11 +160,11 @@ export function FixesCard({
 const ROW_SKELETON_LIMIT = 6;
 
 /**
- * 一键尝试的骨架画几行：按线索类别推，同类只出一行，显卡驱动与本地崩溃共用一行处理办法，手动崩溃与本机连接没有可做的，
- * 末尾恒有「对照完整日志」。个别类别要看已装 Mod 才知道出不出行，这里按出算，差的一两行由让位接住。
+ * 一键尝试的骨架画几行：按线索类别推，同类只出一行，显卡驱动与本地崩溃共用一行处理办法、能改用 OpenGL 时再多一行，
+ * 手动崩溃与本机连接没有可做的，末尾恒有「对照完整日志」。个别类别要看已装 Mod 才知道出不出行，这里按出算，差的一两行由让位接住。
  */
-function fixSkeletonRows(report: CrashReportDto): number {
-  const kinds = new Set<string>();
+function fixSkeletonRows(report: CrashReportDto, mcVersion: string | null): number {
+  const kinds = new Set<string>(offersOpengl(report, mcVersion) ? ["use_opengl"] : []);
   for (const clue of report.diagnoses) {
     if (clue.category === "manual_debug_crash" || clue.category === "loopback_unavailable") continue;
     kinds.add(clue.category === "graphics_driver" || clue.category === "intel_graphics_driver" || clue.category === "native_crash" ? "driver_steps" : clue.category);

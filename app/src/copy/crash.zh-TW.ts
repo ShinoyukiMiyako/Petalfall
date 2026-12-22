@@ -96,11 +96,16 @@ export const CRASH_CATEGORY_TEXT = {
     title: "Intel 內建顯示卡驅動程式出錯",
     explain: "記錄檔指向 Intel 內建顯示卡的驅動程式。請先更新驅動程式，再嘗試讓遊戲改用獨立顯示卡。",
     explainNamed: (file) => `記錄檔指向 Intel 內建顯示卡的驅動程式檔案 ${file}。請先更新驅動程式，再嘗試讓遊戲改用獨立顯示卡。`,
+    cause: "記錄檔指向 Intel 內建顯示卡的驅動程式。",
+    causeNamed: (file) => `記錄檔指向 Intel 內建顯示卡的驅動程式檔案 ${file}。`,
   },
   graphics_driver: {
     label: "顯示卡驅動程式",
-    title: "顯示卡驅動程式或 OpenGL 無法使用",
+    title: "顯示卡驅動程式或圖形 API 無法使用",
     explain: "遊戲無法建立視窗，多見於顯示卡驅動程式過舊，或遊戲在內建顯示卡上執行。",
+    explainNamed: (file) => `記錄檔指向顯示卡的驅動程式檔案 ${file}。請先更新驅動程式，再嘗試讓遊戲改用獨立顯示卡。`,
+    cause: "遊戲無法建立視窗，多見於顯示卡驅動程式過舊，或遊戲在內建顯示卡上執行。",
+    causeNamed: (file) => `記錄檔指向顯示卡的驅動程式檔案 ${file}。`,
   },
   corrupted_jar: {
     label: "檔案損毀",
@@ -129,6 +134,9 @@ export const CRASH_CATEGORY_TEXT = {
       `結束代碼 ${hex}（${phrase}），記錄檔中沒有符合的已知原因。此問題常見於顯示卡驅動程式、Java 本身或附帶原生程式庫的模組。可先更新顯示卡驅動程式，再更換 Java 版本重試。`,
   },
 } satisfies Copy<typeof zh.CRASH_CATEGORY_TEXT>;
+
+export const explainWithOpengl: Copy<typeof zh.explainWithOpengl> = (cause) =>
+  `${cause}請將圖形 API 變更為 OpenGL 後重試，該設定位於遊戲內的「選項 > 顯示設定 > 圖形 API」。仍然崩潰時，請更新顯示卡驅動程式。`;
 
 export const CLUE_COPY = {
   inSentence: (category) => CRASH_CATEGORY_TEXT[category].label,

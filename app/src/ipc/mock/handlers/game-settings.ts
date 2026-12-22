@@ -1,6 +1,6 @@
 import { IpcError } from "../../errors";
 import { GAME_SETTINGS_BACKUP_MISSING_ERROR_CODE, SERVER_LIST_INVALID_ERROR_CODE } from "../../game-settings";
-import type { KeysFit, SettingsAppliedDto, SettingsBackupDto, SettingsPart, SettingsSharePlanDto } from "../../game-settings";
+import type { GraphicsBackend, KeysFit, SettingsAppliedDto, SettingsBackupDto, SettingsPart, SettingsSharePlanDto } from "../../game-settings";
 import type { MockArgs, MockHandlers } from "../types";
 import { mockGameDir } from "./config";
 import { mockPlaySummary } from "./launch";
@@ -12,6 +12,10 @@ const SHARED_DIR = "<shared>";
 
 /** 备份按工作目录记，与后端放在工作目录的元数据目录下一致。 */
 let backups = new Map<string, SettingsBackupDto>();
+
+const GRAPHICS_BACKENDS: readonly GraphicsBackend[] = ["default", "opengl", "vulkan"];
+/** 改过的图形 API，与备份一样按工作目录记；没改过的是 default。 */
+let graphicsBackends = new Map<string, GraphicsBackend>();
 
 /** 一个工作目录里的游戏设置：写没写出 options.txt 与服务器列表，服务器列表解不解析得了。 */
 export interface MockGameSettingsFacts {
@@ -148,9 +152,23 @@ export const handlers: MockHandlers = {
       }
     });
   },
+
+  set_graphics_backend: (args): GraphicsBackend => {
+    const backend = GRAPHICS_BACKENDS.find((known) => known === args.backend);
+    if (backend === undefined) throw new IpcError("invalid_argument", `未知的图形 API：${String(args.backend)}`);
+    const id = str(args, "id");
+    requireMockInstanceId(id);
+    return withMockInstance(id, "modifying", () => {
+      ensureMockGameClosed(id);
+      const before = graphicsBackends.get(dirKey(id)) ?? "default";
+      graphicsBackends.set(dirKey(id), backend);
+      return before;
+    });
+  },
 };
 
 export function reset(): void {
   backups = new Map();
+  graphicsBackends = new Map();
   facts = new Map();
 }

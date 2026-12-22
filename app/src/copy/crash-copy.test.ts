@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { memoryCapMb, memoryLowerTarget, memoryTarget, javaMajorFromDetail, isHeapReserveFailure, requiresLoaderVersion } from "../domain/rules";
+import { hasGraphicsApi, memoryCapMb, memoryLowerTarget, memoryTarget, javaMajorFromDetail, isHeapReserveFailure, requiresLoaderVersion } from "../domain/rules";
 import type { ExitCodeNoteDto } from "../ipc/diagnostics";
 import { APP_NAME } from "../lib/app-info";
 import { CRASH_PAGE_COPY, OVERVIEW_COPY } from "../pages/instance/copy";
@@ -20,7 +20,7 @@ import {
   type CrashExplainContext,
 } from "./flows";
 
-const BLANK: CrashExplainContext = { detail: null, currentJava: null, requiredJava: null, maxMemoryMb: null, exitCode: null, exitNote: null };
+const BLANK: CrashExplainContext = { detail: null, currentJava: null, requiredJava: null, maxMemoryMb: null, exitCode: null, exitNote: null, graphicsApi: false };
 
 const ACCESS_VIOLATION: ExitCodeNoteDto = { code: -1073741819, hex: "0xC0000005", kind: "access_violation", summary: "访问冲突" };
 const STACK_OVERRUN: ExitCodeNoteDto = { code: -1073740791, hex: "0xC0000409", kind: "stack_buffer_overrun", summary: "紧急中止" };
@@ -49,7 +49,7 @@ describe("崩溃诊断文案", () => {
       "进程异常退出",
     ]);
     expect(CRASH_CATEGORY.out_of_memory.title).toBe("游戏内存不足");
-    expect(CRASH_CATEGORY.graphics_driver.title).toBe("显卡驱动或 OpenGL 不可用");
+    expect(CRASH_CATEGORY.graphics_driver.title).toBe("显卡驱动或图形 API 不可用");
     expect(CRASH_CATEGORY.missing_language_provider.title).toBe("Mod 需要的语言支持库未安装");
     expect(CRASH_CATEGORY.game_version_mismatch.title).toBe("Mod 要求其他游戏或加载器版本");
     expect(CRASH_CATEGORY.optifine_incompatible.title).toBe("OptiFine 与当前加载器不兼容");
@@ -112,6 +112,23 @@ describe("崩溃诊断文案", () => {
       "日志指向 Intel 集成显卡的驱动文件 ig9icd64.dll。请先更新驱动，再尝试让游戏改用独立显卡。",
     );
     expect(CRASH_CATEGORY.intel_graphics_driver.explain(BLANK)).toBe("日志指向 Intel 集成显卡的驱动。请先更新驱动，再尝试让游戏改用独立显卡。");
+  });
+
+  it("显卡类线索：能选图形 API 的版本改为建议换成 OpenGL 并写明位置，更早的版本照旧先更新驱动", () => {
+    const OPENGL = "请将图形 API 改为 OpenGL 后重试，该设置位于游戏内的「选项 → 视频设置 → 图形 API」。仍然崩溃时，请更新显卡驱动。";
+    const intel = CRASH_CATEGORY.intel_graphics_driver.explain;
+    expect(intel({ ...BLANK, detail: "igvk64.dll", graphicsApi: true })).toBe(`日志指向 Intel 集成显卡的驱动文件 igvk64.dll。${OPENGL}`);
+    expect(intel({ ...BLANK, graphicsApi: true })).toBe(`日志指向 Intel 集成显卡的驱动。${OPENGL}`);
+    const graphics = CRASH_CATEGORY.graphics_driver.explain;
+    expect(graphics({ ...BLANK, detail: "amdvlk64.dll", graphicsApi: true })).toBe(`日志指向显卡的驱动文件 amdvlk64.dll。${OPENGL}`);
+    expect(graphics({ ...BLANK, graphicsApi: true })).toBe(`游戏未能创建窗口，多见于显卡驱动过旧，或游戏运行在集成显卡上。${OPENGL}`);
+    expect(graphics({ ...BLANK, detail: "amdvlk64.dll" })).toBe("日志指向显卡的驱动文件 amdvlk64.dll。请先更新驱动，再尝试让游戏改用独立显卡。");
+    expect(graphics(BLANK)).toBe("游戏未能创建窗口，多见于显卡驱动过旧，或游戏运行在集成显卡上。");
+  });
+
+  it("26.3 起才能选图形 API，含它的快照与预发布版；读不出版本或认不出的版本号不算", () => {
+    for (const version of ["26.3", "26.3-snapshot-1", "26.3-rc1", "26.3.1", "26.4", "26.10", "27.1"]) expect(hasGraphicsApi(version), version).toBe(true);
+    for (const version of ["26.2", "26.1.2", "25w41a", "1.21.11", "1.26.3", "b1.7.3", null]) expect(hasGraphicsApi(version), String(version)).toBe(false);
   });
 
   it("进程异常退出：按退出码说明写出十六进制与短语；缺说明或与退出码对不上时抛错", () => {
