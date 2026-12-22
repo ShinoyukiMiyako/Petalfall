@@ -146,6 +146,7 @@ describe("资源库主页面", () => {
       expect(document.querySelector('[role="dialog"]:not([inert])')?.textContent).toContain("选择使用「Stay_True_1.21.zip」的实例");
     });
 
+    act(() => document.querySelector<HTMLButtonElement>('[role="dialog"] [role="checkbox"][aria-label="1.20.1-Forge"]')!.click());
     const saveBtn = buttonWithText("保存");
     act(() => {
       saveBtn.click();
@@ -335,7 +336,23 @@ describe("挂载弹窗里共用包文件夹的实例", () => {
     expect(checkedNames()).toEqual(["甲", "乙", "丙", "丁"]);
     click(buttonWithText("全不选"));
     expect(checkedNames()).toEqual(["甲", "乙"]);
-    expect(await submitted("保存", "set_shared_pack_instances")).toEqual(["甲", "乙"].sort());
+    click(box("丙"));
+    expect(await submitted("保存", "set_shared_pack_instances")).toEqual(["甲", "乙", "丙"].sort());
+  });
+
+  it("管理挂载时勾选与打开时一致就不能保存，改动后才可提交", async () => {
+    await openDialog(fourInstances(), [mount("丙", false)]);
+    const save = buttonWithText("保存");
+    expect(save.dataset.variant).toBe("primary");
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    click(save);
+    click(box("丁"));
+    expect(save.getAttribute("aria-disabled")).toBeNull();
+    click(box("丁"));
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    expect(callsOf(ipc, "set_shared_pack_instances")).toHaveLength(0);
+    click(box("丙"));
+    expect(await submitted("保存", "set_shared_pack_instances")).toEqual([]);
   });
 
   it("组里有实例在运行且未挂载时，全选不会带上这一组", async () => {
@@ -363,6 +380,25 @@ describe("挂载弹窗里共用包文件夹的实例", () => {
     expect(box("乙").disabled).toBe(true);
     click(buttonWithText("全不选"));
     expect(await submitted("加入共享池", "promote_pack_to_shared")).toEqual(["甲", "乙"].sort());
+  });
+
+  const rowNames = () => [...document.querySelectorAll('[role="dialog"] li [role="checkbox"]')].map((el) => el.getAttribute("aria-label"));
+
+  it("已挂载的实例排在最前，勾选过程中不重排，已选个数随勾选更新", async () => {
+    await openDialog(fourInstances(), [mount("丁", false)]);
+    expect(rowNames()).toEqual(["丁", "甲", "乙", "丙"]);
+    expect(document.body.textContent).toContain("已选 1 个，共 4 个");
+    click(box("丙"));
+    click(box("丁"));
+    click(box("甲"));
+    expect(rowNames()).toEqual(["丁", "甲", "乙", "丙"]);
+    expect(document.body.textContent).toContain("已选 3 个，共 4 个");
+  });
+
+  it("加入共享池时来源实例排第一，其余已有此包的实例随后", async () => {
+    await openDialog(fourInstances(), [mount("丙", [ROOT_GROUP], false), mount("乙", true)], false);
+    expect(rowNames()).toEqual(["丙", "甲", "乙", "丁"]);
+    expect(document.body.textContent).toContain("已选 3 个，共 4 个");
   });
 });
 

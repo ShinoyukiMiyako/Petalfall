@@ -16,6 +16,12 @@ export function folderGroupOf(id: string, groups: FolderGroups): readonly string
   return groups.find((group) => group.includes(id)) ?? null;
 }
 
+/** 来源实例排第一，打开弹窗时已经勾选的其次，其余在后；同一档内保持原来的先后。initial 不随勾选变，行不会在指针下移位。 */
+export function initialFirst(listed: readonly InstanceSummary[], initial: ReadonlySet<string>, source: string | null): InstanceSummary[] {
+  const rank = (id: string) => (id === source ? 0 : initial.has(id) ? 1 : 2);
+  return [...listed].sort((a, b) => rank(a.id) - rank(b.id));
+}
+
 /** 组里有一个实例锁定，整组都锁定。 */
 export function lockWithGroup(locked: ReadonlySet<string>, groups: FolderGroups): Set<string> {
   const next = new Set(locked);

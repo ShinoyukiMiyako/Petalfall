@@ -124,6 +124,8 @@ export const GLOBAL_PACKS_COPY = {
     manageHint: "Check the instances that need this pack. Unchecking an instance removes the pack from it (the master copy stays in the shared pool). Running instances can't be changed right now.",
     instancesHeading: "Use in instances",
     selectAll: "Select all",
+    selectedCount: (selected: number, total: number) => `${selected}/${total} selected`,
+    unchangedReason: "The selection hasn't changed",
     selectNone: "Clear all",
     noInstances: "No ready instances in this game directory yet. Files will be saved in the shared pool.",
     sourceBadge: "Source",

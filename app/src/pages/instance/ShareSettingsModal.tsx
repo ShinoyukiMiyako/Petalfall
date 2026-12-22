@@ -8,7 +8,6 @@
 
 import { useState, type JSX } from "react";
 import type { InstanceSummary } from "../../domain/adapt";
-import { InstanceAvatar } from "../../launch/InstanceAvatar";
 import { useLoadingGate } from "../../lib/loading-gate";
 import { useReflow } from "../../lib/reflow";
 import { useRunner } from "../../shell/useRunner";
@@ -21,12 +20,13 @@ import { Appear } from "../../ui/Appear";
 import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
 import { Checkbox } from "../../ui/Checkbox";
-import { List, ListRow } from "../../ui/ListRow";
+import { List } from "../../ui/ListRow";
 import { Loadable } from "../../ui/Loadable";
 import { Modal } from "../../ui/Modal";
 import { SectionTitle } from "../../ui/SectionTitle";
 import { Skeleton } from "../../ui/Skeleton";
 import { LOADER_NAME } from "../../copy/common";
+import { InstanceCheckRow } from "../shared/InstanceCheckRow";
 import { LOCK_REASON } from "./copy";
 import exportStyles from "./export.module.css";
 import { workLock } from "./model";
@@ -296,8 +296,8 @@ interface TargetRowProps {
 function TargetRow({ target, inst, keys, lock, checked, onToggle }: TargetRowProps) {
   const note = lock !== null ? lock : keys && target.keys !== "same" ? keysNote(target.keys) : null;
   return (
-    <ListRow
-      title={inst.name}
+    <InstanceCheckRow
+      inst={inst}
       meta={
         note === null ? (
           instanceMeta(inst)
@@ -307,13 +307,10 @@ function TargetRow({ target, inst, keys, lock, checked, onToggle }: TargetRowPro
           </span>
         )
       }
-      leading={
-        <span className={shareStyles.lead}>
-          <Checkbox checked={checked && lock === null} onChange={onToggle} disabled={lock !== null} ariaLabel={COPY.targetLabel(inst.name, note)} />
-          <InstanceAvatar instance={inst} size={32} />
-        </span>
-      }
-      selected={checked && lock === null}
+      checked={checked && lock === null}
+      onToggle={onToggle}
+      ariaLabel={COPY.targetLabel(inst.name, note)}
+      locked={lock !== null}
       inactive={lock !== null}
     />
   );
