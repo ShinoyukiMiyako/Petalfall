@@ -160,7 +160,8 @@ export function WindowControls({ maximized, run: pageRun }: { maximized: boolean
   const shellRun = useRunner();
   const run = pageRun === undefined ? shellRun : pageRun;
   return (
-    <div className={styles.window}>
+    // 按下不取焦点（与系统标题栏一致）：弹窗打开时也能点，取了焦点会被焦点圈定拉到弹窗的第一个控件，打断正在输入的那一格
+    <div className={styles.window} onMouseDown={(event) => event.preventDefault()}>
       <button type="button" className={styles.winButton} aria-label={TITLEBAR_COPY.minimize} onClick={() => void run(() => port.minimize(), SHELL_ACTION_ERROR.minimize)}>
         <span className={styles.winFace}>
           <Icon name="win-min" size={16} />

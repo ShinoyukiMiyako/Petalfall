@@ -107,8 +107,13 @@ describe("左栏", () => {
   const tokens = readFileSync(new URL("../../styles/tokens.css", import.meta.url), "utf8");
   const rail = readFileSync(new URL("./Rail.tsx", import.meta.url), "utf8");
 
-  /** 一个长度值换成像素：字面的 px，或令牌（只认值是 px 的令牌）。 */
-  function px(value: string): number {
+  /**
+   * 一个长度值换成像素：字面的 px、令牌（只认值是 px 的令牌），或「长度 − 几份 --cr-give」。give 是矮窗口里每一份让出的高度，
+   * 最小窗口时为 4，窗口够高时为 0。
+   */
+  function px(value: string, give = 0): number {
+    const shrunk = /^calc\((.+?) - (?:(\d+) \* )?var\(--cr-give\)( \/ 2)?\)$/.exec(value.trim());
+    if (shrunk !== null) return px(shrunk[1]) - (give * (shrunk[2] === undefined ? 1 : Number(shrunk[2]))) / (shrunk[3] === undefined ? 1 : 2);
     const literal = /^(\d+(?:\.\d+)?)px$/.exec(value.trim());
     if (literal !== null) return Number(literal[1]);
     const token = /^var\((--[\w-]+)\)$/.exec(value.trim());
@@ -117,24 +122,28 @@ describe("左栏", () => {
     if (declared === null) throw new Error(`令牌 ${token[1]} 没有像素值`);
     return Number(declared[1]);
   }
+  /** 简写属性按空格拆成各个值，括号里的空格不拆。 */
+  function parts(shorthand: string): string[] {
+    return shorthand.match(/(?:[^\s(]|\((?:[^()]|\([^()]*\))*\))+/g) ?? [];
+  }
   function property(selector: string, name: string): string {
     const found = new RegExp(`(?:^|[\\s;])${name}:\\s*([^;]+);`).exec(declarations(selector));
     if (found === null) throw new Error(`.${selector} 里没有 ${name}`);
     return found[1];
   }
 
-  it("竖向放得下：上下内边距、预览卡（卡面加上下描边）、间距与六行步骤加起来不超过主体高度，不出滚动条", () => {
-    const body = px(property("layout", "--cr-body-height"));
-    const [top, , bottom] = property("rail", "padding").split(/\s+(?![^(]*\))/);
+  it.each([0, 4])("竖向放得下：上下内边距、预览卡（卡面加上下描边）、间距与六行步骤加起来不超过主体高度，不出滚动条（每份让 %d）", (give) => {
+    const body = px(property("layout", "--cr-body-height"), give);
+    const [top, , bottom] = parts(property("rail", "padding"));
     const previewHeight = /const PREVIEW_HEIGHT = (\d+);/.exec(rail);
     if (previewHeight === null) throw new Error("Rail.tsx 里没有预览卡高度");
     const border = px(property("preview", "border").split(/\s+/)[0]);
-    const row = px(property("steps", "--cr-step-min-height"));
+    const row = px(property("steps", "--cr-step-min-height"), give);
     // 行高取最小高度的前提：有值的行（标签加值行）也不超过它
-    const [rowPadY] = property("stepButton", "padding").split(/\s+(?![^(]*\))/);
-    expect(px(property("stepLabel", "line-height")) + px(property("stepValue", "line-height")) + 2 * px(rowPadY)).toBeLessThanOrEqual(row);
+    const [rowPadY] = parts(property("stepButton", "padding"));
+    expect(px(property("stepLabel", "line-height")) + px(property("stepValue", "line-height")) + 2 * px(rowPadY, give)).toBeLessThanOrEqual(row);
     const rows = STEP_ORDER.length;
-    const total = px(top) + Number(previewHeight[1]) + 2 * border + px(property("rail", "gap")) + rows * row + (rows - 1) * px(property("steps", "gap")) + px(bottom);
+    const total = px(top) + Number(previewHeight[1]) + 2 * border + px(property("rail", "gap"), give) + rows * row + (rows - 1) * px(property("steps", "gap")) + px(bottom, give);
     expect(total).toBeLessThanOrEqual(body);
   });
 });
@@ -184,9 +193,17 @@ describe("弹窗高度", () => {
     const head = pixels(headTop) + Math.max(Number(icon[1]), headText) + pixels(headBottom);
     const [footTop, , footBottom] = value(modal, "footer", "padding").split(/\s+/);
     const foot = pixels(first(value(modal, "footer", "border-top"))) + pixels(footTop) + pixels(value(button, "button", "--button-height")) + pixels(footBottom);
-    const frame = 2 * pixels(value(modal, "layer", "padding")) + 2 * pixels(first(value(modal, "dialog", "border")));
+    // 弹窗层上下的留白：标题栏 56 与底边 24
+    const above = /\.layer::before,\s*\.layer::after\s*\{[^}]*min-height:\s*([^;]+);/.exec(modal);
+    const below = /\n\.layer::after\s*\{\s*min-height:\s*([^;]+);/.exec(modal);
+    if (above === null || below === null) throw new Error("弹窗层上下的留白没有写最小高度");
+    const frame = pixels(above[1]) + pixels(below[1]) + 2 * pixels(first(value(modal, "dialog", "border")));
 
-    expect(pixels(value(css, "layout", "--cr-body-height"))).toBeLessThanOrEqual(main.minHeight - frame - head - foot);
+    // 主体按窗口高让出的高度，与样式表里的两条声明同一算法
+    expect(value(css, "layout", "--cr-give")).toBe("clamp(0px, (672px - 100vh) / 8, 4px)");
+    expect(value(css, "layout", "--cr-body-height")).toBe("calc(436px - 8 * var(--cr-give))");
+    const body = (height: number) => 436 - 8 * Math.min(4, Math.max(0, (672 - height) / 8));
+    for (const height of [main.minHeight, 656, 672, 720]) expect(body(height)).toBeLessThanOrEqual(height - frame - head - foot);
   });
 });
 

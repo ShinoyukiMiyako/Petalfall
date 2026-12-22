@@ -1,16 +1,30 @@
 /*
- * 弹窗层铺满浮层根，四周留 24px：实际宽 = min(档位宽, 内容区宽 − 48)，最大高 = 内容区高 − 48，
- * 超出时主体在内部滚动，头部与底栏固定。
+ * 弹窗层铺满浮层根，左右与底边至少留 24px，顶上至少让开 56px 的标题栏（面板不盖住窗口三键）：
+ * 实际宽 = min(档位宽, 窗口宽 − 48)，最大高 = 窗口高 − 80，超出时主体在内部滚动，头部与底栏固定。
+ * 上下两块留白平分余下的高度，面板在整个窗口里居中；高到碰着标题栏时才往下让。
+ * 层本身不接收指针，由遮罩的命中区与面板接收：窗口三键在弹窗打开时照常可点。
  */
 .layer {
   position: absolute;
   inset: 0;
   z-index: var(--sk-z-modal);
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
   box-sizing: border-box;
-  padding: var(--sk-space-24);
+  padding: 0 var(--sk-space-24);
+  pointer-events: none;
+}
+
+.layer::before,
+.layer::after {
+  content: "";
+  flex: 1 0 0;
+  min-height: 56px;
+}
+
+.layer::after {
+  min-height: var(--sk-space-24);
 }
 
 /* 遮罩不加模糊：背后主页的花瓣逐帧更新，模糊会逐帧重算 */
@@ -18,6 +32,14 @@
   position: absolute;
   inset: 0;
   background: var(--sk-scrim);
+}
+
+.scrim::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  clip-path: var(--overlay-hit-area);
+  pointer-events: auto;
 }
 
 .layer[data-stacked] .scrim {
@@ -32,7 +54,7 @@
   box-sizing: border-box;
   width: 100%;
   max-width: var(--modal-width);
-  max-height: 100%;
+  min-height: 0;
   overflow: hidden;
   border: 1px solid var(--sk-line);
   border-radius: var(--sk-r-xl);
@@ -40,6 +62,7 @@
   box-shadow: var(--sk-shadow-lg);
   color: var(--sk-text);
   outline: none;
+  pointer-events: auto;
 }
 
 .dialog[data-size="sm"] {

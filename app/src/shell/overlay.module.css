@@ -5,8 +5,14 @@
   z-index: var(--sk-z-overlay);
   pointer-events: none;
   isolation: isolate;
+  /*
+   * 遮罩接收指针的范围：右上角让出窗口三键（宽 42 + 42 + 46，高同标题栏）。遮罩照样盖住三键、一起压暗，
+   * 但最小化、最大化与关闭不受弹窗影响，与系统标题栏一致。
+   */
+  --overlay-hit-area: polygon(0 0, calc(100% - 130px) 0, calc(100% - 130px) 56px, 100% 56px, 100% 100%, 0 100%);
 }
 
-.root > * {
+/* 不计特异性：浮层自己写的 pointer-events 总能覆盖它，不看样式表的先后 */
+:where(.root) > * {
   pointer-events: auto;
 }

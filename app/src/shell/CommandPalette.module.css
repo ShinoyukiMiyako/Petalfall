@@ -6,10 +6,13 @@
   justify-content: center;
   align-items: flex-start;
   padding-top: 72px;
+  pointer-events: none;
 }
 
-.layer[data-exiting] {
-  pointer-events: none;
+/* 层本身不接收指针，由遮罩的命中区与面板接收：窗口三键在面板打开时照常可点。退场中两者都不接收 */
+.layer:not([data-exiting]) .scrim::after,
+.layer:not([data-exiting]) .panel {
+  pointer-events: auto;
 }
 
 /* 遮罩不加模糊：背后主页的花瓣逐帧更新，模糊会逐帧重算 */
@@ -17,6 +20,13 @@
   position: absolute;
   inset: 0;
   background: var(--sk-scrim);
+}
+
+.scrim::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  clip-path: var(--overlay-hit-area);
 }
 
 .panel {
