@@ -1,10 +1,14 @@
-/* 凹槽外框：外框高 = 项高 + 2 × 内边距 + 2px 描边（md 28 + 6 + 2 = 36，sm 24 + 4 + 2 = 30） */
+/*
+ * 凹槽外框：外框高 = 项高 + 2 × 内边距 + 2px 描边（md 28 + 6 + 2 = 36，sm 24 + 4 + 2 = 30）。
+ * 宽度写明按内容收：直接放进纵向 flex 的卡片时，宽度留作 auto 会被默认的 stretch 拉满整行，选项右边空出一截凹槽
+ */
 .group {
   --segment-item-height: 28px;
   display: inline-flex;
   align-items: center;
   gap: var(--sk-space-2);
   box-sizing: border-box;
+  width: fit-content;
   max-width: 100%;
   padding: 3px;
   border: 1px solid var(--sk-line);
