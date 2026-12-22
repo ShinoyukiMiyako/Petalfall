@@ -53,7 +53,7 @@
 **实例与 Java**
 
 - 原版与 Fabric、Quilt、Forge、NeoForge 实例
-- 新建原版或 Forge 实例可同时安装 OptiFine
+- 新建原版、Forge 或 NeoForge 实例可同时安装 OptiFine
 - 导入 Prism、MultiMC 等启动器的实例
 - 自动探测并按版本挑选 Java，缺少时下载
 - 可设全局默认的窗口、JVM 参数与环境变量
@@ -65,7 +65,7 @@
 
 **Mod 与资源**
 
-- 同时搜索 Modrinth 与 CurseForge，支持中文名搜索
+- 同时搜索 Modrinth 与 CurseForge，支持中文名搜索，地图来自 CurseForge
 - 安装前判定兼容，自动装上必需前置
 - 检查更新、逐项看更新日志、可回滚
 - 「资源」标签管理资源包与光影，可更新

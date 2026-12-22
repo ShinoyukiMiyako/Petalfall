@@ -19,13 +19,13 @@
 - 微软账户：`login.microsoftonline.com`（登录与续期）、`user.auth.xboxlive.com` 与 `xsts.auth.xboxlive.com`（Xbox Live 认证）、`api.minecraftservices.com`（换取 Minecraft 令牌、读取玩家档案；在落樱里更换皮肤时，把你选的图片和体型发给它；切换披风时，把所选披风的编号发给它，不显示披风时只发取消显示的请求，都不发图片）。登录时落樱只申请 XboxLive.signin 与 offline_access 两项权限。
 - 当前账户是微软账户时，落樱每 15 分钟看一次它的 Minecraft 令牌，30 分钟内要过期就在后台提前续期，这时会访问上面这几个地址。
 - 外置登录账户：你填写的认证服务器，以及这个服务器自己指明的接口地址。用这类账户启动游戏前，落樱会从 `authlib-injector.yushi.moe` 或 BMCLAPI 镜像查询并下载最新的 authlib-injector。在落樱里为这类账户上传皮肤或披风时，图片（皮肤还有体型）发给这个认证服务器；清除皮肤或披风时，只发清除的请求。
-- 账户皮肤与披风：从账户档案里记着的地址下载；在「更换皮肤」里列出微软账户已拥有的披风时，也下载各件的图片。微软账户的皮肤与披风在 Mojang 的服务器上，外置登录账户的在认证服务器给出的地址上。更换皮肤或披风之后，任何人都能经 Mojang 或认证服务器的公开接口看到新的皮肤与披风。上传之前落樱会把图片重新编码，只留下像素，图片里的作者、软件、拍摄位置这类附加信息不会发出。
+- 账户皮肤与披风：从账户档案里记着的地址下载；在「皮肤与披风」里列出微软账户已拥有的披风时，也下载各件的图片。微软账户的皮肤与披风在 Mojang 的服务器上，外置登录账户的在认证服务器给出的地址上。更换皮肤或披风之后，任何人都能经 Mojang 或认证服务器的公开接口看到新的皮肤与披风。上传之前落樱会把图片重新编码，只留下像素，图片里的作者、软件、拍摄位置这类附加信息不会发出。
 
 ### 游戏、Java 与加载器
 
 - Mojang：`piston-meta.mojang.com`、`piston-data.mojang.com`、`launcher.mojang.com`、`launchermeta.mojang.com`、`libraries.minecraft.net`、`resources.download.minecraft.net`，用于版本清单、游戏文件、库、资源与 Java 运行时。
 - 加载器：`meta.fabricmc.net`、`maven.fabricmc.net`、`meta.quiltmc.org`、`maven.minecraftforge.net`、`maven.neoforged.net`，以及加载器自己的配置里写着的库地址。
-- BMCLAPI 社区镜像：`bmclapi2.bangbang93.com`，以及它转去的分发节点。什么时候用官方服务器、什么时候用镜像，见「使用须知」第 7 条。OptiFine 的版本列表与文件只从这里取，不受下载源设置影响：在新建实例向导里选了原版或 Forge 时，落樱从这里读取 OptiFine 的版本列表，判断能否同时安装；勾选「同时安装 OptiFine（高清修复）」，或者用「重新安装加载器」修复单独安装了 OptiFine 的实例时，从这里下载 OptiFine 的文件。
+- BMCLAPI 社区镜像：`bmclapi2.bangbang93.com`，以及它转去的分发节点。什么时候用官方服务器、什么时候用镜像，见「使用须知」第 7 条。OptiFine 的版本列表与文件只从这里取，不受下载源设置影响：在新建实例向导里选了原版、Forge 或 NeoForge 时，落樱从这里读取 OptiFine 的版本列表，判断能否同时安装；勾选「同时安装 OptiFine（高清修复）」，或者用「重新安装加载器」修复单独安装了 OptiFine 的实例时，从这里下载 OptiFine 的文件。
 - 高校镜像站联合（MirrorZ）：`mirrors.cernet.edu.cn`，以及它转去的某个学校的镜像站。只用于 Mojang 的库文件与 Forge、NeoForge、Fabric 的加载器文件，从 BMCLAPI 取不到时才改从这里下载。
 - 下载源选「自动」时，下载之前落樱会向官方服务器与镜像各发一个只取 1 个字节的请求，比一比哪边快。有请求因为连不上而失败时，以及断网期间，落樱会向它们发不下载内容的探测请求，判断网络通了没有。
 - 本机没有原版游戏时，你可以手动下载原版材质：落樱从 Mojang 或镜像下载一份游戏客户端和中文语言文件，只留下界面要用的图案与名称。
