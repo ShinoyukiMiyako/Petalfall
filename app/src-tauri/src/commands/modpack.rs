@@ -754,8 +754,10 @@ fn downloads_folder_from(resolved: tauri::Result<PathBuf>) -> Result<String, Com
     downloads_dir_from(resolved).map(|dir| dir.display().to_string())
 }
 
-/// 取不到时报 io；认领直接用路径本身，不经显示用的字符串转一道。
-fn downloads_dir_from(resolved: tauri::Result<PathBuf>) -> Result<PathBuf, CommandError> {
+/// 取不到时报 io；认领与打开文件夹直接用路径本身，不经显示用的字符串转一道。
+pub(crate) fn downloads_dir_from(
+    resolved: tauri::Result<PathBuf>,
+) -> Result<PathBuf, CommandError> {
     resolved.map_err(|err| {
         CommandError::new(code::IO, "未找到系统的下载文件夹")
             .with_detail(serde_json::json!({ "causes": [err.to_string()] }))

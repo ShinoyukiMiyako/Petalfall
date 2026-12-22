@@ -1,6 +1,9 @@
 //! 实例设置、启动命令、卡面图片、资源列表与文件夹定位。
 
+use tauri::Manager;
+
 use super::*;
+use crate::commands::modpack::downloads_dir_from;
 
 /// 实例设置。读写同一形状；写入时不认识的字段直接报错。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -389,6 +392,7 @@ pub async fn list_instance_content(
 /// - `game_dir`：游戏目录（不需要 `id`）；
 /// - `data_dir`：启动器数据目录（配置、凭据、任务表所在，不需要 `id`）；
 /// - `launcher_logs`：启动器自己的日志目录 `<数据目录>/logs`（不需要 `id`）；
+/// - `downloads_dir`：系统的下载文件夹（不需要 `id`），找不到时报 `io`；
 /// - `instance`：实例目录 `versions/<id>`；
 /// - `mods` / `saves` / `resourcepacks` / `shaderpacks` / `logs` / `screenshots`：实例工作目录下的子目录，
 ///   不存在时先建出来；建目录期间占住实例，改名、删除进行中报 `instance_busy`，免得按旧路径建出空目录；
@@ -405,7 +409,15 @@ pub async fn open_folder(
     facade: State<'_, Facade>,
     locks: State<'_, InstanceLocks>,
 ) -> Result<(), CommandError> {
-    let path = folder_path(&facade, &locks, &target, id.as_deref(), world.as_deref()).await?;
+    let path = open_folder_path(
+        &facade,
+        &locks,
+        app.path().download_dir(),
+        &target,
+        id.as_deref(),
+        world.as_deref(),
+    )
+    .await?;
     let text = path.to_str().ok_or_else(|| {
         CommandError::new(code::OPEN_FAILED, "文件夹路径含无法表示的字符")
             .with_detail(json!({ "path": path.display().to_string() }))
@@ -521,6 +533,22 @@ pub(super) const WORKING_SUBDIRS: [&str; 6] = [
     "logs",
     "screenshots",
 ];
+
+/// 系统的下载文件夹只有 Tauri 的路径接口给得出，其余目标都由 [`folder_path`] 从门面解析。
+/// `downloads` 是 `app.path().download_dir()` 的原始结果，测试直接传；取不到只影响 `downloads_dir`。
+pub(crate) async fn open_folder_path(
+    facade: &Facade,
+    locks: &InstanceLocks,
+    downloads: tauri::Result<PathBuf>,
+    target: &str,
+    id: Option<&str>,
+    world: Option<&str>,
+) -> Result<PathBuf, CommandError> {
+    if target == "downloads_dir" {
+        return downloads_dir_from(downloads);
+    }
+    folder_path(facade, locks, target, id, world).await
+}
 
 pub(crate) async fn folder_path(
     facade: &Facade,
