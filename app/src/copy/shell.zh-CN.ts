@@ -110,6 +110,9 @@ export const PALETTE_COPY = {
   inputLabel: "搜索",
   placeholder: "搜索实例、页面与操作，或输入资源名在发现页搜索",
   groups: { instance: "实例", jump: "跳转", action: "操作", plugin: "插件", account: "账户", resource: "资源" },
+  /** 查询为空时实例组的标题：此时只列最近游玩的几个。 */
+  recentInstances: "最近游玩",
+  viewAllInstances: (count: number) => `在${PAGE_LABEL.library}中查看全部 ${count} 个`,
   settingsSection: (section: string) => `${PAGE_LABEL.settings} · ${section}`,
   createInstance: "新建实例",
   resourceTabs: { screenshots: "截图", resourcepacks: "资源包", shaders: "光影" },

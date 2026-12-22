@@ -95,6 +95,8 @@ export const PALETTE_COPY = {
   inputLabel: "Search",
   placeholder: "Search instances, pages, and actions, or find content in Discover",
   groups: { instance: "Instances", jump: "Go to", action: "Actions", plugin: "Plugins", account: "Accounts", resource: "Content" },
+  recentInstances: "Recently played",
+  viewAllInstances: (count: number) => `View all ${count} in ${PAGE_LABEL.library}`,
   settingsSection: (section: string) => `${PAGE_LABEL.settings} · ${section}`,
   createInstance: "New instance",
   resourceTabs: { screenshots: "Screenshots", resourcepacks: "Resource packs", shaders: "Shaders" },
