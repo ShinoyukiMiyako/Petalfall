@@ -41,14 +41,16 @@ export const IMPORT_LAUNCHER_COPY = {
   /** 读不出的一行，标题已指认实例；导入不了的原因只有原因那一段（不再带「无法导入」与路径），接在前缀后面。 */
   broken: (reason: string) => `无法读取：${reason}`,
 
-  /** 官方启动器一组的说明：这一组的行是勾选，不是点开。 */
-  profilesHint: "勾选要导入的安装配置，每个安装配置将导入为一个实例。",
+  /** 官方启动器一组的说明：来源里只有安装配置，没有实例。 */
+  profilesHint: "每个安装配置将导入为一个实例。",
   /** 安装配置没有名字时（官方启动器默认的两个就没有）按所选的版本称呼。 */
   profileTitle: { latest_release: "最新版本", latest_snapshot: "最新快照", custom: "未命名的安装配置" },
   profileMeta: (mcVersion: string, loader: string, folder: string) => `${mcVersion} · ${loader} · ${folder}`,
   /** 安装配置没有另设游戏文件夹，用的是 .minecraft 本身。 */
   defaultFolder: "默认游戏文件夹",
   next: "下一步",
+  /** 一个也没勾选时「下一步」置灰的原因。 */
+  nextNeedsPick: "请先勾选要导入的实例",
 
   name: "名称",
   files: (files: number, bytes: number) => `将复制 ${formatCount(files)} 个文件，共 ${formatBytes(bytes)}`,
@@ -66,7 +68,7 @@ export const IMPORT_LAUNCHER_COPY = {
   keepSource: "导入将复制实例文件，其他启动器中的原实例保持不变。",
   previewFailed: "无法读取此实例",
 
-  /** 批量确认：勾选的安装配置里有共用同一个游戏文件夹的。 */
+  /** 确认页：勾选的安装配置里有共用同一个游戏文件夹的。 */
   sharedNote: "多个安装配置共用同一个游戏文件夹时，存档只随其中最近游玩的那个导入，其余实例不复制存档；Mod、资源包与设置每个实例各复制一份。",
   gameFolder: (path: string) => `游戏文件夹：${path}`,
   savesHere: (others: readonly string[]) => `与${others.map((n) => `「${n}」`).join("、")}共用游戏文件夹，存档随此实例导入`,
@@ -82,7 +84,8 @@ export const IMPORT_LAUNCHER_COPY = {
   footNote: (launcher: string, mcVersion: string, loader: string) => `${launcher} · ${mcVersion} · ${loader}`,
   back: "返回",
   submit: "导入为新实例",
-  batchFootNote: (launcher: string, n: number) => `${launcher} · ${n} 个安装配置`,
+  /** 勾选了几个实例时：来自哪几家启动器；共几个写在旁边的提交按钮上。 */
+  batchFootNote: (launchers: readonly string[]) => launchers.join("、"),
   submitMany: (n: number) => `导入为 ${n} 个实例`,
   started: (name: string) => `已开始导入「${name}」`,
   startedMany: (n: number) => `已开始导入 ${n} 个实例`,
