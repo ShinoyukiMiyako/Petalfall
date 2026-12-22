@@ -1212,6 +1212,13 @@ describe("主页：固定的服务器", () => {
     expect([...document.querySelectorAll<HTMLElement>(`.${s.serverName}`)].map((el) => el.title)).toEqual(["晨星 · Paper 1.21.4", "本地"]);
   });
 
+  it("服务器说明与在线人数悬停给出全文", async () => {
+    await mount();
+    const row = document.querySelector<HTMLElement>('[data-server-row="play.example"]');
+    expect(row?.querySelector<HTMLElement>(`.${s.serverMotd}`)?.title).toBe("第六周目开荒中");
+    expect(row?.querySelector<HTMLElement>(`.${s.serverOnline}`)?.title).toBe("127/500 在线");
+  });
+
   it("行写在线人数与延迟；加号从多人列表里固定，更多菜单取消固定", async () => {
     vi.stubGlobal("innerWidth", 1200);
     await mount();

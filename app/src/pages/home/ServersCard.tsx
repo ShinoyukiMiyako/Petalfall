@@ -691,6 +691,7 @@ function ServerRowView({ row, join, instanceGone, candidates, selectedInstanceId
   const narrow = tier !== "regular";
   const latencyLabel = narrow && signal.kind === "online" ? HOME_COPY.latencyLabel(signal.latencyMs) : undefined;
   const unreachableInText = narrow && signal.kind === "unreachable";
+  const online = row.population.kind === "online" ? HOME_COPY.online(row.population.online, row.population.max) : null;
   const lastSeen = row.population.kind === "last-seen" ? HOME_COPY.lastOnline(formatRelative(row.population.at, now), row.population.online) : null;
 
   return (
@@ -717,11 +718,15 @@ function ServerRowView({ row, join, instanceGone, candidates, selectedInstanceId
         >
           {() => (
             <>
-              {row.motd !== null && <span className={s.serverMotd}>{row.motd}</span>}
-              {row.population.kind === "online" && (
-                <span className={s.serverOnline}>
+              {row.motd !== null && (
+                <span className={s.serverMotd} title={row.motd}>
+                  {row.motd}
+                </span>
+              )}
+              {online !== null && (
+                <span className={s.serverOnline} title={online}>
                   <span className={s.onlineDot} aria-hidden="true" />
-                  <span className={s.ellipsis}>{HOME_COPY.online(row.population.online, row.population.max)}</span>
+                  <span className={s.ellipsis}>{online}</span>
                 </span>
               )}
               {unreachableInText && (
