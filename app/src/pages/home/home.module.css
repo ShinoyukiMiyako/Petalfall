@@ -689,14 +689,6 @@
   color: var(--sk-text-2);
 }
 
-.dayRowTime {
-  font-size: var(--sk-fs-caption);
-  line-height: var(--sk-lh-caption);
-  color: var(--sk-text-2);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
 /* 当日详情的正文：时长一行，下面是说明或实例列表。骨架照同样的两行画 */
 .dayBody {
   display: flex;
