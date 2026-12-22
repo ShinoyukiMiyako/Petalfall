@@ -6,7 +6,7 @@ import type * as zh from "./copy.zh-CN";
 
 export const RESOURCES_PAGE_COPY = {
   title: "Resources",
-  subtitle: "Browse screenshots across instances and share resource and shader packs through a hard-linked pool without duplicating disk space",
+  subtitle: "Browse screenshots across instances and share resource and shader packs between instances through the shared pool",
   tabsLabel: "Resource categories",
   tabs: {
     screenshots: "Screenshots",
@@ -124,7 +124,7 @@ export const GLOBAL_PACKS_COPY = {
     promoteTitle: (name: string) => `Add “${name}” to shared pool`,
     manageTitle: (name: string) => `Choose instances that use “${name}”`,
     importHint: "Files are stored in this game directory's shared pool for the checked instances to use. Instances on the same disk take up no extra space, while those on other disks each keep their own copy. You can also leave all unchecked to store them in the pool only.",
-    promoteHint: (source: string) => `The file from “${source}” will be added to the shared pool and linked in place. Check any other instances that need this pack.`,
+    promoteHint: (source: string) => `The file from “${source}” will be added to the shared pool, and that instance keeps using it as before. Check any other instances that need this pack.`,
     manageHint: "Check the instances that need this pack. Unchecking an instance removes the pack from it (the master copy stays in the shared pool). Running instances can't be changed right now.",
     instancesHeading: "Use in instances",
     selectAll: "Select all",

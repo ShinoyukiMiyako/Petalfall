@@ -6,7 +6,7 @@ import type * as zh from "./copy.zh-CN";
 
 export const RESOURCES_PAGE_COPY = {
   title: "資源庫",
-  subtitle: "跨實例瀏覽螢幕截圖，並透過共用池在多個實例間重複使用資源包與光影而不重複佔用空間",
+  subtitle: "跨實例瀏覽螢幕截圖，並透過共用池在多個實例間共用資源包與光影",
   tabsLabel: "資源庫分類",
   tabs: {
     screenshots: "螢幕截圖",
@@ -121,7 +121,7 @@ export const GLOBAL_PACKS_COPY = {
     promoteTitle: (name: string) => `將「${name}」加入共用池`,
     manageTitle: (name: string) => `選擇使用「${name}」的實例`,
     importHint: "檔案將存入目前遊戲目錄的共用池，供下方勾選的實例使用。同一磁碟上的實例不重複佔用空間，其他磁碟上的實例將各存一份。也可以不勾選任何實例，僅收入共用池備用。",
-    promoteHint: (source: string) => `來自實例「${source}」的檔案將收入共用池並原位轉為硬連結。可同時勾選其他需要此套件的實例。`,
+    promoteHint: (source: string) => `來自實例「${source}」的檔案將加入共用池，該實例仍可照常使用。可同時勾選其他需要此套件的實例。`,
     manageHint: "勾選需要此套件的實例，取消勾選將從對應實例中移除（共用池中的主檔案仍保留）。正在執行遊戲的實例暫時無法變更。",
     instancesHeading: "使用的實例",
     selectAll: "全選",
