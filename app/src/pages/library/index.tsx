@@ -306,8 +306,10 @@ export default function LibraryPage({ route }: Partial<PageProps<"library">> = {
   const pickDirectory = knownDirs.length > 1;
   const toolSlide = { layout: "position", layoutDependency: pickDirectory, transition: { layout: springs.settle } } as const;
 
-  // 与网格同一个加载门：网格还在等的时候这里也不先给结论（目录列表没回来时不先说「还没有实例」）。读取失败时空着
-  const subtitle = () => (!ready ? null : all.length === 0 ? LIBRARY_COPY.subtitleEmpty : LIBRARY_COPY.subtitle(all.length, pinCount, totalPlaytime(all)));
+  // 与网格同一个加载门：网格还在等的时候这里也不先给结论（目录列表没回来时不先说「还没有实例」）。读取失败时空着。
+  // compact 档右侧四个按钮占去大半行，三段写全会折出一两个字到第二行，把下面整页推低一行：这一档不写固定数
+  const subtitle = () =>
+    !ready ? null : all.length === 0 ? LIBRARY_COPY.subtitleEmpty : LIBRARY_COPY.subtitle(all.length, tier === "compact" ? null : pinCount, totalPlaytime(all));
 
   return (
     <Page aria-labelledby={titleId}>

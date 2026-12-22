@@ -218,7 +218,14 @@ afterEach(() => {
 });
 
 describe("实例库：列表与页头", () => {
+  it("窄窗口（compact 档）的页头不写固定数，只剩总数与累计时长", async () => {
+    vi.stubGlobal("innerWidth", 960);
+    await mount();
+    expect(document.querySelector("header p")?.textContent).toBe("共 4 个实例 · 累计 12 小时");
+  });
+
   it("每个实例一张卡，按最近活动排序，末尾是新建卡；页头写总数、固定数与累计时长", async () => {
+    vi.stubGlobal("innerWidth", 1120);
     await mount();
     // 樱花生存 2 小时前玩过、原版昨天新建、机械动力 2 天前玩过、坏掉的 400 天前新建
     expect(cardNames()).toEqual(["樱花生存", "原版", "机械动力", "坏掉的"]);
@@ -264,7 +271,7 @@ describe("实例库：列表与页头", () => {
     expect([...card.querySelectorAll("li")].map((li) => li.getAttribute("aria-label"))).toEqual(["上次游玩 无法读取", "累计时长 无法读取", "Mod 数 34", "存档数 0"]);
     expect(card.textContent).not.toContain("从未游玩");
     expect(card.textContent).not.toContain("0m");
-    expect(document.querySelector("header p")?.textContent).toBe("共 4 个实例 · 1 个固定在侧栏 · 无法读取累计时长");
+    expect(document.querySelector("header p")?.textContent).toBe("共 4 个实例 · 无法读取累计时长");
   });
 
   it("整合包实例的介绍行写整合包名与版本，统计行带存档数；读不出存档数时不写", async () => {
@@ -544,7 +551,7 @@ describe("实例库：筛选、搜索与空状态", () => {
     if (el === undefined) throw new Error("没有加载说明的状态区");
     return el;
   };
-  const SUBTITLE = "共 4 个实例 · 1 个固定在侧栏 · 累计 12 小时";
+  const SUBTITLE = "共 4 个实例 · 累计 12 小时";
   /** 页头副标题那一格里叠着的两层：骨架条那一层没有文字，文字那一层写着副标题。 */
   const subtitleLayers = () => {
     const cell = document.querySelector<HTMLElement>("header p > span");

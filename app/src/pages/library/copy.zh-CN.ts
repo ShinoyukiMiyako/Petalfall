@@ -8,8 +8,9 @@ import type { LoaderKind } from "../../domain/types";
 import type { SortKey } from "./model";
 
 export const LIBRARY_COPY = {
-  subtitle: (count: number, pinned: number, minutes: number | null) =>
-    `共 ${count} 个实例 · ${pinned} 个固定在侧栏 · ${minutes === null ? "无法读取累计时长" : `累计 ${formatPlaytime(minutes)}`}`,
+  /** pinned 为 null 时不写固定数：窄窗口里副标题只剩一行的宽度，固定了哪些侧栏上看得到。 */
+  subtitle: (count: number, pinned: number | null, minutes: number | null) =>
+    [`共 ${count} 个实例`, ...(pinned === null ? [] : [`${pinned} 个固定在侧栏`]), minutes === null ? "无法读取累计时长" : `累计 ${formatPlaytime(minutes)}`].join(" · "),
   subtitleEmpty: "暂无实例",
   importModpack: "导入整合包",
   settingsAvailable: (count: number) => `当前目录有 ${formatCount(count)} 个实例可导入 PCL 或 HMCL 的版本设置（内存、Java 等）。`,

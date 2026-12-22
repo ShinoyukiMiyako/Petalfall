@@ -36,6 +36,7 @@ describe("按数量与筛选换写法（英文）", () => {
     expect([LIBRARY_COPY.repairTitle(1), LIBRARY_COPY.repairTitle(2)]).toEqual(["1 instance needs repair", "2 instances need repair"]);
     expect(LIBRARY_COPY.unrepairableTitle(1)).toBe("1 instance can't be repaired by downloading missing files");
     expect(LIBRARY_COPY.subtitle(1, 0, null)).toBe("1 instance · 0 pinned · total playtime unavailable");
+    expect(LIBRARY_COPY.subtitle(2, null, null)).toBe("2 instances · total playtime unavailable");
   });
 
   it("没有搜到时带上筛着的加载器", () => {

@@ -9,8 +9,8 @@ import type { Copy } from "../../lib/i18n";
 import type * as zh from "./copy.zh-CN";
 
 export const LIBRARY_COPY = {
-  subtitle: (count: number, pinned: number, minutes: number | null) =>
-    `共 ${count} 個實例 · ${pinned} 個已釘選 · ${minutes === null ? "無法讀取累計時間" : `累計 ${formatPlaytime(minutes)}`}`,
+  subtitle: (count: number, pinned: number | null, minutes: number | null) =>
+    [`共 ${count} 個實例`, ...(pinned === null ? [] : [`${pinned} 個已釘選`]), minutes === null ? "無法讀取累計時間" : `累計 ${formatPlaytime(minutes)}`].join(" · "),
   subtitleEmpty: "尚無實例",
   importModpack: "匯入整合包",
   settingsAvailable: (count: number) => `目前目錄中有 ${formatCount(count)} 個實例可匯入 PCL 或 HMCL 的版本設定（記憶體、Java 等）。`,

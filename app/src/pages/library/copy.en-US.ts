@@ -11,8 +11,8 @@ import type * as zh from "./copy.zh-CN";
 const instances = (count: number) => (count === 1 ? "1 instance" : `${count} instances`);
 
 export const LIBRARY_COPY = {
-  subtitle: (count: number, pinned: number, minutes: number | null) =>
-    `${instances(count)} · ${pinned} pinned · ${minutes === null ? "total playtime unavailable" : `${formatPlaytime(minutes)} played`}`,
+  subtitle: (count: number, pinned: number | null, minutes: number | null) =>
+    [instances(count), ...(pinned === null ? [] : [`${pinned} pinned`]), minutes === null ? "total playtime unavailable" : `${formatPlaytime(minutes)} played`].join(" · "),
   subtitleEmpty: "No instances yet",
   importModpack: "Import modpack",
   settingsAvailable: (count: number) => `PCL or HMCL settings, such as memory and Java, are available for ${formatCount(count)} ${count === 1 ? "instance" : "instances"} in this directory.`,
