@@ -323,4 +323,17 @@ describe("Textarea", () => {
     setValue(area, "-XX:+UseZGC");
     expect(onChange).toHaveBeenCalledWith("-XX:+UseZGC");
   });
+
+  it("最小高度按 rows 算，不写是两行", () => {
+    mount(
+      <>
+        <Textarea value="" onChange={() => undefined} aria-label="简介" />
+        <Textarea value="" onChange={() => undefined} aria-label="环境变量" rows={4} />
+      </>,
+    );
+    const areas = [...document.querySelectorAll("textarea")];
+    expect(areas.map((el) => [el.rows, el.style.getPropertyValue("--textarea-rows")])).toEqual([[2, "2"], [4, "4"]]);
+    const css = readFileSync(resolve(__dirname, "Textarea.module.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(css.match(/min-height:[^;]*;/g)).toEqual(["min-height: calc(var(--textarea-rows) * 1lh + 2 * var(--sk-space-10) + 2px);"]);
+  });
 });

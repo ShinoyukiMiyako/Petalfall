@@ -135,7 +135,6 @@ export function JvmCard({
                 onChange={setDraft}
                 placeholder={SETTINGS_COPY.jvmPlaceholder}
                 aria-label={SETTINGS_COPY.jvmInput}
-                className={styles.jvm}
                 onKeyDown={onKeyDown}
                 onPointerDown={onPress}
               />

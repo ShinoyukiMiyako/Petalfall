@@ -165,8 +165,8 @@ function useSettingsGrid() {
 export const SMALL_CONTROL_HEIGHT = 30;
 /** 中号控件（撑满的分段、下拉）的高。 */
 const CONTROL_HEIGHT = 36;
-/** JVM 参数框的最小高：三行等宽字装得下，取它的下限。 */
-const JVM_TEXTAREA_HEIGHT = 84;
+/** JVM 参数框三行等宽字的高。 */
+const JVM_TEXTAREA_HEIGHT = 76;
 /** Java 状态说明块：上下内边距、描边加两行字（标题一行、说明一行，最多两行）。 */
 const JAVA_STATE_HEIGHT = 62;
 /** 骨架里设置行标题的宽：四个字。 */

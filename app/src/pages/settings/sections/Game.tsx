@@ -625,7 +625,7 @@ function GlobalLaunchArgsCard() {
       <div className={s.cardBody}>
         <span className={s.subheading}>{c.jvm}</span>
         <span className={s.mutedText}>{c.argsDesc}</span>
-        <Textarea mono aria-label={c.jvm} value={text} invalid={parsed === null} disabled={saving} onChange={setDraft} />
+        <Textarea mono rows={3} aria-label={c.jvm} value={text} invalid={parsed === null} disabled={saving} onChange={setDraft} />
         <div ref={tail} className={s.flow}>
           <Appear itemClassName={s.argsNotice}>
             {overridesMemory && (
