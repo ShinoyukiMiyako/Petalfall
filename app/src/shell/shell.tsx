@@ -8,7 +8,7 @@
 import { useReducedMotionConfig } from "framer-motion";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ACTION_ERROR, TOAST_COPY } from "../copy/flows";
-import { canPlaceMods, planLocalFiles, type IdentifiedFile, type PlaceRequest } from "../domain/local-files";
+import { planLocalFiles, type IdentifiedFile, type PlaceRequest } from "../domain/local-files";
 import { lastSegment } from "../domain/paths";
 import { artBlocks, artStatus, onArtChanged } from "../ipc/art";
 import { endBreathWindow, startBreathWindow } from "../launch/breath";
@@ -19,7 +19,7 @@ import { invalidate as invalidateResources } from "../state/resource";
 import type { CreateInstancePreset } from "../state/flows";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector } from "../state/launcher";
 import { LIBRARY_ROUTE, routeInstanceId, routeKey, sameRoute, type Route } from "../state/route";
-import { activeDownloads, activeTasks, pinnedInstances, placeTargetIds, sessionOf } from "../state/selectors";
+import { activeDownloads, activeTasks, modPlaceTargetIds, pinnedInstances, placeTargetIds, sessionOf } from "../state/selectors";
 import { gameDirDataRejectionOf } from "../state/errors";
 import { launchPromptCopy, type LauncherState, type SliceStatus } from "../state/store";
 import type { Toast } from "../state/toasts";
@@ -726,7 +726,7 @@ function ShellCore({ children }: { children: ReactNode }) {
 
   // 放进哪个实例在松开那一刻定：只订阅能放的实例 id，实例的进度与别的状态变化不让外壳重渲染
   const placeTargets = useLauncherSelector(placeTargetIds, shallowArrayEqual);
-  const modPlaceTargets = useLauncherSelector((s) => s.instances.filter(canPlaceMods).map((i) => i.id), shallowArrayEqual);
+  const modPlaceTargets = useLauncherSelector(modPlaceTargetIds, shallowArrayEqual);
   const placeTargetsRef = useRef(placeTargets);
   const modPlaceTargetsRef = useRef(modPlaceTargets);
   useLayoutEffect(() => {
