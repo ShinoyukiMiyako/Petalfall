@@ -101,13 +101,14 @@ describe("readActivities：任务", () => {
     const phased = task("t-2", {
       kind: "modpack",
       title: "导入 ATM10",
+      instanceId: null,
       status: "running",
       startedAt: 8000,
       progress: 0.42,
       speedBps: 2_500_000,
       phase: { plan: ["modpack_read", "downloads", "modpack_overrides"], index: 1, batch: null, fraction: 0 },
     });
-    const plain = task("t-1", { kind: "java", title: "Java 21", detail: "下载运行时", status: "running", startedAt: 3000, progress: 0.1, speedBps: 0 });
+    const plain = task("t-1", { kind: "java", title: "Java 21", detail: "下载运行时", instanceId: null, status: "running", startedAt: 3000, progress: 0.1, speedBps: 0 });
     const paused = task("t-3", { status: "paused", startedAt: 1000, pausedAt: 6000 });
     const result = readActivities(input({ tasks: [phased, plain, paused] }));
     expect(result.tasks).toEqual([
@@ -121,6 +122,17 @@ describe("readActivities：任务", () => {
         progress: 0.42,
         speed: 2_500_000,
       },
+    ]);
+  });
+
+  it("几个实例装同一个版本时标题前带实例名，标题里已写着实例名的不重复带", () => {
+    const install = (id: string, instanceId: string, startedAt: number) =>
+      task(id, { kind: "game", title: "安装 1.21.1", instanceId, status: "running", startedAt, spec: { command: "install_version", args: {} } });
+    const move = task("t-3", { kind: "instance_move", title: "移动「生存」", instanceId: "生存", status: "running", startedAt: 3000, spec: { command: "move_instance", args: {} } });
+    expect(readActivities(input({ tasks: [install("t-1", "建筑创造", 1000), install("t-2", "红石试验", 2000), move] })).tasks.map((t) => t.title)).toEqual([
+      "建筑创造 · 安装 1.21.1",
+      "红石试验 · 安装 1.21.1",
+      "移动「生存」",
     ]);
   });
 

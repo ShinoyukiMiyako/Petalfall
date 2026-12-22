@@ -6,7 +6,7 @@ import { TASK_STATUS_LABEL } from "../../copy/tasks";
 import { KIND_ICON } from "../../domain/task-icons";
 import type { Task } from "../../domain/types";
 import type { SessionState } from "../../state/session";
-import { DOWNLOADS_WHEN_RUNNING, shownKind } from "../../state/tasks";
+import { DOWNLOADS_WHEN_RUNNING, shownKind, titleWithInstance } from "../../state/tasks";
 import type { Activities, AlertActivity, EndedActivity, GameActivity, LaunchActivity, TaskActivity } from "./activity";
 
 export interface SourceInput {
@@ -105,7 +105,7 @@ export function readActivities(input: SourceInput): Activities {
         .filter((t) => t.status === "running")
         .map((t): { at: number; item: TaskActivity } => ({
           at: startedAtOf(t),
-          item: { taskId: t.id, title: t.title, icon: KIND_ICON[shownKind(t)], label: taskLabel(t), doneLabel: TASK_STATUS_LABEL.done, progress: t.progress, speed: speedOf(t) },
+          item: { taskId: t.id, title: titleWithInstance(t), icon: KIND_ICON[shownKind(t)], label: taskLabel(t), doneLabel: TASK_STATUS_LABEL.done, progress: t.progress, speed: speedOf(t) },
         })),
     ),
     queued: tasks.filter((t) => t.status === "queued").length,
