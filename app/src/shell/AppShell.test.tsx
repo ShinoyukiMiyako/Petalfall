@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { stubCanvas } from "../art/illustrations/test-canvas";
 import { INSTANCE_TAB_LABEL, PAGE_LABEL } from "../copy/flows";
 import { APP_NAME_EN } from "../lib/app-info";
+import { thumbUrl } from "../mc/art";
 import { DEFAULT_APPEARANCE, AppearanceProvider } from "../state/appearance";
 import { cleanLauncherCache } from "../state/disk-usage";
 import type { FlowProps } from "../state/flows";
@@ -615,6 +616,28 @@ describe("远程图片", () => {
     expect(shown()).toEqual(["ready", "ready"]);
     expect(callsOf(ipc, "thumb_register")).toEqual([{ url: ICON_URL }, { url: ICON_URL }]);
     expect(callsOf(ipc, "body_image_register")).toEqual([{ url: BODY_URL }, { url: BODY_URL }]);
+  });
+
+  it("看过的图被后端的缓存淘汰后再看，图标与配图都重新登记、照常显示", async () => {
+    // 后端此刻存着的图：登记时放进去，不在里面的取图答 404
+    const cached = new Set<string>();
+    vi.stubGlobal("fetch", async (src: string) => (cached.has(src) ? { ok: true, status: 200, blob: async () => new Blob() } : { ok: false, status: 404 }));
+    vi.stubGlobal("createImageBitmap", async () => ({ width: 16, height: 16, close: () => undefined }));
+    ipc.overrides.set("thumb_register", () => (cached.add(thumbUrl(ICON_URL)), "a".repeat(40)));
+    ipc.overrides.set("body_image_register", () => (cached.add(thumbUrl(BODY_URL)), "b".repeat(40)));
+    registry = createPageRegistry({ ...pageTable(loads, broken), home: async () => ({ default: PicturePage }) });
+    await registry.load("home");
+    await mount();
+    await flush();
+    expect(shown()).toEqual(["ready", "ready"]);
+
+    cached.clear();
+    ipc.calls.length = 0;
+    act(() => reopen());
+    await flush();
+    expect(shown()).toEqual(["ready", "ready"]);
+    expect(callsOf(ipc, "thumb_register")).toEqual([{ url: ICON_URL }]);
+    expect(callsOf(ipc, "body_image_register")).toEqual([{ url: BODY_URL }]);
   });
 });
 

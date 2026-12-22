@@ -178,7 +178,8 @@ describe("RichText", () => {
     mount(parseMarkdown("![截图](https://cdn.io/shot.gif)\n\n![坏图](https://cdn.io/broken.png)"));
     expect(resolved).toEqual([]);
     await scrollAllIntoView();
-    expect(resolved).toEqual(["https://cdn.io/shot.gif", "https://cdn.io/broken.png"]);
+    // 坏图答 404：重新登记过一次，还是取不到
+    expect(resolved).toEqual(["https://cdn.io/shot.gif", "https://cdn.io/broken.png", "https://cdn.io/broken.png"]);
     const pictures = [...document.querySelectorAll('[role="img"]')];
     expect(pictures.map((el) => el.getAttribute("aria-label"))).toEqual(["截图"]);
     const canvas = pictures[0].querySelector("canvas");

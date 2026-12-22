@@ -166,8 +166,14 @@ export function thumbUrl(remoteUrl: string): string {
 
 // ---------------------------------------------------------------- 远程缩略图
 
+/** 一次登记。settled：后端已经答复，target 可以取图了。 */
+interface ThumbRegistration {
+  target: Promise<string>;
+  settled: boolean;
+}
+
 /** 各解析函数登记过的地址。 */
-const thumbRegistries = new Set<Map<string, Promise<string>>>();
+const thumbRegistries = new Set<Map<string, ThumbRegistration>>();
 
 /** 后端的图片缓存清空之后调用：登记过的图已经删掉，下次取同一地址时重新登记、下载。 */
 export function forgetThumbs(): void {
@@ -176,29 +182,37 @@ export function forgetThumbs(): void {
 
 /**
  * 把资源平台、资讯接口给出的图片地址换成可以直接取图的地址：
- * - http(s)：先经后端登记（下载并写入磁盘缓存），再走协议的 /thumb/ 路径；同一地址只登记一次，直到 forgetThumbs。
+ * - http(s)：先经后端登记（下载并写入磁盘缓存），再走协议的 /thumb/ 路径；同一地址只登记一次，直到 forgetThumbs，
+ *   或调用方带 renew 再要：后端的缓存超过总量上限会删掉久没用的图，登记过的地址这时取图答 404。
  * - data:image/...：服务器列表协议返回的内嵌图标，不走缓存，原样使用。
  * - 协议自身的地址（例如后端给出的 jar 内 Mod 图标）：原样使用。
  * register 由外壳注入后端的登记命令；登记失败时抛出，并允许下次重试。
  */
-export function createThumbResolver(register: (remoteUrl: string) => Promise<unknown>): (url: string) => Promise<string> {
-  const registered = new Map<string, Promise<string>>();
+export function createThumbResolver(register: (remoteUrl: string) => Promise<unknown>): (url: string, renew?: boolean) => Promise<string> {
+  const registered = new Map<string, ThumbRegistration>();
   thumbRegistries.add(registered);
   // async：非法地址在 thumbUrl 里同步抛出，也统一表现为被拒绝的 Promise
-  return async (url) => {
+  return async (url, renew = false) => {
     if (url.startsWith("data:image/")) return url;
     if (url.startsWith(`${texOrigin()}/`)) return url;
     const known = registered.get(url);
-    if (known) return known;
+    // 404 的只会是已经答复过的那次登记；还没答复的是同一张图的另一处刚重新登记的，等它就行，不重复下载
+    if (known && !(renew && known.settled)) return known.target;
     const target = thumbUrl(url);
-    const pending = register(url).then(
-      () => target,
-      (error: unknown) => {
-        registered.delete(url);
-        throw error;
-      },
-    );
-    registered.set(url, pending);
-    return pending;
+    const registration: ThumbRegistration = {
+      settled: false,
+      target: register(url).then(
+        () => {
+          registration.settled = true;
+          return target;
+        },
+        (error: unknown) => {
+          registered.delete(url);
+          throw error;
+        },
+      ),
+    };
+    registered.set(url, registration);
+    return registration.target;
   };
 }
