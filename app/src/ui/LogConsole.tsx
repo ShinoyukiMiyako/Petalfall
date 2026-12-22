@@ -73,8 +73,8 @@ export const WRAP_RENDER_LIMIT = 2000;
 export const ERROR_ANNOUNCE_INTERVAL_MS = 5000;
 const LIST_PADDING_TOP = 8;
 const LIST_PADDING_BOTTOM = 14;
-/** 当前一处离视口左右边缘不到这么近就算没露全，横向滚到它居中。 */
-const MATCH_EDGE = 32;
+/** 当前一处离视口左右边缘不到这么近就算没露全，横向滚到它居中。右缘的滚动条槽与渐隐共 42px，要整个让开。 */
+const MATCH_EDGE = 48;
 /**
  * 查找计数槽按这么大的计数预留宽度。日志至多 5000 行，但一行里可以有好几处，单个字母常能查出上万处；
  * 更大的计数极少见，出现时槽照内容变宽。

@@ -998,6 +998,18 @@ describe("LogConsole 样式", () => {
     expect(css).not.toMatch(/(?<!:root:not\(\[data-sk-reduced\]\)\) )\.filteredEmpty\[data-glide\] \{/);
   });
 
+  it("右缘渐隐跟着滚动区的横向滚动进度走：还有没露出来的正文才显出来，滚不动时透明；不挡点选，竖向有滚动条时让出它", () => {
+    expect(rule(".area")).toMatch(/timeline-scope: --log-x, --log-y;/);
+    expect(rule(".scroller")).toMatch(/scroll-timeline:\s*--log-x inline,\s*--log-y block;/);
+    const fade = rule(".area::before");
+    expect(fade).toMatch(/opacity: 0;/);
+    expect(fade).toMatch(/pointer-events: none;/);
+    expect(fade).toMatch(/animation:\s*moreToRight linear both,\s*clearScrollbar linear both;/);
+    expect(fade).toMatch(/animation-timeline: --log-x, --log-y;/);
+    expect(css).toMatch(/@keyframes moreToRight \{\s*from \{\s*opacity: 1;/);
+    expect(css).toMatch(/clip-path: inset\(0 var\(--sk-scrollbar-size\) 0 0\);/);
+  });
+
   it("键盘聚焦日志区的焦点环画在滚动区外面一层、叠在说明条之上：说明条粘在顶上时四边都看得见", () => {
     expect(css).not.toMatch(/\.scroller:focus-visible \{/);
     expect(rule(".area")).toMatch(/isolation: isolate;/);
