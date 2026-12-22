@@ -266,7 +266,7 @@ impl Petalfall {
         if self.guard_game_dir(GuardMode::Use).await? == crate::data_format::GameDirCheck::Absent {
             return Ok(found);
         }
-        if !check_backup_path(self.game_dir(), &found.backups_dir, false).await? {
+        if !check_backup_path(&found.backups_dir, &found.backups_dir, false).await? {
             return Ok(found);
         }
         let mut scan = petalfall_instance::discover_versions(self.game_dir()).await?;
@@ -315,7 +315,7 @@ impl Petalfall {
             self.guard_game_dir(GuardMode::Use).await?;
         }
         let root = self.world_backups_root();
-        check_backup_path(self.game_dir(), &root, false).await?;
+        check_backup_path(&root, &root, false).await?;
         tokio::fs::create_dir_all(&root)
             .await
             .map_err(|source| petalfall_base::Error::Io {
@@ -559,9 +559,10 @@ impl Petalfall {
     ) -> Result<()> {
         check_backup_file(file)?;
         let _world = acquire(&WORLD_LOCKS, dir, self.cancel_token()).await?;
-        let _root = acquire(&ROOT_LOCKS, &self.world_backups_root(), self.cancel_token()).await?;
+        let root = self.world_backups_root();
+        let _root = acquire(&ROOT_LOCKS, &root, self.cancel_token()).await?;
         check_backup_path(
-            self.game_dir(),
+            &root,
             &dir.join(petalfall_instance::BACKUP_INDEX_FILE),
             true,
         )
@@ -571,7 +572,7 @@ impl Petalfall {
             return Err(backup_not_found(id, world, file));
         }
         let zip = dir.join(file);
-        if check_backup_path(self.game_dir(), &zip, true).await? {
+        if check_backup_path(&root, &zip, true).await? {
             tracing::info!(id, world, file, "删除存档备份：移入回收站");
             blocking(move || disposer.dispose(&zip)).await?;
         }
@@ -598,13 +599,13 @@ impl Petalfall {
         let _world = acquire(&WORLD_LOCKS, &dir, self.cancel_token()).await?;
         let _root = acquire(&ROOT_LOCKS, &root, self.cancel_token()).await?;
         check_backup_path(
-            self.game_dir(),
+            &root,
             &dir.join(petalfall_instance::BACKUP_INDEX_FILE),
             true,
         )
         .await?;
         if read_backup_index(&dir).await?.find(file).is_none()
-            || !check_backup_path(self.game_dir(), &zip, true).await?
+            || !check_backup_path(&root, &zip, true).await?
         {
             return Err(backup_not_found(id, world, file));
         }
@@ -901,36 +902,58 @@ fn backup_owner<'a>(source: &'a WorldScope, world: &str) -> Result<&'a str> {
     }
 }
 
-/// 逐级检查游戏目录下的路径，拒绝目录联接、符号链接和冒充压缩包的目录。
-async fn check_backup_path(game: &Path, path: &Path, file: bool) -> Result<bool> {
-    let mut current = game.to_owned();
-    for part in path.strip_prefix(game).expect("备份路径由当前游戏目录构造") {
-        current.push(part);
+/// 从备份根 `root` 的真实路径往下逐级检查到 `path`，拒绝目录联接、符号链接和冒充压缩包的目录。备份根与它所在的
+/// 元数据目录允许是目录联接：玩家会这样把备份挪到别的盘。
+async fn check_backup_path(root: &Path, path: &Path, file: bool) -> Result<bool> {
+    let io = |path: &Path, source| petalfall_base::Error::Io {
+        path: path.to_owned(),
+        source,
+    };
+    let mut current = match tokio::fs::canonicalize(root).await {
+        Ok(real) => real,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            // 联接还在、指向的盘没接上时同样报不存在，当成没有备份会让玩家以为备份丢了。
+            for level in root.ancestors().take(2) {
+                if path_exists(level).await?
+                    && !tokio::fs::try_exists(level)
+                        .await
+                        .map_err(|source| io(level, source))?
+                {
+                    return Err(io(level, err).into());
+                }
+            }
+            return Ok(false);
+        }
+        Err(source) => return Err(io(root, source).into()),
+    };
+    // 报错给玩家看游戏目录下的路径，不给带 `\\?\` 前缀的真实路径。
+    let mut shown = root.to_owned();
+    let mut parts = path
+        .strip_prefix(root)
+        .expect("备份路径由备份根构造")
+        .iter()
+        .peekable();
+    loop {
         let meta = match tokio::fs::symlink_metadata(&current).await {
             Ok(meta) => meta,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(source) => {
-                return Err(petalfall_base::Error::Io {
-                    path: current,
-                    source,
-                }
-                .into());
-            }
+            Err(source) => return Err(io(&shown, source).into()),
         };
-        let valid = if file && current == path {
+        let valid = if file && parts.peek().is_none() {
             meta.is_file()
         } else {
             meta.is_dir()
         };
         if !valid {
-            return Err(petalfall_base::Error::Io {
-                path: current,
-                source: std::io::Error::other("备份路径含链接或文件类型不符"),
-            }
-            .into());
+            let source = std::io::Error::other("备份路径含链接或文件类型不符");
+            return Err(io(&shown, source).into());
         }
+        let Some(part) = parts.next() else {
+            return Ok(true);
+        };
+        current.push(part);
+        shown.push(part);
     }
-    Ok(true)
 }
 
 /// 大存档按流复制，完整落盘后才替换玩家选定的旧文件。
