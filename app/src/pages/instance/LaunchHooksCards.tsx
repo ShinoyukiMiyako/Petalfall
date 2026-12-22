@@ -240,7 +240,7 @@ const BUTTON_HEIGHT = 30;
 /** 常驻提醒块：上下内边距、描边加两行字。 */
 const WARNING_HEIGHT = 62;
 /** 环境变量框四行等宽字的高。 */
-const ENV_TEXTAREA_HEIGHT = 102;
+const ENV_TEXTAREA_HEIGHT = 94;
 
 function ActionsSkeleton() {
   return (
