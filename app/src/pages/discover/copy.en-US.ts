@@ -199,7 +199,8 @@ export const CARD_COPY = {
   byline: (author, relative) => (relative === null ? author : `${author} · Updated ${relative}`),
   installed: (n) => `Installed in ${instances(n)}`,
   fromPack: (n) => `${instances(n)} from this modpack`,
-  loaders: (n) => `Supports ${count(n, "loader", "loaders")}`,
+  loaders: (names) => `Supports ${names.join(", ")}`,
+  loadersMore: (first, total) => `${first} and ${total - 1} more`,
   downloads: (n) => count(n, "download", "downloads"),
   follows: (n) => count(n, "follower", "followers"),
 } satisfies Copy<typeof zh.CARD_COPY>;

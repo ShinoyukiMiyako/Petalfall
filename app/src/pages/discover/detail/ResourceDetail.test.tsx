@@ -1082,6 +1082,8 @@ describe("资源详情：安装面板", () => {
       return el;
     };
     expect(list().textContent).toContain("modrinth-v1");
+    // 行尾写出加载器名称，不只是圆点
+    expect(list().querySelector(`.${styles.versionLoaders}`)?.textContent).toBe("Fabric");
     expect(list().closest("[inert]")).not.toBeNull();
     expect(dialog().querySelector(`[role="tabpanel"] .${styles.rowSkeleton}`)).toBeNull();
 

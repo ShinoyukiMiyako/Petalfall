@@ -436,16 +436,50 @@
 
 .metric {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: var(--sk-space-4);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.loaderDots {
+/*
+ * 加载器名称按剩余宽度二选一，只露出第一行：简写的基准宽为 0，不计入这一格的自然宽度。
+ * 全部名称排得下时与它同在第一行，简写宽 0、看不见；排不下时全部名称折到第二行被裁掉，简写撑满第一行。
+ */
+.cardLoaders {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+  height: var(--sk-lh-caption);
+  margin-left: auto;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.loadersShort {
+  display: inline-flex;
+  flex: 1 0 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sk-space-4);
+  width: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.loadersFull {
+  display: inline-flex;
+  flex: none;
+  gap: var(--sk-space-8);
+}
+
+.loaderName {
   display: inline-flex;
   align-items: center;
   gap: var(--sk-space-4);
-  margin-left: auto;
 }
 
 /*

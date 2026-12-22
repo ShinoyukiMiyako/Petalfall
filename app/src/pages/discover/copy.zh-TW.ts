@@ -189,7 +189,8 @@ export const CARD_COPY = {
   byline: (author, relative) => (relative === null ? author : `${author} · ${relative}更新`),
   installed: (n) => `已安裝到 ${n} 個實例`,
   fromPack: (n) => `已有 ${n} 個實例來自此整合包`,
-  loaders: (n) => `支援 ${n} 種載入器`,
+  loaders: (names) => `支援 ${names.join("、")}`,
+  loadersMore: (first, total) => `${first} 等 ${total} 種`,
   downloads: (n) => `下載 ${formatCount(n)} 次`,
   follows: (n) => `${formatCount(n)} 人追蹤`,
 } satisfies Copy<typeof zh.CARD_COPY>;

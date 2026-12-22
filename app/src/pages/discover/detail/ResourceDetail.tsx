@@ -33,7 +33,7 @@ import { IconButton } from "../../../ui/IconButton";
 import { Inset } from "../../../ui/Inset";
 import { List, ListRow } from "../../../ui/ListRow";
 import { Loadable } from "../../../ui/Loadable";
-import { LoaderDot, LoaderTag } from "../../../ui/LoaderTag";
+import { LoaderTag } from "../../../ui/LoaderTag";
 import { Modal } from "../../../ui/Modal";
 import { SegmentedControl } from "../../../ui/SegmentedControl";
 import { Skeleton } from "../../../ui/Skeleton";
@@ -961,7 +961,7 @@ function VersionsList({ detail, data, stale, showingPrevious, dim, filter, shown
                     showLoaders && loaders.length > 0 ? (
                       <span className={styles.versionLoaders} role="img" aria-label={DETAIL_COPY.loaderList(loaders.map((l) => LOADER_NAME[l]))}>
                         {loaders.map((l) => (
-                          <LoaderDot key={l} loader={l} />
+                          <LoaderTag key={l} loader={l} size="sm" />
                         ))}
                       </span>
                     ) : undefined
