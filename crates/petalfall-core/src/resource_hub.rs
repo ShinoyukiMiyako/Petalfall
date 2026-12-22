@@ -114,18 +114,11 @@ impl Petalfall {
     ) -> Result<Vec<GlobalScreenshot>> {
         let mut works = self.resource_dirs().await?;
         works.entry(self.game_dir().to_owned()).or_default();
-        let root = canonical(self.game_dir()).await?;
         let common = canonical(&self.game_dir().join(SCREENSHOTS_DIR)).await?;
         let mut groups = BTreeMap::<PathBuf, (PathBuf, Vec<String>)>::new();
         for (work, ids) in works {
+            // 截图目录或整个 versions 可以联接到别的盘，落在游戏目录之外也照常列出
             let dir = canonical(&work.join(SCREENSHOTS_DIR)).await?;
-            if !dir.starts_with(&root)
-                && tokio::fs::try_exists(&dir)
-                    .await
-                    .map_err(|e| io_error(&dir, e))?
-            {
-                return Err(invalid("截图目录指向游戏目录之外"));
-            }
             groups
                 .entry(dir)
                 .or_insert_with(|| (work, Vec::new()))
@@ -158,7 +151,8 @@ impl Petalfall {
         Ok(result)
     }
 
-    /// 定位一张仍在的普通图片，拒绝文件链接和指向游戏目录外的联接。
+    /// 定位一张仍在的普通图片，拒绝文件链接。目录由后端按实例拼出、文件名只能是单段图片名，
+    /// 所以目录本身联接到游戏目录之外时照常放行，与列表一致。
     pub async fn global_screenshot_path(
         &self,
         instance_id: Option<&str>,
@@ -178,15 +172,7 @@ impl Petalfall {
         };
         let path = dir.join(name);
         match tokio::fs::symlink_metadata(&path).await {
-            Ok(meta) if meta.is_file() => {
-                if !canonical(&path)
-                    .await?
-                    .starts_with(canonical(self.game_dir()).await?)
-                {
-                    return Err(invalid("截图指向游戏目录之外"));
-                }
-                Ok(Some(path))
-            }
+            Ok(meta) if meta.is_file() => Ok(Some(path)),
             Ok(_) => Err(invalid("截图必须是普通文件")),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(io_error(&path, e)),
