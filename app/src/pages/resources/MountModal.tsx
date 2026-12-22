@@ -20,16 +20,13 @@ import { List, ListRow } from "../../ui/ListRow";
 import { Modal } from "../../ui/Modal";
 import { Tag } from "../../ui/Tag";
 import { GLOBAL_PACKS_COPY } from "./copy";
+import { applySelection, lockWithGroup, mountableInstances, sharedWorkdirIds } from "./mount-selection";
 import styles from "./resources.module.css";
 
 export type MountDialogMode =
   | { mode: "import"; paths: readonly string[] }
   | { mode: "promote"; item: GlobalPackItemDto; sourceInstance: string }
   | { mode: "manage"; item: GlobalPackItemDto };
-
-function mountableInstances(instances: readonly InstanceSummary[]): InstanceSummary[] {
-  return instances.filter((i) => i.status === "ready" && !i.placeholder);
-}
 
 function instanceSubline(inst: InstanceSummary): string {
   const loader = LOADER_NAME[inst.loader];
@@ -61,54 +58,28 @@ export function PackMountModal({
   const run = useRunner();
 
   const candidates = mountableInstances(instances);
+  const mounts = dialog.mode === "import" ? [] : dialog.item.instances;
+  const shared = sharedWorkdirIds(instances, mounts);
 
   const initialSelected = (): Set<string> => {
-    if (dialog.mode === "manage") {
-      return new Set(dialog.item.instances.map((m) => m.instance_id));
-    }
-    if (dialog.mode === "promote") {
-      const set = new Set(dialog.item.instances.map((m) => m.instance_id));
-      set.add(dialog.sourceInstance);
-      return set;
-    }
-    return new Set();
+    const initial = mounts.map((m) => m.instance_id);
+    if (dialog.mode === "promote") initial.push(dialog.sourceInstance);
+    return applySelection(new Set(initial), initial, true, shared, candidates);
   };
 
   const [checked, setChecked] = useState<Set<string>>(initialSelected);
   const [saving, setSaving] = useState(false);
 
-  const lockedIds = new Set<string>(runningIds);
-  if (dialog.mode === "promote") lockedIds.add(dialog.sourceInstance);
+  const lockedSelf = new Set<string>(runningIds);
+  if (dialog.mode === "promote") lockedSelf.add(dialog.sourceInstance);
+  const lockedIds = lockWithGroup(lockedSelf, shared);
+  const runningInShared = [...shared].find((id) => runningIds.has(id));
 
-  const toggle = (id: string) => {
-    if (lockedIds.has(id)) return;
-    setChecked((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  const setSelected = (ids: readonly string[], on: boolean) => {
+    const targets = ids.filter((id) => !lockedIds.has(id));
+    setChecked((prev) => applySelection(prev, targets, on, shared, candidates));
   };
-
-  const selectAllUnlocked = () => {
-    setChecked((prev) => {
-      const next = new Set(prev);
-      for (const inst of candidates) {
-        if (!lockedIds.has(inst.id)) next.add(inst.id);
-      }
-      return next;
-    });
-  };
-
-  const clearAllUnlocked = () => {
-    setChecked((prev) => {
-      const next = new Set(prev);
-      for (const inst of candidates) {
-        if (!lockedIds.has(inst.id)) next.delete(inst.id);
-      }
-      return next;
-    });
-  };
+  const setAll = (on: boolean) => setSelected(candidates.map((i) => i.id), on);
 
   const submit = async () => {
     setSaving(true);
@@ -157,8 +128,16 @@ export function PackMountModal({
   const confirmLabel =
     dialog.mode === "import" ? copy.confirmImport : dialog.mode === "promote" ? copy.confirmPromote : copy.confirmManage;
 
-  const mountLookup =
-    dialog.mode === "import" ? new Map() : new Map(dialog.item.instances.map((m) => [m.instance_id, m]));
+  const mountLookup = new Map(mounts.map((m) => [m.instance_id, m]));
+
+  const sublineOf = (inst: InstanceSummary): string => {
+    if (!shared.has(inst.id)) return instanceSubline(inst);
+    const note =
+      runningInShared !== undefined && !runningIds.has(inst.id)
+        ? copy.sharedWorkdirRunning(runningInShared)
+        : copy.sharedWorkdirNote;
+    return `${instanceSubline(inst)} · ${note}`;
+  };
 
   return (
     <Modal
@@ -194,10 +173,10 @@ export function PackMountModal({
           <span className={styles.modalSectionTitle}>{copy.instancesHeading}</span>
           {candidates.length > 0 && (
             <div className={styles.modalSectionButtons}>
-              <Button size="sm" variant="ghost" onClick={selectAllUnlocked}>
+              <Button size="sm" variant="ghost" onClick={() => setAll(true)}>
                 {copy.selectAll}
               </Button>
-              <Button size="sm" variant="ghost" onClick={clearAllUnlocked}>
+              <Button size="sm" variant="ghost" onClick={() => setAll(false)}>
                 {copy.selectNone}
               </Button>
             </div>
@@ -217,16 +196,14 @@ export function PackMountModal({
                   <div className={styles.instanceCheckLeft}>
                     <Checkbox
                       checked={checked.has(inst.id)}
-                      disabled={isSource || isRunning}
+                      disabled={lockedIds.has(inst.id)}
                       ariaLabel={inst.name}
-                      onChange={() => toggle(inst.id)}
+                      onChange={(on) => setSelected([inst.id], on)}
                     />
                     <InstanceAvatar instance={inst} size={24} status={false} lift={false} />
                     <div className={styles.instanceCheckMeta}>
                       <span className={styles.instanceCheckName}>{inst.name}</span>
-                      <span className={styles.instanceCheckSub}>
-                        {inst.isolated === false ? `${instanceSubline(inst)} · ${copy.sharedWorkdirNote}` : instanceSubline(inst)}
-                      </span>
+                      <span className={styles.instanceCheckSub}>{sublineOf(inst)}</span>
                     </div>
                   </div>
                   <div className={styles.instanceCheckTags}>

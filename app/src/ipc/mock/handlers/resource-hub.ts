@@ -111,6 +111,15 @@ function instanceIsolatedMap(): Map<string, boolean> {
   return new Map(list.map((i) => [i.id, i.isolated !== false]));
 }
 
+/** 与后端按工作目录归组一致：隔离的实例各自一组，未隔离的共用游戏目录、同为一组；版本 JSON 不可用的实例不参与。 */
+function workingDirs(): string[][] {
+  const isolated = instanceIsolatedMap();
+  const ready = readyInstanceIds();
+  const shared = ready.filter((id) => isolated.get(id) === false);
+  const own = ready.filter((id) => isolated.get(id) !== false).map((id) => [id]);
+  return shared.length === 0 ? own : [shared, ...own];
+}
+
 function listAllShots(): GlobalScreenshotDto[] {
   const out: GlobalScreenshotDto[] = [...sharedRootShots.map((s) => ({ ...s, instance_ids: [...s.instance_ids] }))];
   for (const id of readyInstanceIds()) {
@@ -368,26 +377,33 @@ export const handlers: MockHandlers = {
   set_shared_pack_instances: (args): void => {
     const kind = parseKind(str(args, "kind"));
     const poolFileName = str(args, "poolFileName");
-    const wanted = new Set(strings(args, "instanceIds"));
+    const wanted = strings(args, "instanceIds");
     const entry = pool[kind].get(poolFileName);
     if (entry === undefined) throw new IpcError("invalid_argument", `共享池中不存在 ${poolFileName}`);
-    for (const id of readyInstanceIds()) {
+    const dirs = workingDirs();
+    for (const id of wanted) {
+      if (!dirs.some((ids) => ids.includes(id))) throw new IpcError("version_not_installed", `本地未安装版本 ${id}`, { id });
+    }
+    const hasPack = (id: string): boolean => {
       const content = mockPackContent(id);
       const list = kind === "resource_pack" ? content.resource_packs : content.shader_packs;
-      const has = list.some((p) => p.file_name.toLowerCase() === poolFileName.toLowerCase());
-      if (wanted.has(id) && !has) {
-        ensureMockGameClosed(id);
+      return list.some((p) => p.file_name.toLowerCase() === poolFileName.toLowerCase());
+    };
+    const changes = dirs
+      .map((ids) => ({ ids, keep: ids.some((id) => wanted.includes(id)) }))
+      .filter(({ ids, keep }) => (keep ? !ids.every((id) => hasPack(id) && entry.linkedInstances.has(id)) : ids.some(hasPack)));
+    // 与后端一致：改动之前先核对全部有改动的实例，已经挂载好、保持勾选的不在内
+    for (const { ids } of changes) for (const id of ids) ensureMockGameClosed(id);
+    for (const { ids, keep } of changes) {
+      for (const id of ids) {
         withMockInstance(id, "modifying", () => {
-          mountPackIntoInstance(kind, id, poolFileName, entry.sizeBytes);
-          entry.linkedInstances.add(id);
-        });
-      } else if (wanted.has(id) && has) {
-        entry.linkedInstances.add(id);
-      } else if (!wanted.has(id) && has) {
-        ensureMockGameClosed(id);
-        withMockInstance(id, "modifying", () => {
-          unmountPackFromInstance(kind, id, poolFileName);
-          entry.linkedInstances.delete(id);
+          if (keep) {
+            mountPackIntoInstance(kind, id, poolFileName, entry.sizeBytes);
+            entry.linkedInstances.add(id);
+          } else {
+            unmountPackFromInstance(kind, id, poolFileName);
+            entry.linkedInstances.delete(id);
+          }
         });
       }
     }
