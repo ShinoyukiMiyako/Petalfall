@@ -279,10 +279,7 @@ export function BlockedFilesModal({ open, files, origin, onClose, onAllFound }: 
     onAllFound();
   };
 
-  const openDownloads = () => void run(async () => {
-    const path = await actions.downloadsFolder();
-    await pickFolder(path, BLOCKED_COPY.openDownloads);
-  }, ACTION_ERROR.openFolder);
+  const openDownloads = () => void run(() => actions.openFolder("downloads_dir"), ACTION_ERROR.openFolder);
 
   const close = () => {
     pending.current = null;

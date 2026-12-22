@@ -553,14 +553,16 @@ describe("清单打开期间自动识别下载文件夹", () => {
     expect(sent()).toEqual([["locked.jar", "dep.jar"]]);
   });
 
-  it("从系统下载目录打开文件夹对话框，不提交检查或关闭清单", async () => {
+  it("在文件管理器中打开系统下载文件夹，不弹选择文件夹对话框、不提交检查、不关闭清单", async () => {
     await watching(false);
     const pick = vi.fn<PickFolder>(async () => null);
     const next = vi.fn();
     await mount(next, pick);
     act(() => actionButton(BLOCKED_COPY.openDownloads).click());
     await flush();
-    expect(pick).toHaveBeenCalledWith(MOCK_DOWNLOADS_DIR, BLOCKED_COPY.openDownloads);
+    expect(callsOf(ipc, "open_folder")).toEqual([{ target: "downloads_dir", id: null, world: null }]);
+    expect(pick).not.toHaveBeenCalled();
+    expect(store.getState().toasts).toEqual([]);
     expect(callsOf(ipc, "claim_blocked_files")).toEqual([]);
     expect(next).not.toHaveBeenCalled();
     expect(dialog().textContent).toContain("locked.jar");
