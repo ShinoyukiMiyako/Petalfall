@@ -72,7 +72,7 @@ describe("资源库主页面", () => {
     resetRecorder(ipc);
   });
 
-  it("默认显示跨实例截图时间轴与共用截图文件夹开关，并支持切换共用截图配置", async () => {
+  it("打开共用截图文件夹前确认一次，取消不改设置；关闭时不再确认", async () => {
     mountPage("screenshots");
     await waitForFrames(() => {
       expect(document.querySelector("#resources-title")?.textContent).toBe("资源库");
@@ -80,16 +80,39 @@ describe("资源库主页面", () => {
       expect(document.body.textContent).toContain("2026-12-18_19.30.00.png");
     });
 
-    const toggle = document.querySelector<HTMLElement>('[role="switch"]');
-    expect(toggle).not.toBeNull();
-    expect(toggle!.getAttribute("aria-checked")).toBe("false");
-    act(() => {
-      toggle!.click();
-    });
+    const toggle = document.querySelector<HTMLElement>('[role="switch"]')!;
+    const dialog = () => document.querySelector('[role="alertdialog"]:not([inert]), [role="dialog"]:not([inert])');
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+
+    act(() => toggle.click());
     await waitForFrames(() => {
-      expect(toggle!.getAttribute("aria-checked")).toBe("true");
+      expect(dialog()?.textContent).toContain("开启共用截图文件夹？");
+      expect(dialog()?.textContent).toContain("关闭此设置后也不会移回");
     });
-    expect(ipc.calls.some((c) => c.cmd === "update_config")).toBe(true);
+    act(() => buttonWithText("取消").click());
+    await waitForFrames(() => {
+      expect(dialog()).toBeNull();
+    });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(callsOf(ipc, "update_config")).toHaveLength(0);
+
+    act(() => toggle.click());
+    await waitForFrames(() => {
+      expect(dialog()).not.toBeNull();
+    });
+    act(() => buttonWithText("开启").click());
+    await waitForFrames(() => {
+      expect(toggle.getAttribute("aria-checked")).toBe("true");
+      expect(dialog()).toBeNull();
+    });
+    expect(callsOf(ipc, "update_config")).toEqual([{ sharedScreenshots: true }]);
+
+    act(() => toggle.click());
+    await waitForFrames(() => {
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+    });
+    expect(dialog()).toBeNull();
+    expect(callsOf(ipc, "update_config")).toEqual([{ sharedScreenshots: true }, { sharedScreenshots: false }]);
   });
 
   it("切换到资源包页签，列出共享池与各实例条目并支持管理挂载实例弹窗", async () => {

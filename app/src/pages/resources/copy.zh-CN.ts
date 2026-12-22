@@ -16,7 +16,10 @@ export const RESOURCES_PAGE_COPY = {
 
 export const GLOBAL_SHOTS_COPY = {
   sharedToggleTitle: "隔离实例共用截图文件夹",
-  sharedToggleDesc: "开启后，启动隔离实例时将把其截图目录链接至游戏目录下的 screenshots 文件夹，方便在同一处翻看所有截图；已有独立截图仍照常列出。",
+  sharedToggleDesc: "开启后，隔离实例下次启动时，其截图文件夹将链接至游戏目录下的 screenshots 文件夹，已有截图一并移入。关闭后，已移入的截图不会移回。",
+  sharedConfirmTitle: "开启共用截图文件夹？",
+  sharedConfirmBody: "隔离实例下次启动时，已有截图将移至游戏目录下的 screenshots 文件夹。移入后无法再按实例区分，关闭此设置后也不会移回。",
+  sharedConfirmAction: "开启",
   sharedToggleError: "无法切换共用截图设置",
   filterLabel: "按来源筛选截图",
   filterAll: "全部来源",

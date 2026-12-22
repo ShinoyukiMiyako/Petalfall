@@ -141,6 +141,16 @@ export function ScreenshotsTab() {
   }, [viewingShot, viewerIndex, visibleShots]);
 
   const onToggleShared = async (next: boolean) => {
+    // 归并在实例下次启动时才发生，且关掉开关不会还原，只有打开这一步能提醒到
+    if (next) {
+      const ok = await confirm({
+        title: GLOBAL_SHOTS_COPY.sharedConfirmTitle,
+        body: GLOBAL_SHOTS_COPY.sharedConfirmBody,
+        confirmLabel: GLOBAL_SHOTS_COPY.sharedConfirmAction,
+        tone: "primary",
+      });
+      if (!ok) return;
+    }
     setTogglingShared(true);
     await run(() => actions.updateSettings({ sharedScreenshots: next }), GLOBAL_SHOTS_COPY.sharedToggleError);
     setTogglingShared(false);

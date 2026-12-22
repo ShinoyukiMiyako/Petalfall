@@ -18,7 +18,10 @@ export const RESOURCES_PAGE_COPY = {
 
 export const GLOBAL_SHOTS_COPY = {
   sharedToggleTitle: "Share one screenshots folder across isolated instances",
-  sharedToggleDesc: "When turned on, isolated instances link their screenshots folder to the root screenshots folder on next launch so every new capture lands in one place. Existing per-instance screenshots still appear below.",
+  sharedToggleDesc: "When turned on, each isolated instance links its screenshots folder to the screenshots folder in the game directory on its next launch, and its existing screenshots are moved there. Turning this off doesn't move them back.",
+  sharedConfirmTitle: "Turn on the shared screenshots folder?",
+  sharedConfirmBody: "The next time an isolated instance launches, its existing screenshots will be moved to the screenshots folder in the game directory. Once moved, they can't be told apart by instance, and turning this off won't move them back.",
+  sharedConfirmAction: "Turn on",
   sharedToggleError: "Couldn't update shared screenshots setting",
   filterLabel: "Filter screenshots by source",
   filterAll: "All sources",
