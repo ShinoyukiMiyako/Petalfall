@@ -51,6 +51,7 @@ export const PUBLISH_COPY = {
     content: "Folders and files",
     groups: "Optional groups and servers",
     release: "Options and lifecycle",
+    flagged: " (has errors)",
   },
 
   basics: {

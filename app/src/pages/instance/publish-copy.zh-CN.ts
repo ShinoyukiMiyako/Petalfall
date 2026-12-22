@@ -49,6 +49,8 @@ export const PUBLISH_COPY = {
     content: "纳入目录与文件",
     groups: "可选组与服务器",
     release: "发布选项与生命周期",
+    /** 只给读屏，接在标签名后面。 */
+    flagged: "（有错误）",
   },
 
   basics: {

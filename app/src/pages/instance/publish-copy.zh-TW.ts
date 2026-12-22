@@ -48,6 +48,7 @@ export const PUBLISH_COPY = {
     content: "納入的資料夾與檔案",
     groups: "選用群組與伺服器",
     release: "發布選項與生命週期",
+    flagged: "（有錯誤）",
   },
 
   basics: {
