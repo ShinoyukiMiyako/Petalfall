@@ -232,7 +232,6 @@ export const EXPORT_COPY = {
   fileStat: (files: number, bytes: number) => `${files} 个文件 · ${formatBytes(bytes)}`,
   disabledMods: (count: number) => `包含已停用的 ${count} 个 Mod`,
   disabledHint: "导入后仍为停用状态",
-  statsLabel: "导出预览",
   indexedLabel: "导入时从 Modrinth 下载",
   indexedValue: (count: number) => `${count} 个 Mod`,
   bundledLabel: "打包进文件",

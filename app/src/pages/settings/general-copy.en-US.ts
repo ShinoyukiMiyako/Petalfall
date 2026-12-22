@@ -20,7 +20,7 @@ export const SECTION_HINT = {
   download: "Sources, speed, proxy",
   java: "Runtimes and graphics",
   game: "Memory and launch",
-  storage: "Folders, backups, and disk",
+  storage: "Folders, backups, disk",
   appearance: "Theme, color, motion",
   plugins: "Third-party plugins",
 } satisfies Copy<typeof zh.SECTION_HINT>;

@@ -140,7 +140,7 @@ export function ExportModpackModal({ inst, lockReason, savesReason, onClose }: E
   const submitReason = !confirming
     ? settled && preview.status === "error"
       ? errorText(preview.error)
-      : EXPORT_COPY.reading
+      : EXPORT_COPY.readingReason
     : draft.name.trim() === ""
       ? EXPORT_COPY.needName
       : draft.version.trim() === ""
