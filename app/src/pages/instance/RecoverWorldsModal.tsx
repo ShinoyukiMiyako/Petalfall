@@ -227,7 +227,8 @@ function RecoverBody({
           return (
             <div className={styles.stack}>
               <Appear>
-                {list.data.worlds.length === 0 && <EmptyState key="empty" compact scene="clock" title={COPY.emptyTitle} body={COPY.emptyBody} />}
+                {/* 有备份清单无法解析时不能说「暂无」，只留下面那条提示 */}
+                {list.data.worlds.length === 0 && unreadable === 0 && <EmptyState key="empty" compact scene="clock" title={COPY.emptyTitle} body={COPY.emptyBody} />}
                 {missing.length > 0 && (
                   <section key="missing" className={styles.stack}>
                     <SectionTitle level={3}>{COPY.missingTitle}</SectionTitle>

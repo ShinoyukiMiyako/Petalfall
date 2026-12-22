@@ -28,6 +28,9 @@ import { GLOBAL_BACKUPS_COPY as c, LOAD_COPY } from "../copy";
 import { useLoadedSettings } from "../SettingsGate";
 import s from "../settings.module.css";
 
+/** 「恢复到实例」下拉里「来源实例」一项的值：实例 id 是文件夹名，不会为空。 */
+const SOURCE_INSTANCE = "";
+
 export function GlobalBackupsModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const settings = useLoadedSettings();
   const list = useAllWorldBackups(settings.gameDir, open);
@@ -43,7 +46,10 @@ export function GlobalBackupsModal({ open, onClose }: { open: boolean; onClose: 
   const instances = useLauncherSelector((st) => st.instances);
   const available = instances.filter((i) => i.status !== "installing" && !i.placeholder);
   const [picked, setPicked] = useState<string | null>(null);
-  const target = available.find((i) => i.id === picked) ?? available[0];
+  const chosen = available.find((i) => i.id === picked);
+  /** 明确选了实例就都恢复到它；否则恢复到存档自己的来源实例，来源是共用存档或实例已不可用时没有目标。来源 id 取自备份文件夹名，大小写可能与实例不同。 */
+  const targetOf = ({ source }: World) => chosen ?? (source.scope === "instance" ? available.find((i) => i.id.toLowerCase() === source.id.toLowerCase()) : undefined);
+  const noTargetReason = available.length === 0 ? c.noTarget : c.noSource;
   const [busy, setBusy] = useState(false);
 
   const exportZip = async (w: World, b: Backup) => {
@@ -59,6 +65,7 @@ export function GlobalBackupsModal({ open, onClose }: { open: boolean; onClose: 
   };
 
   const restore = async (w: World, b: Backup) => {
+    const target = targetOf(w);
     if (target === undefined) return;
     const name = b.level_name ?? w.world;
     const ok = await confirm({ ...recover.confirm(name, backupMoment(b.created_at), target.name), tone: "primary" });
@@ -92,8 +99,9 @@ export function GlobalBackupsModal({ open, onClose }: { open: boolean; onClose: 
       <div ref={stack} className={s.cardBody}>
         {unreadable.length > 0 && <Callout tone="warn">{recover.unreadable(unreadable.length)}</Callout>}
         {worlds.length === 0 ? (
-          <p className={s.mutedText}>{c.empty}</p>
-        ) : target === undefined ? (
+          // 有备份清单无法解析时不能说「暂无备份」，只留上面那条提示
+          unreadable.length === 0 && <p className={s.mutedText}>{c.empty}</p>
+        ) : available.length === 0 ? (
           <Callout tone="info">{c.noTarget}</Callout>
         ) : (
           <div className={s.backupLine}>
@@ -102,10 +110,10 @@ export function GlobalBackupsModal({ open, onClose }: { open: boolean; onClose: 
               size="sm"
               className={s.selectWide}
               ariaLabel={c.target}
-              value={target.id}
-              onChange={setPicked}
+              value={chosen?.id ?? SOURCE_INSTANCE}
+              onChange={(id) => setPicked(id === SOURCE_INSTANCE ? null : id)}
               disabled={busy}
-              options={available.map((i) => ({ value: i.id, label: i.name }))}
+              options={[{ value: SOURCE_INSTANCE, label: c.targetSource }, ...available.map((i) => ({ value: i.id, label: i.name }))]}
             />
           </div>
         )}
@@ -134,7 +142,7 @@ export function GlobalBackupsModal({ open, onClose }: { open: boolean; onClose: 
                 </div>
                 <div className={s.inlineActions}>
                   <Button size="sm" disabled={busy} onClick={() => void exportZip(w, b)}>{c.export}</Button>
-                  <Button size="sm" disabled={busy} disabledReason={target === undefined ? c.noTarget : undefined} onClick={() => void restore(w, b)}>
+                  <Button size="sm" disabled={busy} disabledReason={targetOf(w) === undefined ? noTargetReason : undefined} onClick={() => void restore(w, b)}>
                     {c.restore}
                   </Button>
                   <Button size="sm" variant="ghost" disabled={busy} onClick={() => void remove(w, b)}>{c.remove}</Button>

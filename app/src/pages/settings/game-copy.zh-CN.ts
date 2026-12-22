@@ -358,7 +358,11 @@ export const GLOBAL_BACKUPS_COPY = {
   export: "导出压缩包…",
   exported: "已导出备份",
   target: "恢复到实例",
-  restore: "恢复到实例…",
+  /** 没有明确选实例时的选项：每个存档恢复到它自己的来源实例。 */
+  targetSource: "来源实例",
+  restore: "恢复…",
+  /** 按来源恢复、但备份来自共用存档或来源实例已不可用时，恢复按钮的禁用原因。 */
+  noSource: "没有可用的来源实例，请先在上方选择实例",
   noTarget: "暂无可用实例，请先新建实例或等待安装完成。仍可导出压缩包。",
   remove: "移至回收站",
   removeTitle: "将这份备份移至回收站？",

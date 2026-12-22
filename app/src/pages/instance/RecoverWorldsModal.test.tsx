@@ -261,4 +261,12 @@ describe("从备份恢复", () => {
     expect(dlg.textContent).toContain("已删除的存档与其他实例的存档有备份时，将显示在此处。");
     expect(dlg.querySelectorAll("h3")).toHaveLength(0);
   });
+
+  it("只有无法解析的备份清单：只提示无法解析，不显示空状态", async () => {
+    found = { worlds: [], unreadable: found.unreadable };
+    await openRecover();
+    const dlg = recoverDialog();
+    expect(dlg.textContent).toContain("无法解析 1 个存档的备份清单，这些存档未列出。");
+    expect(dlg.textContent).not.toContain("暂无可恢复的存档");
+  });
 });
