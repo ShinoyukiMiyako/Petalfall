@@ -71,7 +71,7 @@ export interface TableProps<T> {
   columns: readonly TableColumn<T>[];
   rows: readonly T[];
   rowKey: (row: T) => string;
-  /** regular 64（两行内容）/ compact 44（单行）。 */
+  /** regular 64 / compact 56，都放得下 40 的缩略图与两行内容。 */
   density?: TableDensity;
   /** 行的主动作（打开详情）：Enter 或点击行内非控件处触发。 */
   onActivate?: (row: T) => void;
@@ -86,7 +86,7 @@ export interface TableProps<T> {
   className?: string;
 }
 
-export const ROW_HEIGHT: Readonly<Record<TableDensity, number>> = { regular: 64, compact: 44 };
+export const ROW_HEIGHT: Readonly<Record<TableDensity, number>> = { regular: 64, compact: 56 };
 export const HEADER_HEIGHT = 36;
 /** 超过这个行数开启虚拟化。 */
 export const VIRTUALIZE_ABOVE = 100;

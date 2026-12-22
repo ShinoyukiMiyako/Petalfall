@@ -584,8 +584,9 @@ describe("Table 虚拟化", () => {
     expect(rendered.length).toBeGreaterThan(0);
     expect(rendered.length).toBeLessThan(40);
     expect(rendered[0].getAttribute("aria-rowindex")).toBe("2");
-    expect(rendered[1].style.transform).toBe("translateY(44px)");
-    expect((document.querySelector('[role="rowgroup"] + [role="rowgroup"]') as HTMLElement).style.height).toBe(`${300 * 44}px`);
+    expect(grid.style.getPropertyValue("--table-row")).toBe("56px");
+    expect(rendered[1].style.transform).toBe("translateY(56px)");
+    expect((document.querySelector('[role="rowgroup"] + [role="rowgroup"]') as HTMLElement).style.height).toBe(`${300 * 56}px`);
     expect(rendered[0].tabIndex).toBe(0);
     clientHeight.mockRestore();
   });
