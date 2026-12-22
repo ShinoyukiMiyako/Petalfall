@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { formatBytes } from "../../../domain/format";
 import { useLoadingGate } from "../../../lib/loading-gate";
 import { useReflow } from "../../../lib/reflow";
+import { cssVars } from "../../../lib/util";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
 import { cleanLauncherCache, cleanUnusedFiles, useDiskUsage, type DiskUsageDto, type SkippedCacheDto, type UnresolvedVersionDto } from "../../../state/disk-usage";
@@ -15,7 +16,6 @@ import { Button } from "../../../ui/Button";
 import { Callout } from "../../../ui/Callout";
 import { Card } from "../../../ui/Card";
 import { CardHeader } from "../../../ui/CardHeader";
-import { KV, type KVRow } from "../../../ui/KV";
 import { LabelSlot } from "../../../ui/LabelSlot";
 import { Loadable } from "../../../ui/Loadable";
 import { Skeleton } from "../../../ui/Skeleton";
@@ -34,38 +34,58 @@ type InstanceUsage = DiskUsageDto["instances"][number];
 
 const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
 
-function Group({ title, total, rows, children }: { title: string; total?: number; rows: readonly KVRow[]; children?: ReactNode }) {
+interface UsageRow {
+  name: string;
+  bytes: number;
+  /** 名称可能被截断时给出全名，悬停可看。 */
+  title?: string;
+}
+
+/** 名称、按字节数定长的细条与大小。细条以 total 为满长；大小已写在右侧，细条不进读屏。 */
+function UsageRows({ rows, total }: { rows: readonly UsageRow[]; total: number }) {
+  return (
+    <dl className={styles.rows}>
+      {rows.map((row) => (
+        <div key={row.name} className={styles.row}>
+          <dt className={styles.name} title={row.title}>
+            {row.name}
+          </dt>
+          <dd className={styles.measure}>
+            <span className={styles.bar} aria-hidden="true">
+              <span className={styles.fill} data-empty={row.bytes === 0 ? "" : undefined} style={cssVars({ "--share": row.bytes === 0 ? 0 : row.bytes / total })} />
+            </span>
+            <span className={styles.bytes}>{formatBytes(row.bytes)}</span>
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function Group({ title, total, showTotal = true, rows, children }: { title: string; total: number; showTotal?: boolean; rows: readonly UsageRow[]; children?: ReactNode }) {
   return (
     <section className={styles.group} aria-label={title}>
       <div className={styles.groupHead}>
         <span className={s.subheading}>{title}</span>
-        {total !== undefined && <span className={styles.groupTotal}>{c.total(total)}</span>}
+        {showTotal && <span className={styles.groupTotal}>{c.total(total)}</span>}
       </div>
-      <KV rows={rows} />
+      <UsageRows rows={rows} total={total} />
       {children}
     </section>
   );
 }
 
-function instanceRow(instance: InstanceUsage): KVRow {
-  return {
-    label: (
-      <span className={styles.name} title={instance.id}>
-        {instance.id}
-      </span>
-    ),
-    value: formatBytes(instance.bytes),
-  };
-}
+const instanceRow = ({ id, bytes }: InstanceUsage): UsageRow => ({ name: id, bytes, title: id });
 
-function InstancesGroup({ instances }: { instances: readonly InstanceUsage[] }) {
+/** 游戏目录里「实例」一行的展开。合计已写在那一行，这里不再写，免得看成另一份占用。 */
+function InstancesGroup({ instances, total }: { instances: readonly InstanceUsage[]; total: number }) {
   const [expanded, setExpanded] = useState(false);
   const rest = instances.slice(INSTANCES_SHOWN);
   const showAll = c.instancesShowAll(instances.length);
   const label = expanded ? c.instancesShowLess : showAll;
   return (
-    <Group title={c.instancesTitle} rows={instances.slice(0, INSTANCES_SHOWN).map(instanceRow)}>
-      <Appear>{expanded && rest.length > 0 && <KV key="rest" rows={rest.map(instanceRow)} />}</Appear>
+    <Group title={c.instancesTitle} total={total} showTotal={false} rows={instances.slice(0, INSTANCES_SHOWN).map(instanceRow)}>
+      <Appear>{expanded && rest.length > 0 && <UsageRows key="rest" rows={rest.map(instanceRow)} total={total} />}</Appear>
       {rest.length > 0 && (
         <span className={styles.foldToggle}>
           <Button variant="ghost" size="sm" aria-expanded={expanded} aria-label={label} iconRight="chevron-down" iconRightFlipped={expanded} onClick={() => setExpanded((v) => !v)}>
@@ -116,17 +136,17 @@ interface UsageBodyProps {
 
 function UsageBody({ usage, cleanButton, cacheButton, skippedCache }: UsageBodyProps) {
   const instancesBytes = sum(usage.instances.map((instance) => instance.bytes));
-  const gameDirRows: KVRow[] = [
-    { label: c.instances(usage.instances.length), value: formatBytes(instancesBytes) },
-    { label: c.baseVersions, value: formatBytes(usage.base_versions_bytes) },
-    { label: c.libraries, value: formatBytes(usage.libraries_bytes) },
-    { label: c.assets, value: formatBytes(usage.assets_bytes) },
-    { label: c.worldBackups, value: formatBytes(usage.world_backups_bytes) },
-    { label: c.other, value: formatBytes(usage.other_bytes) },
+  const gameDirRows: UsageRow[] = [
+    { name: c.instances(usage.instances.length), bytes: instancesBytes },
+    { name: c.baseVersions, bytes: usage.base_versions_bytes },
+    { name: c.libraries, bytes: usage.libraries_bytes },
+    { name: c.assets, bytes: usage.assets_bytes },
+    { name: c.worldBackups, bytes: usage.world_backups_bytes },
+    { name: c.other, bytes: usage.other_bytes },
   ];
-  const launcherRows: KVRow[] = [
-    { label: c.java, value: formatBytes(usage.java_bytes) },
-    { label: c.cache, value: formatBytes(usage.cache_bytes) },
+  const launcherRows: UsageRow[] = [
+    { name: c.java, bytes: usage.java_bytes },
+    { name: c.cache, bytes: usage.cache_bytes },
   ];
   const gameDirBytes = instancesBytes + usage.base_versions_bytes + usage.libraries_bytes + usage.assets_bytes + usage.world_backups_bytes + usage.other_bytes;
   const unusedNote = usage.unused === null ? null : usage.unused.files > 0 ? c.unusedSome(usage.unused.files, usage.unused.bytes) : c.unusedNone;
@@ -134,20 +154,18 @@ function UsageBody({ usage, cleanButton, cacheButton, skippedCache }: UsageBodyP
   const reflow = useReflow<HTMLDivElement>();
   return (
     <div ref={reflow} className={styles.body}>
+      {/* 可清理的两项排在明细之前：来这里多半是为了腾出空间，不必先翻过一整屏数字 */}
       <div className={styles.group}>
-        <Group title={c.gameDirTitle} total={gameDirBytes} rows={gameDirRows} />
-        <p className={s.mutedText}>{c.otherNote}</p>
-      </div>
-      {usage.instances.length > 0 && <InstancesGroup instances={usage.instances} />}
-      <Group title={c.launcherTitle} total={usage.java_bytes + usage.cache_bytes} rows={launcherRows}>
         <div className={s.subsectionHead}>
           <span className={s.subsectionText}>
+            <span className={s.subheading}>{c.cache}</span>
             <span className={s.mutedText}>{c.cacheDesc}</span>
+            <span className={s.mutedText}>{usage.cache_bytes > 0 ? c.total(usage.cache_bytes) : c.cacheEmpty}</span>
           </span>
           {cacheButton}
         </div>
         {skippedCache.length > 0 && <SkippedCacheCallout skipped={skippedCache} />}
-      </Group>
+      </div>
       <div className={styles.group}>
         <div className={s.subsectionHead}>
           <span className={s.subsectionText}>
@@ -159,6 +177,12 @@ function UsageBody({ usage, cleanButton, cacheButton, skippedCache }: UsageBodyP
         </div>
         {usage.unresolved.length > 0 && <UnresolvedCallout versions={usage.unresolved} />}
       </div>
+      <div className={styles.group}>
+        <Group title={c.gameDirTitle} total={gameDirBytes} rows={gameDirRows} />
+        <p className={s.mutedText}>{c.otherNote}</p>
+      </div>
+      {usage.instances.length > 0 && <InstancesGroup instances={usage.instances} total={instancesBytes} />}
+      <Group title={c.launcherTitle} total={usage.java_bytes + usage.cache_bytes} rows={launcherRows} />
     </div>
   );
 }
@@ -166,6 +190,8 @@ function UsageBody({ usage, cleanButton, cacheButton, skippedCache }: UsageBodyP
 function DiskUsageSkeleton() {
   return (
     <div className={styles.skeleton}>
+      <Skeleton shape="text" lines={2} />
+      <Skeleton shape="text" lines={2} />
       <div className={styles.skeletonGroup}>
         <Skeleton shape="text" width="30%" />
         <Skeleton shape="text" lines={6} />

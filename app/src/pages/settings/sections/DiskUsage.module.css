@@ -1,4 +1,4 @@
-/* 磁盘占用卡：游戏目录、实例与落樱自身文件三组键值，以及不再使用的文件一区 */
+/* 磁盘占用卡：可清理的缓存与不再使用的文件在前，游戏目录、实例与落樱自身文件三组键值在后 */
 
 /* 加载容器只包一层内容：组与组之间的间距在这里给 */
 .body {
@@ -32,12 +32,85 @@
   white-space: nowrap;
 }
 
-/* 实例名作键：键列按内容定宽，名字很长时在这里截断，不把右边的大小挤没 */
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-8);
+  min-width: 0;
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+/* 名称列与大小列都定宽，不随各组内容伸缩：三组的细条起止对齐，上下才能比长短 */
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 34%) minmax(0, 1fr);
+  gap: var(--sk-space-18);
+}
+
+/* 实例名可能很长，在这里截断，不挤占细条与大小 */
 .name {
-  display: block;
-  max-width: 360px;
   overflow: hidden;
+  color: var(--sk-text-2);
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.measure {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-12);
+  min-width: 0;
+  margin: 0;
+}
+
+.bar {
+  flex: 1;
+  min-width: 0;
+  height: 4px;
+  border-radius: var(--sk-r-pill);
+  background: var(--sk-bg-3);
+  overflow: hidden;
+}
+
+/* 填充铺满轨道再移出可见区，不用缩放，圆角不变形。占比再小也露出一个圆点，与没有占用的空轨道分得开 */
+.fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--sk-accent);
+  translate: calc(max(4px, var(--share) * 100%) - 100%);
+  transition: translate var(--sk-spring-settle-dur) var(--sk-spring-settle);
+}
+
+.fill[data-empty] {
+  translate: -100%;
+}
+
+:global([data-sk-reduced]) .fill {
+  transition: none;
+}
+
+.bytes {
+  flex: none;
+  min-width: 64px;
+  font-weight: var(--sk-w-medium);
+  color: var(--sk-text);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  white-space: nowrap;
+}
+
+/* 系统对比度主题会把两层底色改成同一种：填充保留强调色，轨道用 outline 勾出 */
+@media (forced-colors: active) {
+  .bar {
+    outline: 1px solid CanvasText;
+  }
+
+  .fill {
+    forced-color-adjust: none;
+  }
 }
 
 /* 实例一组的展开键靠左，不随组的纵向排布撑满整行 */
