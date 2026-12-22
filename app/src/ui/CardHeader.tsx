@@ -31,7 +31,8 @@ export function CardHeader({ title, subtitle, icon, actions, level = 3, classNam
   const [reserved, setReserved] = useState(subtitle === null);
   if (subtitle === null && !reserved) setReserved(true);
   return (
-    <div className={cx(styles.header, className)}>
+    // data-card-header：设置行据此认出自己紧跟卡片头，收掉上内边距（SettingRow.module.css）
+    <div className={cx(styles.header, className)} data-card-header="">
       {icon !== undefined &&
         (typeof icon === "string" ? (
           <span className={styles.icon}>

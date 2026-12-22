@@ -604,6 +604,19 @@ describe("ListRow 样式", () => {
     );
   });
 
+  it("内嵌列表外伸的正好是行的左右内边距，行首与容器内容对齐；自己滚动的容器让出同样一截", () => {
+    const outset = /margin-inline: calc\(var\(--sk-space-10\) \* -1\);/;
+    expect(rule(".row")).toMatch(/padding: 0 var\(--sk-space-10\);/);
+    expect(rule('.list[data-variant="inset"]')).toMatch(outset);
+    const pack = strip(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../pages/discover/pack.module.css"), "utf8"));
+    for (const name of ["modList", "blockedList"]) {
+      const body = new RegExp(`\\n\\.${name} \\{([^}]*)\\}`).exec(pack)?.[1];
+      expect(body).toMatch(/overflow-y: auto;/);
+      expect(body).toMatch(outset);
+      expect(body).toMatch(/padding-inline: var\(--sk-space-10\);/);
+    }
+  });
+
   it("贴边列表的分隔线不算退场中的行；列表是退场行的定位基准", () => {
     expect(rule('.list[data-variant="flush"] > .item:not([inert]) ~ .item:not([inert])')).toMatch(/border-top: 1px solid var\(--sk-line\);/);
     expect(rule(".list")).toMatch(/position: relative;/);

@@ -388,7 +388,6 @@
   justify-content: center;
   gap: var(--sk-space-6);
   height: 56px;
-  padding: 0 var(--sk-space-10);
 }
 
 /* ---- 右栏面板 ---- */

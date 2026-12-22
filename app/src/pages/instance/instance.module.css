@@ -365,7 +365,7 @@
   gap: var(--sk-space-4);
 }
 
-/* 资源标签读取中的占位行：与内嵌列表的行同高、同内边距、同行距，读到后列表不长高 */
+/* 资源标签读取中的占位行：与内嵌列表的行同高、同起点、同行距，读到后列表不长高 */
 .packSkeletons {
   display: flex;
   flex-direction: column;
@@ -377,7 +377,6 @@
   align-items: center;
   gap: var(--sk-space-12);
   min-height: 56px;
-  padding: 0 var(--sk-space-10);
 }
 
 .row {

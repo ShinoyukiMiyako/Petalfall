@@ -2,10 +2,12 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OverlayProvider, OverlayRoot } from "../shell/overlay";
 import { render, type Rendered } from "../test/dom";
+import { Card } from "./Card";
+import { CardHeader } from "./CardHeader";
 import { SettingRow } from "./SettingRow";
 import styles from "./SettingRow.module.css";
 
@@ -112,6 +114,61 @@ describe("SettingRow", () => {
     expect(reflowed.has(still)).toBe(false);
     // 让位项是行的两个直接子项：标题说明列与控件区
     expect([...moving.children].map((c) => c.textContent)).toEqual(["游戏启动后隐藏启动器", "分段"]);
+  });
+});
+
+describe("卡片首尾设置行的内边距", () => {
+  /** 样式表里只写了 prop 且值为 value 的那条规则的选择器；局部类名的换法同下面的分隔线。 */
+  const selectorOf = (prop: string, value: string) => {
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "SettingRow.module.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const rules = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => m[2].trim() === `${prop}: ${value};`);
+    if (rules.length !== 1) throw new Error(`样式表里 ${prop}: ${value} 的规则应正好一条，实际 ${rules.length} 条`);
+    return rules[0][1].trim().replace(/\.row(?![\w-])/g, `.${styles.row}`);
+  };
+  const flushEnd = selectorOf("padding-bottom", "0");
+  const flushStart = selectorOf("padding-top", "0");
+  const underHeader = selectorOf("padding-top", "var(--sk-space-4)");
+
+  const row = (title: string) => (
+    <SettingRow title={title}>
+      <span>控件</span>
+    </SettingRow>
+  );
+  /** 收了下内边距的、收了上内边距的、紧跟卡片头只留 4 px 的，各是哪几行（按标题）。 */
+  function pads(card: ReactNode) {
+    const rows = [...mount(card).querySelectorAll(`.${styles.row}`)];
+    const titles = (selector: string) => rows.filter((el) => el.matches(selector)).map((el) => el.querySelector(`.${styles.title}`)?.textContent);
+    return { end: titles(flushEnd), start: titles(flushStart), underHeader: titles(underHeader) };
+  }
+
+  it("卡片里只有一行：上下都收掉；不在卡片里的行不动", () => {
+    expect(pads(<Card>{row("甲")}</Card>)).toEqual({ end: ["甲"], start: ["甲"], underHeader: [] });
+    view?.unmount();
+    expect(pads(<div>{row("甲")}</div>)).toEqual({ end: [], start: [], underHeader: [] });
+  });
+
+  it("卡片头下面的几行：首行只留 4 px，末行收掉下内边距，隔着排布用的包裹层与外框跟随层也一样", () => {
+    const expected = { end: ["丙"], start: [], underHeader: ["甲"] };
+    const rows = [row("甲"), row("乙"), row("丙")].map((el, i) => <Fragment key={i}>{el}</Fragment>);
+    expect(pads(<Card><CardHeader title="启动" />{rows}</Card>)).toEqual(expected);
+    view?.unmount();
+    expect(pads(<Card reflowEdge><CardHeader title="启动" /><div><div>{rows}</div></div></Card>)).toEqual(expected);
+  });
+
+  it("前后还有别的块：不算首尾；包裹层后面的块也算", () => {
+    expect(pads(<Card><CardHeader title="下载源" /><p>单选卡</p>{row("甲")}<p>说明</p></Card>)).toEqual({ end: [], start: [], underHeader: [] });
+    view?.unmount();
+    expect(pads(<Card><CardHeader title="管理" /><div><p>预览</p><div>{row("甲")}</div></div><p>危险区</p></Card>)).toEqual({ end: [], start: [], underHeader: [] });
+  });
+
+  it("退场块不算在场：它一开始淡出，相邻的行当场按首尾收内边距", () => {
+    expect(pads(<Card><CardHeader title="代理" /><div inert>提示</div>{row("甲")}<div inert>{row("乙")}</div></Card>).end).toEqual(["甲", "乙"]);
+    view?.unmount();
+    expect(pads(<Card><CardHeader title="显卡" /><div><div inert>提示</div>{row("甲")}<p>说明</p></div></Card>)).toEqual({ end: [], start: [], underHeader: ["甲"] });
+  });
+
+  it("骨架层还叠在内容上淡出时，内容的首行已按紧跟卡片头排", () => {
+    expect(pads(<Card><CardHeader title="窗口" /><div><div aria-hidden="true">骨架</div><div>{row("甲")}{row("乙")}</div></div></Card>)).toEqual({ end: ["乙"], start: [], underHeader: ["甲"] });
   });
 });
 
