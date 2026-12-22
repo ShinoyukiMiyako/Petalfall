@@ -377,32 +377,7 @@ function ResolutionRow({ editor }: { editor: SettingsEditor }) {
   };
 
   return (
-    <SettingRow
-      title={SETTINGS_COPY.resolution}
-      description={
-        <span className={styles.resolutionNote}>
-          <span>{SETTINGS_COPY.resolutionNote}</span>
-          <span className={styles.chips}>
-            {RESOLUTION_PRESETS.map((p) => {
-              const on = p.width === width && p.height === height;
-              return (
-                <Button
-                  key={`${p.width}x${p.height}`}
-                  size="sm"
-                  variant={on ? "secondary" : "ghost"}
-                  aria-pressed={on}
-                  disabled={fullscreen}
-                  disabledReason={locked}
-                  onClick={() => void editor.save({ windowFollowsGlobal: false, resolution: { width: p.width, height: p.height } })}
-                >
-                  {`${p.width}×${p.height}`}
-                </Button>
-              );
-            })}
-          </span>
-        </span>
-      }
-    >
+    <SettingRow title={SETTINGS_COPY.resolution} description={SETTINGS_COPY.resolutionNote} stacked>
       <div className={styles.resolutionInputs}>
         <TextInput
           value={w}
@@ -430,6 +405,21 @@ function ResolutionRow({ editor }: { editor: SettingsEditor }) {
           suffix={SETTINGS_COPY.pixels}
           className={styles.resolutionHeight}
         />
+      </div>
+      <div className={styles.chips}>
+        {RESOLUTION_PRESETS.map((p) => (
+          <Button
+            key={`${p.width}x${p.height}`}
+            size="sm"
+            className={styles.resolutionPreset}
+            aria-pressed={p.width === width && p.height === height}
+            disabled={fullscreen}
+            disabledReason={locked}
+            onClick={() => void editor.save({ windowFollowsGlobal: false, resolution: { width: p.width, height: p.height } })}
+          >
+            {`${p.width}×${p.height}`}
+          </Button>
+        ))}
       </div>
     </SettingRow>
   );

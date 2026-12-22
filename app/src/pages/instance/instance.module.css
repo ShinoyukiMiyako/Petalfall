@@ -1097,6 +1097,13 @@
   width: 100px;
 }
 
+/* 当前尺寸对应的预设：与其余预设同一种按钮，只换底色、描边与字色，宽度不变，同排的不被挤动 */
+.chips .resolutionPreset[aria-pressed="true"] {
+  border-color: var(--sk-accent-line);
+  background: var(--sk-accent-soft);
+  color: var(--sk-accent-strong);
+}
+
 .nameInput {
   width: 220px;
 }

@@ -22,6 +22,11 @@ export interface SettingRowProps {
    */
   stackOnCompact?: boolean;
   /**
+   * 每一档都把控件放到标题与说明的下一行，从左缘排起，一行放不下时按组折行；标题与说明同在一行。
+   * 控件不止一组（输入框带几个预设）、放在右侧会把说明挤窄时用。
+   */
+  stacked?: boolean;
+  /**
    * 说明会在控件旁边变高变矮时打开（选了某一项才多出一行提醒）：控件与说明列竖向居中，说明一变高控件就下移增高的一半，
    * 可能正好移出指针下方。打开后两列互相让位，控件从旧位置滑到新位置。
    * 控件自己会变宽变窄的行不要开：控件靠右对齐，变宽时左缘左移，让位会把它从旧的左缘滑回来，右缘先越出行尾。
@@ -32,12 +37,12 @@ export interface SettingRowProps {
   className?: string;
 }
 
-export function SettingRow({ title, description, stackOnCompact = false, reflow = false, children, className }: SettingRowProps) {
+export function SettingRow({ title, description, stackOnCompact = false, stacked = false, reflow = false, children, className }: SettingRowProps) {
   const id = useId();
   const ids: SettingRowIds = { titleId: `${id}-title`, descriptionId: description === undefined ? undefined : `${id}-desc` };
   const settle = useReflow<HTMLDivElement>();
   return (
-    <div ref={reflow ? settle : undefined} className={cx(styles.row, className)} data-stack={stackOnCompact || undefined}>
+    <div ref={reflow ? settle : undefined} className={cx(styles.row, className)} data-stack={stackOnCompact || undefined} data-stacked={stacked || undefined}>
       <div className={styles.text}>
         <span id={ids.titleId} className={styles.title}>
           {title}

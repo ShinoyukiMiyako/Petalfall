@@ -74,6 +74,28 @@ describe("SettingRow", () => {
     expect((container.firstElementChild as HTMLElement).dataset.stack).toBe("true");
   });
 
+  it("stacked 的行标上控件在下一行；与 compact 档才折行的标记互不相干，默认两者都没有", () => {
+    const container = mount(
+      <>
+        <SettingRow title="窗口分辨率" stacked>
+          <span>输入框</span>
+        </SettingRow>
+        <SettingRow title="内存" stackOnCompact>
+          <span>滑杆</span>
+        </SettingRow>
+        <SettingRow title="全屏启动">
+          <span>开关</span>
+        </SettingRow>
+      </>,
+    );
+    const marks = [...container.querySelectorAll<HTMLElement>(`.${styles.row}`)].map((el) => [el.dataset.stacked, el.dataset.stack]);
+    expect(marks).toEqual([
+      ["true", undefined],
+      [undefined, "true"],
+      [undefined, undefined],
+    ]);
+  });
+
   it("说明会变高的行打开 reflow：让位挂在行上（标题说明列与控件互相让位）；默认不挂", () => {
     const container = mount(
       <>

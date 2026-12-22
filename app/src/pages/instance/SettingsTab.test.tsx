@@ -757,6 +757,26 @@ describe("实例设置：游戏窗口跟随全局或单独设置", () => {
     expect(body("custom")).not.toBeNull();
   });
 
+  it("分辨率一行：说明只写范围，预设与输入框同在控件区；四个预设同一种按钮，只有当前尺寸那个按下", async () => {
+    await openSettings();
+    const resolution = row(SETTINGS_COPY.resolution, windowCard());
+    expect(description(resolution).textContent).toBe(SETTINGS_COPY.resolutionNote);
+    const presets = () => [...resolution.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")];
+    const pressed = () => presets().filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.textContent);
+    expect(presets().map((b) => [b.textContent, b.dataset.variant])).toEqual([
+      ["854×480", "secondary"],
+      ["1280×720", "secondary"],
+      ["1600×900", "secondary"],
+      ["1920×1080", "secondary"],
+    ]);
+    expect(pressed()).toEqual(["854×480"]);
+
+    act(() => button("1600×900", resolution).click());
+    await flush();
+    expect(pressed()).toEqual(["1600×900"]);
+    expect([...resolution.querySelectorAll("input")].map((i) => i.value)).toEqual(["1600", "900"]);
+  });
+
   it("切回跟随全局：自己的尺寸与全屏回到默认", async () => {
     settings = { ...settings, fullscreen: true, window_follows_global: false };
     await openSettings();
