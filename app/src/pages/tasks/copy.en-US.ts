@@ -20,7 +20,7 @@ export const TASKS_COPY = {
     running: "Current total speed",
     waiting: "Waiting to start",
     paused: "Downloads paused",
-    idle: "All downloads are complete",
+    idle: "No tasks in progress",
     remaining: (bytes, eta) => `${bytes} left · ${eta}`,
     idleSub: "Speed will be charted here once a task starts",
     downloaded: "Downloaded",

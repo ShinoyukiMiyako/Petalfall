@@ -23,7 +23,7 @@ import { useNav, useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import { useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
 import { skinSource, useSkinInfo } from "../../state/queries/home";
-import { activeAccount, activeTasks } from "../../state/selectors";
+import { activeAccount, activeSessions, activeTasks } from "../../state/selectors";
 import { allPaused, DOWNLOADS_WHEN_RUNNING } from "../../state/tasks";
 import type { SliceStatus } from "../../state/store";
 import { Appear } from "../../ui/Appear";
@@ -277,6 +277,8 @@ function TotalCareerStat({ list }: { list: readonly InstanceSummary[] }) {
 function RhythmStat({ activity, instances, list }: { activity: PlayActivity; instances: InstancesView; list: readonly InstanceSummary[] }) {
   const today = minutesOn(activity, activity.today);
   const streak = streakDays(activity);
+  // 这一局的时长要等结束才入账，运行期间不说今天尚未开始
+  const playing = useLauncherSelector((s) => activeSessions(s).some((session) => session.phase === "running"));
   if (today > 0) {
     return (
       <span className={s.greetStat}>
@@ -306,7 +308,7 @@ function RhythmStat({ activity, instances, list }: { activity: PlayActivity; ins
   }
   return (
     <span className={s.greetStat}>
-      <b className={s.greetStatValue}>{HOME_COPY.todayNone}</b>
+      <b className={s.greetStatValue}>{playing ? HOME_COPY.playing : HOME_COPY.todayNone}</b>
       <span className={s.ellipsis}>{HOME_COPY.today}</span>
     </span>
   );

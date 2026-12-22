@@ -20,7 +20,7 @@ export const TASKS_COPY = {
     running: "目前總速度",
     waiting: "等待開始",
     paused: "下載已暫停",
-    idle: "全部下載已完成",
+    idle: "目前沒有進行中的任務",
     remaining: (bytes, eta) => `剩餘 ${bytes} · ${eta}`,
     idleSub: "新任務開始後，此處將顯示傳輸速度曲線",
     downloaded: "已下載",

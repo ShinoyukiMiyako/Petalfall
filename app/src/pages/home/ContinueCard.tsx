@@ -41,7 +41,7 @@ import { useLauncherActions, useLauncherSelector, useNow } from "../../state/lau
 import { useGameDirectories } from "../../state/queries/catalog";
 import { useInstanceContent } from "../../state/queries/instance";
 import { readScreenshots, useScreenshots } from "../../state/screenshots";
-import { findInstance, gameDirInUse } from "../../state/selectors";
+import { activeSession, findInstance, gameDirInUse } from "../../state/selectors";
 import type { SliceStatus } from "../../state/store";
 import { Button } from "../../ui/Button";
 import { Card, type ResponsiveValue } from "../../ui/Card";
@@ -712,7 +712,10 @@ function HeroDetails({ inst, cover, position, total }: HeroDetailsProps) {
   useReportOnce(content.status === "error" ? content.error : null, HOME_COPY.worldsError);
   const world = content.status === "ready" ? latestWorld(content.data.worlds) : null;
 
-  const when = inst.playError !== null ? HOME_COPY.lastPlayedUnknown : inst.lastPlayedAt === null ? HOME_COPY.neverPlayed : HOME_COPY.lastPlayed(formatRelative(inst.lastPlayedAt, now));
+  // 上次游玩的时刻要等这一局结束才更新，运行期间写它会把正在玩的实例说成昨天玩的。只取是否在运行，不随日志与加载进度重渲染
+  const playing = useLauncherSelector((s) => activeSession(s, inst.id)?.phase === "running");
+  const lastPlayed = inst.playError !== null ? HOME_COPY.lastPlayedUnknown : inst.lastPlayedAt === null ? HOME_COPY.neverPlayed : HOME_COPY.lastPlayed(formatRelative(inst.lastPlayedAt, now));
+  const when = playing ? HOME_COPY.playing : lastPlayed;
 
   return (
     <div className={s.heroFace}>

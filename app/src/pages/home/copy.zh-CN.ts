@@ -49,6 +49,8 @@ export const HOME_COPY = {
   lastPlayed: (relative: string) => `上次 ${relative}`,
   neverPlayed: "尚未游玩",
   lastPlayedUnknown: "无法读取上次游玩时间",
+  /** 游戏正在运行：大卡写在「上次 …」的位置，日历写在当天时长的位置。 */
+  playing: "正在游玩",
   deckLabel: "切换实例",
   deckHint: "滚动鼠标滚轮或按方向键切换到其他实例",
   deckPosition: (index: number, total: number) => `${index}/${total}`,
@@ -74,6 +76,8 @@ export const HOME_COPY = {
   nextMonth: "下个月",
   dayLabel: (month: number, day: number, weekday: number) => `${month}月${day}日 · 周${WEEKDAY_CHAR[weekday]}`,
   dayNoPlay: "当天未游玩",
+  /** 日历里跟在 playing 下面的说明。 */
+  dayPlayingHint: "结束后计入时长",
   monthTopTitle: "当月常玩",
   dayDeleted: "当天游玩的实例已被删除",
   noRecords: "暂无游玩记录",

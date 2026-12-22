@@ -18,7 +18,7 @@ import { useAppearance } from "../../state/appearance";
 import { describeError } from "../../state/errors";
 import { useLauncherSelector } from "../../state/launcher";
 import type { PlayDayDto } from "../../state/queries/home";
-import { findInstance } from "../../state/selectors";
+import { activeSessions, findInstance } from "../../state/selectors";
 import { Appear } from "../../ui/Appear";
 import { Button } from "../../ui/Button";
 import { CalendarHeatmap, addMonths, calendarDayLabel, heatLevel, monthOf, weekdayIndex, type HeatLevel } from "../../ui/CalendarHeatmap";
@@ -125,6 +125,8 @@ export interface CalendarCardProps {
 
 export function CalendarCard({ span, play, instances, today, month, onMonthChange, selected, onSelect }: CalendarCardProps) {
   const list = useLauncherSelector((s) => s.instances);
+  // 只取有没有实例在运行，不随日志与加载进度重渲染；接回的局与点启动的一样在会话表里
+  const playing = useLauncherSelector((s) => activeSessions(s).some((session) => session.phase === "running"));
   const { resolvedMode } = useAppearance();
   const ready = play.status === "ready" ? play.activity : null;
   const minMonth = ready === null ? month : ready.minMonth;
@@ -176,7 +178,7 @@ export function CalendarCard({ span, play, instances, today, month, onMonthChang
             <Inset className={s.dayDetail}>
               <span className={s.dayDate}>{dayLabel(selected)}</span>
               <Loadable view={loadView(play)} skeleton={<DaySkeleton />}>
-                {() => <DayDetail activity={readyActivity(play)} date={selected} instances={instances} list={list} />}
+                {() => <DayDetail activity={readyActivity(play)} date={selected} playing={playing} instances={instances} list={list} />}
               </Loadable>
             </Inset>
           </div>
@@ -203,30 +205,34 @@ function DaySkeleton() {
 interface DayDetailProps {
   activity: PlayActivity;
   date: string;
+  /** 有实例正在运行（不含加载阶段）。 */
+  playing: boolean;
   instances: InstancesView;
   list: InstanceList;
 }
 
-function DayDetail({ activity, date, instances, list }: DayDetailProps) {
+function DayDetail({ activity, date, playing, instances, list }: DayDetailProps) {
   // 改选日期时新的一天淡入，读得出换了一天；挂载时就在的那天跟着骨架换内容的淡入走，不再叠一层
   const [firstDate] = useState(date);
   const [moved, setMoved] = useState(false);
   if (!moved && date !== firstDate) setMoved(true);
   return (
     <motion.div key={date} className={s.dayBody} initial={moved ? { opacity: 0 } : false} animate={{ opacity: 1, transition: fade.in }}>
-      <DayContent activity={activity} date={date} instances={instances} list={list} />
+      <DayContent activity={activity} date={date} playing={playing} instances={instances} list={list} />
     </motion.div>
   );
 }
 
-function DayContent({ activity, date, instances, list }: DayDetailProps) {
-  if (!activity.hasRecords) return <span className={s.dayTime}>{HOME_COPY.noRecords}</span>;
+function DayContent({ activity, date, playing, instances, list }: DayDetailProps) {
+  // 时长要等这一局结束才入账：今天还没有记录而游戏在运行时，说正在游玩，不说未游玩
+  const playingToday = playing && date === activity.today;
+  if (!activity.hasRecords) return playingToday ? <DayPlaying /> : <span className={s.dayTime}>{HOME_COPY.noRecords}</span>;
   const day = activity.days.get(date);
   if (day === undefined) {
     const top = monthTopInstances(activity, monthOf(date));
     return (
       <>
-        <span className={s.dayTime}>{HOME_COPY.dayNoPlay}</span>
+        {playingToday ? <DayPlaying /> : <span className={s.dayTime}>{HOME_COPY.dayNoPlay}</span>}
         {top.length > 0 && (
           <Loadable view={instances.view} skeleton={<DayInstancesSkeleton count={Math.min(top.length, MONTH_TOP_LIMIT)} />}>
             {() => (
@@ -258,6 +264,16 @@ function DayContent({ activity, date, instances, list }: DayDetailProps) {
           </Appear>
         )}
       </Loadable>
+    </>
+  );
+}
+
+/** 今天还没有记录、游戏正在运行：时长的位置写正在游玩，下面说明何时计入。 */
+function DayPlaying() {
+  return (
+    <>
+      <span className={s.dayTime}>{HOME_COPY.playing}</span>
+      <span className={s.dayHint}>{HOME_COPY.dayPlayingHint}</span>
     </>
   );
 }

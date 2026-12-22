@@ -139,6 +139,9 @@ const radio = (label: string) => {
 
 const headings = () => [...page().querySelectorAll("section h2")].filter(live).map((h) => h.textContent);
 
+/** 吞吐卡总速度上方的那一行。 */
+const flowLabel = () => [...page().querySelectorAll(`.${styles.flowLabel}`)].find(live)?.textContent;
+
 /** 吞吐卡的总进度环：有进度时是 progressbar，没有可算的进度时是带说明的图形，名称都以 ringLabel 开头。 */
 function totalRing(): HTMLElement {
   const el = page().querySelector<HTMLElement>('[data-size="84"][aria-label^="全部活动任务的总进度"]');
@@ -271,6 +274,9 @@ describe("下载任务页：历史", () => {
     expect(totalRing().hasAttribute("aria-valuetext")).toBe(false);
     expect(totalRing().hasAttribute("aria-valuenow")).toBe(false);
     expect(totalRing().textContent).toBe("--");
+    // 有失败与取消的任务，吞吐卡不能说全部完成
+    expect(flowLabel()).toBe("暂无进行中的任务");
+    expect(page().textContent).not.toContain("全部下载已完成");
 
     const done = row("下载 Java done-java");
     expect(done.textContent).toContain("50.0 MB · 用时 50 秒");
@@ -783,7 +789,8 @@ describe("下载任务页：筛选", () => {
 
     act(() => radio("进行中").click());
     expect(rows()).toHaveLength(0);
-    expect(page().textContent).toContain("暂无进行中的任务");
+    // 吞吐卡没有活动任务时写同一句，这里只看列表卡
+    expect(page().querySelector(`.${styles.groups}`)?.textContent).toContain("暂无进行中的任务");
 
     act(() => radio("全部").click());
     expect(nav.route).toEqual({ page: "tasks" });
@@ -1164,7 +1171,7 @@ describe("下载任务页：进行中", () => {
     for (const id of ids.slice(0, 3)) javaRuns.get(`${id}#1`)?.reject(cancelledError());
     await flush();
     expect(headings()).toEqual(["已结束 · 4"]);
-    expect(page().textContent).toContain("全部下载已完成");
+    expect(flowLabel()).toBe("暂无进行中的任务");
   });
 
   it("运行中的新建实例取消前确认：继续下载保留任务，确认后以这一次尝试的 taskId 取消", async () => {

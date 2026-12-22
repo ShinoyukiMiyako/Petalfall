@@ -634,6 +634,91 @@ describe("主页：游玩日历与近 7 天花期", () => {
     expect(nav.route).toEqual({ page: "instance", id: "创造", tab: "overview" });
   });
 
+  describe("游戏正在运行、时长还没入账", () => {
+    const heroWhen = () => document.querySelector(`.${s.slotCard}[data-role="front"] .${s.heroWhen}`)?.textContent;
+    const dayTime = () => document.querySelector(`.${s.dayDetail} .${s.dayTime}`)?.textContent;
+    const dayDetail = () => document.querySelector(`.${s.dayDetail}`)?.textContent;
+    let days: PlayDayDto[];
+
+    beforeEach(() => {
+      days = PLAY_DAYS.filter((d) => d.date !== "2026-10-30");
+      ipc.overrides.set("play_stats", (args: IpcArgs) => {
+        const range = args.range as { from: string; to: string };
+        return { from: range.from, to: range.to, days, total_minutes: 205, instances: [] };
+      });
+      instances = [instanceDto("生存", { playtime_min: 2480, last_played_at: NOW - DAY })];
+      bootOverrides(ipc, { instances });
+      ipc.overrides.set("list_instances", () => instances);
+    });
+
+    const reattach = () => ipc.overrides.set("running_game", () => ({ games: [runningGameInfo({ version_id: "生存" })], broken_records: [] }));
+
+    it("接回的一局：今天写正在游玩，别的日子照旧；退出后换成今天的时长，大卡恢复上次游玩", async () => {
+      reattach();
+      await mount();
+      expect(heroWhen()).toBe("正在游玩");
+      expect(dayTime()).toBe("正在游玩");
+      expect(dayDetail()).toContain("结束后计入时长");
+      expect(dayDetail()).toContain("当月常玩");
+      expect(dayDetail()).not.toContain("当天未游玩");
+
+      click(weekDay("10月27日"));
+      expect(dayTime()).toBe("当天未游玩");
+      expect(dayDetail()).not.toContain("结束后计入时长");
+      click(weekDay("10月30日"));
+      expect(dayTime()).toBe("正在游玩");
+
+      days = [...days, day("2026-10-30", [["生存", 30]])];
+      instances = instances.map((i) => ({ ...i, last_played_at: NOW - 2 * MINUTE }));
+      act(() => emit(GAME_EXIT_EVENT, { session_id: "reattach-4242-133000000000000000", version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 30 * MINUTE } satisfies GameExitEvent));
+      await flush();
+      expect(heroWhen()).toBe("上次 2 分钟前");
+      expect(dayTime()).toBe("30 分钟");
+      expect(dayDetail()).not.toContain("结束后计入时长");
+    });
+
+    it("一条游玩记录都没有时同样写正在游玩，不写暂无游玩记录", async () => {
+      days = [];
+      reattach();
+      await mount();
+      expect(dayTime()).toBe("正在游玩");
+      expect(dayDetail()).toContain("结束后计入时长");
+      expect(dayDetail()).not.toContain("暂无游玩记录");
+      expect(text()).not.toContain("尚未开始");
+    });
+
+    it("还在加载时不算在玩，进入运行才换成正在游玩", async () => {
+      const launch = deferred<{ pid: number }>();
+      ipc.overrides.set("launch_game", () => launch.promise);
+      await mount();
+      act(() => void launcher.actions.launch("生存"));
+      await flush();
+      expect(launcher.state.sessions.map((x) => x.phase)).toEqual(["preparing"]);
+      expect(heroWhen()).toBe("上次 昨天");
+      expect(dayTime()).toBe("当天未游玩");
+
+      launch.resolve({ pid: 4242 });
+      await flush();
+      expect(launcher.state.sessions.map((x) => x.phase)).toEqual(["running"]);
+      expect(heroWhen()).toBe("正在游玩");
+      expect(dayTime()).toBe("正在游玩");
+    });
+
+    it("今天已有记录：照旧写已入账的时长；大卡只有在跑的那个实例写正在游玩", async () => {
+      days = PLAY_DAYS;
+      instances = [...instances, instanceDto("创造", { playtime_min: 60, last_played_at: NOW - 2 * DAY })];
+      reattach();
+      await mount();
+      expect(dayTime()).toBe("1 小时 35 分钟");
+      expect(dayDetail()).not.toContain("结束后计入时长");
+      expect(heroWhen()).toBe("正在游玩");
+
+      click(buttonByLabel("切换到「创造」（第 2/2 个）"));
+      await flush();
+      expect(heroWhen()).toBe("上次 2 天前");
+    });
+  });
+
   it("近 7 天花期：今天是月初时点上个月的那天，日历选中它并翻到上个月", async () => {
     vi.setSystemTime(new Date(2026, 10, 2, 15, 0, 0));
     await mount();
