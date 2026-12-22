@@ -593,6 +593,21 @@ describe("主页：游玩日历与近 7 天花期", () => {
     expect(document.querySelector('[aria-label="打开「生存」"]')).not.toBeNull();
   });
 
+  it("一天玩了多个实例时，当日详情每行写各自当天的时长，不是当月合计", async () => {
+    ipc.overrides.set("play_stats", (args: IpcArgs) => {
+      const range = args.range as { from: string; to: string };
+      const days = [day("2026-10-29", [["创造", 40]]), day("2026-10-30", [["生存", 95], ["已删除", 20], ["创造", 15]])];
+      return { from: range.from, to: range.to, days, total_minutes: 170, instances: [] };
+    });
+    await mount();
+    expect(document.querySelector(`.${s.dayDetail} .${s.dayTime}`)?.textContent).toBe("2 小时 10 分钟");
+    const rows = [...document.querySelectorAll(`.${s.dayDetail} li`)];
+    expect(rows.map((row) => [row.querySelector("button")?.getAttribute("aria-label"), row.querySelector(`.${s.dayRowTime}`)?.textContent])).toEqual([
+      ["打开「生存」", "1 小时 35 分钟"],
+      ["打开「创造」", "15 分钟"],
+    ]);
+  });
+
   it("今天与昨天都未游玩时：问候卡改显近 30 天常玩加载器，避免摆出双零值；游戏退出有了今日记录后立即切回今日时长", async () => {
     let days = [day("2026-10-26", [["生存", 120]])];
     ipc.overrides.set("play_stats", (args: IpcArgs) => {
@@ -1080,6 +1095,17 @@ describe("主页：固定的服务器", () => {
     click(save);
     await flush();
     expect(callsOf(ipc, "set_pinned_servers")).toEqual([{ servers: [{ name: "", address: "play.example", instance: null }, other] }]);
+  });
+
+  it("名称就是地址的服务器：名称框留空，只改地址保存后名称交给后端按新地址补", async () => {
+    pinned = [{ name: "old.example:25570", address: "old.example:25570", instance: "A" }];
+    await mount();
+    const { nameInput, address, save } = await openEditor("old.example:25570");
+    expect([nameInput.value, address.value]).toEqual(["", "old.example:25570"]);
+    typeInto(address, "new.example");
+    click(save);
+    await flush();
+    expect(callsOf(ipc, "set_pinned_servers")).toEqual([{ servers: [{ name: "", address: "new.example", instance: "A" }] }]);
   });
 
   it("地址被后端拒绝时保留输入，修正后可以重试", async () => {
