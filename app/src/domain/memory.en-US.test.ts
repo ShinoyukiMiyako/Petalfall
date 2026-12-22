@@ -4,7 +4,7 @@ import { MEMORY_BASIS_COPY } from "../copy/memory";
 import type { MemoryAdviceDto, MemoryNeedFactor } from "../ipc/system";
 import { memoryBasis } from "./memory";
 
-const FORGE: Parameters<typeof memoryBasis>[1] = { loader: "forge", extraLoaders: [], mcVersion: "1.20.1" };
+const FORGE: Parameters<typeof memoryBasis>[1] = { status: "ready", loader: "forge", extraLoaders: [], mcVersion: "1.20.1" };
 const MODDED: MemoryNeedFactor = { kind: "base", loader: "modded", mb: 2765 };
 
 function advice(factors: MemoryNeedFactor[], needMb: number, limit: MemoryAdviceDto["limit"]): MemoryAdviceDto {
