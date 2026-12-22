@@ -392,10 +392,18 @@ describe("游戏 · 其他文件夹", () => {
 describe("游戏 · 新实例默认设置管理", () => {
   function instancePicker(root: HTMLElement): HTMLButtonElement {
     const found = [...root.querySelectorAll<HTMLButtonElement>('[role="combobox"]')].find(
-      (el) => el.getAttribute("aria-label") === "用于提取默认设置的实例",
+      (el) => el.getAttribute("aria-label") === "来源实例",
     );
     if (found === undefined) throw new Error("找不到实例选择下拉框");
     return found;
+  }
+
+  /** 卡片里的设置行按标题取：行是标题上两层的那个元素（文字列之外是整行）。 */
+  function rowOf(root: HTMLElement, title: string): HTMLElement {
+    const heading = [...root.querySelectorAll<HTMLElement>("span")].find((el) => el.textContent === title && el.id.endsWith("-title"));
+    const row = heading?.parentElement?.parentElement;
+    if (row === null || row === undefined) throw new Error(`找不到设置行「${title}」`);
+    return row;
   }
 
   async function pickInstance(root: HTMLElement, label: string) {
@@ -405,10 +413,28 @@ describe("游戏 · 新实例默认设置管理", () => {
     await click(option);
   }
 
+  it("「当前默认设置」一行只有状态与「清除」，下拉、「保存为默认」与「应用到其他实例…」都在「来源实例」一行", async () => {
+    await mountGame();
+    const newInst = card("新实例");
+    const controls = (row: HTMLElement) => [...row.querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent?.trim());
+    const status = rowOf(newInst, "当前默认设置");
+    expect(status.textContent).toBe("当前默认设置暂无默认设置清除");
+    expect(controls(status)).toEqual(["清除"]);
+
+    const source = rowOf(newInst, "来源实例");
+    expect(source.textContent).toContain("从所选实例提取游戏设置，保存为默认设置或应用到其他实例。");
+    expect(controls(source)).toEqual(["来源实例", "保存为默认", "应用到其他实例…"]);
+
+    // 换来源不改状态一行：选中的实例不会被当成已保存的默认设置
+    await pickInstance(newInst, "1.21");
+    expect(instancePicker(newInst).textContent).toBe("1.21");
+    expect(status.textContent).toBe("当前默认设置暂无默认设置清除");
+  });
+
   it("全局选择实例保存为默认设置、展示来源与已含文件，清除后恢复空状态并将焦点从「清除」移交到「保存为默认」", async () => {
     await mountGame();
     const newInst = card("新实例");
-    expect(newInst.textContent).toContain("暂无默认设置，可从已有实例提取保存。");
+    expect(rowOf(newInst, "当前默认设置").textContent).toContain("暂无默认设置");
 
     const clear = buttonIn(newInst, "清除");
     const save = buttonIn(newInst, "保存为默认");
@@ -436,7 +462,7 @@ describe("游戏 · 新实例默认设置管理", () => {
     expect(newInst.contains(clear)).toBe(true);
     expect(slot.hasAttribute("inert")).toBe(true);
     expect(slot.hasAttribute("data-hidden")).toBe(true);
-    expect(newInst.textContent).toContain("暂无默认设置，可从已有实例提取保存。");
+    expect(rowOf(newInst, "当前默认设置").textContent).toContain("暂无默认设置");
     expect(document.activeElement).toBe(save);
   });
 
@@ -501,7 +527,7 @@ describe("游戏 · 新实例默认设置管理", () => {
     expect(picker.disabled).toBe(true);
     expect(picker.textContent).toBe("暂无可用实例");
     expect(save.getAttribute("aria-disabled")).toBe("true");
-    expect(newInst.textContent).toContain("当前游戏目录中暂无实例，新建或导入并启动一次游戏后即可提取。");
+    expect(rowOf(newInst, "来源实例").textContent).toContain("当前游戏目录中暂无实例，新建或导入并启动一次游戏后即可提取。");
 
     await click(save);
     expect(callsOf(ipc, "save_instance_as_template")).toEqual([]);
@@ -531,7 +557,7 @@ describe("游戏 · 新实例默认设置管理", () => {
     const retry = buttonIn(newInst, "重试");
     expect([retry.dataset.variant, retry.dataset.size]).toEqual(["ghost", "sm"]);
     await click(retry);
-    expect(newInst.textContent).toContain("暂无默认设置，可从已有实例提取保存。");
+    expect(rowOf(newInst, "当前默认设置").textContent).toContain("暂无默认设置");
   });
 
   it("默认设置慢加载：300 ms 内保持不可见占位，超时后显示两行骨架，到达后同一刻切换为内容", async () => {
@@ -552,7 +578,7 @@ describe("游戏 · 新实例默认设置管理", () => {
     });
     await wait(LOADING_DELAY_MS);
     expect(newInst.querySelector('[aria-busy="true"]')).toBeNull();
-    expect(newInst.textContent).toContain("暂无默认设置，可从已有实例提取保存。");
+    expect(rowOf(newInst, "当前默认设置").textContent).toContain("暂无默认设置");
   });
 });
 

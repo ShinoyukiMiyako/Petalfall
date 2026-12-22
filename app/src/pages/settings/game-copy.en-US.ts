@@ -153,11 +153,12 @@ export const NEW_INSTANCE_TEXT = {
   sourceUnsaved: { before: "From “", after: "”" },
   unknownSource: "Default setting files saved in the data folder",
   files: (names: readonly string[]) => `${names.length === 1 ? "Included file" : "Included files"}: ${names.join(", ")}`,
-  absent: "No default settings yet. Save them from an existing instance.",
+  absent: "No default settings yet",
   noInstancesHint: "No instances in this game directory yet. Launch a game once to save its settings.",
   noReadyInstancesHint: "Existing instances are still installing. Wait for installation to finish.",
   readFailed: "Couldn't read the default settings",
-  instanceLabel: "Instance to save default settings from",
+  sourceTitle: "Source instance",
+  sourceDesc: "Save the selected instance's game settings as the default or apply them to other instances.",
   noInstancesPlaceholder: "No instances available",
   noInstancesReason: "No instances in the current game directory",
   noReadyInstancesReason: "Existing instances are still installing",
@@ -321,8 +322,6 @@ export const PLUGINS_COPY = {
 } satisfies Copy<typeof zh.PLUGINS_COPY>;
 
 export const LAUNCH_DEFAULTS_COPY = {
-  sync: "Sync to existing instances",
-  syncDesc: "Apply the selected instance's game settings to other instances or restore its previous settings.",
   share: "Apply to other instances…",
   restore: "Restore previous settings…",
   window: "Default window and full screen",
