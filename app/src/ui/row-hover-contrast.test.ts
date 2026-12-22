@@ -165,10 +165,13 @@ describe("叠层上的字", () => {
     expect(() => declarationsOf(listRowCss, ".row[data-inactive] > .body")).toThrow();
   });
 
-  it("模组表格的版本号与第二行静止时是 text-2，所在的表格行铺叠层时提到 text", () => {
+  it("模组表格的版本号、第二行与安装时间静止时是 text-2，所在的表格行铺叠层时提到 text", () => {
     const instanceCss = readCss(new URL("../pages/instance/instance.module.css", import.meta.url));
-    for (const rest of [".modVersion", ".modSub"]) expect(declarationOf(instanceCss, rest, "color")).toBe("var(--sk-text-2)");
-    const lifted = ['[role="row"]:not([data-selected]):hover :is(.modVersion, .modSub)', '[role="row"][data-activatable]:not([data-selected]):active :is(.modVersion, .modSub)'];
+    for (const rest of [".modVersion", ".modSub", ".modInstalled"]) expect(declarationOf(instanceCss, rest, "color")).toBe("var(--sk-text-2)");
+    const lifted = [
+      '[role="row"]:not([data-selected]):hover :is(.modVersion, .modSub, .modInstalled)',
+      '[role="row"][data-activatable]:not([data-selected]):active :is(.modVersion, .modSub, .modInstalled)',
+    ];
     expect(lifted.map((selector) => declarationOf(instanceCss, selector, "color"))).toEqual(["var(--sk-text)", "var(--sk-text)"]);
   });
 
