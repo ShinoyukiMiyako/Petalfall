@@ -108,6 +108,13 @@ describe("视觉隐藏只用全局类", () => {
    */
   const LIBRARY = "pages/library/library.module.css";
   const LIBRARY_KEPT = /@container\s*\(width < \d+px\)\s*\{\s*\.stats > li:nth-child\(n \+ 4\)\s*\{[^}]*\}\s*\}/;
+  /** 通知在弹窗旁收成窄条时，标题与正文看不见但照常播报：同样是容器查询里的条件规则，套不了类名。 */
+  const TOAST = "ui/Toast.module.css";
+  const TOAST_KEPT = /\.toast \.title,\s*\.toast \.body\s*\{[^}]*\}/;
+  const KEPT = new Map([
+    [LIBRARY, LIBRARY_KEPT],
+    [TOAST, TOAST_KEPT],
+  ]);
 
   it("判据认得出两种写法：全局类本身那份、旧式的 clip: rect", () => {
     expect(hidesVisually(read("./base.css"))).toBe(true);
@@ -116,16 +123,17 @@ describe("视觉隐藏只用全局类", () => {
     expect(hidesVisually(".a {\n  background-clip: padding-box;\n  clip-path: inset(0 round 8px);\n}")).toBe(false);
   });
 
-  it("除实例库那条照抄的容器查询外，任何模块样式都不自写视觉隐藏：只给读屏、不占位的元素一律用 sk-sr-only", () => {
+  it("除登记过的容器查询外，任何模块样式都不自写视觉隐藏：只给读屏、不占位的元素一律用 sk-sr-only", () => {
     const modules = readdirSync(new URL("../", import.meta.url), { recursive: true, encoding: "utf8" })
       .map((path) => path.replace(/\\/g, "/"))
       .filter((path) => path.endsWith(".module.css"));
     expect(modules).toEqual(expect.arrayContaining([LIBRARY, "ui/LabelSlot.module.css", "shell/DownloadPeek.module.css"]));
     const offenders = modules.filter((path) => {
       const css = read(`../${path}`);
-      if (path !== LIBRARY) return hidesVisually(css);
-      if (!LIBRARY_KEPT.test(css)) throw new Error(`${LIBRARY} 里没有按卡宽收起第四项的容器查询了，例外跟着改`);
-      return hidesVisually(css.replace(LIBRARY_KEPT, ""));
+      const kept = KEPT.get(path);
+      if (kept === undefined) return hidesVisually(css);
+      if (!kept.test(css)) throw new Error(`${path} 里没有登记的那条容器查询了，例外跟着改`);
+      return hidesVisually(css.replace(kept, ""));
     });
     expect(offenders).toEqual([]);
   });
