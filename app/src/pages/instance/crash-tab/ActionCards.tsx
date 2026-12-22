@@ -163,7 +163,7 @@ const ROW_SKELETON_LIMIT = 6;
  * 一键尝试的骨架画几行：按线索类别推，同类只出一行，显卡驱动与本地崩溃共用一行处理办法、能改用 OpenGL 时再多一行，
  * 手动崩溃与本机连接没有可做的，末尾恒有「对照完整日志」。个别类别要看已装 Mod 才知道出不出行，这里按出算，差的一两行由让位接住。
  */
-function fixSkeletonRows(report: CrashReportDto, mcVersion: string | null): number {
+export function fixSkeletonRows(report: CrashReportDto, mcVersion: string | null): number {
   const kinds = new Set<string>(offersOpengl(report, mcVersion) ? ["use_opengl"] : []);
   for (const clue of report.diagnoses) {
     if (clue.category === "manual_debug_crash" || clue.category === "loopback_unavailable") continue;

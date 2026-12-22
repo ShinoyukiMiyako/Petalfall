@@ -8,6 +8,7 @@ import type { CrashClueDto, CrashReportDto, HistoryEvent, InstalledMod, UpdateCa
 import { applyPhase, sessionLaunched, startSession } from "../../state/session";
 import { newTask } from "../../state/tasks";
 import { LOGS_COPY, MODS_COPY, OVERVIEW_COPY } from "./copy";
+import { fixSkeletonRows } from "./crash-tab/ActionCards";
 import {
   adjustModSort,
   autoJavaPick,
@@ -15,7 +16,6 @@ import {
   batchLockAvailability,
   batchRemovalRelations,
   crashFixes,
-  crashFixRowEstimate,
   crashRanAfter,
   crashFixKey,
   creationFinished,
@@ -1262,22 +1262,26 @@ describe("一键尝试：每个诊断类别都有落点", () => {
 describe("一键尝试的骨架行数", () => {
   it.each(CRASH_CATEGORIES)("%s 单独出现时：不比推出来的行少，不出行的类别只留对照完整日志", (category) => {
     const one = report([clue(category)]);
-    const fixes = crashFixes(one, ctx()).length;
-    expect(crashFixRowEstimate(one)).toBeGreaterThanOrEqual(fixes);
-    expect(crashFixRowEstimate(one)).toBe(category === "manual_debug_crash" || category === "loopback_unavailable" ? 1 : 2);
+    expect(fixSkeletonRows(one, null)).toBeGreaterThanOrEqual(crashFixes(one, ctx({ mcVersion: null })).length);
+    expect(fixSkeletonRows(one, null)).toBe(category === "manual_debug_crash" || category === "loopback_unavailable" ? 1 : 2);
   });
 
   it("同一类别只算一行，显卡驱动、Intel 显卡驱动与本地崩溃共用一行，末尾恒有对照完整日志", () => {
-    expect(crashFixRowEstimate(report([]))).toBe(1);
-    expect(crashFixRowEstimate(report([clue("out_of_memory"), clue("out_of_memory")]))).toBe(2);
-    expect(crashFixRowEstimate(report([clue("graphics_driver"), clue("intel_graphics_driver"), clue("native_crash")]))).toBe(2);
-    expect(crashFixRowEstimate(report([clue("out_of_memory"), clue("manual_debug_crash"), clue("native_crash"), clue("mixin_failure")]))).toBe(4);
-    expect(crashFixRowEstimate(report(CRASH_CATEGORIES.map((c) => clue(c))))).toBe(CRASH_CATEGORIES.length - 2 - 2 + 1);
+    expect(fixSkeletonRows(report([]), null)).toBe(1);
+    expect(fixSkeletonRows(report([clue("out_of_memory"), clue("out_of_memory")]), null)).toBe(2);
+    expect(fixSkeletonRows(report([clue("graphics_driver"), clue("intel_graphics_driver"), clue("native_crash")]), null)).toBe(2);
+    expect(fixSkeletonRows(report([clue("out_of_memory"), clue("manual_debug_crash"), clue("native_crash"), clue("mixin_failure")]), null)).toBe(4);
   });
 
-  it("不认识的类别抛错，不按出行或不出行猜", () => {
-    const stray = "cosmic_ray" as unknown as CrashClueDto["category"];
-    expect(() => crashFixRowEstimate(report([clue(stray)]))).toThrow("未知的崩溃诊断类别：cosmic_ray");
+  it("能改用 OpenGL 时多一行，与推出来的一样多；本地崩溃不多", () => {
+    const graphics = report([clue("graphics_driver"), clue("intel_graphics_driver")]);
+    expect(fixSkeletonRows(graphics, "26.4")).toBe(3);
+    expect(crashFixes(graphics, ctx({ mcVersion: "26.4" }))).toHaveLength(3);
+    expect(fixSkeletonRows(report([clue("native_crash")]), "26.4")).toBe(2);
+  });
+
+  it("线索再多也最多画六行", () => {
+    expect(fixSkeletonRows(report(CRASH_CATEGORIES.map((c) => clue(c))), "26.4")).toBe(6);
   });
 });
 
@@ -1551,9 +1555,9 @@ describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () =
 describe("一键尝试：改用 OpenGL", () => {
   const kinds = (diagnoses: CrashClueDto[], mcVersion: string | null) => crashFixes(report(diagnoses), ctx({ mcVersion })).map((f) => f.kind);
 
-  it.each(["graphics_driver", "intel_graphics_driver"] as const)("%s：26.3 起排在处理办法前面，更早的版本与读不出版本的不出", (category) => {
-    expect(kinds([clue(category)], "26.4")).toEqual(["use_opengl", "driver_steps", "compare_log"]);
-    expect(kinds([clue(category)], "26.2")).toEqual(["driver_steps", "compare_log"]);
+  it.each(["graphics_driver", "intel_graphics_driver"] as const)("%s：26.2 起排在处理办法前面，更早的版本与读不出版本的不出", (category) => {
+    expect(kinds([clue(category)], "26.2")).toEqual(["use_opengl", "driver_steps", "compare_log"]);
+    expect(kinds([clue(category)], "26.1.2")).toEqual(["driver_steps", "compare_log"]);
     expect(kinds([clue(category)], null)).toEqual(["driver_steps", "compare_log"]);
   });
 

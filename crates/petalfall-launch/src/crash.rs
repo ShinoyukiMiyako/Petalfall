@@ -137,8 +137,10 @@ const JVM_ARG_REJECTED: &str = r"(?i)^(?:unrecognized option: \S+|error: could n
 /// Intel 的 OpenGL 驱动（ig4icd64、ig75icd64、ig9icd64、igxelpicd64 等）与 Vulkan 驱动（igvk64）出现在原生调用栈帧行里。
 const INTEL_DRIVER_FRAME: &str = r"(?i)^\s*#?\s*C\s+\[(ig(?:[0-9a-z]{0,8}icd|vk)(?:32|64)\.dll)\+";
 
-/// AMD 的 Vulkan 驱动出现在原生调用栈帧行里。
-const AMD_VULKAN_FRAME: &str = r"(?i)^\s*#?\s*C\s+\[(amdvlk(?:32|64)\.dll)\+";
+/// NVIDIA 与 AMD 的驱动出现在原生调用栈帧行里：NVIDIA 的 OpenGL 与 Vulkan 共用 nvoglv64；AMD 的 OpenGL 是 atio6axx
+/// （32 位为 atioglxx），Vulkan 是 amdvlk64。
+const NVIDIA_AMD_DRIVER_FRAME: &str =
+    r"(?i)^\s*#?\s*C\s+\[((?:nvoglv(?:32|64)|atio6axx|atioglxx|amdvlk(?:32|64))\.dll)\+";
 
 const RULES: &[Rule] = &[
     Rule {
@@ -316,7 +318,7 @@ const RULES: &[Rule] = &[
         regex: Some(INTEL_DRIVER_FRAME),
         extract: Some(INTEL_DRIVER_FRAME),
         summary: "Intel 集成显卡驱动出错",
-        advice: "请更新 Intel 显卡驱动，并尝试让游戏改用独立显卡运行。Minecraft 26.3 及以上版本请先将图形 API 改为 OpenGL（options.txt 中的 preferredGraphicsBackend:\"opengl\"）。",
+        advice: "请更新 Intel 显卡驱动，并尝试让游戏改用独立显卡运行。Minecraft 26.2 及以上版本请先将图形 API 改为 OpenGL（options.txt 中的 preferredGraphicsBackend:\"opengl\"）。",
     },
     Rule {
         category: CrashCategory::GraphicsDriver,
@@ -327,10 +329,10 @@ const RULES: &[Rule] = &[
             "wgl: the driver does not appear to support opengl",
             "could not create context",
         ],
-        regex: Some(AMD_VULKAN_FRAME),
-        extract: Some(AMD_VULKAN_FRAME),
+        regex: Some(NVIDIA_AMD_DRIVER_FRAME),
+        extract: Some(NVIDIA_AMD_DRIVER_FRAME),
         summary: "显卡驱动或图形 API 支持异常",
-        advice: "请更新显卡驱动，并确认游戏使用独立显卡运行。过旧的显卡可尝试安装 OpenGL 兼容运行库。Minecraft 26.3 及以上版本请先将图形 API 改为 OpenGL（options.txt 中的 preferredGraphicsBackend:\"opengl\"）。",
+        advice: "请更新显卡驱动，并确认游戏使用独立显卡运行。过旧的显卡可尝试安装 OpenGL 兼容运行库。Minecraft 26.2 及以上版本请先将图形 API 改为 OpenGL（options.txt 中的 preferredGraphicsBackend:\"opengl\"）。",
     },
     Rule {
         category: CrashCategory::CorruptedJar,
@@ -1939,34 +1941,53 @@ More details:\n\
         for other in [
             "0x00007ffb49000000 - 0x00007ffb4a9f6000 \tC:\\WINDOWS\\System32\\DriverStore\\FileRepository\\iigd_dch.inf_amd64_f1c2\\ig9icd64.dll",
             "0x00007ffb49000000 - 0x00007ffb4a9f6000 \tC:\\WINDOWS\\System32\\DriverStore\\FileRepository\\iigd_dch.inf_amd64_f1c2\\igvk64.dll",
-            "# C  [nvoglv64.dll+0xe1d8b5]",
+            "# C  [nvwgf2umx.dll+0xe1d8b5]",
             "# C  [amdvlk64.dll+0x5d210]",
         ] {
             assert_absent(other, CrashCategory::IntelGraphicsDriver);
         }
     }
 
-    /// 帧行点得出是 AMD 的 Vulkan 驱动时归显卡驱动并带上文件名；没有帧行、只是窗口建不起来时没有文件名可带。
+    /// 帧行点得出是 NVIDIA 或 AMD 的驱动时归显卡驱动并带上文件名；没有帧行、只是窗口建不起来时没有文件名可带。
     #[test]
-    fn amd_vulkan_driver_frame_is_a_graphics_driver_clue() {
-        let frame = find("# C  [amdvlk64.dll+0x5d210]", CrashCategory::GraphicsDriver);
-        assert_eq!(frame.detail.as_deref(), Some("amdvlk64.dll"));
-        assert!(
-            frame.advice.contains(
-                "将图形 API 改为 OpenGL（options.txt 中的 preferredGraphicsBackend:\"opengl\"）"
-            ),
-            "{}",
-            frame.advice
-        );
+    fn nvidia_and_amd_driver_frames_are_graphics_driver_clues() {
+        for (line, file) in [
+            ("# C  [nvoglv64.dll+0xe1d8b5]", "nvoglv64.dll"),
+            ("C  [nvoglv32.dll+0x8f1a40]", "nvoglv32.dll"),
+            ("# C  [atio6axx.dll+0x1b2c3d]", "atio6axx.dll"),
+            ("C  [atioglxx.dll+0x2a10f0]", "atioglxx.dll"),
+            ("# C  [amdvlk64.dll+0x5d210]", "amdvlk64.dll"),
+        ] {
+            let log = format!(
+                "{line}\n#  EXCEPTION_ACCESS_VIOLATION (0xc0000005) at pc=0x1, pid=1, tid=2"
+            );
+            let diags = analyze(&log, Some(1));
+            assert_eq!(diags.len(), 1, "{diags:?}");
+            assert_eq!(diags[0].category, CrashCategory::GraphicsDriver, "{line}");
+            assert_eq!(diags[0].detail.as_deref(), Some(file));
+            assert!(
+                diags[0].advice.contains(
+                    "Minecraft 26.2 及以上版本请先将图形 API 改为 OpenGL（options.txt 中的 preferredGraphicsBackend:\"opengl\"）"
+                ),
+                "{}",
+                diags[0].advice
+            );
+        }
         let window = find(
             "java.lang.IllegalStateException: Failed to create window",
             CrashCategory::GraphicsDriver,
         );
         assert_eq!(window.detail, None);
-        assert_absent(
+
+        // Dynamic libraries 段只说明 dll 被加载过；NVIDIA 的 Direct3D 驱动不参与游戏渲染。
+        for other in [
+            "0x00007ffb49000000 - 0x00007ffb4a9f6000 \tC:\\WINDOWS\\System32\\DriverStore\\FileRepository\\nv_dispi.inf_amd64_3c4d\\nvoglv64.dll",
+            "0x00007ffb49000000 - 0x00007ffb4a9f6000 \tC:\\WINDOWS\\System32\\DriverStore\\FileRepository\\u0400000.inf_amd64_1a2b\\B400000\\atio6axx.dll",
             "0x00007ffb49000000 - 0x00007ffb4a9f6000 \tC:\\WINDOWS\\System32\\DriverStore\\FileRepository\\u0400000.inf_amd64_1a2b\\B400000\\amdvlk64.dll",
-            CrashCategory::GraphicsDriver,
-        );
+            "# C  [nvwgf2umx.dll+0xe1d8b5]",
+        ] {
+            assert_absent(other, CrashCategory::GraphicsDriver);
+        }
     }
 
     #[test]
