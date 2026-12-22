@@ -1228,26 +1228,31 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 
 ### 存档备份
 
-备份放在游戏目录的元数据区（路径见「磁盘布局」），不放进实例目录：删除实例、重装启动器都不会带走备份，而且与存档同盘。`petalfall-instance` 的 `world_backup` 只做文件操作，`petalfall-core` 的 `world_backup.rs` 负责解析存档归属、进程内排队、进度与取消。快照之间共享两把锁：按存档备份目录的锁在整个备份、恢复、导出、删除期间持有，备份根的锁在清单读改写与清理期间持有。从别处找回要同时持来源与目标两个存档备份目录的锁，按路径排序后再拿，两次找回互以对方为来源时不会互等。不隔离的实例共用同一份存档，靠它们排队，等锁期间响应取消。
+备份放在游戏目录的元数据区（路径见「磁盘布局」），不放进实例目录：删除实例、重装启动器都不会带走备份，而且与存档同盘。`petalfall-instance` 的 `world_backup` 只做文件操作，`petalfall-core` 的 `world_backup.rs` 负责解析存档归属、进程内排队、进度与取消。快照之间共享两把锁：按存档备份目录的锁在整个备份、恢复、导出、删除期间持有，备份根的锁在清单读改写与清理期间持有。导出已有的备份（`export_world_backup_archive`）只在核对清单、打开压缩包时持有这两把锁，复制期间都不占：复制到慢盘要几分钟，不能让同一游戏目录里的其他备份一直等着；期间这份备份被删除或清理，导出的仍是完整内容。从别处找回要同时持来源与目标两个存档备份目录的锁，按路径排序后再拿，两次找回互以对方为来源时不会互等。不隔离的实例共用同一份存档，靠它们排队，等锁期间响应取消。
 
 | 命令 | 长任务 | 占用 | 说明 |
 | --- | --- | --- | --- |
 | `backup_world` | 是 | `backing_up` | 手动备份 `saves/<world>`，出参 `{ backup, pruned }` |
 | `list_world_backups` | 否 | 不占 | 新的在前；存档文件夹已经不在也照常列出；`scope` 为 `instance` 或 `shared` |
+| `list_all_world_backups` | 否 | 不占 | 当前游戏目录下全部来源的备份，不要求有可用的实例；出参 `{ backups_dir, worlds, unreadable }`，按最近一份备份从新到旧，同名存档按来源分开。每项带 `source`（形状同 `list_recoverable_worlds`）、`source_exists`（来源实例此刻在不在实例库里，共用存档恒为真）与备份表；清单无法解析的存档目录记进 `unreadable` |
+| `open_world_backups_dir` | 否 | 不占 | 打开当前游戏目录的备份根，缺了就建出来；不收路径，系统打不开报 `open_failed` |
 | `list_recoverable_worlds` | 否 | 不占 | 实例能找回的存档：它那份存档里文件夹已经不在的（`missing`）在前，其余实例（含已删除的，`instance_deleted`）与共用存档的在后，两组各按最近一份备份从新到旧；每项带 `source`（`{ scope: "instance", id }` 或 `{ scope: "shared" }`）与备份表。清单无法解析的存档目录记进 `unreadable`，不拦住其余的 |
 | `restore_world_backup` | 是 | `backing_up` | 用一份备份替换现在的存档，出参 `{ world, previous_in_recycle_bin }`。带可选的 `source`（照抄 `list_recoverable_worlds` 的来源）时改为找回：`world` 与 `file` 指来源名下的那份备份，恢复成实例 `id` 的新存档，从不替换已有的存档；已有同名存档文件夹时按游戏的写法另起「world (1)」，出参的 `world` 是实际的文件夹名。来源是别的隔离实例时另以 `modifying` 占住它，挡开它的改名、删除与移动，不挡它的游戏 |
-| `delete_world_backup` | 否 | 不占 | zip 移入回收站再从清单摘掉；只碰备份区，与同一存档的备份、恢复由门面排队 |
+| `delete_world_backup` | 否 | `modifying` | zip 移入回收站再从清单摘掉；只碰备份区，与同一存档的备份、恢复由门面排队 |
+| `delete_source_world_backup` | 否 | 来源实例 `modifying`，共用存档不占 | 按来源（`source`、`world`、`file`）删除一份备份，做法同 `delete_world_backup`；来源实例已删除也能删，照样占住它的名字 |
 | `export_world` | 是 | `backing_up` | 打包到系统保存对话框选的 `.zip`，已存在则覆盖；出参 `{ path, size_bytes }`，写成的路径记进 `ExportedFiles`，「打开所在文件夹」才放行 |
+| `export_world_backup_archive` | 是 | 来源实例 `modifying`，共用存档不占 | 把一份已有的备份原样复制到系统保存对话框选的 `.zip`，已存在则覆盖；入参 `taskId`、`gameDir`、`source`、`world`、`file`、`destination`，出参 `{ path, size_bytes }`，写成的路径同样记进 `ExportedFiles`。不读存档，来源实例已删除或游戏开着都能导出；先写同目录的临时文件，写完才换上，取消或失败时删掉临时文件，原有的文件不变。`destination` 落在备份区里报 `invalid_argument`（`reason` 为 `dest_inside_world`） |
 
-三个长任务开头相同（`begin_world_task`）：占住 `backing_up`，查共用存档有没有被别的实例的游戏占着，恢复还要查有没有导出整合包在读存档，最后登记任务。被拒的调用不占任务 id。
+`backup_world`、`restore_world_backup` 与 `export_world` 开头相同（`begin_world_task`）：占住 `backing_up`，查共用存档有没有被别的实例的游戏占着，恢复还要查有没有导出整合包在读存档，最后登记任务。被拒的调用不占任务 id。
 
 - 打包：一层存档文件夹加其内容，deflate 压缩，跳过 `session.lock`（游戏持有排他锁，读不出来，恢复后游戏也会重建）。存档里有符号链接、目录联接或名字不是合法 Unicode 的项（存档文件夹自己的名字也算）时拒绝打包，报 `world_entry_unpackable`（`rule` 分别为 `symlink`、`not_unicode`），什么都不写；写 zip 失败（包括 zip 库自己报的错）按读写失败报，不报 `world_backup_corrupt`。备份先写 `.part`，打包前先确认清单读得懂，打完记不进清单时删掉刚打好的 zip 再报错。存档是否被游戏打开靠试拿 `session.lock` 的排他锁判断（`world_in_use`）：1.16 起游戏持有这把锁，更早的版本探测不到，靠实例互斥兜底。
 - 恢复：先把条目全部校验一遍（越界、绝对路径、盘符、符号链接、以点或空格结尾或含 Windows 不允许字符的名字、这台机器的系统会当成设备的名字、多个顶层目录都拒绝，报 `world_backup_corrupt`；设备名问系统而不按写死的名单，较新的 Windows 11 上 aux.lua、con.txt 都是普通文件），解到同级临时目录 `<saves>/<存档>.petalfall-restore`，确认 level.dat 读得出，再把现在的存档交给回收站，最后改名就位。取消或失败时现在的存档原样不动。原存档已进回收站、改名失败时报 `world_restore_incomplete`，临时目录保留。
 - 自动备份：`world_backup.auto` 开着时，游戏退出后监控任务经 `ChainGuard::into_backup` 把实例的 `running` 原地转成 `backing_up`（基底当即放开），从会话表放开这一局，推 `petalfall://game-exit`，再备份这一局进过的存档（level.dat 修改时刻晚于会话开始，`auto_backup_after_session`），做完才放开实例，推 `petalfall://world-backup`。备份由监控任务在落樱进程里做，所以「游戏启动后」选了关闭落樱、且进程已退出时不会发生（有进行中的任务时关闭降级为最小化，那一局仍会备份，前端按不会算：说少了只是多一句提醒，说多了玩家就没了备份；判定数的是全部活动任务，打包、备份这类本地任务也算）；前端用 `domain/rules.ts` 的 `autoBackupOutcome` 区分 `runs` / `off` / `skipped`，设置页与存档页的说法都按它分支。这条事件每局都推，没进过存档时两个列表都空：前端靠它知道实例已放开。自动备份不是前端发起的任务，不挂取消令牌。单个存档失败只进 `failed`，整场没能开始时 `world` 为 `*`，都记 error 日志。
 - 保留策略（`plan_prune`）：只在自动备份开着时清理，只删自动备份。先按每个存档留最新的 `keep_per_world` 份，全部备份（含手动）总量仍超过 `max_total_gb` 时，按时间从旧到新继续删自动备份，直到不超或没有可删的。刚写成的那一份不删。清理失败只发一条告警，下次再试。`update_config` 收 `worldBackup` 时校验 `keep_per_world` 为 1 到 50、`max_total_gb` 为 1 到 1000，超出报 `invalid_argument`（`detail` 为 `{ field, value }`）。
 - 改名与删除：隔离实例改名时 `instances/<旧名>` 并进 `instances/<新名>`（`merge_scope_dir`，撞名时毫秒加 1），共用存档的备份不动。没挪成报 `world_backups_not_moved`。删除实例不删备份，`preview_instance_deletion` 带上 `backups_dir` 与 `backup_count`；这些备份之后经 `list_recoverable_worlds` 列给别的实例，可以找回。
+- 备份路径里的链接（`check_backup_path`）：`.petalfall` 与 `.petalfall/backups` 可以是目录联接，玩家会这样把备份挪到别的盘；联接指向的位置不存在（那块盘没接上）时，`list_all_world_backups`、`open_world_backups_dir`、删除备份与导出已有的备份都按读写失败报，不当成没有备份。备份根以下的各级文件夹、清单与 zip 有一处是联接或符号链接，删除与导出已有的备份就拒绝，同样按读写失败报。
 
-前端的任务类型是 `world_backup`（备份与导出存档）与 `world_restore`。
+设置页的「管理全部备份…」弹窗（`pages/settings/sections/GlobalBackupsModal.tsx`）列出 `list_all_world_backups` 的结果，导出与删除走 `export_world_backup_archive`、`delete_source_world_backup`，恢复走带 `source` 的 `restore_world_backup`。前端的任务类型是 `world_backup`（备份存档、导出存档与导出已有的备份）与 `world_restore`。
 
 ### 存档的导入、复制、改名与移到回收站
 
@@ -1282,7 +1287,7 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 | `set_screenshot_as_cover` | 否 | `modifying` | 走 `import_cover_image` 的背景位 |
 | `trash_screenshots` | 否 | `modifying` | 移至回收站，返回实际移走的张数，已经不在的跳过；文件名有一个不合规就什么都不动 |
 
-列截图时把每张登记给材质协议：键是 `sha1(路径、大小、修改时刻)`，文件改过键就跟着变，缓存不会给出旧图。`/shot/<键>` 原样给文件；`/shot-thumb/<键>` 给长边 480 的 JPEG，第一次取时生成：PNG 逐行解码、边解边按面积平均缩小，不整幅解码，也不受卡面图片 8192 像素的边长上限；JPEG 用 `jpeg-decoder` 在解码时就按 1/2、1/4、1/8 缩小（取长边仍不短于 480 的最小一档），再按面积平均缩到位，同样不受边长上限，只看解码要的内存：各分量平面与输出按缩小后的尺寸、渐进式另加原尺寸的系数，合计不超过卡面图片导入的 256 MiB，无损 JPEG 不支持；这样解不了的 JPEG（文件截断或缺结尾标记，`jpeg-decoder` 读到末尾即报错；估出的内存超限）退回 image 整幅解码，限额同卡面图片的导入，截断的部分由 image 的解码器补齐；隔行扫描的 PNG 整幅解码，限额同卡面图片的导入。缓存在数据目录的 `cache/shots/`，同时现做的张数取核数的一半、限在 1 到 4。启动时与远程缩略图一样清理：30 天没取过的删掉，总量超过 256 MB 时从最久没用的删起。文件头的尺寸并行读，读过的随登记表留在内存里。前端按 `content:<id>:shots` 缓存列表，游戏退出时随实例内容一起失效，打开截图窗口时重读一次；网格是虚拟列表，缩略图在视口附近停够 150 ms 才取，快速滚过的格子不排进生成的队列，格子卸载时没取完的请求随之中止。
+列截图时把每张登记给材质协议：键是 `sha1(路径、大小、修改时刻)`，文件改过键就跟着变，缓存不会给出旧图。`/shot/<键>` 原样给文件；`/shot-thumb/<键>` 给长边 480 的 JPEG，第一次取时生成：PNG 逐行解码、边解边按面积平均缩小，不整幅解码，也不受卡面图片 8192 像素的边长上限；JPEG 用 `jpeg-decoder` 在解码时就按 1/2、1/4、1/8 缩小（取长边仍不短于 480 的最小一档），再按面积平均缩到位，同样不受边长上限，只看解码要的内存：各分量平面与输出按缩小后的尺寸、渐进式另加原尺寸的系数，合计不超过卡面图片导入的 256 MiB，无损 JPEG 不支持；这样解不了的 JPEG（文件截断或缺结尾标记，`jpeg-decoder` 读到末尾即报错；估出的内存超限）退回 image 整幅解码，限额同卡面图片的导入，截断的部分由 image 的解码器补齐；隔行扫描的 PNG 整幅解码，限额同卡面图片的导入。缓存在数据目录的 `cache/shots/`，同时现做的张数取核数的一半、限在 1 到 4。启动时与远程缩略图一样清理：30 天没取过的删掉，总量超过 256 MB 时从最久没用的删起。文件头的尺寸并行读，读过的随登记表留在内存里。前端按 `content:<id>:shots` 缓存列表，游戏退出时随实例内容一起失效，打开截图窗口时重读一次；网格是虚拟列表，缩略图在视口附近停够 150 ms 才取，快速滚过的格子不排进生成的队列，格子卸载时没取完的请求随之中止。截图窗口标题行右侧的「选择」进入多选、「完成」退出，直接勾选缩略图上的复选框同样进入多选；批量移至回收站成功后自动退出多选。
 
 ### 资源库
 
@@ -1311,7 +1316,7 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 
 共用截图文件夹由截图页签的「隔离实例共用截图文件夹」开关控制（`shared_screenshots`，默认关），只对隔离的实例、只在 Windows 上起作用，每个实例下次启动时生效：
 
-- 开着时，启动在建好工作目录之后、启动前命令之前，把实例的 `screenshots` 换成指向 `<游戏目录>\screenshots` 的目录联接（`launch/screenshots.rs`）。实例里已有的截图先移进共用文件夹，重名的加「 (1)」，不覆盖。`<游戏目录>\screenshots` 自己可以是玩家联到别处的联接，实例的联接仍指向它这一层。
+- 开着时，启动在建好工作目录之后、启动前命令之前，把实例的 `screenshots` 换成指向 `<游戏目录>\screenshots` 的目录联接（`launch/screenshots.rs`）。实例里已有的截图先移进共用文件夹，重名的加「 (1)」，不覆盖。`<游戏目录>\screenshots` 自己可以是玩家联到别处的联接，实例的联接仍指向它这一层；它联到别的盘时，移进去改为复制后删除原件。
 - 建不成（盘不支持联接、截图文件夹里有链接等）不拦启动，截图仍留在实例自己的文件夹：会话日志记一条带原因的提醒，`launch_game` 的出参带 `screenshots_not_shared`，前端据此弹通知。
 - 关掉后，下次启动时解除指向本游戏目录 `screenshots` 或目标已不存在的联接，已移过去的截图不移回来；玩家自己联到别处的不动。
 - 这个联接只是本机布局，每次启动按开关重建。复制与移动实例按联接里记的路径认出它（`screenshots.rs` 的 `is_shared_screenshots_link`），不算拦截项，也不带走：同卷移动提交时先把它收进旧目录，失败或中断回滚时放回。指向别处的联接照旧拦下。按实例目录删除、清理或盘点文件的代码不能顺着它走，另一头是所有实例的截图。
