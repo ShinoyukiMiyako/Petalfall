@@ -359,6 +359,7 @@ export function createInstanceActions(store: StoreRuntime) {
         return instanceSettingsFromDto(await instancesIpc.setInstanceSettings(id, instanceSettingsToDto({ ...current, ...patch })));
       });
       invalidateResources(`settings:${id}`);
+      if ("isolation" in patch) store.instances.workingDirsChanged([id]);
       if (LISTED_INSTANCE_SETTINGS.some((key) => key in patch)) await store.fetchInstances();
       return saved;
     },

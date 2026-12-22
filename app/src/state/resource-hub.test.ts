@@ -52,7 +52,105 @@ function stale(keys: readonly string[]): string[] {
   return keys.filter((key) => resources.snapshot(key).status !== "ready");
 }
 
+/** 正开着的页面：订阅这些键，返回值给出至今重取过至少一次的那几个（不算首次读取）。 */
+async function watching(keys: readonly string[]): Promise<() => string[]> {
+  const reads = new Map(keys.map((key) => [key, 0]));
+  for (const key of keys) {
+    resources.subscribe(
+      key,
+      async () => {
+        reads.set(key, (reads.get(key) as number) + 1);
+        return reads.get(key);
+      },
+      () => undefined,
+    );
+  }
+  await settle();
+  expect([...reads.values()]).toEqual(keys.map(() => 1));
+  return () => keys.filter((key) => (reads.get(key) as number) > 1);
+}
+
+/** 实例里随工作目录换掉的各份数据。 */
+const workingDirKeys = (id: string): string[] => [`content:${id}`, `content:${id}:packs`, screenshotsKey(id), `mods:${id}`, `mod-updates:${id}`, `pack-updates:${id}`, `memory-advice:${id}`, `game-settings-backup:${id}`, `world-backups:${id}:w1`];
+
+const INSTANCE_SETTINGS = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false, window_follows_global: null };
+
+describe("工作目录换了，正开着的页面重新读", () => {
+  const all = [...workingDirKeys("生存"), ...workingDirKeys("创造"), "match:modrinth:sodium", "installed-sources", ...HUB];
+  const survivalOnly = [...workingDirKeys("生存"), "match:modrinth:sodium", "installed-sources", ...HUB];
+
+  it("在实例设置里直接改版本隔离：这个实例的各份与资源库重读，别的实例不动", async () => {
+    ipc.overrides.set("get_instance_settings", () => INSTANCE_SETTINGS);
+    ipc.overrides.set("set_instance_settings", (args) => args.settings);
+    const refetched = await watching(all);
+    await store.actions.updateInstanceSettings("生存", { isolation: "disabled" });
+    await settle();
+    expect(refetched()).toEqual(survivalOnly);
+  });
+
+  it("改别的实例设置不重读", async () => {
+    ipc.overrides.set("get_instance_settings", () => INSTANCE_SETTINGS);
+    ipc.overrides.set("set_instance_settings", (args) => args.settings);
+    const refetched = await watching(all);
+    await store.actions.updateInstanceSettings("生存", { memoryMb: 4096 });
+    await settle();
+    expect(refetched()).toEqual([]);
+  });
+
+  it("经任务切换版本隔离：Mod 一族同样重读", async () => {
+    ipc.overrides.set("switch_isolation", () => ({ folders: [] }));
+    const refetched = await watching(all);
+    await store.actions.switchIsolation("生存", "enabled", [], true);
+    await settle();
+    expect(store.getState().tasks.map((t) => t.status)).toEqual(["done"]);
+    expect(refetched()).toEqual(survivalOnly);
+  });
+
+  it("改全局隔离档位：只有跟随全局的实例重读，实例列表重扫出新的隔离生效值", async () => {
+    instances = [instanceDto("生存", { isolated: true }), instanceDto("创造", { isolated: true, isolation: "enabled" })];
+    await store.actions.refreshInstances();
+    ipc.overrides.set("update_config", () => {
+      instances = instances.map((i) => (i.id === "生存" ? { ...i, isolated: false } : i));
+      return null;
+    });
+    const refetched = await watching(all);
+    await store.actions.updateSettings({ isolationPolicy: "disabled" });
+    await settle();
+    expect(refetched()).toEqual(survivalOnly);
+    expect(store.getState().instances.map((i) => [i.id, i.isolated])).toEqual([
+      ["生存", false],
+      ["创造", true],
+    ]);
+  });
+
+  it("没有实例跟随全局时改档位，什么都不重读", async () => {
+    instances = instances.map((i) => ({ ...i, isolation: "enabled" }));
+    await store.actions.refreshInstances();
+    ipc.overrides.set("update_config", () => null);
+    const refetched = await watching(all);
+    await store.actions.updateSettings({ isolationPolicy: "disabled" });
+    await settle();
+    expect(refetched()).toEqual([]);
+  });
+
+  it("应用其他启动器的版本设置：写进去的实例重读", async () => {
+    ipc.overrides.set("apply_launcher_settings", () => ({ applied: ["生存"] }));
+    const refetched = await watching(all);
+    expect(await store.actions.applyLauncherSettings(["生存", "创造"])).toEqual(["生存"]);
+    await settle();
+    expect(refetched()).toEqual(survivalOnly);
+  });
+});
+
 describe("实例里的资源包与光影变了", () => {
+  it("移除资源包中途失败：错误照常抛出，这个实例的列表与两份包的汇总重读", async () => {
+    ipc.overrides.set("remove_pack", () => Promise.reject(new IpcError("io", "文件正被占用")));
+    const refetched = await watching(["content:生存:packs", "pack-updates:生存", "content:创造:packs", ...HUB]);
+    await expect(store.actions.removePack("生存", "resource_pack", "faithful")).rejects.toMatchObject({ code: "io" });
+    await settle();
+    expect(refetched()).toEqual(["content:生存:packs", "pack-updates:生存", PACKS, SHADERS]);
+  });
+
   it("从发现页装好资源包：两份包的汇总重读，截图不动", async () => {
     await visited(HUB);
     ipc.overrides.set("install_resource", () => ({ resource_type: "resource_pack", world: null, file_name: "faithful.zip", replaced: [], active: false }));
@@ -196,6 +294,25 @@ it("游戏退出：这一局截的图与在游戏里改的包都要出现；正�
   for (const stop of stops) stop();
 });
 
+describe("共用截图", () => {
+  const shared = [screenshotsKey("生存"), screenshotsKey("创造")];
+
+  it("切换开关：各实例与资源库的截图重读，资源包不动", async () => {
+    ipc.overrides.set("update_config", () => null);
+    const refetched = await watching([...shared, "content:生存:packs", ...HUB]);
+    await store.actions.updateSettings({ sharedScreenshots: true });
+    await settle();
+    expect(refetched()).toEqual([...shared, SHOTS]);
+  });
+
+  it("游戏退出：接到共用文件夹的别的实例也看得到这一局的截图，一起重读", async () => {
+    const refetched = await watching(shared);
+    emit(GAME_EXIT_EVENT, { session_id: "launch-生存", version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 1_800_000 });
+    await settle();
+    expect(refetched()).toEqual(shared);
+  });
+});
+
 describe("截图移至回收站", () => {
   const shared = [screenshotsKey("生存"), screenshotsKey("创造")];
 
@@ -215,11 +332,20 @@ describe("截图移至回收站", () => {
     expect(stale([SHOTS, ...shared])).toEqual([SHOTS, ...shared]);
   });
 
-  it("实例页里移走截图：资源库的截图重读，包不动", async () => {
-    await visited(HUB);
+  it("实例页里移走截图：各实例与资源库的截图重读，包不动", async () => {
     ipc.overrides.set("trash_screenshots", () => 1);
-    expect(await trashScreenshots("生存", ["a.png"])).toBe(1);
-    expect(stale(HUB)).toEqual([SHOTS]);
+    const refetched = await watching([...shared, ...HUB]);
+    expect(await trashScreenshots("生存", ["a.png"], ["生存", "创造"])).toBe(1);
+    await settle();
+    expect(refetched()).toEqual([...shared, SHOTS]);
+  });
+
+  it("实例页里移到一半失败：错误照常抛出，各实例的列表同样重读", async () => {
+    ipc.overrides.set("trash_screenshots", () => Promise.reject(new IpcError("io", "文件正被占用")));
+    const refetched = await watching(shared);
+    await expect(trashScreenshots("生存", ["a.png", "b.png"], ["生存", "创造"])).rejects.toMatchObject({ code: "io" });
+    await settle();
+    expect(refetched()).toEqual(shared);
   });
 });
 

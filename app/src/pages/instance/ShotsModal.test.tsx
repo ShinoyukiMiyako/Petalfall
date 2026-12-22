@@ -12,6 +12,7 @@ import { ShellProvider } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider } from "../../state/launcher";
 import { resources } from "../../state/resource";
+import { screenshotsKey } from "../../state/screenshots";
 import { keydown, render, setRect, stubMatchMedia, stubResizeObserver } from "../../test/dom";
 import type { IpcArgs, IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, deferred, instanceDto, resetRecorder, settle, type Deferred } from "../../test/launcher";
@@ -353,5 +354,24 @@ describe("截图窗口：批量移至回收站", () => {
     listing.resolve(shots.map((s) => ({ ...s })));
     await flush();
     expect(focused().getAttribute("aria-label")).toBe(`查看 ${momentOf(4)} 的截图`);
+  });
+
+  it("移走后，列表里别的实例也重读截图：它们可能共用同一个截图文件夹", async () => {
+    ipc.overrides.set("list_instances", () => [instanceDto(ID), instanceDto("樱花创造")]);
+    await openModal({ kind: "view", fileName: "shot-1.png" });
+    let reads = 0;
+    const stop = resources.subscribe(
+      screenshotsKey("樱花创造"),
+      async () => (reads += 1),
+      () => undefined,
+    );
+    await flush();
+    expect(reads).toBe(1);
+
+    act(() => button("移至回收站").click());
+    await flush();
+    expect(callsOf(ipc, "trash_screenshots")).toEqual([{ id: ID, fileNames: ["shot-1.png"] }]);
+    expect(reads).toBe(2);
+    stop();
   });
 });

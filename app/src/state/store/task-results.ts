@@ -29,7 +29,6 @@ import type * as packSignedIpc from "../../ipc/pack-signed";
 import { forgetBisectOutcome } from "../crash-bisect";
 import { requestAutoFollow } from "../pack-gate";
 import { JAVA_UPDATES_RESOURCE } from "../queries/catalog";
-import { GAME_SETTINGS_BACKUP_KEY } from "../queries/game-settings";
 import { MODPACK_ADOPTABLE_RESOURCE, MODPACK_HISTORY_RESOURCE, MODPACK_VERSIONS_RESOURCE, modpackHistoryKey } from "../queries/modpack";
 import { MODPACK_UPDATE_RESOURCE } from "../queries/modpack-follow";
 import { RESOURCE_HUB_RESOURCE } from "../queries/resource-hub";
@@ -695,10 +694,7 @@ export function createTaskResults(store: StoreRuntime) {
         }
         if (meta.op === "isolate") {
           invalidateResources(`settings:${meta.instanceId}`);
-          // 换了工作目录，应用游戏设置前留的备份跟着换成新目录里的那份
-          invalidateResources(`${GAME_SETTINGS_BACKUP_KEY}:${meta.instanceId}`);
-          // 资源库按工作目录汇总截图与包
-          invalidateResources(RESOURCE_HUB_RESOURCE);
+          store.instances.workingDirsChanged([meta.instanceId]);
           const copy = TASK_TOAST.isolationSwitched(meta.names);
           store.pushToast("success", copy.title, "body" in copy ? copy.body : undefined);
           return;

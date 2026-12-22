@@ -11,7 +11,7 @@ import { COPY_FEEDBACK_MS } from "../../domain/limits";
 import { groupShotsByDay, SHOT_GAP, shotGridRows, shotTileHeight, type ShotGridRow } from "../../domain/screenshots";
 import { fade } from "../../lib/motion";
 import { useRunner } from "../../shell/useRunner";
-import { useLauncherActions } from "../../state/launcher";
+import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import { copyScreenshot, revealScreenshot, trashScreenshots, useScreenshots, type Screenshot } from "../../state/screenshots";
 import { Button } from "../../ui/Button";
 import { Checkbox } from "../../ui/Checkbox";
@@ -80,6 +80,7 @@ export function ShotsModal({
   const clearFlight = useCallback(() => setFlight(null), []);
   const run = useRunner();
   const actions = useLauncherActions();
+  const instances = useLauncherSelector((s) => s.instances);
 
   // 打开时重读一次：截图窗口开着的这段时间之外，玩家也会在资源管理器里删改截图
   const { refresh } = shots;
@@ -151,7 +152,8 @@ export function ShotsModal({
     if (trashing) return false;
     setTrashing(true);
     try {
-      const outcome = await run(() => trashScreenshots(instanceId, names), SHOTS_COPY.trashFailed);
+      const instanceIds = instances.map((i) => i.id);
+      const outcome = await run(() => trashScreenshots(instanceId, names, instanceIds), SHOTS_COPY.trashFailed);
       if (!outcome.ok) return false;
       if (outcome.value > 0) actions.toast("info", SHOTS_COPY.trashed(outcome.value));
       return true;
