@@ -322,3 +322,31 @@ async fn external_import_copies_and_common_workdir_mount_is_indivisible() {
             .exists()
     );
 }
+
+#[tokio::test]
+async fn already_mounted_instances_are_not_affected_by_mounting_elsewhere() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pf = setup(tmp.path(), true);
+    let external = tmp.path().join("p.zip");
+    put(&external, b"pack");
+    let paths = [external.display().to_string()];
+    let plan = pf
+        .import_shared_packs(PACK, &paths, &["a".into()])
+        .await
+        .unwrap();
+    assert_eq!(plan.affected_instances().collect::<Vec<_>>(), ["a"]);
+    plan.apply(Remove).await.unwrap();
+
+    let plan = pf
+        .set_shared_pack_instances(PACK, "p.zip", &["a".into(), "b".into()])
+        .await
+        .unwrap();
+    assert_eq!(plan.affected_instances().collect::<Vec<_>>(), ["b"]);
+    plan.apply(Remove).await.unwrap();
+
+    let plan = pf
+        .set_shared_pack_instances(PACK, "p.zip", &["a".into()])
+        .await
+        .unwrap();
+    assert_eq!(plan.affected_instances().collect::<Vec<_>>(), ["b"]);
+}

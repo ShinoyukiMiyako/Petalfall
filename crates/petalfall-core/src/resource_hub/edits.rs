@@ -99,14 +99,9 @@ impl PackPlan {
             .ok_or_else(|| crate::CoreError::VersionNotInstalled { id: id.to_owned() })
     }
 
-    fn selected(&mut self, ids: &[String]) -> Result<BTreeSet<PathBuf>> {
-        let mut selected = BTreeSet::new();
-        for id in ids {
-            let w = self.work(id)?.clone();
-            self.affected.extend(self.dirs[&w].iter().cloned());
-            selected.insert(w);
-        }
-        Ok(selected)
+    /// 只换算成工作目录，不算作受影响：已经挂载好、无需改动的实例可能正在运行游戏，不该拦住对其他实例的更改。
+    fn selected(&self, ids: &[String]) -> Result<BTreeSet<PathBuf>> {
+        ids.iter().map(|id| self.work(id).cloned()).collect()
     }
 
     async fn scan(&self) -> Result<Groups> {
@@ -179,6 +174,7 @@ impl PackPlan {
                 }
             }
             if !found {
+                self.affected.extend(self.dirs[work].iter().cloned());
                 self.add(
                     &pool,
                     &work.join(pack_folder(self.kind)).join(pool_name),
