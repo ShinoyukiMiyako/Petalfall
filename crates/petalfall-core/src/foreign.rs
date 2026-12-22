@@ -307,8 +307,8 @@ pub struct ForeignImportPreview {
 
 /// 把来源设置映射成落樱的取值（取整、查范围、查 Java 文件在不在）。查文件是阻塞 IO，调用方放进 spawn_blocking。
 ///
-/// 与落樱默认值相同的取值（不全屏、窗口 1280 × 720）映射为不改：写进仍是默认值的设置什么都不变，留着的话
-/// PCL、HMCL 设置迁移的预览每次都会把它列为「将写入」。
+/// 来源明确写了的窗口尺寸与不全屏一律迁移，恰好等于落樱默认值（1280 × 720、不全屏）也一样：实例的窗口可以跟随全局，
+/// 当成不改就会用上全局的尺寸或全屏，与来源不符。来源没写的才留给全局。
 pub fn map_settings(foreign: &ForeignLaunchSettings) -> MappedSettings {
     let mut ignored = foreign.ignored.clone();
 
@@ -351,8 +351,7 @@ pub fn map_settings(foreign: &ForeignLaunchSettings) -> MappedSettings {
         Some((width, height))
             if in_range(width, RESOLUTION_WIDTH) && in_range(height, RESOLUTION_HEIGHT) =>
         {
-            let resolution = Resolution { width, height };
-            (resolution != Resolution::default()).then_some(resolution)
+            Some(Resolution { width, height })
         }
         Some((width, height)) => {
             ignored.push(dropped(
@@ -384,7 +383,7 @@ pub fn map_settings(foreign: &ForeignLaunchSettings) -> MappedSettings {
         java,
         jvm_args,
         resolution,
-        fullscreen: foreign.fullscreen.filter(|&fullscreen| fullscreen),
+        fullscreen: foreign.fullscreen,
         isolation,
         description,
         ignored,
@@ -1227,21 +1226,38 @@ mod tests {
         );
     }
 
+    /// 来源写了窗口尺寸或全屏与否的，不管是不是默认值都写成实例自己的；都没写的仍跟随全局。新实例与迁移到已有
+    /// 实例两条路一致。
     #[test]
-    fn values_equal_to_defaults_map_to_no_change() {
-        let mapped = map_settings(&ForeignLaunchSettings {
-            resolution: Some((1280, 720)),
-            fullscreen: Some(false),
+    fn explicit_window_settings_become_the_instances_own_even_when_default() {
+        let own = |fullscreen| VersionSettings {
+            resolution: Resolution {
+                width: 1280,
+                height: 720,
+            },
+            fullscreen,
+            window_follows_global: Some(false),
             ..Default::default()
-        });
-        assert!(mapped.is_empty());
-        assert!(mapped.ignored.is_empty());
-
-        let mapped = map_settings(&ForeignLaunchSettings {
-            fullscreen: Some(true),
-            ..Default::default()
-        });
-        assert_eq!(mapped.fullscreen, Some(true));
+        };
+        for (resolution, fullscreen, expected) in [
+            (Some((1280, 720)), None, own(false)),
+            (None, Some(false), own(false)),
+            (Some((1280, 720)), Some(false), own(false)),
+            (None, Some(true), own(true)),
+            (None, None, VersionSettings::default()),
+        ] {
+            let mapped = map_settings(&ForeignLaunchSettings {
+                resolution,
+                fullscreen,
+                ..Default::default()
+            });
+            assert!(mapped.ignored.is_empty());
+            for only_defaults in [false, true] {
+                let mut settings = VersionSettings::default();
+                assert!(apply_mapped(&mut settings, &mapped, only_defaults).is_empty());
+                assert_eq!(settings, expected, "{resolution:?} {fullscreen:?}");
+            }
+        }
     }
 
     #[test]
