@@ -110,7 +110,7 @@ export const CRASH_PAGE_COPY = {
   enabledToast: (names) => `已啟用 ${names.join("、")}`,
   memoryDone: (mb) => `已調整為 ${formatMemory(mb)}，下次啟動時生效`,
   memoryInJvmArgsNote: "本次遊戲的最大記憶體由 JVM 參數中的 -Xmx 指定，不受記憶體設定控制",
-  memoryInGlobalArgsNote: `「設定 > ${SETTINGS_SECTION_LABEL.game}」的全域 JVM 引數中含有 -Xmx，記憶體設定不生效`,
+  memoryInGlobalArgsNote: `「設定 > ${SETTINGS_SECTION_LABEL.game}」的全域 JVM 參數中含有 -Xmx，記憶體設定不生效`,
   java64Done: "已改為自動選擇 Java，下次啟動時生效",
   java64Note: "本次使用的是 32 位元 Java，無法配置這麼多記憶體",
   jvmArgsNote: "自訂 JVM 參數位於實例設定中，請更正或刪除有誤的參數",
