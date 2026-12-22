@@ -7,7 +7,7 @@ import { stubCanvas } from "../../art/illustrations/test-canvas";
 import type { InstanceDto } from "../../ipc/instances";
 import { mockInvoke, resetMocks } from "../../ipc/mock";
 import { acquireMockInstance } from "../../ipc/mock/handlers/instances";
-import type { GlobalPackCatalogDto, GlobalPackItemDto, GlobalPackMountDto } from "../../ipc/resource-hub";
+import type { GlobalPackCatalogDto, GlobalPackItemDto, GlobalPackMountDto, GlobalScreenshotDto } from "../../ipc/resource-hub";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
@@ -113,6 +113,27 @@ describe("资源库主页面", () => {
     });
     expect(dialog()).toBeNull();
     expect(callsOf(ipc, "update_config")).toEqual([{ sharedScreenshots: true }, { sharedScreenshots: false }]);
+  });
+
+  it("截图卡只在有归属实例时另标「共用」，没有归属实例时左侧文字已写明", async () => {
+    const shot = (n: number, instanceIds: string[], shared: boolean): GlobalScreenshotDto => ({
+      key: String(n).repeat(40),
+      file_name: `${n}.png`,
+      instance_ids: instanceIds,
+      shared,
+      size_bytes: 1024,
+      modified_ms: new Date(2026, 11, 18, 19, n).getTime(),
+      width: 1920,
+      height: 1080,
+    });
+    ipc.overrides.set("list_all_screenshots", () => [shot(1, [], true), shot(2, ["甲", "乙"], true), shot(3, ["甲"], false)]);
+    mountPage("screenshots");
+    const card = (label: string) => document.querySelector(`button[aria-label="${label}"]`)?.textContent;
+    await waitForFrames(() => {
+      expect(card("1.png，共用")).toBe("共用1.png");
+    });
+    expect(card("2.png，甲 +1")).toBe("甲 +12.png共用");
+    expect(card("3.png，甲")).toBe("甲3.png");
   });
 
   it("切换到资源包页签，列出共享池与各实例条目并支持管理挂载实例弹窗", async () => {

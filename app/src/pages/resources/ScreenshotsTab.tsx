@@ -538,8 +538,9 @@ function ShotGallery({
                     <span className={styles.shotOwner}>{owner}</span>
                     <span className={styles.shotName}>{shot.fileName}</span>
                   </div>
-                  {shot.shared && (
-                    <Tag size="sm" tone="accent">
+                  {/* 没有归属实例时左侧已经写着「共用」 */}
+                  {shot.shared && shot.instanceIds.length > 0 && (
+                    <Tag size="sm" className={styles.shotShared}>
                       {GLOBAL_SHOTS_COPY.sharedBadge}
                     </Tag>
                   )}

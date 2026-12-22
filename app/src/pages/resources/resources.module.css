@@ -200,6 +200,12 @@
   white-space: nowrap;
 }
 
+/* 柔色调标签的底是给浅色卡片用的半透明色，压在底部渐变上字与底分不开：换媒体文字色，自带深色底 */
+.shotOverlay .shotShared {
+  background: var(--sk-media-ink);
+  color: var(--sk-on-media);
+}
+
 .shotQuickActions {
   position: absolute;
   top: var(--sk-space-8);
