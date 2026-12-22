@@ -38,6 +38,21 @@ describe("步骤内容区", () => {
     expect(scroll).toMatch(/scrollbar-gutter:\s*stable/);
     expect(scroll).toMatch(/margin-right:\s*calc\(-1 \* var\(--sk-scrollbar-size\)\)/);
   });
+
+  it("下面还有内容时底栏上沿渐隐：深浅跟着滚动位置走，不溢出或滚到底时为 0；不占高度、不挡点击", () => {
+    const more = declarations(".scroll::after");
+    expect(more).toMatch(/position:\s*sticky/);
+    expect(more).toMatch(/bottom:\s*0/);
+    // 高度由等量的负外边距抵消，不把刚好放得下的内容撑出滚动条
+    expect(more).toMatch(/[\s;]height:\s*var\(--sk-space-24\)/);
+    expect(more).toMatch(/margin-top:\s*calc\(-1 \* var\(--sk-space-24\)\)/);
+    expect(more).toMatch(/pointer-events:\s*none/);
+    expect(more).toMatch(/[\s;]opacity:\s*0\s*;/);
+    expect(more).toMatch(/animation-timeline:\s*scroll\(\)/);
+    // animation 简写会把时间轴重置为 auto，要写在它前面
+    expect(more.indexOf("animation:")).toBeLessThan(more.indexOf("animation-timeline:"));
+    expect(css).toMatch(/@keyframes moreBelow\s*\{\s*from\s*\{\s*opacity:\s*1;\s*\}\s*to\s*\{\s*opacity:\s*0;\s*\}\s*\}/);
+  });
 });
 
 describe("步骤里出没的块", () => {
