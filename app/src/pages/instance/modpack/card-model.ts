@@ -294,6 +294,14 @@ export function checkLineTone(line: CheckLine): CheckTone | null {
   }
 }
 
+/**
+ * 卡头下的红色提示在场时，状态行的文字省不省：未找到与检出恶意说的就是提示里那件事，不重复。重查期间也省，
+ * 「检查更新」按钮自己在转，结果多半照旧，只为这一会儿添一行会让下面的内容上下跳。其余几种提示里没写，照常显示。
+ */
+export function checkLineCovered(line: CheckLine, danger: boolean): boolean {
+  return danger && (line.kind === "missing" || line.kind === "malware" || line.kind === "checking");
+}
+
 /** 状态行换字时叠在同一格里的候选：固定的几句加上此刻这句（带版本号或后端原文）。 */
 export function checkLineOptions(line: CheckLine, platform: Platform = "modrinth"): string[] {
   const fixed = [
@@ -356,20 +364,26 @@ function takenDown(status: ModpackSyncStatusDto, check: ModpackUpdateCheckDto | 
 
 /**
  * 卡上的提示条，按优先级：未完成 > 检出恶意 > 关了版本隔离 > 当前版本被撤下 > 发布后内容被改 > 作者收起 > 其他线有更新的版本，
- * 至多取前两条。check 是卡此刻显示的那份检查结果（没有为 undefined）。
+ * 至多取前两条。检出恶意时不再出撤下：两条给的是同一套账户安全建议。check 是卡此刻显示的那份检查结果（没有为 undefined）。
  */
 export function cardNotices(status: ModpackSyncStatusDto, inst: Pick<InstanceSummary, "isolated">, check: ModpackUpdateCheckDto | undefined): CardNotice[] {
   const current = status.current;
+  const malware = check !== undefined && check.kind === "platform_malware";
   const all: (CardNotice | null)[] = [
     status.pending === null ? null : { kind: "unfinished", pending: status.pending },
-    check !== undefined && check.kind === "platform_malware" ? { kind: "platform_malware" } : null,
+    malware ? { kind: "platform_malware" } : null,
     inst.isolated === false ? { kind: "not_isolated" } : null,
-    takenDown(status, check) ? { kind: "taken_down" } : null,
+    !malware && takenDown(status, check) ? { kind: "taken_down" } : null,
     current !== null && status.modified_versions.includes(current.version_id) ? { kind: "content_changed" } : null,
     check !== undefined && check.kind === "checked" && !check.current_listed ? { kind: "unlisted" } : null,
     check !== undefined && check.kind === "checked" && check.other_line !== null ? { kind: "other_line", version: check.other_line } : null,
   ];
   return all.filter((n): n is CardNotice => n !== null).slice(0, NOTICE_LIMIT);
+}
+
+/** 关系到账户安全的提示：放在卡头正下方，不排在卡底等人滚下去才看见。 */
+export function isDangerNotice(notice: CardNotice): boolean {
+  return notice.kind === "platform_malware" || notice.kind === "taken_down";
 }
 
 /** 其他线那条提示：列出那一版面向的游戏版本（经过滤），后接第一个加载器名。 */

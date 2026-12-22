@@ -1,7 +1,7 @@
 // 概览页的整合包卡。
 // 平台整合包（Modrinth、CurseForge，由 ModpackCard 渲染）：来源、当前版本、跟随级别、更新备份与清除、新版本检查、
-// 选版本更新、回到上一版与更新记录，以及按优先级至多两条的提示条。本地文件导入的整合包（UncheckedModpackCard）
-// 只写来源与不检查更新，不调整合包更新的任何命令。
+// 选版本更新、回到上一版与更新记录，以及按优先级至多两条的提示条：当前版本被撤下、检出恶意的放在卡头正下方，其余放在卡底。
+// 本地文件导入的整合包（UncheckedModpackCard）只写来源与不检查更新，不调整合包更新的任何命令。
 // 新版本检查与头图订阅同一个 key，打开实例页只查一次；「不跟随」时页面打开不查，点「检查更新」才订阅这一次。
 // 版本表在打开下拉或点「检查更新」时才取，取到之前下拉里先放检查结果里的版本与当前版本。
 // 整合包状态是本机读的：值位与操作行先用同尺寸的骨架占住，卡的外框与各行的键首帧就在。
@@ -13,6 +13,7 @@ import { PACK_SOURCE_COPY } from "../../../copy/pack-source";
 import type { InstanceSummary } from "../../../domain/adapt";
 import { formatBytes, formatRelative } from "../../../domain/format";
 import type { Platform } from "../../../domain/types";
+import { useReflow } from "../../../lib/reflow";
 import { useNav, useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
 import { describeError, networkFailureOf } from "../../../state/errors";
@@ -48,12 +49,14 @@ import { loadableView, useModuleView } from "../parts";
 import {
   backupsText,
   cardNotices,
+  checkLineCovered,
   checkLineOptions,
   checkLineText,
   checkLineTone,
   checkState,
   clearBlockReason,
   finishBlockReason,
+  isDangerNotice,
   MSA_ACCOUNT_URL,
   otherLineText,
   pendingVersions,
@@ -132,6 +135,11 @@ export function ModpackCard({ inst, queryId, ops, onPlan, onOpenHistory, onRollb
 
   const data = status.status === "ready" ? status.data : null;
   const view = loadableView(load.view);
+  const notices = data === null ? [] : cardNotices(data, inst, shownCheck);
+  const danger = notices.filter(isDangerNotice);
+  const strip = (notice: CardNotice) => <Notice key={notice.kind} platform={platform} notice={notice} inst={inst} ops={ops} />;
+  // 红色提示要等检查结果到了才出，插在最上面：下面几行滑开，不一帧跳下去
+  const reflow = useReflow<HTMLDivElement>();
 
   return (
     <Card>
@@ -186,7 +194,8 @@ export function ModpackCard({ inst, queryId, ops, onPlan, onOpenHistory, onRollb
           {describeError(status.error)}
         </Callout>
       ) : (
-        <div className={styles.body}>
+        <div ref={reflow} className={styles.body}>
+          <Appear>{danger.map(strip)}</Appear>
           <dl className={styles.facts}>
             <Fact label={MODPACK_CARD_COPY.kvVersion}>
               <Loadable view={view} skeleton={<Skeleton shape="text" width={64} />} contentClassName={styles.text}>
@@ -202,11 +211,21 @@ export function ModpackCard({ inst, queryId, ops, onPlan, onOpenHistory, onRollb
           <Loadable view={view} skeleton={<Skeleton shape="block" width="100%" height={30} radius="sm" />}>
             {() => {
               const ready = need(data, "整合包状态");
-              return <FollowControls instanceId={inst.id} platform={platform} level={ready.level} paused={ready.paused} delay24h={ready.delay_24h ?? false} lock={ops.settingsReason} />;
+              return (
+                <FollowControls
+                  instanceId={inst.id}
+                  platform={platform}
+                  level={ready.level}
+                  paused={ready.paused}
+                  delistedNoted={danger.length > 0}
+                  delay24h={ready.delay_24h ?? false}
+                  lock={ops.settingsReason}
+                />
+              );
             }}
           </Loadable>
           <Loadable view={view} skeleton={<Skeleton shape="text" lines={2} width={160} />} className={styles.checkLoad}>
-            {() => <CheckBlock platform={platform} state={checkState(on, eligible, update, known)} onRetry={() => recheckModpack(inst.id)} />}
+            {() => <CheckBlock platform={platform} state={checkState(on, eligible, update, known)} danger={danger.length > 0} onRetry={() => recheckModpack(inst.id)} />}
           </Loadable>
           <Loadable view={view} skeleton={<ActionsSkeleton />}>
             {() => (
@@ -236,10 +255,7 @@ export function ModpackCard({ inst, queryId, ops, onPlan, onOpenHistory, onRollb
               </p>
             )}
           </Appear>
-          <Appear>
-            {data !== null &&
-              cardNotices(data, inst, shownCheck).map((notice) => <Notice key={notice.kind} platform={platform} notice={notice} inst={inst} ops={ops} />)}
-          </Appear>
+          <Appear>{notices.filter((notice) => !isDangerNotice(notice)).map(strip)}</Appear>
         </div>
       )}
     </Card>
@@ -296,9 +312,12 @@ function BackupsValue({ instanceId, status, lock }: { instanceId: string; status
 /**
  * 「更新」状态行与下面的检查时刻。状态行在几句之间换字时宽度不变，离线时旁边给「重试」。
  * 检查时刻那一行总占着位置（没有可写的时刻时空着），检查结果到达时下面的内容不跳。
+ * danger：卡头下有红色提示在场，与它重复的状态行不写，只留检查时刻。
  */
-function CheckBlock({ platform, state, onRetry }: { platform: Platform; state: CheckState | null; onRetry(): void }) {
+function CheckBlock({ platform, state, danger, onRetry }: { platform: Platform; state: CheckState | null; danger: boolean; onRetry(): void }) {
   if (state === null) return null;
+  const checkedAt = <p className={styles.checkedAt}>{state.checkedAt !== null && <CheckedAt at={state.checkedAt} />}</p>;
+  if (checkLineCovered(state.line, danger)) return checkedAt;
   const text = checkLineText(state.line, platform);
   const tone = checkLineTone(state.line);
   const canRetry =
@@ -318,7 +337,7 @@ function CheckBlock({ platform, state, onRetry }: { platform: Platform; state: C
           </span>
         )}
       </p>
-      <p className={styles.checkedAt}>{state.checkedAt !== null && <CheckedAt at={state.checkedAt} />}</p>
+      {checkedAt}
     </div>
   );
 }
