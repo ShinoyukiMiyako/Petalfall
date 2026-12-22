@@ -254,7 +254,8 @@ function ModalFrame({
     <div
       ref={layerRef}
       className={styles.layer}
-      data-sk-modal-layer=""
+      // 带上宽度档：通知栈按它算弹窗左侧还剩多宽
+      data-sk-modal-layer={size}
       data-exiting={present ? undefined : ""}
       inert={!present}
       data-stacked={stacked || undefined}
