@@ -1126,7 +1126,58 @@ describe("主页：固定的服务器", () => {
     expect(callsOf(ipc, "set_pinned_servers")).toEqual([{ servers: [b, a, c] }, { servers: [b, c, a] }]);
   });
 
+  // 这张卡在 compact 与 wide 两档最窄：只有在线时的延迟数字可以省，连不上与测速中都得写出来
+  it.each([
+    ["compact", 960],
+    ["wide", 1440],
+  ])("%s 档：延迟数字改由信号格的名称与提示说出来，「无法连接」写在上次在线人数的上一行", async (_tier, width) => {
+    vi.stubGlobal("innerWidth", width);
+    pinned = [
+      { name: "晨星", address: "play.example", instance: null },
+      { name: "本地", address: "localhost", instance: null },
+    ];
+    await mount();
+    const rowOf = (address: string) => {
+      const found = document.querySelector<HTMLElement>(`[data-server-row="${address}"]`);
+      if (found === null) throw new Error(`没有 ${address} 这一行`);
+      return found;
+    };
+    const online = rowOf("play.example");
+    expect(online.textContent).not.toContain("38 ms");
+    const signal = online.querySelector('[role="img"][aria-label="延迟 38 ms"]');
+    if (signal === null) throw new Error("信号格没有说明延迟的名称");
+    act(() => {
+      signal.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    });
+    act(() => {
+      vi.advanceTimersByTime(TOOLTIP_TIMING.delay);
+    });
+    expect(document.querySelector("[role='tooltip']")?.textContent).toBe("延迟 38 ms");
+
+    const unreachable = rowOf("localhost");
+    expect(unreachable.querySelector(`.${s.ping}`)?.textContent).toBe("无法连接");
+    expect(unreachable.querySelector(`.${s.ping} + .${s.serverLastSeen}`)?.textContent).toBe("2 小时前 1.2\u00a0万\u00a0人在线");
+    expect(unreachable.querySelector(`.${s.signal}`)).toBeNull();
+  });
+
+  it("compact 档：还在测速的行照样写「测速中」", async () => {
+    vi.stubGlobal("innerWidth", 960);
+    ipc.overrides.set("ping_servers", () => new Promise(() => {}));
+    await mount();
+    expect(document.querySelector(`[data-server-row="play.example"] .${s.ping}`)?.textContent).toBe("测速中");
+  });
+
+  it("名称行悬停给出名称与版本全文；没有版本时只给名称", async () => {
+    pinned = [
+      { name: "晨星", address: "play.example", instance: null },
+      { name: "本地", address: "localhost", instance: null },
+    ];
+    await mount();
+    expect([...document.querySelectorAll<HTMLElement>(`.${s.serverName}`)].map((el) => el.title)).toEqual(["晨星 · Paper 1.21.4", "本地"]);
+  });
+
   it("行写在线人数与延迟；加号从多人列表里固定，更多菜单取消固定", async () => {
+    vi.stubGlobal("innerWidth", 1200);
     await mount();
     expect(text()).toContain("1 个 · 在线人数与延迟");
     expect(text()).toContain("127/500 在线");
@@ -1143,7 +1194,7 @@ describe("主页：固定的服务器", () => {
     });
     expect(text()).toContain("2 个 · 在线人数与延迟");
     expect(text()).toContain("无法连接");
-    expect(text()).toContain("上次 2 小时前在线 1.2 万");
+    expect(text()).toContain("2 小时前 1.2\u00a0万\u00a0人在线");
 
     await openMenu(buttonByLabel("晨星 的更多操作"));
     click(menuItem("取消固定"));
@@ -1439,6 +1490,7 @@ describe("主页：固定的服务器", () => {
       { name: "晨星", address: "play.example", instance: null },
       { name: "本地", address: "localhost", instance: null },
     ];
+    vi.stubGlobal("innerWidth", 1200);
     await mount();
     const signals = () => [...document.querySelectorAll<HTMLElement>("[data-quality], [data-state]")].filter((el) => el.className.includes("signal")).map((el) => el.dataset.state);
     expect(text()).toContain("38 ms");
@@ -1453,7 +1505,7 @@ describe("主页：固定的服务器", () => {
     expect(signals()).toEqual(["paused", "paused"]);
     expect(document.querySelectorAll("[data-on]")).toHaveLength(0);
     expect(text()).toContain("127/500 在线");
-    expect(text()).toContain("上次 2 小时前在线 1.2 万");
+    expect(text()).toContain("2 小时前 1.2\u00a0万\u00a0人在线");
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3 * 60_000);
     });
@@ -1475,6 +1527,7 @@ describe("主页：固定的服务器", () => {
   });
 
   it("断网时进主页测到的全是无法连接：恢复联网重测回来之前每台写「测速中」，不把断网期间的结果当结论", async () => {
+    vi.stubGlobal("innerWidth", 1200);
     let reachable = false;
     ipc.overrides.set("ping_servers", () => {
       if (!reachable) return pinned.map((p) => ({ ...ping(p.address), reachable: false, latency_ms: null, online: null, max: null, error: "网络不可达" }));

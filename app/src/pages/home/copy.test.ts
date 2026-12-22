@@ -30,6 +30,9 @@ describe("问候与日期行", () => {
     expect(HOME_COPY.weekDelta(0)).toBe("较前 7 天 +0%");
     expect(HOME_COPY.weekDelta(-8)).toBe("较前 7 天 -8%");
     expect(HOME_COPY.online(25_000, 200_000)).toBe("2.5 万/20 万 在线");
+    // 人数一段里的空格不换行，窄卡上数字不会单独掉到下一行
+    expect(HOME_COPY.lastOnline("1 个月前", 9)).toBe("1 个月前 9\u00a0人在线");
+    expect(HOME_COPY.lastOnline("昨天", 12_000)).toBe("昨天 1.2\u00a0万\u00a0人在线");
     expect(HOME_COPY.calendarSubtitle(2026, 10, 18, 2480)).toBe("2026年10月 · 18 天 · 共 41 小时 20 分钟");
   });
 

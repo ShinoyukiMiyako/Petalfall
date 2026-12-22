@@ -1025,6 +1025,11 @@ button.weekDay:focus-visible {
   min-height: calc(var(--sk-lh-body) + 2 * var(--sk-lh-caption));
 }
 
+/* 窄档连不上的行不画信号格，文字列把那一格也占上，后面的按钮仍与别的行对齐 */
+.serverText[data-spread] {
+  grid-column: span 2;
+}
+
 .serverDetail {
   display: flex;
   flex-direction: column;
@@ -1033,11 +1038,15 @@ button.weekDay:focus-visible {
   line-height: var(--sk-lh-caption);
 }
 
+/* 名称先占位，版本号用剩下的宽度、放不全就截断；剩下的连几个字母都放不下时版本号折到第二行，被一行的高度裁掉 */
 .serverName {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--sk-space-6);
+  column-gap: var(--sk-space-6);
   min-width: 0;
+  height: var(--sk-lh-body);
+  overflow: hidden;
   font-size: var(--sk-fs-body);
   line-height: var(--sk-lh-body);
   font-weight: var(--sk-w-title);
@@ -1045,8 +1054,9 @@ button.weekDay:focus-visible {
 }
 
 .serverVersion {
-  flex: none;
-  max-width: 50%;
+  flex: 1 1 4em;
+  min-width: 0;
+  max-width: max-content;
   overflow: hidden;
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
@@ -1094,6 +1104,16 @@ button.weekDay:focus-visible {
   line-height: var(--sk-lh-caption);
   color: var(--sk-text-2);
   font-variant-numeric: tabular-nums;
+  /* 只在空格处折行，不把「人在线」拆成两半；一整段比列还宽时才从中间断开 */
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+/* 上面已经有一行「无法连接」时只留一行，整行仍是三行高 */
+.ping + .serverLastSeen {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .onlineDot {
@@ -1163,12 +1183,6 @@ button.weekDay:focus-visible {
 
 .ping[data-state="unreachable"] {
   color: var(--sk-danger);
-}
-
-/* 这张卡在 compact（span 5）与 wide（span 3）两档最窄：「加入」保留文字按钮，延迟文字先让位，只留信号格 */
-:root[data-sk-tier="compact"] .ping,
-:root[data-sk-tier="wide"] .ping {
-  display: none;
 }
 
 .serverJoin {

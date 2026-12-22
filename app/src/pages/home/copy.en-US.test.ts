@@ -19,3 +19,7 @@ it("问候卡的下载行：各段用逗号接起来，名词按单复数取词"
   expect([downloadsLine({ ...counts, paused: 1 }), downloadsLine({ ...counts, paused: 2, queued: 1 })]).toEqual(["1 paused download", "2 paused downloads, 1 queued"]);
   expect([downloadsLine({ ...counts, local: 1 }), downloadsLine({ ...counts, local: 2 })]).toEqual(["1 task in progress", "2 tasks in progress"]);
 });
+
+it("连不上的服务器：上次在线的人数与 online 之间不换行", () => {
+  expect(HOME_COPY.lastOnline("1 month ago", 9)).toBe("9\u00a0online 1 month ago");
+});
