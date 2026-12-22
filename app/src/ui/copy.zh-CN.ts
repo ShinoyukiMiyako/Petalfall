@@ -68,6 +68,10 @@ export const CALENDAR_COPY = {
   /** 图例两端。 */
   less: "少",
   more: "多",
+  /** 图例里每一档的时长范围，单位分钟：最低一档、中间各档、最高一档。 */
+  levelUnder: (max: number) => `不到 ${formatPlaytime(max)}`,
+  levelBetween: (min: number, max: number) => `${formatPlaytime(min)}至 ${formatPlaytime(max)}`,
+  levelFrom: (min: number) => `${formatPlaytime(min)}以上`,
 } as const;
 
 export const LOG_COPY = {
