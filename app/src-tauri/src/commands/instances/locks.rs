@@ -488,7 +488,7 @@ impl ScopedLocks<'_> {
         self.mark_saves(id, SavesUse::Read)
     }
 
-    /// 记下实例 `id` 正往存档目录里写东西（装数据包）；返回的守卫被丢弃即撤销。备份、恢复与带存档的导出开始前
+    /// 记下实例 `id` 正往存档目录里写东西（装数据包、装地图）；返回的守卫被丢弃即撤销。备份、恢复与带存档的导出开始前
     /// 看这份记录，写法同 [`read_saves`](Self::read_saves)：先写自己的、再读对方的。
     pub fn write_saves(&self, id: &str) -> SavesGuard {
         self.mark_saves(id, SavesUse::Write)

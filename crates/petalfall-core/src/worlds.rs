@@ -258,7 +258,7 @@ fn unusable(path: &Path, problem: WorldProblem) -> CoreError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::instances::tests::{petalfall_at, vanilla_json, write_version};
     use petalfall_instance::level::parse_level_dat;
@@ -266,7 +266,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     /// 一份最小的 level.dat：`Data` 里只有 `LevelName`，gzip 压缩。
-    fn level_dat(name: &str) -> Vec<u8> {
+    pub(crate) fn level_dat(name: &str) -> Vec<u8> {
         let mut raw = vec![10, 0, 0, 10];
         raw.extend(4u16.to_be_bytes());
         raw.extend(b"Data");
@@ -320,7 +320,7 @@ mod tests {
         names
     }
 
-    fn zip_with(path: &Path, entries: &[(&str, &[u8])]) {
+    pub(crate) fn zip_with(path: &Path, entries: &[(&str, &[u8])]) {
         let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
         for (name, body) in entries {
             zip.start_file(*name, zip::write::SimpleFileOptions::default())
