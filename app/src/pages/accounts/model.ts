@@ -1,4 +1,4 @@
-// 账户页的纯推导：类型行、验证方式、卡片底部状态、删除后会切到谁，以及删除确认的正文。
+// 账户页的纯推导：类型行、卡片底部状态、删除后会切到谁，以及删除确认的正文。
 // 与 React 无关，便于逐条覆盖边界。
 
 import type { IconName } from "../../art/Icon";
@@ -18,31 +18,15 @@ export function isCredential(account: Account): boolean {
   return account.kind !== "offline";
 }
 
-/** 外置登录账户必有服务器名（适配层已校验），这里再取一次是为了让类型收窄。 */
-function serverOf(account: Account): string {
-  if (account.authServer === null) throw new Error(`外置登录账户 ${account.name} 缺少服务器名`);
-  return account.authServer;
-}
-
 export type KindLineTone = "ok" | "warn" | "default";
 
-/** 聚光卡类型行：微软账户正常时标「正版已验证」用成功色，凭据失效时一律警示色标「需要重新登录」。 */
+/** 聚光卡类型行：微软账户正常时标「正版已验证」用成功色，凭据失效时一律警示色标「需要重新登录」，离线账户写明能用在哪里。 */
 export function kindLine(account: Account): { text: string; tone: KindLineTone } {
   const label = accountKindLabel(account.kind, account.authServer);
   if (account.status === "expired") return { text: `${label} · ${ACCOUNTS_COPY.reloginSuffix}`, tone: "warn" };
   if (account.kind === "microsoft") return { text: `${label} · ${ACCOUNTS_COPY.verifiedSuffix}`, tone: "ok" };
+  if (account.kind === "offline") return { text: `${label} · ${ACCOUNTS_COPY.offlineSuffix}`, tone: "default" };
   return { text: label, tone: "default" };
-}
-
-export function verifyMethod(account: Account): string {
-  switch (account.kind) {
-    case "microsoft":
-      return ACCOUNTS_COPY.method.microsoft;
-    case "authlib":
-      return ACCOUNTS_COPY.method.authlib(serverOf(account));
-    case "offline":
-      return ACCOUNTS_COPY.method.offline;
-  }
 }
 
 const BARE_UUID = /^[0-9a-f]{32}$/i;

@@ -1,8 +1,8 @@
-// 英文界面的账户页推导：删除确认的几句后果之间要有空格，验证方式按账户类型取句子。
+// 英文界面的账户页推导：删除确认的几句后果之间要有空格，类型行按账户类型取句子。
 import { describe, expect, it } from "vitest";
 import type { Account } from "../../domain/adapt";
 import { ACCOUNTS_COPY, SKIN_COPY } from "./copy";
-import { deleteConfirm, verifyMethod } from "./model";
+import { deleteConfirm, kindLine } from "./model";
 
 function account(name: string, kind: Account["kind"]): Account {
   return {
@@ -38,8 +38,12 @@ describe("删除确认", () => {
   });
 });
 
-it("验证方式按账户类型取句子，外置登录带上服务器名", () => {
-  expect([microsoft, authlib, offline].map(verifyMethod)).toEqual(["Microsoft sign-in", "Yggdrasil via LittleSkin", "None, for singleplayer and offline-mode servers only"]);
+it("类型行按账户类型取句子，外置登录带上服务器名", () => {
+  expect([microsoft, authlib, offline].map((a) => kindLine(a).text)).toEqual([
+    "Microsoft account · Game ownership verified",
+    "authlib-injector · LittleSkin",
+    "Offline account · Not verified, for singleplayer and offline-mode servers only",
+  ]);
 });
 
 it("数量按单复数写", () => {

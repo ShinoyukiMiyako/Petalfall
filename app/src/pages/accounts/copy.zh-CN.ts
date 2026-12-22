@@ -15,18 +15,12 @@ export const ACCOUNTS_COPY = {
   menuAuthlib: "外置登录",
 
   currentTag: "当前账户",
-  addedAgo: (relative: string) => `添加于 ${relative}`,
   verifiedSuffix: "正版已验证",
   reloginSuffix: "需要重新登录",
+  offlineSuffix: "不经过验证，只用于单人与离线服务器",
   copyUuid: "复制 UUID",
-  kvMethod: "验证方式",
   kvLastVerified: "上次验证",
   kvAdded: "添加日期",
-  method: {
-    microsoft: "微软账户登录",
-    authlib: (server: string) => `${server} 的 Yggdrasil 验证`,
-    offline: "不经过验证，只用于单人与离线服务器",
-  },
   refresh: "刷新账户信息",
   relogin: "重新登录",
   refreshed: "账户信息已更新",
@@ -42,9 +36,9 @@ export const ACCOUNTS_COPY = {
 
   addCard: "添加账户",
   addOptions: {
-    microsoft: { name: "微软账户", description: "正版验证，可进入所有在线服务器" },
-    offline: { name: "离线账户", description: "无需联网，适用于单人游戏与离线服务器" },
-    authlib: { name: "外置登录", description: "LittleSkin 等第三方认证服务器" },
+    microsoft: { name: "微软账户", description: "可进入正版服务器" },
+    offline: { name: "离线账户", description: "单人与离线服务器" },
+    authlib: { name: "外置登录", description: "LittleSkin 等皮肤站" },
   },
 
   empty: {

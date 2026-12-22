@@ -31,13 +31,15 @@
   padding: var(--sk-space-24) var(--sk-space-24) var(--sk-space-22) var(--sk-space-18);
 }
 
-.tagRow {
+.nameRow {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--sk-space-6);
+  align-items: center;
+  gap: var(--sk-space-10);
+  min-width: 0;
 }
 
 .spotName {
+  min-width: 0;
   margin: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -101,14 +103,33 @@
 }
 
 /*
- * 信息区比舞台高，聚光卡的高度跟着它走。「上次验证」只有验证过的凭据账户才有，键值表按最多的三行留位：
- * 在离线与凭据账户之间切换、凭据账户首次验证成功时，聚光卡不变高，下方的账户网格也不被推动。
- * 行高与行距照 KV 自己的（每行一行小号字、行距 8）。
+ * 「上次验证」只有验证过的凭据账户才有，与「添加日期」排在同一行：在离线与凭据账户之间切换、凭据账户首次验证成功时，
+ * 聚光卡不变高，下方的账户网格也不被推动。
  */
-.spotKv {
-  align-content: start;
-  min-height: calc(3 * var(--sk-lh-small) + 2 * var(--sk-space-8));
-  margin-top: var(--sk-space-2);
+.facts {
+  display: flex;
+  gap: var(--sk-space-20);
+  min-width: 0;
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+.fact {
+  display: flex;
+  gap: var(--sk-space-8);
+  white-space: nowrap;
+}
+
+.factLabel {
+  color: var(--sk-text-2);
+}
+
+.factValue {
+  margin: 0;
+  font-weight: var(--sk-w-medium);
+  color: var(--sk-text);
+  font-variant-numeric: tabular-nums;
 }
 
 .spotActions {
@@ -129,8 +150,9 @@
   overflow: hidden;
 }
 
+/* 聚光卡的高度由舞台定，信息区比它矮：立绘上下留出头顶与投影的余地，再高就会把账户卡的底部按钮挤出默认窗口的首屏 */
 .stage[data-variant="spot"] {
-  min-height: 262px;
+  min-height: 236px;
 }
 
 .stage[data-variant="card"] {
@@ -354,6 +376,12 @@
   color: var(--sk-text-2);
 }
 
+/* 说明折行时行高被撑满，只靠列表自己的 2px 微缝，下一项的名称会像是接着上一条说明写的。
+   选择器带上添加卡一层与列表自己的属性，特异性高于列表样式表里的行距规则，不依赖样式表的加载顺序 */
+.addCard .addList[data-variant] {
+  gap: var(--sk-space-12);
+}
+
 .addIcon {
   display: grid;
   place-items: center;
@@ -378,7 +406,7 @@
   font-weight: var(--sk-w-title);
 }
 
-/* 说明在窄卡里折行而不是省略：三档下卡宽都放不下一整行 */
+/* 平时的说明一行放得下；断网或缺 client_id 时换上的原因更长，折行而不是省略 */
 .addDescription {
   white-space: normal;
 }

@@ -2,9 +2,9 @@
 // 凭据失效时动作换成「重新登录」主按钮，页头的「添加微软账户」随之降为次按钮，保证每屏一个主按钮。
 
 import { motion, useAnimationControls } from "framer-motion";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { Icon } from "../../art/Icon";
-import { formatDate, formatRelative, formatRelativeLabel } from "../../domain/format";
+import { formatDate, formatRelativeLabel } from "../../domain/format";
 import type { Account } from "../../domain/adapt";
 import { COPY_FEEDBACK_MS } from "../../domain/limits";
 import { tabPanel } from "../../lib/motion";
@@ -13,13 +13,13 @@ import { useNow } from "../../state/launcher";
 import { useSkinChanging } from "../../state/skin-change";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
-import { CopyButton, KV, type KVRow } from "../../ui/KV";
+import { CopyButton } from "../../ui/KV";
 import type { MenuEntry } from "../../ui/Menu";
 import { MoreMenu } from "../../ui/MoreMenu";
 import { Tag } from "../../ui/Tag";
 import styles from "./accounts.module.css";
 import { ACCOUNTS_COPY, SKIN_COPY } from "./copy";
-import { displayUuid, isCredential, KIND_ICON, kindLine, verifyMethod } from "./model";
+import { displayUuid, isCredential, KIND_ICON, kindLine } from "./model";
 import { Stage } from "./Stage";
 import type { AccountActions } from "./useAccountActions";
 
@@ -63,25 +63,17 @@ export function Spotlight({ account, online, act }: SpotlightProps) {
     { label: ACCOUNTS_COPY.deleteAccount, icon: "trash", danger: true, onSelect: () => act.remove(account) },
   );
 
-  const rows: KVRow[] = [{ label: ACCOUNTS_COPY.kvMethod, value: verifyMethod(account) }];
-  // 离线账户不经过验证，没有「上次验证」；凭据账户还没有成功验证过时这一行不出现，而不是写一个假时间
-  if (credential && account.lastVerifiedAt !== null) rows.push({ label: ACCOUNTS_COPY.kvLastVerified, value: formatRelativeLabel(account.lastVerifiedAt, now) });
-  rows.push({ label: ACCOUNTS_COPY.kvAdded, value: formatDate(account.addedAt) });
-
   return (
     <Card as="section" padding="none" clip selected className={styles.spot}>
       <div className={styles.spotGrid}>
         <Stage account={account} variant="spot" />
         <motion.div className={styles.spotInfo} variants={tabPanel} initial={false} animate={swap}>
-          <div className={styles.tagRow}>
+          <div className={styles.nameRow}>
+            <h2 className={styles.spotName}>{account.name}</h2>
             <Tag tone="accent" icon="check" size="sm">
               {ACCOUNTS_COPY.currentTag}
             </Tag>
-            <Tag tone="outline" size="sm">
-              {ACCOUNTS_COPY.addedAgo(formatRelative(account.addedAt, now))}
-            </Tag>
           </div>
-          <h2 className={styles.spotName}>{account.name}</h2>
           <p className={styles.kindLine} data-tone={line.tone}>
             <Icon name={KIND_ICON[account.kind]} size={16} />
             <span>{line.text}</span>
@@ -91,7 +83,11 @@ export function Spotlight({ account, online, act }: SpotlightProps) {
             {/* 按账户重挂：换人时不带着上一位的「已复制」 */}
             <CopyButton key={account.uuid} text={uuid} label={ACCOUNTS_COPY.copyUuid} onCopy={act.copyText} feedbackMs={COPY_FEEDBACK_MS} />
           </div>
-          <KV rows={rows} className={styles.spotKv} />
+          <dl className={styles.facts}>
+            {/* 离线账户不经过验证，没有「上次验证」；凭据账户还没有成功验证过时这一项不出现，而不是写一个假时间 */}
+            {credential && account.lastVerifiedAt !== null && <Fact label={ACCOUNTS_COPY.kvLastVerified}>{formatRelativeLabel(account.lastVerifiedAt, now)}</Fact>}
+            <Fact label={ACCOUNTS_COPY.kvAdded}>{formatDate(account.addedAt)}</Fact>
+          </dl>
           <div className={styles.spotActions}>
             {credential &&
               (expired ? (
@@ -119,5 +115,15 @@ export function Spotlight({ account, online, act }: SpotlightProps) {
         </motion.div>
       </div>
     </Card>
+  );
+}
+
+/** 一项「标签 值」：值紧跟在标签后面。信息区宽，两端对齐的键值表会把值推到几百像素之外。 */
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className={styles.fact}>
+      <dt className={styles.factLabel}>{label}</dt>
+      <dd className={styles.factValue}>{children}</dd>
+    </div>
   );
 }

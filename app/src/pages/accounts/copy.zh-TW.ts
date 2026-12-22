@@ -15,18 +15,12 @@ export const ACCOUNTS_COPY = {
   menuAuthlib: "外置登入",
 
   currentTag: "目前帳號",
-  addedAgo: (relative) => `新增於 ${relative}`,
   verifiedSuffix: "正版已驗證",
   reloginSuffix: "需要重新登入",
+  offlineSuffix: "不經過驗證，僅用於單人遊戲與離線伺服器",
   copyUuid: "複製 UUID",
-  kvMethod: "驗證方式",
   kvLastVerified: "上次驗證",
   kvAdded: "新增日期",
-  method: {
-    microsoft: "Microsoft 帳號登入",
-    authlib: (server) => `${server} 的 Yggdrasil 驗證`,
-    offline: "不經過驗證，僅用於單人遊戲與離線伺服器",
-  },
   refresh: "重新整理帳號資訊",
   relogin: "重新登入",
   refreshed: "帳號資訊已更新",
@@ -42,9 +36,9 @@ export const ACCOUNTS_COPY = {
 
   addCard: "新增帳號",
   addOptions: {
-    microsoft: { name: "Microsoft 帳號", description: "正版驗證，可進入所有線上伺服器" },
-    offline: { name: "離線帳號", description: "無需連網，適用於單人遊戲與離線伺服器" },
-    authlib: { name: "外置登入", description: "LittleSkin 等第三方驗證伺服器" },
+    microsoft: { name: "Microsoft 帳號", description: "可進入正版伺服器" },
+    offline: { name: "離線帳號", description: "單人與離線伺服器" },
+    authlib: { name: "外置登入", description: "LittleSkin 等皮膚站" },
   },
 
   empty: {

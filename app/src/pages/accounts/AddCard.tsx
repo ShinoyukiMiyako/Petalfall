@@ -21,7 +21,7 @@ export function AddCard({ online, microsoftUnavailable, onAdd }: AddCardProps) {
   return (
     <div className={styles.addCard}>
       <h3 className={styles.addTitle}>{ACCOUNTS_COPY.addCard}</h3>
-      <List>
+      <List className={styles.addList}>
         {ORDER.map((kind) => {
           const option = ACCOUNTS_COPY.addOptions[kind];
           const needsNetwork = kind !== "offline" && !online;
