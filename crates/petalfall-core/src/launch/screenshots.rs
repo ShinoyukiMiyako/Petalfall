@@ -30,6 +30,7 @@ fn switch(local: &Path, shared: &Path, enabled: bool) -> io::Result<()> {
         // 只解除联接本身，共用目录中已有的截图原地保留。
         if linked && left_by_sharing(local, shared)? {
             fs::remove_dir(local)?;
+            fs::create_dir(local)?;
         }
         return Ok(());
     }
@@ -43,7 +44,13 @@ fn switch(local: &Path, shared: &Path, enabled: bool) -> io::Result<()> {
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}
             Err(err) => return Err(err),
         }
-        if !linked && !kind.is_dir() {
+        if linked {
+            if !left_by_sharing(local, shared)? {
+                return Err(io::Error::other(
+                    "实例的截图文件夹已链接到其他位置，启动器不修改该链接",
+                ));
+            }
+        } else if !kind.is_dir() {
             return Err(io::Error::other("实例截图路径不是文件夹"));
         }
     }
@@ -74,19 +81,25 @@ fn switch(local: &Path, shared: &Path, enabled: bool) -> io::Result<()> {
     result
 }
 
-/// 这条联接是不是共用时留下的。目标已经不在的也算：共用目录被删，或整个游戏目录改名、搬动过，留着它游戏存不了截图。
+/// 这条联接是不是共用时留下的。目标已经不在时，写着某处 `screenshots` 的也算：整个游戏目录改名、搬动过，联接仍写着
+/// 旧位置，留着它游戏存不了截图。别的名字可能是玩家联到暂时没接上的盘，不算。
 fn left_by_sharing(local: &Path, shared: &Path) -> io::Result<bool> {
-    let target = match fs::canonicalize(local) {
-        Ok(target) => target,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(true),
-        Err(err) => return Err(err),
-    };
-    if fs::read_link(local)?
+    let written = fs::read_link(local)?;
+    if written
         .as_os_str()
         .eq_ignore_ascii_case(std::path::absolute(shared)?)
     {
         return Ok(true);
     }
+    let target = match fs::canonicalize(local) {
+        Ok(target) => target,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            return Ok(written
+                .file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case(SCREENSHOTS_DIR)));
+        }
+        Err(err) => return Err(err),
+    };
     // 共用目录自己也是联接时只认上面写着的路径：玩家可能把两边各自联到同一个文件夹，那条不是共用时建的。
     match fs::symlink_metadata(shared) {
         Ok(meta) => Ok(meta.is_dir() && target == fs::canonicalize(shared)?),
@@ -204,73 +217,114 @@ mod tests {
         assert_eq!(fs::read(shared.join("shot (2).png")).unwrap(), b"third");
         fs::write(local.join("new.png"), b"new").unwrap();
         switch(&local, &shared, false).unwrap();
-        assert!(!local.exists());
+        assert_empty_folder(&local);
         assert_eq!(fs::read(shared.join("new.png")).unwrap(), b"new");
     }
 
     #[test]
-    fn missing_and_empty_folders_link_without_following_a_previous_junction() {
+    fn missing_and_empty_folders_are_linked() {
         let tmp = tempfile::tempdir().unwrap();
         let local = tmp.path().join("local");
         let shared = tmp.path().join("shared");
-        let other = tmp.path().join("other");
         switch(&local, &shared, false).unwrap();
+        assert!(!local.exists());
         assert!(!shared.exists());
-        switch(&local, &other, true).unwrap();
-        fs::write(other.join("untouched.png"), b"other").unwrap();
         switch(&local, &shared, true).unwrap();
-        assert!(!local.join("untouched.png").exists());
-        assert_eq!(fs::read(other.join("untouched.png")).unwrap(), b"other");
+        assert_eq!(fs::read_link(&local).unwrap(), shared);
         switch(&local, &shared, false).unwrap();
-        fs::create_dir(&local).unwrap();
+        assert_empty_folder(&local);
         switch(&local, &shared, true).unwrap();
-        assert_eq!(
-            fs::canonicalize(&local).unwrap(),
-            fs::canonicalize(&shared).unwrap()
-        );
+        assert_eq!(fs::read_link(&local).unwrap(), shared);
     }
 
     fn is_link(path: &Path) -> bool {
         fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink_dir())
     }
 
-    #[test]
-    fn stopping_removes_a_link_whose_target_is_gone() {
-        let tmp = tempfile::tempdir().unwrap();
-        let shared = tmp.path().join("game").join(SCREENSHOTS_DIR);
-        let local = tmp.path().join("instance").join(SCREENSHOTS_DIR);
-        fs::create_dir(local.parent().unwrap()).unwrap();
-
-        // 共用目录被删。
-        switch(&local, &shared, true).unwrap();
-        fs::remove_dir(&shared).unwrap();
-        switch(&local, &shared, false).unwrap();
-        assert!(!is_link(&local));
-        assert!(!shared.exists());
-
-        // 整个游戏目录改了名，新位置上有自己的截图目录。
-        switch(&local, &shared, true).unwrap();
-        let moved = tmp.path().join("moved");
-        fs::rename(tmp.path().join("game"), &moved).unwrap();
-        switch(&local, &moved.join(SCREENSHOTS_DIR), false).unwrap();
-        assert!(!is_link(&local));
-        assert!(moved.join(SCREENSHOTS_DIR).is_dir());
+    fn assert_empty_folder(path: &Path) {
+        assert!(fs::symlink_metadata(path).unwrap().is_dir());
+        assert_eq!(fs::read_dir(path).unwrap().count(), 0);
     }
 
     #[test]
-    fn stopping_keeps_a_link_the_player_made_elsewhere() {
+    fn stopping_after_the_shared_folder_was_deleted_gives_the_instance_its_own_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let shared = tmp.path().join(SCREENSHOTS_DIR);
+        let local = tmp.path().join("versions").join("实例");
+        fs::create_dir_all(&local).unwrap();
+        let local = local.join(SCREENSHOTS_DIR);
+        switch(&local, &shared, true).unwrap();
+        fs::write(local.join("shot.png"), b"shot").unwrap();
+        fs::remove_dir_all(&shared).unwrap();
+
+        switch(&local, &shared, false).unwrap();
+        assert_empty_folder(&local);
+        assert!(!shared.exists());
+        fs::write(local.join("own.png"), b"own").unwrap();
+        switch(&local, &shared, false).unwrap();
+        assert_eq!(fs::read(local.join("own.png")).unwrap(), b"own");
+    }
+
+    #[test]
+    fn a_renamed_game_folder_gets_its_link_repointed_or_removed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let shared_in = |game: &Path| game.join(SCREENSHOTS_DIR);
+        let local_in = |game: &Path| game.join("versions").join("实例").join(SCREENSHOTS_DIR);
+        let old = tmp.path().join("old");
+        fs::create_dir_all(local_in(&old).parent().unwrap()).unwrap();
+        switch(&local_in(&old), &shared_in(&old), true).unwrap();
+        fs::write(local_in(&old).join("shot.png"), b"shot").unwrap();
+
+        // 开着：改指现在的共用目录，旧位置不会被重新建出来。
+        let new = tmp.path().join("new");
+        fs::rename(&old, &new).unwrap();
+        assert!(!local_in(&new).exists());
+        switch(&local_in(&new), &shared_in(&new), true).unwrap();
+        assert_eq!(fs::read_link(local_in(&new)).unwrap(), shared_in(&new));
+        assert_eq!(fs::read(local_in(&new).join("shot.png")).unwrap(), b"shot");
+        assert!(!old.exists());
+
+        // 关着：换回普通文件夹，共用目录里的截图还在。
+        let last = tmp.path().join("last");
+        fs::rename(&new, &last).unwrap();
+        switch(&local_in(&last), &shared_in(&last), false).unwrap();
+        assert_empty_folder(&local_in(&last));
+        assert_eq!(
+            fs::read(shared_in(&last).join("shot.png")).unwrap(),
+            b"shot"
+        );
+        assert!(!new.exists());
+    }
+
+    #[test]
+    fn a_link_the_player_made_elsewhere_is_left_alone() {
         let tmp = tempfile::tempdir().unwrap();
         let shared = tmp.path().join("shared");
         let local = tmp.path().join("local");
         let pictures = tmp.path().join("pictures");
         fs::create_dir(&pictures).unwrap();
+        fs::write(pictures.join("own.png"), b"own").unwrap();
         junction(&local, &pictures).unwrap();
         switch(&local, &shared, false).unwrap();
-        assert!(is_link(&local));
+        switch(&local, &shared, true).unwrap_err();
+        assert_eq!(fs::read_link(&local).unwrap(), pictures);
+        assert_eq!(fs::read(local.join("own.png")).unwrap(), b"own");
+        assert_eq!(fs::read_dir(&shared).unwrap().count(), 0);
+
+        // 联到的文件夹暂时不在，例如外接盘没有接上。
+        let unplugged = tmp.path().join("unplugged");
+        fs::rename(&pictures, &unplugged).unwrap();
+        switch(&local, &shared, false).unwrap();
+        switch(&local, &shared, true).unwrap_err();
+        assert_eq!(fs::read_link(&local).unwrap(), pictures);
+        fs::rename(&unplugged, &pictures).unwrap();
+        assert_eq!(fs::read(local.join("own.png")).unwrap(), b"own");
+
         // 玩家把两边各自联到了同一个文件夹。
+        fs::remove_dir(&shared).unwrap();
         junction(&shared, &pictures).unwrap();
         switch(&local, &shared, false).unwrap();
-        assert!(is_link(&local));
+        assert_eq!(fs::read_link(&local).unwrap(), pictures);
     }
 
     #[test]
