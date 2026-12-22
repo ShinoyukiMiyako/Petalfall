@@ -139,8 +139,12 @@ export function createResourceActions(store: StoreRuntime) {
     },
     async removeMod(instanceId, fileName, name) {
       store.instances.assertModsEditable(instanceId);
-      await modsIpc.removeMod(instanceId, fileName);
-      store.instances.modsChanged(instanceId);
+      try {
+        await modsIpc.removeMod(instanceId, fileName);
+      } finally {
+        // 文件可能已移走、只是卷宗没写成：失败也重读
+        store.instances.modsChanged(instanceId);
+      }
       await store.fetchInstances();
       store.pushToast("info", TOAST_COPY.modRemoved(name));
     },

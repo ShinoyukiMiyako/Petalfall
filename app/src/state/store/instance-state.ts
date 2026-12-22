@@ -122,7 +122,6 @@ export const GAME_DIR_SCOPED_RESOURCES = [
   "memory-advice",
   "play-stats",
   "servers:known",
-  "screenshots",
   "resource-hub",
   WORLD_BACKUPS_RESOURCE,
   MODPACK_UPDATE_RESOURCE,

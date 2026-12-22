@@ -3,6 +3,7 @@
 
 import { screenshotFromDto, type Screenshot } from "../domain/screenshots";
 import { copyScreenshot as copyCommand, listScreenshots, revealScreenshot as revealCommand, trashScreenshots as trashCommand } from "../ipc/screenshots";
+import { DISK_USAGE_RESOURCE } from "./disk-usage";
 import { invalidate, resources, useResource, type ResourceResult } from "./resource";
 
 export type { Screenshot, ShotDay } from "../domain/screenshots";
@@ -52,5 +53,6 @@ export async function trashScreenshots(id: string, fileNames: readonly string[],
   } finally {
     // 失败时也可能已经移走了前面几张
     screenshotsChanged([id, ...instanceIds]);
+    invalidate(DISK_USAGE_RESOURCE);
   }
 }
