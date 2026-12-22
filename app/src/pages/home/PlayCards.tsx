@@ -291,25 +291,32 @@ function DayInstancesSkeleton({ count }: { count: number }) {
   );
 }
 
-/** 当天玩过、现在还在列表里的实例。 */
-function aliveOn(entries: PlayDayDto["instances"], instances: InstanceList): InstanceSummary[] {
+interface DayInstancePlay {
+  inst: InstanceSummary;
+  /** 当天在这个实例上玩的分钟数。 */
+  minutes: number;
+}
+
+/** 当天玩过、现在还在列表里的实例，带各自当天的时长。 */
+function aliveOn(entries: PlayDayDto["instances"], instances: InstanceList): DayInstancePlay[] {
   return entries.flatMap((entry) => {
     const inst = findInstance({ instances }, entry.version_id);
-    return inst === undefined ? [] : [inst];
+    return inst === undefined ? [] : [{ inst, minutes: entry.minutes }];
   });
 }
 
-function DayInstances({ alive }: { alive: readonly InstanceSummary[] }) {
+function DayInstances({ alive }: { alive: readonly DayInstancePlay[] }) {
   const { go } = useNav();
   if (alive.length === 0) return <span className={s.dayHint}>{HOME_COPY.dayDeleted}</span>;
   return (
     <List className={s.dayList}>
-      {alive.map((inst) => (
+      {alive.map(({ inst, minutes }) => (
         <ListRow
           key={inst.id}
           size="sm"
           leading={<InstanceAvatar instance={inst} size={DAY_AVATAR} status={false} />}
           title={inst.name}
+          trailing={<span className={s.dayRowTime}>{formatPlaytime(minutes)}</span>}
           ariaLabel={HOME_COPY.openInstance(inst.name)}
           onClick={() => go({ page: "instance", id: inst.id, tab: "overview" })}
         />
