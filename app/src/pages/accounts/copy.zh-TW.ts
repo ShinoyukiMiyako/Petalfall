@@ -113,6 +113,7 @@ export const SKIN_COPY = {
 
 export const CAPE_COPY = {
   title: "披風",
+  instantHint: "選擇後立即生效",
   hide: "不顯示披風",
   unnamed: "未命名的披風",
   current: "目前",

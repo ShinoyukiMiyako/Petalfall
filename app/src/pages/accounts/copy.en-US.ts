@@ -114,6 +114,7 @@ export const SKIN_COPY = {
 
 export const CAPE_COPY = {
   title: "Cape",
+  instantHint: "Your choice applies immediately",
   hide: "No cape",
   unnamed: "Unnamed cape",
   current: "In use",

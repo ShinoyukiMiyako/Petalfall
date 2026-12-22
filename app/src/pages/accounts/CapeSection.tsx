@@ -377,9 +377,11 @@ export function useCapeSection({ account, upload, online, cooldown, onAccountPro
 export function CapeSection({ state }: { state: CapeSectionState }) {
   const titleId = useId();
   const { variant, failure } = state;
+  // 只在有得选时写：外置登录选图之后还要点「上传披风」，一件都没有时也没有可选的
+  const instant = variant.kind === "microsoft" && variant.tiles.length > 0;
   return (
     <section className={styles.section} aria-labelledby={titleId}>
-      <SectionTitle level={3} id={titleId}>
+      <SectionTitle level={3} id={titleId} hint={instant ? CAPE_COPY.instantHint : undefined}>
         {CAPE_COPY.title}
       </SectionTitle>
       {variant.kind === "microsoft" ? <OwnedCapes view={variant} /> : <CapeUpload view={variant} />}

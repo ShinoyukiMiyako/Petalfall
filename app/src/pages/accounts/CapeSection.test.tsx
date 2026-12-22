@@ -222,6 +222,7 @@ describe("披风区：正版账户", () => {
     expect(fetched).toContain(`http://petalfall-tex.localhost/cape/${MIGRATOR_PREVIEW}.png`);
     // 正版不能从这里上传披风，没有选图与上传
     expect(capeArea().textContent).not.toContain("上传披风");
+    expect(capeArea().textContent).toContain("选择后立即生效");
   });
 
   it("点另一件：连点两下也只发一次；进行中那一项转着、别的不能点；换好后皮肤与列表重读、当前标记挪过去，弹通知，弹窗留着", async () => {
@@ -309,6 +310,7 @@ describe("披风区：正版账户", () => {
     await mount();
     await openFromSpotlight();
     expect(capeArea().textContent).toContain("此账户暂无披风");
+    expect(capeArea().textContent).not.toContain("选择后立即生效");
     expect(tileButtons()).toEqual([]);
   });
 
@@ -423,6 +425,8 @@ describe("披风区：外置登录账户", () => {
     const upload = buttonIn(capeArea(), "上传披风");
     expect(await reasonOf(upload)).toBe("请先选择图片");
     expect(capeArea().textContent).toContain("请选择一张 64x32 的 PNG 图片");
+    // 外置登录选图之后还要点「上传披风」，不是选了就生效
+    expect(capeArea().textContent).not.toContain("选择后立即生效");
 
     vi.mocked(pickFile).mockResolvedValueOnce(PATH);
     await click(buttonIn(capeArea(), "选择图片"));

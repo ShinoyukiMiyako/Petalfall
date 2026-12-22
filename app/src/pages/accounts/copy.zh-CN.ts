@@ -115,6 +115,7 @@ export const SKIN_COPY = {
 /** 「皮肤与披风」弹窗里的披风区。 */
 export const CAPE_COPY = {
   title: "披风",
+  instantHint: "选择后立即生效",
   hide: "不显示披风",
   unnamed: "未命名披风",
   current: "当前",
