@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// 设置页游戏分区的「存档备份」卡：自动备份开关与两个下拉，每次写入都一次带全三项；自动备份关着时两个下拉禁用并说明原因。
+// 设置页「存储与目录」分区的「存档备份」卡：自动备份开关与两个下拉，每次写入都一次带全三项；自动备份关着时两个下拉禁用并说明原因。
 // 「管理全部备份」弹窗：默认恢复到备份的来源实例，明确选了实例就都恢复到它。
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
