@@ -2174,8 +2174,9 @@ async fn settings_are_written_whole_and_unknown_or_invalid_fields_are_rejected()
         "memory_mb": 6144,
         "java": "auto",
         "jvm_args": "-XX:+UseG1GC",
-        "resolution": { "width": 1920, "height": 1080 },
-        "fullscreen": false
+        "resolution": { "width": 1280, "height": 720 },
+        "fullscreen": false,
+        "window_follows_global": false
     });
     let saved = set_instance_settings_with(
         &env.facade,
@@ -2212,6 +2213,7 @@ async fn settings_are_written_whole_and_unknown_or_invalid_fields_are_rejected()
         .await
         .unwrap();
     assert_eq!(stored.memory_mb, Some(6144), "非法写入不改动文件");
+    assert_eq!(stored.window_follows_global, Some(false));
 
     let err =
         set_instance_settings_with(&env.facade, &InstanceLocks::default(), "不存在", settings)

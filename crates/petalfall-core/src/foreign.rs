@@ -411,7 +411,8 @@ fn dropped(field: SettingField, reason: IgnoredReason) -> IgnoredSetting {
 /// 把映射结果写进一份实例设置。`only_defaults` 为真时只改落樱这边仍是默认值的项，返回因已自定义而保留的项。
 ///
 /// 默认值：内存 `None`、Java `Auto`、JVM 参数为空（只有空白也算）、分辨率等于 `Resolution::default()`、不全屏、
-/// 隔离跟随全局、没有介绍。写入前调用方照常 `validate()`。
+/// 隔离跟随全局、没有介绍；窗口有跟随标记的以标记为准，跟随时两项都算默认，单独设置时都不算。写入了窗口的
+/// 尺寸或全屏就改为单独设置。写入前调用方照常 `validate()`。
 pub fn apply_mapped(
     settings: &mut VersionSettings,
     mapped: &MappedSettings,
@@ -442,18 +443,32 @@ pub fn apply_mapped(
     {
         settings.jvm_args = args.clone();
     }
+    // 跟随全局时存着的尺寸与全屏不生效：只迁移其中一项时，另一项不能跟着变成实例自己的设置。
+    if (mapped.resolution.is_some() || mapped.fullscreen.is_some())
+        && settings.follows_global_window()
+    {
+        settings.resolution = Resolution::default();
+        settings.fullscreen = false;
+        settings.window_follows_global = None;
+    }
+    let own_window = settings.window_follows_global == Some(false);
     if let Some(resolution) = mapped.resolution
         && take(
             SettingField::Resolution,
-            settings.resolution == Resolution::default(),
+            !own_window && settings.resolution == Resolution::default(),
         )
     {
         settings.resolution = resolution;
+        settings.window_follows_global = Some(false);
     }
     if let Some(fullscreen) = mapped.fullscreen
-        && take(SettingField::Fullscreen, !settings.fullscreen)
+        && take(
+            SettingField::Fullscreen,
+            !own_window && !settings.fullscreen,
+        )
     {
         settings.fullscreen = fullscreen;
+        settings.window_follows_global = Some(false);
     }
     if let Some(isolation) = mapped.isolation
         && take(
@@ -1313,11 +1328,72 @@ mod tests {
                     height: 480,
                 },
                 fullscreen: false,
+                window_follows_global: Some(false),
                 isolation: IsolationOverride::Enabled,
                 description: Some("樱花生存".into()),
                 ..Default::default()
             }
         );
+    }
+
+    /// 跟随全局的实例迁移窗口后改为单独设置，跟随时留着的另一项不带进来；单独设置成默认窗口的不改。
+    #[test]
+    fn apply_limited_to_defaults_respects_the_window_follow_flag() {
+        let small = Resolution {
+            width: 854,
+            height: 480,
+        };
+        let resolution_only = MappedSettings {
+            resolution: Some(small),
+            ..Default::default()
+        };
+        let mut following = VersionSettings {
+            resolution: Resolution {
+                width: 1920,
+                height: 1080,
+            },
+            fullscreen: true,
+            window_follows_global: Some(true),
+            ..Default::default()
+        };
+        assert!(apply_mapped(&mut following, &resolution_only, true).is_empty());
+        assert_eq!(
+            following,
+            VersionSettings {
+                resolution: small,
+                fullscreen: false,
+                window_follows_global: Some(false),
+                ..Default::default()
+            }
+        );
+
+        let own_default = VersionSettings {
+            window_follows_global: Some(false),
+            ..Default::default()
+        };
+        let mut settings = own_default.clone();
+        let both = MappedSettings {
+            resolution: Some(small),
+            fullscreen: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(
+            apply_mapped(&mut settings, &both, true),
+            vec![SettingField::Resolution, SettingField::Fullscreen]
+        );
+        assert_eq!(settings, own_default);
+
+        // 迁移里没有窗口的两项时标记不动。
+        let memory_only = MappedSettings {
+            memory_mb: Some(4096),
+            ..Default::default()
+        };
+        let mut following = VersionSettings {
+            window_follows_global: Some(true),
+            ..Default::default()
+        };
+        apply_mapped(&mut following, &memory_only, true);
+        assert_eq!(following.window_follows_global, Some(true));
     }
 
     #[test]

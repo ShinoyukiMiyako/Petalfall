@@ -24,7 +24,7 @@ use petalfall_base::error_with_causes;
 use petalfall_download::{BatchReport, DownloadTask};
 use petalfall_install::{GameLayout, MissingAssets};
 use petalfall_instance::{
-    DiscoveredVersion, EnvVar, IsolationOverride, JavaSelection, LaunchHooksStore, Resolution,
+    DiscoveredVersion, EnvVar, IsolationOverride, JavaSelection, LaunchHooksStore,
     ResolvedIsolation, VERSIONS_DIR, VersionSettings,
 };
 use petalfall_java::{DetectSource, JavaInstallation, select_for_major};
@@ -587,6 +587,8 @@ impl InstanceLaunchSettings {
             jvm_args,
             resolution,
             fullscreen,
+            // 跟随全局与否在 effective_settings 里已经换算成上面两项
+            window_follows_global: _,
         } = settings;
         Self {
             isolation,
@@ -605,16 +607,14 @@ impl InstanceLaunchSettings {
     }
 }
 
-/// 旧版实例总会写入具体尺寸，没有单独的跟随标记。与导入设置一样，把默认窗口视为未自定义。
+/// 套上全局设置之后实际用来启动的设置。窗口跟随全局时，实例里存着的尺寸与全屏不生效；全局没有指定尺寸的用默认尺寸。
 fn effective_settings(
     mut instance: VersionSettings,
     config: &crate::PetalfallConfig,
 ) -> InstanceLaunchSettings {
-    if !instance.fullscreen && instance.resolution == Resolution::default() {
+    if instance.follows_global_window() {
         instance.fullscreen = config.default_fullscreen;
-        if let Some(resolution) = config.default_resolution {
-            instance.resolution = resolution;
-        }
+        instance.resolution = config.default_resolution.unwrap_or_default();
     }
     let mut settings = InstanceLaunchSettings::from_settings(instance);
     // 在内存提醒与生成命令行之前合并，两处都按同一顺序处理重复的 -Xmx。

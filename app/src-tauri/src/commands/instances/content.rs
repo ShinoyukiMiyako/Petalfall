@@ -24,6 +24,8 @@ pub struct InstanceSettingsDto {
     pub jvm_args: String,
     pub resolution: Resolution,
     pub fullscreen: bool,
+    /// 窗口尺寸与全屏是否跟随全局；null 为没有标记的旧设置，未全屏且 1280×720 时按跟随。
+    pub window_follows_global: Option<bool>,
 }
 
 impl From<VersionSettings> for InstanceSettingsDto {
@@ -40,6 +42,7 @@ impl From<VersionSettings> for InstanceSettingsDto {
             jvm_args: s.jvm_args,
             resolution: s.resolution,
             fullscreen: s.fullscreen,
+            window_follows_global: s.window_follows_global,
         }
     }
 }
@@ -60,6 +63,7 @@ impl From<InstanceSettingsDto> for VersionSettings {
             jvm_args: s.jvm_args,
             resolution: s.resolution,
             fullscreen: s.fullscreen,
+            window_follows_global: s.window_follows_global,
         }
     }
 }
