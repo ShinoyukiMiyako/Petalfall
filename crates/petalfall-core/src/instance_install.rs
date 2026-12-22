@@ -25,7 +25,7 @@ use petalfall_base::error_with_causes;
 use petalfall_install::forge::ForgeTurn;
 use petalfall_install::instance::place_json_for_processors;
 use petalfall_install::{
-    ForgeFit, LoaderFlavor, LoaderInstaller, OptiFineInstaller, VanillaInstaller, download_forge,
+    LoaderFit, LoaderFlavor, LoaderInstaller, OptiFineInstaller, VanillaInstaller, download_forge,
     ensure_complete, ensure_complete_signalling, forge_installer_url, merge_for_instance,
     neoforge_installer_url, write_instance_json,
 };
@@ -72,8 +72,8 @@ pub struct InstanceRequest {
     pub loader_version: Option<String>,
     /// 装好后把默认设置补进实例。
     pub use_template: bool,
-    /// 一起安装的 OptiFine 版本号（如 `HD_U_I6`，取自 BMCLAPI 的版本列表）。没有加载器时单独安装，加载器是 Forge 时
-    /// 作为 Mod 放进 mods；不能与其他加载器一起安装。
+    /// 一起安装的 OptiFine 版本号（如 `HD_U_I6`，取自 BMCLAPI 的版本列表）。没有加载器时单独安装，加载器是 Forge 或
+    /// NeoForge 时作为 Mod 放进 mods；不能与其他加载器一起安装。
     pub optifine: Option<String>,
 }
 
@@ -117,8 +117,8 @@ impl InstanceRequest {
     }
 
     /// 不碰网络就能判断的问题：Forge / NeoForge 没有「推荐版」可查，版本号必须给出；版本号来自远端版本
-    /// 列表，会原样拼进安装器地址、缓存文件名与版本 id，必须是单个安全的路径段。OptiFine 只能单独安装或与 Forge
-    /// 一起安装，它的版本号拿去与列表逐字比对，只认字母、数字与下划线。
+    /// 列表，会原样拼进安装器地址、缓存文件名与版本 id，必须是单个安全的路径段。OptiFine 只能单独安装或与 Forge、
+    /// NeoForge 一起安装，它的版本号拿去与列表逐字比对，只认字母、数字与下划线。
     pub fn validate(&self) -> Result<()> {
         if let Some(choice @ (LoaderChoice::Forge | LoaderChoice::NeoForge)) = self.loader
             && self.loader_version.is_none()
@@ -139,10 +139,7 @@ impl InstanceRequest {
             })?;
         }
         if let Some(edition) = &self.optifine {
-            if let Some(
-                choice @ (LoaderChoice::Fabric | LoaderChoice::Quilt | LoaderChoice::NeoForge),
-            ) = self.loader
-            {
+            if let Some(choice @ (LoaderChoice::Fabric | LoaderChoice::Quilt)) = self.loader {
                 return Err(petalfall_install::Error::OptiFineLoaderUnsupported {
                     loader: choice.display_name(),
                 }

@@ -139,7 +139,7 @@ impl Petalfall {
         let (vanilla, loader_profile) =
             Box::pin(async { tokio::try_join!(vanilla_json, loader_profile) }).await?;
         let manual = self.http_manual();
-        // OptiFine 先在列表里认出要装的这一版：列表里没有、与所选 Forge 合不来时，不必先下完整套游戏文件才失败。
+        // OptiFine 先在列表里认出要装的这一版：列表里没有、与所选加载器版本合不来时，不必先下完整套游戏文件才失败。
         let optifine = match &request.optifine {
             None => None,
             Some(edition) => {
@@ -148,13 +148,13 @@ impl Petalfall {
                     .with_base_url(self.optifine_base())
                     .find_build(mc, edition)
                     .await?;
-                if let (Some(LoaderChoice::Forge), Some(forge)) =
-                    (request.loader, &request.loader_version)
-                    && build.forge.fit(forge) != ForgeFit::Fits
+                if let (Some(choice), Some(version)) = (request.loader, &request.loader_version)
+                    && build.forge.fit(choice.kind(), version) != LoaderFit::Fits
                 {
-                    return Err(petalfall_install::Error::OptiFineForgeIncompatible {
+                    return Err(petalfall_install::Error::OptiFineLoaderIncompatible {
                         edition: edition.clone(),
-                        forge_version: forge.clone(),
+                        loader: choice.display_name(),
+                        loader_version: version.clone(),
                     }
                     .into());
                 }
@@ -184,8 +184,8 @@ impl Petalfall {
             _ => None,
         };
         // 记实际装上的版本：Fabric / Quilt 没指定版本时装的是当时的推荐版，日后修复时推荐版可能已经变了。
-        // 默认设置不记：重装时实例里已经有玩家自己的设置。与 Forge 一起装的 OptiFine 不记：它是 mods 里的一个 Mod，
-        // 玩家删掉以后，照记录重装不该把它放回来。
+        // 默认设置不记：重装时实例里已经有玩家自己的设置。与 Forge、NeoForge 一起装的 OptiFine 不记：它是 mods 里的
+        // 一个 Mod，玩家删掉以后，照记录重装不该把它放回来。
         let record = InstallSpec {
             mc_version: request.mc_version.clone(),
             loader: request.loader.map(|choice| choice.key().to_owned()),
@@ -401,9 +401,11 @@ impl Petalfall {
                 Box::pin(ensure_complete(cx, &merged, id)).await?
             }
         };
-        // 与 Forge 一起安装：Forge 从 mods 目录加载 OptiFine，原样放进去。mods 在哪要看实例隔离不隔离，版本 JSON 写好
-        // 之后才定得下来。
-        if let (Some(LoaderChoice::Forge), Some(build)) = (request.loader, &optifine) {
+        // 与 Forge、NeoForge 一起安装：它们从 mods 目录加载 OptiFine，原样放进去。mods 在哪要看实例隔离不隔离，版本
+        // JSON 写好之后才定得下来。
+        if let (Some(LoaderChoice::Forge | LoaderChoice::NeoForge), Some(build)) =
+            (request.loader, &optifine)
+        {
             announcer.enter(InstallPhase::OptiFineDownload);
             let mods = self.resolve_working_dir(id).await?.working_dir.join("mods");
             emit(
@@ -500,7 +502,8 @@ impl Petalfall {
 
 /// 新建要走的各步。游戏本体、加载器、Java 与 OptiFine 文件同时下，合成「下载」一步。Forge / NeoForge 的处理器在
 /// 客户端 jar、库与 natives 就绪后就排队开跑，加载器装好后照合并后的版本 JSON 再补一遍，这一遍合成「校验」一步报。
-/// 单独安装 OptiFine 的补丁程序以游戏本体为底，下载都完了才跑；与 Forge 一起安装的 OptiFine 在校验之后放进 mods。
+/// 单独安装 OptiFine 的补丁程序以游戏本体为底，下载都完了才跑；与 Forge、NeoForge 一起安装的 OptiFine 在校验之后放进
+/// mods。
 pub(crate) fn install_plan(request: &InstanceRequest) -> Vec<InstallPhase> {
     use InstallPhase::*;
     let mut plan = vec![Metadata, Downloads];

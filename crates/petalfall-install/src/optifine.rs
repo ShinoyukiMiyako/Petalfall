@@ -12,7 +12,7 @@
 //!   `--tweakClass optifine.OptiFineTweaker`，库清单依次是 OptiFine 与 launchwrapper。
 //!
 //! 与 Forge 一起安装时 Forge 从 mods 目录加载它（旧版认清单里的 `TweakClass`，1.14 起认 jar 里登记的
-//! `ITransformationService`），原样放进 mods 即可，不跑补丁程序。
+//! `ITransformationService`），原样放进 mods 即可，不跑补丁程序。26.3 起支持的加载器换成了 NeoForge，同样放进 mods。
 
 use std::cmp::Ordering;
 use std::io::Read;
@@ -21,7 +21,9 @@ use std::path::{Path, PathBuf};
 use petalfall_base::PathLocks;
 use petalfall_base::retry::retry_async;
 use petalfall_download::DownloadTask;
-use petalfall_version::{Argument, Arguments, Artifact, Library, LibraryDownloads, VersionJson};
+use petalfall_version::{
+    Argument, Arguments, Artifact, Library, LibraryDownloads, LoaderKind, VersionJson,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::context::{InstallContext, InstallPhase};
@@ -76,9 +78,10 @@ pub struct OptiFineBuild {
     pub edition: String,
     /// BMCLAPI 上的游戏版本写法，拼下载地址用。
     pub remote_mc: String,
-    /// BMCLAPI 给出的文件名，如 `OptiFine_1.20.1_HD_U_I6.jar`。与 Forge 一起安装时 mods 里就叫这个名字。
+    /// BMCLAPI 给出的文件名，如 `OptiFine_1.20.1_HD_U_I6.jar`。与 Forge、NeoForge 一起安装时 mods 里就叫这个名字。
     pub file_name: String,
-    pub forge: ForgeRequirement,
+    /// 列表里的 `forge` 一项；NeoForge 的要求也写在这一项里。
+    pub forge: LoaderRequirement,
 }
 
 impl OptiFineBuild {
@@ -91,49 +94,54 @@ impl OptiFineBuild {
     }
 }
 
-/// OptiFine 声明的 Forge 要求（列表里的 `forge` 一项）。
+/// OptiFine 声明的加载器要求（列表里的 `forge` 一项）。一版只写一种加载器，写着 Forge 的不能与 NeoForge 一起安装，
+/// 反过来也一样。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
-pub enum ForgeRequirement {
-    /// 不支持 Forge：写着 `Forge N/A`、写的是别的加载器，或没有这一项。
+pub enum LoaderRequirement {
+    /// 不支持任何加载器：写着 `Forge N/A`、写法认不出，或没有这一项。
     Unsupported,
     /// 需要构建号不低于它的 Forge（1.12.2 及更早写作 `Forge #2847`，构建号是 Forge 版本号的第四段）。
     Build(u32),
     /// 需要不低于这个版本的 Forge（1.14.4 起写作 `Forge 47.2.18`）。
     Version(String),
+    /// 需要构建号不低于它的 NeoForge（26.3 起写作 `NeoForge #119`，构建号是 NeoForge 版本号的第四段）。
+    NeoForgeBuild(u32),
 }
 
-/// 一版 OptiFine 与一个 Forge 版本合不合得来。
+/// 一版 OptiFine 与一个加载器版本合不合得来。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ForgeFit {
+pub enum LoaderFit {
     Fits,
-    /// 要求的 Forge 比所选的新。
+    /// 要求的加载器版本比所选的新。
     NeedsNewer,
-    /// 这一版不支持 Forge。
+    /// 这一版不支持所选的加载器。
     Unsupported,
 }
 
-impl ForgeRequirement {
-    /// 对 `forge_version`（Forge 自己的版本号，旧版带 `-1.7.10` 这类后缀）的结论。
-    pub fn fit(&self, forge_version: &str) -> ForgeFit {
-        let core = forge_version.split('-').next().unwrap_or(forge_version);
-        let fits = match self {
-            ForgeRequirement::Unsupported => return ForgeFit::Unsupported,
-            ForgeRequirement::Build(required) => {
+impl LoaderRequirement {
+    /// 对 `loader` 的 `loader_version` 这一版的结论。`loader_version` 是加载器自己的版本号，旧版 Forge 带 `-1.7.10`、
+    /// NeoForge 测试版带 `-beta` 这类后缀。
+    pub fn fit(&self, loader: LoaderKind, loader_version: &str) -> LoaderFit {
+        let core = loader_version.split('-').next().unwrap_or(loader_version);
+        let fits = match (self, loader) {
+            (LoaderRequirement::Build(required), LoaderKind::Forge)
+            | (LoaderRequirement::NeoForgeBuild(required), LoaderKind::NeoForge) => {
                 match core.split('.').nth(3).and_then(|b| b.parse::<u32>().ok()) {
                     Some(build) => build >= *required,
-                    // 写构建号的只有 1.12.2 及更早，那些 Forge 版本号都有四段；读不出就说不准，不放行。
-                    None => return ForgeFit::Unsupported,
+                    // 写构建号的是 1.12.2 及更早的 Forge 与 26.1 起的 NeoForge，版本号都有四段；读不出就说不准，不放行。
+                    None => return LoaderFit::Unsupported,
                 }
             }
-            ForgeRequirement::Version(required) => {
+            (LoaderRequirement::Version(required), LoaderKind::Forge) => {
                 compare_versions(core, required) != Ordering::Less
             }
+            _ => return LoaderFit::Unsupported,
         };
         if fits {
-            ForgeFit::Fits
+            LoaderFit::Fits
         } else {
-            ForgeFit::NeedsNewer
+            LoaderFit::NeedsNewer
         }
     }
 }
@@ -213,7 +221,7 @@ fn release_build(raw: RawBuild) -> Option<OptiFineBuild> {
         edition: format!("{}_{}", raw.kind, raw.patch),
         remote_mc: raw.mcversion,
         file_name: raw.filename,
-        forge: forge_requirement(raw.forge.as_deref()),
+        forge: loader_requirement(raw.forge.as_deref()),
     })
 }
 
@@ -236,22 +244,28 @@ fn game_version(raw: &str) -> String {
     }
 }
 
-fn forge_requirement(raw: Option<&str>) -> ForgeRequirement {
+fn loader_requirement(raw: Option<&str>) -> LoaderRequirement {
+    if let Some(build) = raw.and_then(|value| value.strip_prefix("NeoForge #")) {
+        return build.parse::<u32>().map_or(
+            LoaderRequirement::Unsupported,
+            LoaderRequirement::NeoForgeBuild,
+        );
+    }
     let Some(rest) = raw.and_then(|value| value.strip_prefix("Forge ")) else {
-        return ForgeRequirement::Unsupported;
+        return LoaderRequirement::Unsupported;
     };
     let digits_and_dots =
         |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || c == '.');
     match rest.strip_prefix('#') {
         Some(build) => match build.parse::<u32>() {
-            Ok(build) => ForgeRequirement::Build(build),
+            Ok(build) => LoaderRequirement::Build(build),
             // 也有写成 `Forge #39.1.0` 的，`#` 后面是版本号。
-            Err(_) if digits_and_dots(build) => ForgeRequirement::Version(build.to_owned()),
-            Err(_) => ForgeRequirement::Unsupported,
+            Err(_) if digits_and_dots(build) => LoaderRequirement::Version(build.to_owned()),
+            Err(_) => LoaderRequirement::Unsupported,
         },
-        None if digits_and_dots(rest) => ForgeRequirement::Version(rest.to_owned()),
+        None if digits_and_dots(rest) => LoaderRequirement::Version(rest.to_owned()),
         // `N/A` 与其他写法都当不支持。
-        None => ForgeRequirement::Unsupported,
+        None => LoaderRequirement::Unsupported,
     }
 }
 
@@ -345,8 +359,8 @@ impl<'a> OptiFineInstaller<'a> {
     }
 
     /// 把 `build` 下载到 `dest`：按 BMCLAPI 给的哈希校验，再核对 jar 里写的版本。核对不过时删掉文件（放在 mods 里的会被
-    /// Forge 加载），报 [`Error::OptiFineJarMismatch`]。不报步骤：单独安装时它是「下载」一步里的一路，与 Forge 一起安装时
-    /// 由调用方报 [`InstallPhase::OptiFineDownload`]。
+    /// 加载器加载），报 [`Error::OptiFineJarMismatch`]。不报步骤：单独安装时它是「下载」一步里的一路，与 Forge、NeoForge
+    /// 一起安装时由调用方报 [`InstallPhase::OptiFineDownload`]。
     pub async fn download(&self, build: &OptiFineBuild, dest: &Path) -> Result<JarVersion> {
         let url = build.download_url(&self.base);
         let mut task = DownloadTask::new(url.as_str(), dest.to_path_buf());
@@ -744,10 +758,10 @@ mod tests {
             one_eight.download_url("https://bmcl"),
             "https://bmcl/maven/com/optifine/1.8.0/OptiFine_1.8.0_HD_U_I7.jar"
         );
-        assert_eq!(one_eight.forge, ForgeRequirement::Build(1577));
-        assert_eq!(builds[0].forge, ForgeRequirement::Unsupported);
-        assert_eq!(builds[4].forge, ForgeRequirement::Version("39.1.0".into()));
-        assert_eq!(builds[5].forge, ForgeRequirement::Unsupported);
+        assert_eq!(one_eight.forge, LoaderRequirement::Build(1577));
+        assert_eq!(builds[0].forge, LoaderRequirement::NeoForgeBuild(119));
+        assert_eq!(builds[4].forge, LoaderRequirement::Version("39.1.0".into()));
+        assert_eq!(builds[5].forge, LoaderRequirement::Unsupported);
         assert_eq!(
             builds_for(&builds, "1.20.1")
                 .iter()
@@ -758,23 +772,59 @@ mod tests {
     }
 
     #[test]
-    fn forge_requirement_compares_build_numbers_and_versions() {
-        let build = ForgeRequirement::Build(2795);
-        assert_eq!(build.fit("14.23.5.2847"), ForgeFit::Fits);
-        assert_eq!(build.fit("14.23.5.2795"), ForgeFit::Fits);
-        assert_eq!(build.fit("14.23.4.2768"), ForgeFit::NeedsNewer);
+    fn loader_requirement_compares_build_numbers_and_versions() {
+        let forge =
+            |required: &LoaderRequirement, version| required.fit(LoaderKind::Forge, version);
+        let build = LoaderRequirement::Build(2795);
+        assert_eq!(forge(&build, "14.23.5.2847"), LoaderFit::Fits);
+        assert_eq!(forge(&build, "14.23.5.2795"), LoaderFit::Fits);
+        assert_eq!(forge(&build, "14.23.4.2768"), LoaderFit::NeedsNewer);
         assert_eq!(
-            ForgeRequirement::Build(1614).fit("10.13.4.1614-1.7.10"),
-            ForgeFit::Fits
+            forge(&LoaderRequirement::Build(1614), "10.13.4.1614-1.7.10"),
+            LoaderFit::Fits
         );
-        let version = ForgeRequirement::Version("47.2.18".into());
-        assert_eq!(version.fit("47.4.0"), ForgeFit::Fits);
-        assert_eq!(version.fit("47.2.18"), ForgeFit::Fits);
-        assert_eq!(version.fit("47.2.0"), ForgeFit::NeedsNewer);
+        let version = LoaderRequirement::Version("47.2.18".into());
+        assert_eq!(forge(&version, "47.4.0"), LoaderFit::Fits);
+        assert_eq!(forge(&version, "47.2.18"), LoaderFit::Fits);
+        assert_eq!(forge(&version, "47.2.0"), LoaderFit::NeedsNewer);
         assert_eq!(
-            ForgeRequirement::Unsupported.fit("47.4.0"),
-            ForgeFit::Unsupported
+            forge(&LoaderRequirement::Unsupported, "47.4.0"),
+            LoaderFit::Unsupported
         );
+    }
+
+    /// NeoForge 的要求与版本号第四段比；写着哪种加载器就只与哪种一起安装。
+    #[test]
+    fn neoforge_requirement_compares_the_fourth_segment_and_never_crosses_loaders() {
+        let neoforge = LoaderRequirement::NeoForgeBuild(119);
+        for (version, expected) in [
+            ("26.3.0.119", LoaderFit::Fits),
+            ("26.3.0.120-beta", LoaderFit::Fits),
+            ("26.3.0.118", LoaderFit::NeedsNewer),
+            // 三段的旧版本号没有构建号可比
+            ("21.1.200", LoaderFit::Unsupported),
+        ] {
+            assert_eq!(
+                neoforge.fit(LoaderKind::NeoForge, version),
+                expected,
+                "{version}"
+            );
+        }
+        assert_eq!(
+            neoforge.fit(LoaderKind::Forge, "65.0.0.200"),
+            LoaderFit::Unsupported
+        );
+        assert_eq!(
+            LoaderRequirement::Version("47.0.35".into()).fit(LoaderKind::NeoForge, "47.1.106"),
+            LoaderFit::Unsupported
+        );
+        for raw in ["NeoForge #", "NeoForge 26.3.0.119", "NeoForge N/A"] {
+            assert_eq!(
+                loader_requirement(Some(raw)),
+                LoaderRequirement::Unsupported,
+                "{raw}"
+            );
+        }
     }
 
     #[test]

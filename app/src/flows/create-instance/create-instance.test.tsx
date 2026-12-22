@@ -1225,7 +1225,7 @@ describe("新建实例：确认步的开局选项", () => {
     const optifine = checkbox(s.optifine);
     expect([isChecked(optifine), isBlocked(optifine)]).toEqual([false, false]);
     expect(dialog().textContent).toContain("将安装 OptiFine HD U J1");
-    expect(callsOf(ipc, "list_optifine_builds")).toEqual([{ mcVersion: "1.21.1", forgeVersion: null }]);
+    expect(callsOf(ipc, "list_optifine_builds")).toEqual([{ mcVersion: "1.21.1", loader: null, loaderVersion: null }]);
     click(optifine);
     expect(isChecked(optifine)).toBe(true);
     const spy = vi.spyOn(launcher.actions, "createInstance");
@@ -1242,11 +1242,31 @@ describe("新建实例：确认步的开局选项", () => {
     expect(isBlocked(checkbox(s.optifine))).toBe(false);
     expect(dialog().textContent).toContain("将安装 OptiFine HD U J1，作为 Mod 放入 mods 文件夹");
     // 停在原版的前几步已经按原版查过一次；到了确认步按所选的 Forge 版本查
-    expect(callsOf(ipc, "list_optifine_builds").at(-1)).toEqual({ mcVersion: "1.21.1", forgeVersion: "52.0.20" });
+    expect(callsOf(ipc, "list_optifine_builds").at(-1)).toEqual({ mcVersion: "1.21.1", loader: "forge", loaderVersion: "52.0.20" });
   });
 
-  it("OptiFine 用不上时不勾并写出原因：都要更新的 Forge 时点名所选的 Forge 版本；Fabric 没有这一项", async () => {
-    ipc.overrides.set("list_optifine_builds", () => [{ edition: "HD_U_J1", forge_fit: "needs_newer" }]);
+  it("NeoForge 与 Forge 一样能同时安装 OptiFine：按所选 NeoForge 版本查，勾上后提交它的版本号；不支持时写出原因", async () => {
+    ipc.overrides.set("install_version", () => deferred<never>().promise);
+    ipc.overrides.set("list_optifine_builds", () => [{ edition: "HD_U_K3", loader_fit: "fits" }]);
+    await toConfirm("新锻造光影", "NeoForge");
+    expect(callsOf(ipc, "list_optifine_builds").at(-1)).toEqual({ mcVersion: "1.21.1", loader: "neoforge", loaderVersion: "21.1.77" });
+    expect(dialog().textContent).toContain("将安装 OptiFine HD U K3，作为 Mod 放入 mods 文件夹");
+    click(checkbox(s.optifine));
+    click(button(CREATE_COPY.create));
+    await flush();
+    expect(callsOf(ipc, "install_version").at(-1)).toMatchObject({ loader: "neoforge", loaderVersion: "21.1.77", optifine: "HD_U_K3" });
+    view?.unmount();
+    view = undefined;
+
+    resetRecorder(ipc);
+    bootOverrides(ipc);
+    await toConfirm("新锻造", "NeoForge");
+    expect(isBlocked(checkbox(s.optifine))).toBe(true);
+    expect(dialog().textContent).toContain("适配 1.21.1 的 OptiFine 不支持与 NeoForge 一起安装");
+  });
+
+  it("OptiFine 用不上时不勾并写出原因：都要更新的加载器版本时点名所选的版本；Fabric 没有这一项", async () => {
+    ipc.overrides.set("list_optifine_builds", () => [{ edition: "HD_U_J1", loader_fit: "needs_newer" }]);
     await toConfirm("旧锻造", "Forge");
     const optifine = checkbox(s.optifine);
     expect([isChecked(optifine), isBlocked(optifine)]).toEqual([false, true]);

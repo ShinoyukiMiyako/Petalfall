@@ -1008,11 +1008,17 @@ fn optifine_install_failures_carry_their_reason() {
         json!({ "reason": "optifine_loader_unsupported", "loader": "Fabric" })
     );
     assert_eq!(
-        detail_of(InstallError::OptiFineForgeIncompatible {
-            edition: "HD_U_I6".into(),
-            forge_version: "47.1.0".into(),
+        detail_of(InstallError::OptiFineLoaderIncompatible {
+            edition: "HD_U_K3".into(),
+            loader: "NeoForge",
+            loader_version: "26.3.0.118".into(),
         }),
-        json!({ "reason": "optifine_forge_incompatible", "edition": "HD_U_I6", "forge_version": "47.1.0" })
+        json!({
+            "reason": "optifine_loader_incompatible",
+            "edition": "HD_U_K3",
+            "loader": "NeoForge",
+            "loader_version": "26.3.0.118",
+        })
     );
     assert_eq!(
         detail_of(InstallError::OptiFineJarMismatch {

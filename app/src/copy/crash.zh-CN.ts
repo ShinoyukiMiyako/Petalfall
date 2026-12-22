@@ -87,7 +87,7 @@ export const CRASH_CATEGORY_TEXT = {
   optifine_incompatible: {
     label: "OptiFine 不兼容",
     title: "OptiFine 与当前加载器不兼容",
-    explain: "日志指向 OptiFine 与此实例的加载器版本不匹配。OptiFine 只支持特定版本的 Forge，在 Fabric 与 Quilt 上还需额外安装转接 Mod。",
+    explain: "日志指向 OptiFine 与此实例的加载器版本不匹配。OptiFine 只支持特定版本的 Forge 与 NeoForge，在 Fabric 与 Quilt 上还需额外安装转接 Mod。",
   },
   native_library_missing: {
     label: "本地库缺失",

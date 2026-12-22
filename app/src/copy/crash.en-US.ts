@@ -85,7 +85,7 @@ export const CRASH_CATEGORY_TEXT = {
     label: "OptiFine incompatible",
     title: "OptiFine is incompatible with the current loader",
     explain:
-      "The log indicates that OptiFine doesn't match this instance's loader version. OptiFine only supports specific versions of Forge, and on Fabric and Quilt it also needs a separate adapter mod.",
+      "The log indicates that OptiFine doesn't match this instance's loader version. OptiFine only supports specific versions of Forge and NeoForge, and on Fabric and Quilt it also needs a separate adapter mod.",
   },
   native_library_missing: {
     label: "Missing native library",

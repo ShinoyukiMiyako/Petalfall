@@ -765,13 +765,13 @@ export interface StarterOptionsProps {
   starter: ResourceResult<StarterModsDto>;
   apiBlock: StarterBlock | null;
   performanceBlock: StarterBlock | null;
-  /** OptiFine 的查询；只有原版与 Forge 出现这一项。 */
+  /** OptiFine 的查询；只有原版、Forge 与 NeoForge 出现这一项。 */
   optifine: ResourceResult<OptiFineBuildDto[]>;
   optifineBlock: OptiFineBlock | null;
   /** 勾选时要装的那一版；用不上为 null。 */
   optifineEdition: string | null;
-  /** 所选的 Forge 版本，OptiFine 要求更新的 Forge 时写进原因；不是 Forge 为 null。 */
-  forgeVersion: string | null;
+  /** 所选的加载器版本，OptiFine 要求更新的版本时写进原因；原版为 null。 */
+  loaderVersion: string | null;
   checked: Readonly<Record<keyof StarterPicks, boolean>>;
   onPick: (key: keyof StarterPicks, value: boolean) => void;
   now: number;
@@ -790,7 +790,7 @@ function StarterOption({ label, checked, onChange, reason, children }: { label: 
 }
 
 /**
- * 确认步的「开局选项」：沿用默认设置一律出现；原版与 Forge 多一项 OptiFine；Fabric 与 Quilt 多一项 API；装了加载器的再多一项性能组合。
+ * 确认步的「开局选项」：沿用默认设置一律出现；原版、Forge 与 NeoForge 多一项 OptiFine；Fabric 与 Quilt 多一项 API；装了加载器的再多一项性能组合。
  * 用不上的项悬停与键盘高亮都能看到原因；沿用默认设置与 OptiFine 用不上时说明行直接写原因，告诉用户怎样才能用上。
  */
 export function StarterOptions({
@@ -804,7 +804,7 @@ export function StarterOptions({
   optifine,
   optifineBlock,
   optifineEdition,
-  forgeVersion,
+  loaderVersion,
   checked,
   onPick,
   now,
@@ -862,11 +862,11 @@ export function StarterOptions({
         return s.loadError(describeError(optifine.error));
       case "none":
         return s.optifineNone(mcVersion);
-      case "forgeUnsupported":
-        return s.optifineForgeUnsupported(mcVersion);
-      case "forgeNewer":
-        if (forgeVersion === null) throw new Error("没有选 Forge，OptiFine 却要求更新的 Forge");
-        return s.optifineForgeNewer(forgeVersion);
+      case "loaderUnsupported":
+        return s.optifineLoaderUnsupported(mcVersion, loader);
+      case "loaderNewer":
+        if (loaderVersion === null) throw new Error("没有选加载器版本，OptiFine 却要求更新的版本");
+        return s.optifineLoaderNewer(loader, loaderVersion);
     }
   })();
   const performanceNames = performance === null ? [] : performance.available.map((m) => m.name);
@@ -896,7 +896,7 @@ export function StarterOptions({
               </Button>
             </span>
           ) : (
-            <span className={styles.optionLine}>{optifineEdition === null ? optifineReason : s.optifineNote(optifineLabel(optifineEdition), loader === "forge")}</span>
+            <span className={styles.optionLine}>{optifineEdition === null ? optifineReason : s.optifineNote(optifineLabel(optifineEdition), modded)}</span>
           )}
         </StarterOption>
       )}

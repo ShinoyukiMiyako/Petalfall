@@ -131,17 +131,17 @@ pub struct LoaderVersionDto {
 pub struct OptiFineBuildDto {
     /// 版本号，如 `HD_U_I6`；新建时原样交回。
     pub edition: String,
-    /// 查询时给了 Forge 版本才有：这一版能不能与它一起安装。
-    pub forge_fit: Option<ForgeFitDto>,
+    /// 查询时给了加载器与版本才有：这一版能不能与它一起安装。
+    pub loader_fit: Option<LoaderFitDto>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ForgeFitDto {
+pub enum LoaderFitDto {
     Fits,
-    /// 要求的 Forge 比所选的新。
+    /// 要求的加载器版本比所选的新。
     NeedsNewer,
-    /// 这一版不支持 Forge。
+    /// 这一版不支持所选的加载器。
     Unsupported,
 }
 
@@ -317,7 +317,7 @@ pub(crate) struct InstallArgs {
     pub loader_version: Option<String>,
     pub target_name: String,
     pub use_template: bool,
-    /// 一起安装的 OptiFine 版本号；没有加载器时单独安装，加载器是 Forge 时放进 mods。
+    /// 一起安装的 OptiFine 版本号；没有加载器时单独安装，加载器是 Forge 或 NeoForge 时放进 mods。
     pub optifine: Option<String>,
 }
 
@@ -660,27 +660,30 @@ pub async fn list_loader_versions(
         .collect())
 }
 
-/// 某游戏版本能安装的 OptiFine 正式版，新的在前。给了 `forge_version` 时附上每一版能否与这个 Forge 版本一起安装。
-/// 断网时退回上次的缓存，没有缓存时报错。
+/// 某游戏版本能安装的 OptiFine 正式版，新的在前。给了 `loader` 与 `loader_version` 时附上每一版能否与这个加载器版本
+/// 一起安装；原版两项都不给。断网时退回上次的缓存，没有缓存时报错。
 #[tauri::command]
 pub async fn list_optifine_builds(
     mc_version: String,
-    forge_version: Option<String>,
+    loader: Option<String>,
+    loader_version: Option<String>,
     facade: State<'_, Facade>,
 ) -> Result<Vec<OptiFineBuildDto>, CommandError> {
+    let loader = loader.as_deref().map(parse_loader_choice).transpose()?;
+    let target = loader.map(LoaderChoice::kind).zip(loader_version);
     let petalfall = facade.snapshot().await;
     Ok(petalfall
         .list_optifine_builds(&mc_version)
         .await?
         .into_iter()
         .map(|build| OptiFineBuildDto {
-            forge_fit: forge_version
-                .as_deref()
-                .map(|forge| match build.forge.fit(forge) {
-                    ForgeFit::Fits => ForgeFitDto::Fits,
-                    ForgeFit::NeedsNewer => ForgeFitDto::NeedsNewer,
-                    ForgeFit::Unsupported => ForgeFitDto::Unsupported,
-                }),
+            loader_fit: target.as_ref().map(|(kind, version)| {
+                match build.forge.fit(*kind, version) {
+                    LoaderFit::Fits => LoaderFitDto::Fits,
+                    LoaderFit::NeedsNewer => LoaderFitDto::NeedsNewer,
+                    LoaderFit::Unsupported => LoaderFitDto::Unsupported,
+                }
+            }),
             edition: build.edition,
         })
         .collect())

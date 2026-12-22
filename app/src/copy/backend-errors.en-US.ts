@@ -222,13 +222,13 @@ export const BACKEND_ERROR_TEXT = {
         ),
         optifine_loader_unsupported: withDetail(
           { loader: "text" },
-          ({ loader }) => `OptiFine can't be installed with ${loader}. It can only be installed on its own or with Forge.`,
-          "OptiFine can only be installed on its own or with Forge.",
+          ({ loader }) => `OptiFine can't be installed with ${loader}. It can only be installed on its own, or with Forge or NeoForge.`,
+          "OptiFine can only be installed on its own, or with Forge or NeoForge.",
         ),
-        optifine_forge_incompatible: withDetail(
-          { edition: "text", forge_version: "text" },
-          ({ edition, forge_version }) => `OptiFine ${edition} doesn't support Forge ${forge_version}.`,
-          "This version of OptiFine doesn't support the selected Forge version.",
+        optifine_loader_incompatible: withDetail(
+          { edition: "text", loader: "text", loader_version: "text" },
+          ({ edition, loader, loader_version }) => `OptiFine ${edition} doesn't support ${loader} ${loader_version}.`,
+          "This version of OptiFine doesn't support the selected loader version.",
         ),
         optifine_jar_mismatch: withDetail(
           { expected: "text", found: "text" },

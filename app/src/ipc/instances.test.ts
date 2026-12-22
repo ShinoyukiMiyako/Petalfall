@@ -19,6 +19,7 @@ import {
   listInstances,
   listLoaderVersions,
   listManifest,
+  listOptiFineBuilds,
   listRecoverableWorlds,
   listWorldBackups,
   openFolder,
@@ -325,6 +326,15 @@ describe("mock：列表、内容与元数据", () => {
     expect(await versionRequirements("1.20.1")).toEqual({ java_major: 17, download_bytes: 655 * 1_048_576 });
     expect(await versionRequirements("1.5.2")).toEqual({ java_major: 8, download_bytes: null });
     expect((await rejection(versionRequirements("9.9.9"))).code).toBe("install_failed");
+  });
+
+  it("OptiFine 按所选的加载器与版本标出能否一起安装：一版只支持一种加载器，原版不标", async () => {
+    expect(await listOptiFineBuilds("26.3", null, null)).toEqual([{ edition: "HD_U_K3", loader_fit: null }]);
+    const fit = async (mcVersion: string, loader: "forge" | "neoforge", version: string) => (await listOptiFineBuilds(mcVersion, loader, version))[0]?.loader_fit;
+    expect(await fit("26.3", "neoforge", "26.3.0.119")).toBe("fits");
+    expect(await fit("26.3", "neoforge", "26.3.0.118")).toBe("needs_newer");
+    expect(await fit("26.3", "forge", "65.0.0")).toBe("unsupported");
+    expect(await fit("1.21.1", "neoforge", "21.1.77")).toBe("unsupported");
   });
 
   it("种子里的原版 1.21 四种加载器都有可装的版本，新的在前", async () => {

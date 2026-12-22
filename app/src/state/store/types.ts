@@ -93,7 +93,7 @@ export interface CreateInstanceSpec {
   useTemplate?: boolean;
   /** 实例就绪后接着装的开局 Mod，按勾选的顺序、API 在前；不给与空列表相同。 */
   starterMods?: StarterPick[];
-  /** 一起安装的 OptiFine 版本号（listOptiFineBuilds 给出的 edition）：原版时单独安装，Forge 时放进 mods。不给与 null 相同。 */
+  /** 一起安装的 OptiFine 版本号（listOptiFineBuilds 给出的 edition）：原版时单独安装，Forge 与 NeoForge 时放进 mods。不给与 null 相同。 */
   optifine?: string | null;
 }
 

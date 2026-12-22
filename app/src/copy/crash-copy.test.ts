@@ -106,7 +106,7 @@ describe("崩溃诊断文案", () => {
     expect(CRASH_CATEGORY.dependency_version_mismatch.explain({ ...BLANK, detail: "fabric-api" })).toBe("日志指向 fabric-api 已安装，但版本不匹配。");
     expect(CRASH_CATEGORY.dependency_version_mismatch.explain(BLANK)).toBe("日志中有前置 Mod 已安装，但版本不匹配。");
     expect(CRASH_CATEGORY.optifine_incompatible.explain({ ...BLANK, detail: "OptiFine_1.20.1_HD_U_I6" })).toBe(
-      "日志指向 OptiFine 与此实例的加载器版本不匹配。OptiFine 只支持特定版本的 Forge，在 Fabric 与 Quilt 上还需额外安装转接 Mod。",
+      "日志指向 OptiFine 与此实例的加载器版本不匹配。OptiFine 只支持特定版本的 Forge 与 NeoForge，在 Fabric 与 Quilt 上还需额外安装转接 Mod。",
     );
     expect(CRASH_CATEGORY.intel_graphics_driver.explain({ ...BLANK, detail: "ig9icd64.dll" })).toBe(
       "日志指向 Intel 集成显卡的驱动文件 ig9icd64.dll。请先更新驱动，再尝试让游戏改用独立显卡。",

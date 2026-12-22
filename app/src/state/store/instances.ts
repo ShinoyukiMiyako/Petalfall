@@ -107,7 +107,7 @@ export function createInstanceActions(store: StoreRuntime) {
       const useTemplate = spec.useTemplate === true;
       const starter = spec.starterMods === undefined ? [] : spec.starterMods;
       const optifine = spec.optifine === undefined ? null : spec.optifine;
-      if (optifine !== null && spec.loader !== "vanilla" && spec.loader !== "forge") throw new Error(`OptiFine 不能与 ${spec.loader} 一起安装`);
+      if (optifine !== null && (spec.loader === "fabric" || spec.loader === "quilt")) throw new Error(`OptiFine 不能与 ${spec.loader} 一起安装`);
       const task = store.queue.enqueue(
         {
           kind: "game",

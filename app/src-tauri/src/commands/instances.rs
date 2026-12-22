@@ -20,15 +20,15 @@ use petalfall_core::instance_install::{
 };
 use petalfall_core::{
     is_safe_instance_id, BackupKind, BrokenReason, CoreError, CoverBackground, CoverImageSlot,
-    DeletionPreview, Disposer, EnvVar, EventSink, FailureReason, FileFault, ForgeFit, GameSessions,
+    DeletionPreview, Disposer, EnvVar, EventSink, FailureReason, FileFault, GameSessions,
     IncompleteKind, IncompleteMarker, IncompleteOutcome, InstallSpec, InstanceContent,
     InstanceError, InstanceInstallOutcome, InstanceRequest, InstanceSummary, InstanceVersion,
     IsolationOverride, JavaSelection, LaunchHooks, LevelInfo, LevelSummary, LoaderChoice,
-    LoaderKind, ManifestOverview, MarkerError, MarkerSettlement, MoveFollowUp, MoveFollowUpReason,
-    MoveOutcome, MovePreview, MoveRecovery, MoveRequest, PackEntry, Petalfall, Platform,
-    PlaySummary, Readable, RecoverableWorlds, RecycleBin, RepairOutcome, Resolution, TemplateInfo,
-    TemplateOutcome, TemplateSkip, TextureService, VersionSettings, WorldBackup, WorldBackupList,
-    WorldEntry, WorldScope,
+    LoaderFit, LoaderKind, ManifestOverview, MarkerError, MarkerSettlement, MoveFollowUp,
+    MoveFollowUpReason, MoveOutcome, MovePreview, MoveRecovery, MoveRequest, PackEntry, Petalfall,
+    Platform, PlaySummary, Readable, RecoverableWorlds, RecycleBin, RepairOutcome, Resolution,
+    TemplateInfo, TemplateOutcome, TemplateSkip, TextureService, VersionSettings, WorldBackup,
+    WorldBackupList, WorldEntry, WorldScope,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

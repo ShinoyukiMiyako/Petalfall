@@ -84,7 +84,7 @@ export const CRASH_CATEGORY_TEXT = {
   optifine_incompatible: {
     label: "OptiFine 不相容",
     title: "OptiFine 與目前的載入器不相容",
-    explain: "記錄檔顯示 OptiFine 與此實例的載入器版本不符。OptiFine 只支援特定版本的 Forge，在 Fabric 與 Quilt 上還需另外安裝轉接模組。",
+    explain: "記錄檔顯示 OptiFine 與此實例的載入器版本不符。OptiFine 只支援特定版本的 Forge 與 NeoForge，在 Fabric 與 Quilt 上還需另外安裝轉接模組。",
   },
   native_library_missing: {
     label: "缺少原生程式庫",
