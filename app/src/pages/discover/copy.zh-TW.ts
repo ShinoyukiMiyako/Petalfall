@@ -129,6 +129,8 @@ export const CATEGORY_GROUP_LABEL = {
 
 export const COMPACT_HOT_COUNT: number = 5;
 
+export const REGULAR_HOT_COUNT: number = 6;
+
 export const SORT_LABEL = {
   relevance: "相關性",
   downloads: "下載次數",

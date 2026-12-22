@@ -138,6 +138,8 @@ export const CATEGORY_GROUP_LABEL = {
 
 export const COMPACT_HOT_COUNT: number = 3;
 
+export const REGULAR_HOT_COUNT: number = 4;
+
 export const SORT_LABEL = {
   relevance: "Relevance",
   downloads: "Downloads",

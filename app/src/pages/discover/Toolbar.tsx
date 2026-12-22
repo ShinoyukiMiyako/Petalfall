@@ -25,7 +25,7 @@ import { SearchInput } from "../../ui/SearchInput";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { Select, type SelectOption } from "../../ui/Select";
 import { Tabs } from "../../ui/Tabs";
-import { CATEGORY_GROUP_LABEL, COMPACT_HOT_COUNT, KIND_TAB_LABEL, PLATFORM_LABEL, SEARCH_COPY, SORT_LABEL } from "./copy";
+import { CATEGORY_GROUP_LABEL, COMPACT_HOT_COUNT, KIND_TAB_LABEL, PLATFORM_LABEL, REGULAR_HOT_COUNT, SEARCH_COPY, SORT_LABEL } from "./copy";
 import styles from "./discover.module.css";
 import {
   CATEGORY_GROUPS,
@@ -48,6 +48,9 @@ import {
 
 /** 头图右侧花枝插画的尺寸，按尺寸档。头图高度各档相近，宽档再放大的话最高的花会伸出卡片上沿被裁掉。 */
 const BRANCH_SIZE = { compact: { width: 150, height: 110 }, regular: { width: 210, height: 150 }, wide: { width: 210, height: 150 } } as const;
+
+/** 收起时放几枚热门分类，按尺寸档；宽档各语言都排得下全部。 */
+const HOT_COUNT = { compact: COMPACT_HOT_COUNT, regular: REGULAR_HOT_COUNT, wide: undefined } as const;
 
 /**
  * 悬停头图时花枝轻轻上浮，离开时落回；不循环。不旋转：像素画转一个小角度就满边锯齿。
@@ -109,7 +112,7 @@ export function SearchHero({ filters, onFilters, onQuery, onSubmit, onImport, in
             </Button>
           </div>
           {HOT_CATEGORIES[filters.kind].length > 0 && (
-            <CategoryPicker filters={filters} onFilters={onFilters} hotCount={tier === "compact" ? COMPACT_HOT_COUNT : undefined} />
+            <CategoryPicker filters={filters} onFilters={onFilters} hotCount={HOT_COUNT[tier]} />
           )}
         </div>
         {/* 负的上边距抵掉花枝自己的高度：头图多高只由左侧内容定，花枝贴着底，上方的留白伸进卡片内边距 */}

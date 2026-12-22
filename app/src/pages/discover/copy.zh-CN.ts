@@ -136,6 +136,9 @@ export const CATEGORY_GROUP_LABEL = {
 /** 紧凑档收起时放几枚热门分类：最窄的窗口里连同「更多」排得进一行，枚数按各语言分类名的长短定。 */
 export const COMPACT_HOT_COUNT: number = 5;
 
+/** 常规档收起时放几枚热门分类，定法同上，按默认的 1120 宽窗口算；七枚是全部。 */
+export const REGULAR_HOT_COUNT: number = 7;
+
 export const SORT_LABEL: Readonly<Record<SortField, string>> = {
   relevance: "相关度",
   downloads: "下载量",
