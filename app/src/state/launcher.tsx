@@ -108,3 +108,26 @@ export function useNowSince(ts: number | null, intervalMs: number): number {
   }, [ts, intervalMs]);
   return now;
 }
+
+/**
+ * 「已运行 mm:ss」用的当前时间：从 since 起每满一秒走一次。按 since 对齐、不按挂载的时刻起跳，
+ * 同屏几处写同一局的时长时才一起跳秒，不会一处比另一处慢一秒。since 一变就重取，不沿用挂载时的旧时刻。
+ * since 为 null（没在运行）时不挂计时器：其余阶段写的内容与此刻无关，不必每秒重渲染。
+ */
+export function useRunningNow(since: number | null): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (since === null) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      const at = Date.now();
+      setNow(at);
+      // 系统时钟回拨后 at 可能早于 since，余数为负时补成正的
+      const intoSecond = (((at - since) % 1000) + 1000) % 1000;
+      timer = setTimeout(tick, 1000 - intoSecond);
+    };
+    tick();
+    return () => clearTimeout(timer);
+  }, [since]);
+  return now;
+}

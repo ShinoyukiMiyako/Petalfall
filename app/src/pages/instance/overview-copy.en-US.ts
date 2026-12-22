@@ -266,7 +266,7 @@ export const OVERVIEW_COPY = {
   modsUnit: "installed",
   modsVanilla: "Vanilla doesn't load mods",
   modsOutdated: (n) => `${count(n, "update", "updates")} available`,
-  modsLatest: "All up to date",
+  modsLatest: "No updates found",
   modsUnknown: "Couldn't read mods",
   worldsUnit: "saved",
   worldsSize: (bytes) => `${formatBytes(bytes)} in total`,

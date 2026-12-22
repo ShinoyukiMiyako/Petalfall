@@ -278,7 +278,7 @@ export const FAILURE_REASON = {
 
 export const NEXT_LAUNCH_SUFFIX = "，下次啟動時生效" satisfies Copy<typeof zh.NEXT_LAUNCH_SUFFIX>;
 
-export const ALL_MODS_LATEST = "所有模組都已是最新版本" satisfies Copy<typeof zh.ALL_MODS_LATEST>;
+export const ALL_MODS_LATEST = "未發現可用的更新" satisfies Copy<typeof zh.ALL_MODS_LATEST>;
 
 const TEMPLATE_SKIP_REASON: Readonly<Record<TemplateSkipReason, string>> = {
   disabled: `「沿用預設設定」已在「設定 > ${SETTINGS_SECTION_LABEL.game}」中關閉`,

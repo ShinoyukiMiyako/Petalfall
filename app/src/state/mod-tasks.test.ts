@@ -572,7 +572,7 @@ describe("全部更新", () => {
     await settle();
   });
 
-  it("重试时上次已经全部换好：这次一个都没更新，提示都已是最新，不报「已更新 3 个」", async () => {
+  it("重试时上次已经全部换好：这次一个都没更新，提示未发现可用更新，不报「已更新 3 个」", async () => {
     const id = await failOnIris();
     ipc.overrides.set("check_updates", () => updatesOf());
     store.actions.retryTask(id);
@@ -581,7 +581,7 @@ describe("全部更新", () => {
     expect(callsOf(ipc, "update_mod")).toHaveLength(3);
     expect(successes()).toEqual([]);
     const info = store.getState().toasts.filter((t) => t.tone === "info").map((t) => [t.title, t.body]);
-    expect(info).toEqual([["所有 Mod 均已是最新版本", "「生存」"]]);
+    expect(info).toEqual([["未发现可用更新", "「生存」"]]);
   });
 
   it("重试时只剩一个要换：按这一次实际换的写，单个时写 Mod 名", async () => {
