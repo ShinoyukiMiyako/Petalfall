@@ -199,8 +199,10 @@ describe("账户页：当前账户与列表", () => {
     const kind = spot.querySelector("p[data-tone]") as HTMLElement;
     expect([kind.textContent, kind.dataset.tone]).toEqual(["微软账户 · 正版已验证", "ok"]);
     expect(spot.querySelector("code")?.textContent).toBe("6a1f0c0e-4b5d-4c3e-9f2a-7b8c9d0e1f20");
-    expect([...spot.querySelectorAll("dd")].map((d) => d.textContent)).toEqual(["微软账户登录", "1 小时前", "2026年10月28日"]);
-    expect(spot.textContent).toContain("添加于 3 天前");
+    expect([...spot.querySelectorAll("dl > div")].map((d) => [d.querySelector("dt")?.textContent, d.querySelector("dd")?.textContent])).toEqual([
+      ["上次验证", "1 小时前"],
+      ["添加日期", "2026年10月28日"],
+    ]);
     expect(cardNames()).toEqual(["Hanami", "Steve"]);
     expect(cardOf("Hanami").textContent).toContain("使用中");
     expect(cardOf("Hanami").hasAttribute("data-selected")).toBe(true);
@@ -212,7 +214,8 @@ describe("账户页：当前账户与列表", () => {
     useAccounts([steve], steve.uuid);
     await mount();
     const spot = page().querySelector("section") as HTMLElement;
-    expect([...spot.querySelectorAll("dt")].map((d) => d.textContent)).toEqual(["验证方式", "添加日期"]);
+    expect(spot.querySelector("p[data-tone]")?.textContent).toBe("离线账户 · 不经过验证，只用于单人与离线服务器");
+    expect([...spot.querySelectorAll("dt")].map((d) => d.textContent)).toEqual(["添加日期"]);
     expect([...spot.querySelectorAll("button")].map((b) => b.textContent)).not.toContain("刷新账户信息");
   });
 
@@ -243,7 +246,7 @@ describe("账户页：当前账户与列表", () => {
   it("切换账户：聚光卡与信息列都还是原来的节点，信息列原地换人、从下方 6px 淡入；进页时的信息列不另播", async () => {
     await mount();
     const spot = page().querySelector("section") as HTMLElement;
-    const info = () => spot.querySelector("h2")?.parentElement as HTMLElement;
+    const info = () => spot.querySelector("h2")?.closest('[class*="spotInfo"]') as HTMLElement;
     const before = info();
     await stepFrames(2);
     expect([before.style.opacity, before.style.transform]).toEqual(["", ""]);
@@ -459,7 +462,7 @@ describe("账户页：下载原版材质", () => {
   let drawn: string[];
   // 有材质源时页面上别的点缀（封面方块）也会取图，只看皮肤的
   const skins = () => drawn.filter((url) => url.includes("/art/entity/"));
-  /** 聚光卡与「全部账户」之间的那张卡（页面上只有它是中号内边距）；退场中（inert）的不算。 */
+  /** 「全部账户」之后的那张卡（页面上只有它是中号内边距）；退场中（inert）的不算。 */
   const entry = () => live(page().querySelectorAll<HTMLElement>('[data-pad="md"]')).at(0);
   const spotFigure = () => (page().querySelector("section") as HTMLElement).querySelector<HTMLElement>('[data-sk-art="skin"]');
 
@@ -484,7 +487,7 @@ describe("账户页：下载原版材质", () => {
     expect(getArtDownloadState()).toEqual({ phase: "idle" });
   });
 
-  it("本机没有材质源：聚光卡与「全部账户」之间一行说明加次按钮，立绘是人偶", async () => {
+  it("本机没有材质源：「全部账户」之后一行说明加次按钮，立绘是人偶", async () => {
     await mount();
     await flush();
     const card = entry();
@@ -492,11 +495,11 @@ describe("账户页：下载原版材质", () => {
     expect([...card.querySelectorAll("p")].map((p) => p.textContent)).toEqual([NOTE]);
     const download = buttonIn(card, "下载原版材质");
     expect([download.dataset.variant, download.dataset.size, download.getAttribute("aria-disabled")]).toEqual(["secondary", "sm", null]);
-    // 排在聚光卡后面、「全部账户」分区前面
+    // 聚光卡、「全部账户」分区、这一行，依次往下排
     const [spot, all] = [...page().querySelectorAll("section")].filter((s) => s.querySelector("h2") !== null || s.textContent?.startsWith("全部账户") === true);
     expect(spot.querySelector("h2")?.textContent).toBe("Hanami");
     expect(all.textContent?.startsWith("全部账户")).toBe(true);
-    expect([spot.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING, card.compareDocumentPosition(all) & Node.DOCUMENT_POSITION_FOLLOWING]).toEqual([
+    expect([spot.compareDocumentPosition(all) & Node.DOCUMENT_POSITION_FOLLOWING, all.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING]).toEqual([
       Node.DOCUMENT_POSITION_FOLLOWING,
       Node.DOCUMENT_POSITION_FOLLOWING,
     ]);
@@ -1058,12 +1061,12 @@ describe("账户页：断网、加载与读取失败", () => {
     expect(line?.textContent).toBe("2 个账户 · 启动游戏时使用「Hanami」");
   });
 
-  it("骨架照真实结构画：聚光卡的舞台、键值三行与动作，分区标题一行，两张账户卡加添加卡", async () => {
+  it("骨架照真实结构画：聚光卡的舞台、名称行、验证与添加日期一行和动作，分区标题一行，两张账户卡加添加卡", async () => {
     ipc.overrides.set("list_accounts", () => new Promise(() => undefined));
     await mount();
     const bones = page().querySelector('div[aria-busy="true"] > [aria-hidden="true"]') as HTMLElement;
     expect(bones.querySelectorAll('[data-variant="spot"]')).toHaveLength(1);
-    expect(bones.querySelectorAll("dt")).toHaveLength(3);
+    expect(["nameRow", "facts", "spotActions"].map((name) => bones.querySelectorAll(`[class*="${name}"]`).length)).toEqual([1, 1, 1]);
     expect(bones.querySelectorAll('[class*="sectionBone"]')).toHaveLength(1);
     expect(bones.querySelectorAll('[data-variant="card"]')).toHaveLength(2);
     expect(bones.querySelectorAll('[class*="cardFoot"]')).toHaveLength(2);
@@ -1149,12 +1152,12 @@ describe("账户页：断网、加载与读取失败", () => {
 
   it("进页时账户早已读到：空的横幅槽不占序号，聚光卡与分区紧接着页头往下编号，错开入场", async () => {
     await enterWithAccountsRead();
-    // 聚光卡与分区之间那一行下载原版材质（div）也领一个号
+    // 分区之后那一行下载原版材质（div）也领一个号
     expect(entrances()).toEqual([
       ["header", "0"],
       ["section", "1"],
-      ["div", "2"],
-      ["section", "3"],
+      ["section", "2"],
+      ["div", "3"],
     ]);
     expect(spotlightName()).toBe("Hanami");
   });
@@ -1168,8 +1171,8 @@ describe("账户页：断网、加载与读取失败", () => {
       ["header", "0"],
       ["div", "1"],
       ["section", "2"],
-      ["div", "3"],
-      ["section", "4"],
+      ["section", "3"],
+      ["div", "4"],
     ]);
     expect(spotlightName()).toBe("Hanami");
   });

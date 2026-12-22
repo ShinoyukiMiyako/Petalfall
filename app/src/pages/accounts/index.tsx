@@ -23,7 +23,6 @@ import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
 import { Card } from "../../ui/Card";
 import { EmptyState } from "../../ui/EmptyState";
-import { KV } from "../../ui/KV";
 import { Loadable } from "../../ui/Loadable";
 import { MenuButton } from "../../ui/MenuButton";
 import { EntranceBlock, numberEntrance, Page, useEntranceIndex } from "../../ui/Page";
@@ -206,14 +205,6 @@ const AccountsView = memo(function AccountsView({ view }: { view: AccountsSnapsh
                 </Card>
               )}
             </Appear>
-            {/* 本机没有原版材质时默认皮肤画不出来：立绘下面一行说明加下载按钮。下完后立绘就地换上皮肤，这一行原地淡出，「全部账户」由让位滑上来 */}
-            <Appear>
-              {ready && accounts.length > 0 && artMissing && (
-                <Card key="art" padding="md">
-                  <ArtDownload compact note={ART_DOWNLOAD_COPY.skinNote} />
-                </Card>
-              )}
-            </Appear>
             {/* 正文挂上之后才读到（读取失败后点重试成功）：分区和聚光卡一样淡入落位，不同帧硬切出现 */}
             <Appear>
               {ready && (
@@ -229,6 +220,15 @@ const AccountsView = memo(function AccountsView({ view }: { view: AccountsSnapsh
                     </Appear>
                   </div>
                 </EntranceBlock>
+              )}
+            </Appear>
+            {/* 本机没有原版材质时默认皮肤画不出来：一行说明加下载按钮。排在账户卡之后，不把切换账户的入口挤出首屏；
+                下完后立绘就地换上皮肤，这一行原地淡出，上面的内容不动 */}
+            <Appear>
+              {ready && accounts.length > 0 && artMissing && (
+                <Card key="art" padding="md">
+                  <ArtDownload compact note={ART_DOWNLOAD_COPY.skinNote} />
+                </Card>
               )}
             </Appear>
           </Body>
@@ -256,7 +256,7 @@ function Body({ children }: { children: ReactNode }) {
 }
 
 /**
- * 聚光卡与账户网格的骨架，结构照真实内容逐行画：聚光卡的舞台与信息区（标签、名称、类型、UUID、键值三行、动作），
+ * 聚光卡与账户网格的骨架，结构照真实内容逐行画：聚光卡的舞台与信息区（名称与标签、类型、UUID、验证与添加日期一行、动作），
  * 「全部账户」标题行，账户卡（舞台、名称、类型、底部按钮）加添加卡。换成内容时只有交叉淡化，没有位移。
  */
 function LoadingSkeleton() {
@@ -268,21 +268,20 @@ function LoadingSkeleton() {
             <div className={styles.backdrop} />
           </div>
           <div className={styles.spotInfo}>
-            <div className={styles.tagRow}>
+            <div className={styles.nameRow}>
+              <div className={styles.spotName}>
+                <Skeleton shape="text" width={180} />
+              </div>
               <Skeleton shape="block" width={72} height={18} radius="xs" />
-              <Skeleton shape="block" width={96} height={18} radius="xs" />
-            </div>
-            <div className={styles.spotName}>
-              <Skeleton shape="text" width="45%" />
             </div>
             <div className={styles.kindLine}>
               <Skeleton shape="text" width={144} />
             </div>
             <Skeleton shape="block" width={300} height={UUID_PILL_HEIGHT} radius="sm" className={styles.uuidBone} />
-            <KV
-              rows={Array.from({ length: 3 }, () => ({ label: <Skeleton shape="text" width={56} />, value: <Skeleton shape="text" width={120} /> }))}
-              className={styles.spotKv}
-            />
+            <div className={styles.facts}>
+              <Skeleton shape="text" width={120} />
+              <Skeleton shape="text" width={160} />
+            </div>
             <div className={styles.spotActions}>
               <Skeleton shape="block" width={120} height={30} radius="sm" />
             </div>

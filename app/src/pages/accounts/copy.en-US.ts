@@ -15,18 +15,12 @@ export const ACCOUNTS_COPY = {
   menuAuthlib: "authlib-injector",
 
   currentTag: "Current account",
-  addedAgo: (relative) => `Added ${relative}`,
   verifiedSuffix: "Game ownership verified",
   reloginSuffix: "Sign-in required",
+  offlineSuffix: "Not verified, for singleplayer and offline-mode servers only",
   copyUuid: "Copy UUID",
-  kvMethod: "Verification",
   kvLastVerified: "Last verified",
   kvAdded: "Date added",
-  method: {
-    microsoft: "Microsoft sign-in",
-    authlib: (server) => `Yggdrasil via ${server}`,
-    offline: "None, for singleplayer and offline-mode servers only",
-  },
   refresh: "Refresh account info",
   // 卡片底部一行要放下「Expired」标签与这个按钮，按钮用短的说法
   relogin: "Sign in",
