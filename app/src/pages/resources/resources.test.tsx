@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import type { InstanceDto } from "../../ipc/instances";
 import { mockInvoke, resetMocks } from "../../ipc/mock";
-import { acquireMockInstance } from "../../ipc/mock/handlers/instances";
+import { acquireMockInstance, mockPackContent } from "../../ipc/mock/handlers/instances";
 import type { GlobalPackCatalogDto, GlobalPackItemDto, GlobalPackMountDto } from "../../ipc/resource-hub";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav } from "../../shell/shell";
@@ -271,6 +271,15 @@ describe("模拟后端的 set_shared_pack_instances", () => {
     const catalog = await mockInvoke<GlobalPackCatalogDto>("list_global_packs", { kind: "resource_pack" });
     return catalog.items.find((i) => i.pool_file_name === PACK)?.instances.map((m) => m.instance_id);
   };
+  const linkedOf = async (name: string): Promise<Record<string, boolean>> => {
+    const catalog = await mockInvoke<GlobalPackCatalogDto>("list_global_packs", { kind: "resource_pack" });
+    const item = catalog.items.find((i) => i.pool_file_name === name);
+    if (item === undefined) throw new Error(`共享池里没有 ${name}`);
+    return Object.fromEntries(item.instances.map((m) => [m.instance_id, m.linked_to_pool]));
+  };
+  const addOwnCopy = (id: string, name: string) => {
+    mockPackContent(id).resource_packs.push({ file_name: name, is_dir: false, size_bytes: 1024, modified_at: 0, load_order: null });
+  };
 
   beforeEach(() => resetMocks());
 
@@ -290,6 +299,13 @@ describe("模拟后端的 set_shared_pack_instances", () => {
     await set(["1.20.1-Forge", "1.21"]);
     game.release();
     expect((await mounted())?.sort()).toEqual(["1.20.1-Forge", "1.21", "1.21.1"]);
+  });
+
+  it("取消勾选持有独立副本的实例，副本一并移除", async () => {
+    addOwnCopy("1.20.1-Forge", PACK);
+    expect(await linkedOf(PACK)).toEqual({ "1.20.1-Forge": false });
+    await set([]);
+    expect(await linkedOf(PACK)).toEqual({});
   });
 
   it("组里另一个实例在运行时拒绝改动", async () => {

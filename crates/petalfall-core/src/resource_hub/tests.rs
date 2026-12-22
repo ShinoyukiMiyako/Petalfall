@@ -350,3 +350,50 @@ async fn already_mounted_instances_are_not_affected_by_mounting_elsewhere() {
         .unwrap();
     assert_eq!(plan.affected_instances().collect::<Vec<_>>(), ["b"]);
 }
+
+#[tokio::test]
+async fn unchecking_removes_independent_copy_and_its_selection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pf = setup(tmp.path(), true);
+    let external = tmp.path().join("p.zip");
+    put(&external, b"pack");
+    pf.import_shared_packs(PACK, &[external.display().to_string()], &["a".into()])
+        .await
+        .unwrap()
+        .apply(Remove)
+        .await
+        .unwrap();
+    let copies = ["p.zip", "renamed.zip"].map(|name| pack(&pf, "b", name));
+    for copy in &copies {
+        put(copy, b"pack");
+    }
+    let options = pf.version_dir("b").join("options.txt");
+    put(
+        &options,
+        br#"resourcePacks:["vanilla","file/p.zip","file/renamed.zip"]"#,
+    );
+
+    pf.set_shared_pack_instances(PACK, "p.zip", &["a".into()])
+        .await
+        .unwrap()
+        .apply(Remove)
+        .await
+        .unwrap();
+    assert!(copies.iter().all(|copy| !copy.exists()));
+    let after = fs::read_to_string(&options).unwrap();
+    assert!(after.contains("vanilla"));
+    assert!(!after.contains("p.zip") && !after.contains("renamed.zip"));
+    let list = pf
+        .list_global_packs(PACK, &pf.texture_service())
+        .await
+        .unwrap();
+    assert_eq!(list.items[0].pool_file_name.as_deref(), Some("p.zip"));
+    assert_eq!(
+        list.items[0]
+            .instances
+            .iter()
+            .map(|m| m.instance_id.as_str())
+            .collect::<Vec<_>>(),
+        ["a"]
+    );
+}

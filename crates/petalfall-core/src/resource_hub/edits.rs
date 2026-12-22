@@ -188,12 +188,8 @@ impl PackPlan {
                 .iter()
                 .filter(|e| !e.pool() && !selected.contains(&e.work))
             {
-                // 同卷的独立副本没有挂载关系，不能仅因内容碰巧相同就删除。
-                let copied = entry.name == pool_name
-                    && origin.zip(entry.file).is_some_and(|(a, b)| a.0 != b.id.0);
-                if entry.linked(origin) || copied {
-                    self.remove(entry);
-                }
+                // 独立副本在挂载列表里同样显示为已勾选，取消勾选就是要从实例里移除，不分是不是链接。
+                self.remove(entry);
             }
         }
         Ok(())
@@ -403,7 +399,7 @@ impl Petalfall {
         Ok(plan)
     }
 
-    /// 同一工作目录有一个实例勾选就保留，全部取消才移除。
+    /// 同一工作目录有一个实例勾选就保留，全部取消才移除，独立副本也一样。
     pub async fn set_shared_pack_instances(
         &self,
         kind: PackKind,
