@@ -38,9 +38,10 @@ export const PUBLISH_COPY = {
   copyLink: "复制订阅链接",
   copiedLink: "已复制订阅链接",
 
+  stepLine: (index: number, total: number, step: string) => `第 ${index} 步，共 ${total} 步 · ${step}`,
   steps: {
-    configure: "1. 内容与清单",
-    publish: "2. 密钥与发布",
+    configure: "内容与清单",
+    publish: "密钥与发布",
   },
 
   sectionTabs: {

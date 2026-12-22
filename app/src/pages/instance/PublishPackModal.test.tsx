@@ -501,6 +501,7 @@ describe("发布弹窗界面与交互", () => {
 
     await openInstanceAndModal();
     expect(textOf(dialog())).toContain("发布为服务器整合包");
+    expect(textOf(dialog())).toContain("第 1 步，共 2 步 · 内容与清单");
 
     // 填写必填的整合包标识与清单地址
     setInputValue(inputByLabel("整合包标识"), "lotus-survival");
@@ -541,6 +542,7 @@ describe("发布弹窗界面与交互", () => {
 
     // 进入第二步：密钥与发布
     clickEl(button("下一步：密钥与发布", dialog()));
+    expect(textOf(dialog())).toContain("第 2 步，共 2 步 · 密钥与发布");
     expect(textOf(dialog())).toContain("导出成功前无法发布");
     expect(textOf(dialog())).toContain("重新订阅");
 

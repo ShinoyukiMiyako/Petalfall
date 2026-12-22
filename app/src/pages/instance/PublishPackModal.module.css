@@ -73,20 +73,6 @@
   box-shadow: var(--sk-focus);
 }
 
-.stepBar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sk-space-12);
-  flex-wrap: wrap;
-}
-
-.stepIndicator {
-  display: flex;
-  align-items: center;
-  gap: var(--sk-space-8);
-}
-
 .grid2 {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

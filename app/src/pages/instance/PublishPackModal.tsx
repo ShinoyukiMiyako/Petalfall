@@ -21,7 +21,6 @@ import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
 import { Loadable } from "../../ui/Loadable";
 import { Modal } from "../../ui/Modal";
-import { Tag } from "../../ui/Tag";
 import { PUBLISH_COPY } from "./publish-copy";
 import styles from "./PublishPackModal.module.css";
 import { ConfigureStep, type ConfigTab } from "./publish-pack/ConfigureStep";
@@ -297,12 +296,9 @@ export function PublishPackModal({ inst, lockReason, onClose }: PublishPackModal
 
           return (
             <div ref={bodyRef} className={styles.body}>
-              <div className={styles.stepBar}>
-                <div className={styles.stepIndicator}>
-                  <Tag tone={step === "configure" ? "accent" : "ok"}>{PUBLISH_COPY.steps.configure}</Tag>
-                  <Tag tone={step === "publish" ? "accent" : "neutral"}>{PUBLISH_COPY.steps.publish}</Tag>
-                </div>
-              </div>
+              <p className={styles.hint}>
+                {step === "configure" ? PUBLISH_COPY.stepLine(1, 2, PUBLISH_COPY.steps.configure) : PUBLISH_COPY.stepLine(2, 2, PUBLISH_COPY.steps.publish)}
+              </p>
 
               {step === "configure" ? (
                 <ConfigureStep
