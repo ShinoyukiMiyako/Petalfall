@@ -50,6 +50,7 @@ export const CREATE_COPY = {
   previewMeta: (mcVersion, loader, loaderVersion) =>
     loaderVersion === null ? `${mcVersion} · ${LOADER_NAME[loader]}` : `${mcVersion} · ${LOADER_NAME[loader]} ${loaderVersion}`,
 
+  hintName: "Enter a name to continue",
   hintEnter: "Press",
   hintEnterAfter: "to continue",
   hintEsc: "Esc closes this at any time without saving your entries",
@@ -67,7 +68,6 @@ export const CREATE_COPY = {
     hint: "You can rename it at any time from the instance details",
     ideasLabel: "Suggestions",
     ideas: ["Survival", "Creative", "Friends", "Modded", "Skyblock"],
-    roadmap: "Next, choose a game version, a loader, and a cover. You can jump back to any completed step on the left.",
   },
 
   version: {

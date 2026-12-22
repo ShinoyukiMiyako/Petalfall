@@ -189,9 +189,6 @@ export function NameStep({ name, error, onChange, rejected }: NameStepProps) {
           ))}
         </div>
       )}
-      <Callout tone="info" icon="sparkle" className={styles.pushDown}>
-        {CREATE_COPY.name.roadmap}
-      </Callout>
     </>
   );
 }

@@ -257,7 +257,7 @@ describe("外观色样", () => {
 });
 
 describe("底栏", () => {
-  it("两句提示叠在同一格", () => {
+  it("各句提示叠在同一格", () => {
     expect(declarations("footHint")).toMatch(/display:\s*inline-grid/);
     expect(declarations("footHintLine")).toMatch(/grid-area:\s*1 \/ 1/);
   });

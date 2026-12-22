@@ -495,6 +495,8 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
 
   const isLast = index === visible.length - 1;
   const onName = step === "name";
+  const nameEmpty = onName && trimmed === "";
+  const nameReady = onName && valid.name;
   const primaryLabel = !isLast ? CREATE_COPY.next : creating ? CREATE_COPY.creating : CREATE_COPY.create;
 
   return (
@@ -510,9 +512,13 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
       layoutKey={step}
       icon={<InstanceAvatarBase instanceId={previewId} cover={cover} size={56} />}
       footerStart={
-        // 两句提示叠在同一格里交叉淡化：宽度取长的那句，换步时右边的按钮行不因它变宽变窄
+        // 三句提示叠在同一格里交叉淡化：宽度取长的那句，填好名称、换步时右边的按钮行不因它变宽变窄。
+        // 名称填了但不能用时三句都不显示：缺什么由输入框下的校验错误说明，按 Enter 此刻也前进不了
         <span className={styles.footHint}>
-          <span className={styles.footHintLine} data-current={onName || undefined} aria-hidden={!onName || undefined}>
+          <span className={styles.footHintLine} data-current={nameEmpty || undefined} aria-hidden={!nameEmpty || undefined}>
+            {CREATE_COPY.hintName}
+          </span>
+          <span className={styles.footHintLine} data-current={nameReady || undefined} aria-hidden={!nameReady || undefined}>
             {CREATE_COPY.hintEnter}
             <KeyHint keys={["Enter"]} />
             {CREATE_COPY.hintEnterAfter}
