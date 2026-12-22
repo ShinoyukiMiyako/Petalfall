@@ -547,6 +547,43 @@
   gap: var(--sk-space-8);
 }
 
+/*
+ * 修复横幅的摘要与旁边的展开按钮。按钮（sm，高 30）比一行说明高，上下各收回多出的一半：
+ * 只算一行说明的高度，与加载中的骨架一样高，数据到达时横幅不长高
+ */
+.repairSummary {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-4);
+  min-width: 0;
+}
+
+.repairSummary button {
+  flex: none;
+  margin-block: calc((var(--sk-lh-small) - 30px) / 2);
+}
+
+/* 明细：名称一列、原因一列，每个实例一行。名称最多占这么宽，更长的在列内折行 */
+.repairDetails {
+  --lib-repair-name-max: 168px;
+  display: grid;
+  grid-template-columns: fit-content(var(--lib-repair-name-max)) minmax(0, 1fr);
+  gap: var(--sk-space-6) var(--sk-space-14);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.repairDetails > li {
+  display: contents;
+}
+
+.repairName {
+  font-weight: var(--sk-w-title);
+  color: var(--sk-text);
+}
+
 /* 列表读得特别慢时骨架下方的一行说明 */
 .slowHint {
   margin: 0;
