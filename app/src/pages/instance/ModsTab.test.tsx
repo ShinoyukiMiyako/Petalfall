@@ -759,7 +759,7 @@ describe("工具条不随数据到达变宽", () => {
   });
 });
 
-describe("摘要行与锁定横幅的出入场", () => {
+describe("说明行、更新进度与锁定横幅的出入场", () => {
   const RUNNING = "游戏正在运行，Mod 文件被占用。结束游戏后才能启用、停用、更新或移除。";
   const stack = (): HTMLElement => {
     const holder = document.querySelector('input[placeholder="名称、作者或文件"]')?.closest('[class*="toolbarRow"]')?.parentElement?.parentElement;
@@ -797,40 +797,44 @@ describe("摘要行与锁定横幅的出入场", () => {
     expect(bannerItem()?.hasAttribute("inert")).toBe(true);
   });
 
-  it("更新进度块随任务出现时淡入；块高按说明行行高算，与总数那一行同高", async () => {
+  it("没有另外要说的时候工具条下面就是表格；更新任务排上后进度行淡入，作为栈的一项让下面的表格卡让位", async () => {
     updates = [candidate("sodium.jar", "Sodium", "AANobbMI", "1.0", "1.1")];
     await open();
+    expect([...stack().children].map((el) => el.querySelector('[role="grid"]') !== null)).toEqual([false, true]);
+
     click(button("更新 Sodium"));
     await flush();
-    const bar = document.querySelector<HTMLElement>('[role="progressbar"]');
-    const item = bar?.closest<HTMLElement>('[class*="modTaskItem"]');
-    if (item === null || item === undefined) throw new Error("更新进度块没有出入场的包裹层");
+    const item = document.querySelector<HTMLElement>('[role="progressbar"]')?.closest('[class*="modTask"]')?.parentElement;
+    if (item === null || item === undefined) throw new Error("更新进度没有出入场的包裹层");
+    expect(item.parentElement).toBe(stack());
+    expect(textOf(item)).toBe("更新 Sodium");
     expect(item.style.opacity).not.toBe("");
     expect(Number(item.style.opacity)).toBeLessThan(1);
-    const css = readFileSync(resolve(__dirname, "instance.module.css"), "utf8");
-    const block = /\.modTask \{([^}]*)\}/.exec(css);
-    if (block === null) throw new Error("没有 .modTask 规则");
-    expect(block[1]).toContain("line-height: var(--sk-lh-caption);");
   });
 
-  it("说明的那一格常驻：列表读到之前格子就占着，读到后文字在同一格里淡入，后面的进度块不被挤动", async () => {
+  it("整合包只列出一部分 Mod 的说明等列表读到才出现，作为栈的一项淡入", async () => {
+    instances = [
+      instanceDto(ID, {
+        loaders: [{ kind: "fabric", version: "0.16.10" }],
+        mod_count: 12,
+        modpack: { platform: "modrinth", project_id: "rlc", version_id: "v1", name: "RLCraft", version: "2.9.3" },
+      }),
+    ];
     const listing = deferred<InstalledMod[]>();
     ipc.overrides.set("list_mods", () => listing.promise);
     await open();
-    const slot = document.querySelector<HTMLElement>('[class*="modSummaryText"]');
-    if (slot === null) throw new Error("列表读到之前摘要行没有说明的那一格");
-    expect(textOf(slot)).toBe("");
+    const note = () => [...stack().children].find((el) => textOf(el).startsWith("整合包「RLCraft」"));
+    expect(note()).toBeUndefined();
 
     await act(async () => {
       listing.resolve(mods);
       await settle(20);
     });
-    expect(document.querySelector('[class*="modSummaryText"]')).toBe(slot);
-    expect(textOf(slot)).toBe("已启用 4 个，停用 0 个。");
-    const note = slot.firstElementChild;
-    if (!(note instanceof HTMLElement)) throw new Error("说明不在出入场的包裹层里");
-    expect(note.style.opacity).not.toBe("");
-    expect(Number(note.style.opacity)).toBeLessThan(1);
+    const item = note();
+    if (!(item instanceof HTMLElement)) throw new Error("列表读到后没有说明");
+    expect(textOf(item)).toBe("整合包「RLCraft」共 12 个 Mod，此处列出 4 个代表。其余由整合包统一管理、随整合包版本更新。");
+    expect(item.style.opacity).not.toBe("");
+    expect(Number(item.style.opacity)).toBeLessThan(1);
   });
 });
 
@@ -2212,11 +2216,11 @@ describe("切到 Mod 页与回到前台时重读 mods 目录", () => {
     await flush();
   };
 
-  /** 摘要行的总数。 */
+  /** 筛选分段「全部」的计数。 */
   function total(): number {
-    const el = document.querySelector('[class*="modTotal"] b');
-    if (el === null) throw new Error("摘要行没有总数");
-    return Number(textOf(el));
+    const all = [...document.querySelectorAll('[role="radio"]')].map(nameOf).find((name) => name.startsWith("全部，"));
+    if (all === undefined) throw new Error("筛选分段没有「全部」的计数");
+    return Number.parseInt(all.slice("全部，".length), 10);
   }
 
   /** 标签条上 Mod 标签的角标：读实例摘要，不读列表。 */

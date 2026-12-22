@@ -1,4 +1,5 @@
-// Mod 管理：吸顶工具条（搜索、状态筛选、打开文件夹、全部更新、添加）+ 总数说明 + 表格。
+// Mod 管理：吸顶工具条（搜索、状态筛选、打开文件夹、全部更新、添加）+ 表格。总数与启用、停用的个数由筛选分段的计数给出，
+// 工具条与表格之间只在有另外要说的时候出现一行：整合包只列出一部分 Mod 的说明、更新任务的进度。
 // 选中至少一行时工具条原位换成批量操作条；全部更新与批量更新都先打开更新预览，勾选后才入队。
 // 游戏运行中（含加载中）与安装中禁用全部 Mod 文件操作：JVM 占着文件，Windows 下改名、替换、删除都会失败。
 // 忽略更新只改记录、不碰 jar，游戏运行不挡；但写卷宗要占住实例，安装、补全、改名、删除进行中禁用。
@@ -25,7 +26,6 @@ import { Banner, BannerSlot } from "../../ui/Banner";
 import { Button } from "../../ui/Button";
 import { Card, type TierName } from "../../ui/Card";
 import { EmptyState } from "../../ui/EmptyState";
-import { Inset } from "../../ui/Inset";
 import { Loadable } from "../../ui/Loadable";
 import { ProgressBar } from "../../ui/ProgressBar";
 import { Skeleton } from "../../ui/Skeleton";
@@ -121,14 +121,14 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
   const now = useNow(NEW_TAG_TICK_MS);
   const list = useModList(inst, queryId, updates);
   const {
-    mods, modsData, load, rows, shown, counts, total, partial, shownTotal, query, clearFilters,
+    mods, modsData, load, rows, shown, total, partial, query, clearFilters,
     sort, onSortChange, selection, setPending, isUpdating, checkLoading, packArriving,
     toggling, setToggling, togglingNow, isToggling, setOverrides, diskName, setRenamed,
     holdsInFlight, setHoldsInFlight,
   } = list;
   const { onChange: setSelected } = selection;
   const { report, depsPanel, dialogs, remove, openPreview, openRelations, openSwitch } = useModPanels({ inst, queryId, ops, list });
-  // 摘要、锁定横幅与表格卡互相让位：横幅随游戏启动退出插拔、摘要行因更新进度换行变高时，下面的块滑过去而不是跳过去。
+  // 说明行、更新进度、锁定横幅与表格卡互相让位：它们随列表读到、更新起止、游戏启动退出插拔时，下面的块滑过去而不是跳过去。
   // 面板里的栈不在页面一级位置上，页面自带的让位管不到这里
   const stackRef = useReflow<HTMLDivElement>();
   const id = inst.id;
@@ -249,23 +249,14 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
     <div ref={stackRef} className={styles.stack}>
       <ModsToolbar id={id} queryId={queryId} ops={ops} list={list} report={report} openPreview={openPreview} />
 
-      <Inset className={styles.modSummary}>
-        <span className={styles.modTotal}>
-          {shownTotal !== null ? <b className={styles.bigNum}>{shownTotal}</b> : <Skeleton shape="block" width={40} height={28} radius="sm" />}
-          {MODS_COPY.totalUnit(shownTotal)}
-        </span>
-        {/* 说明的那一格常驻：列表读到之前就占着弹性的宽度，读到后文字在格里淡入，右边的更新进度块不被挤动 */}
-        <div className={styles.modSummaryText}>
-          <Appear>
-            {mods.status === "ready" && (
-              <span key="note">
-                {partial && inst.modpack !== null ? MODS_COPY.partialNote(inst.modpack.name, total, rows.length) : MODS_COPY.completeNote(counts.enabled, counts.disabled)}
-              </span>
-            )}
-          </Appear>
-        </div>
-        <UpdateProgress instanceId={id} />
-      </Inset>
+      <Appear>
+        {mods.status === "ready" && partial && inst.modpack !== null && (
+          <p key="partial" className={styles.modNote}>
+            {MODS_COPY.partialNote(inst.modpack.name, total, rows.length)}
+          </p>
+        )}
+      </Appear>
+      <UpdateProgress instanceId={id} />
 
       {/* 三种锁是同一条横幅换文案（同一个 key 原位更新）；出现时淡入，消失时淡出并让出位置，下面的表格卡由栈的让位滑过去 */}
       <BannerSlot>
@@ -352,13 +343,13 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
 }
 
 /**
- * 摘要行的更新进度，取排在最前的那个更新任务。进度约 100 ms 一次，只让这一小块跟着重渲染。
- * 任务入队时淡入、全部结束时淡出；换成下一个任务只是原位换标题与进度。
+ * 表格上方的一行更新进度，取排在最前的那个更新任务。进度约 100 ms 一次，只让这一小块跟着重渲染。
+ * 任务入队时淡入、全部结束时淡出并让出这一行；换成下一个任务只是原位换标题与进度。
  */
 function UpdateProgress({ instanceId }: { instanceId: string }) {
   const task = useLauncherSelector((s) => s.tasks.find((t) => isPendingModUpdate(t, instanceId)));
   return (
-    <Appear itemClassName={styles.modTaskItem}>
+    <Appear>
       {task !== undefined && (
         <span key="task" className={styles.modTask}>
           <ProgressBar
