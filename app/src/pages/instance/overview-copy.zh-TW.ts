@@ -44,6 +44,8 @@ export const HERO_COPY = {
   cloning: "正在複製…",
   upgrading: (pct) => `升級中 ${pct}`,
   lastCrash: "上次崩潰",
+  packTakenDown: "版本已下架",
+  packMalware: "版本已標記為惡意",
   pin: "釘選到側邊欄",
   unpin: "從側邊欄取消釘選",
   openFolder: "開啟實例資料夾",

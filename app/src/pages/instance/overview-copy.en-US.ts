@@ -51,6 +51,8 @@ export const HERO_COPY = {
   cloning: "Duplicating…",
   upgrading: (pct) => `Upgrading ${pct}`,
   lastCrash: "Crashed last time",
+  packTakenDown: "Version withdrawn",
+  packMalware: "Version flagged as malicious",
   pin: "Pin to sidebar",
   unpin: "Unpin from sidebar",
   openFolder: "Open instance folder",

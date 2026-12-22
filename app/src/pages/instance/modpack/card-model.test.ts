@@ -20,6 +20,7 @@ import {
   followOptions,
   NOTICE_LIMIT,
   otherLineText,
+  packAlert,
   pendingVersions,
   planButton,
   planLabel,
@@ -367,5 +368,23 @@ describe("提示条", () => {
     expect(otherLineText(brief({ game_versions: ["Microsoft"], loaders: [] }))).toBe(`此整合包有面向 ${MASKED_MICROSOFT} 的版本`);
     expect(otherLineText(brief({ game_versions: [], loaders: ["liteloader"] }))).toBe("此整合包有面向 LiteLoader 的版本");
     expect(() => otherLineText(brief({ game_versions: [], loaders: [] }))).toThrow();
+  });
+});
+
+describe("头图警示标签", () => {
+  const CURRENT_ID = "fo-641";
+  const malware: ModpackUpdateCheckDto = { kind: "platform_malware", checked_at_ms: 1, version_id: CURRENT_ID };
+  const delisted = (kind: "project" | "version", versionId: string) => modpackSyncStatusDto({ delisted: { kind, version_id: versionId, seen_at: 1 } });
+
+  it("撤下凭状态里记着的信号认，没有检查结果也算；恶意优先于撤下", () => {
+    expect(packAlert(modpackSyncStatusDto(), modpackUpdateCheckDto())).toBeNull();
+    expect(packAlert(delisted("version", CURRENT_ID), undefined)).toBe("taken_down");
+    expect(packAlert(delisted("project", CURRENT_ID), undefined)).toBe("taken_down");
+    expect(packAlert(delisted("version", CURRENT_ID), malware)).toBe("malware");
+  });
+
+  it("换了版本、检查结果还是换之前那一版的：撤下与恶意都不算到现在这一版头上", () => {
+    expect(packAlert(delisted("version", "fo-630"), { kind: "current_missing", checked_at_ms: 1 })).toBeNull();
+    expect(packAlert(modpackSyncStatusDto(), { ...malware, version_id: "fo-630" })).toBeNull();
   });
 });
