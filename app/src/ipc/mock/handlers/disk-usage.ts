@@ -41,6 +41,13 @@ export function setMockSkippedCache(dirs: SkippedCacheDto[]): void {
   skippedCache = dirs.map((dir) => ({ ...dir }));
 }
 
+/** 清理缓存时删不掉、留在原处的文件；经 setMockBusyCache 设。 */
+let busyCache = { files: 0, bytes: 0 };
+
+export function setMockBusyCache(busy: { files: number; bytes: number }): void {
+  busyCache = { ...busy };
+}
+
 export const handlers: MockHandlers = {
   disk_usage: (): DiskUsageDto => ({
     instances: mockInstanceSizes().sort((a, b) => b.bytes - a.bytes || a.id.toLowerCase().localeCompare(b.id.toLowerCase())),
@@ -81,8 +88,13 @@ export const handlers: MockHandlers = {
   clean_launcher_cache: (): CleanCacheResultDto => {
     assertMockSweepAllowed();
     const { cacheFiles, cacheBytes } = shared;
-    shared = { ...shared, cacheFiles: 0, cacheBytes: 0 };
-    return { files: cacheFiles, bytes: cacheBytes, skipped: skippedCache.map((dir) => ({ ...dir })) };
+    shared = { ...shared, cacheFiles: busyCache.files, cacheBytes: busyCache.bytes };
+    return {
+      files: cacheFiles - busyCache.files,
+      bytes: cacheBytes - busyCache.bytes,
+      failed_files: busyCache.files,
+      skipped: skippedCache.map((dir) => ({ ...dir })),
+    };
   },
 };
 
@@ -90,4 +102,5 @@ export function reset(): void {
   shared = seedShared();
   unresolved = [];
   skippedCache = [];
+  busyCache = { files: 0, bytes: 0 };
 }

@@ -229,10 +229,12 @@ export function DiskUsageCard(): ReactNode {
     reload();
     setCleaning(null);
     if (!result.ok) return;
-    const { bytes: freed, skipped } = result.value;
+    const { files, bytes: freed, failed_files: failed, skipped } = result.value;
     setSkippedCache(skipped);
-    if (skipped.length > 0) actions.toast("warning", c.cacheSkipped(skipped.length), c.cleanedBody(freed));
-    else actions.toast("success", c.cacheDone, c.cleanedBody(freed));
+    const body = failed > 0 ? c.cleanedWithFailures(freed, failed) : c.cleanedBody(freed);
+    if (skipped.length > 0) actions.toast("warning", c.cacheSkipped(skipped.length), body);
+    else if (failed > 0) actions.toast("warning", c.cleaned(files), body);
+    else actions.toast("success", c.cacheDone, body);
   };
 
   const clean = async (files: number, bytes: number) => {

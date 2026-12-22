@@ -131,6 +131,8 @@ pub enum UnresolvedReason {
 pub struct CleanCacheOutcome {
     pub files: u64,
     pub bytes: u64,
+    /// 删不掉的文件数（多半正被别的程序占用），已跳过。
+    pub failed_files: u64,
     pub skipped: Vec<SkippedCacheDir>,
 }
 
@@ -274,7 +276,7 @@ impl Petalfall {
         })
     }
 
-    /// 清理磁盘占用列出的缓存，保留缓存根目录；跳过的目录随结果交回。调用方先占住整个游戏目录。
+    /// 清理磁盘占用列出的缓存，保留缓存根目录；跳过的目录与删不掉的文件数随结果交回。调用方先占住整个游戏目录。
     pub async fn clean_launcher_cache(&self) -> Result<CleanCacheOutcome> {
         let mut roots = self.launcher_cache_dirs();
         if self.guard_game_dir(GuardMode::Use).await? != GameDirCheck::Absent {
@@ -332,6 +334,12 @@ impl Petalfall {
             for root in &roots {
                 clear_cache_dir(root, &keep, is_protected, &mut outcome)?;
             }
+            tracing::info!(
+                files = outcome.files,
+                bytes = outcome.bytes,
+                failed_files = outcome.failed_files,
+                "已清理落樱缓存"
+            );
             Ok(outcome)
         })
         .await?
@@ -391,7 +399,8 @@ impl Petalfall {
     }
 }
 
-/// 清空一个缓存目录，目录本身与 `keep` 里的留着。是联接的、`is_protected` 认出的都不清理，记进 `outcome`。阻塞函数。
+/// 清空一个缓存目录，目录本身与 `keep` 里的留着。是联接的、`is_protected` 认出的都不清理，记进 `outcome`；删不掉的
+/// 文件计数跳过。目录读不出来照实报错。阻塞函数。
 fn clear_cache_dir(
     root: &CacheRoot,
     keep: &[PathBuf],
@@ -443,10 +452,15 @@ fn clear_cache_dir(
                 outcome.bytes += size;
             }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => return Err(io(&path, err).into()),
+            Err(err) => {
+                outcome.failed_files += 1;
+                if outcome.failed_files <= LOGGED_FAILURES {
+                    tracing::warn!(path = %path.display(), error = %err, "删除缓存文件失败");
+                }
+            }
         }
     }
-    // 子目录先删，里面有留下的、链接或并发生成的新缓存时保留目录。
+    // 子目录先删，里面有留下的、删不掉的、链接或并发生成的新缓存时保留目录。空目录删不掉只记日志，留着不影响什么。
     for dir in dirs.into_iter().rev() {
         match std::fs::remove_dir(&dir) {
             Ok(()) => {}
@@ -455,7 +469,9 @@ fn clear_cache_dir(
                     err.kind(),
                     std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
                 ) => {}
-            Err(err) => return Err(io(&dir, err).into()),
+            Err(err) => {
+                tracing::warn!(dir = %dir.display(), error = %err, "删除空的缓存目录失败");
+            }
         }
     }
     Ok(())
@@ -1552,13 +1568,67 @@ mod tests {
         assert_eq!(usage.other_bytes, 200 + marks);
     }
 
-    /// 没有跳过任何目录的清理结果。
+    /// 没有跳过任何目录与文件的清理结果。
     fn cleaned(files: u64, bytes: u64) -> CleanCacheOutcome {
         CleanCacheOutcome {
             files,
             bytes,
+            failed_files: 0,
             skipped: Vec::new(),
         }
+    }
+
+    /// 有文件正被别的程序占用：跳过并计数，同一目录与其他缓存目录里其余的照删；放开后再清理一次就清掉。
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn cleanup_counts_busy_files_and_clears_the_rest() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path();
+        let petalfall = petalfall_at(data);
+        let busy = ["cache/art/busy", "cache/meta/busy"];
+        let free = [
+            "cache/art/image",
+            "cache/shots/a.jpg",
+            "cache/top",
+            ".minecraft/.petalfall/modpacks/retry/b",
+        ];
+        for file in busy.into_iter().chain(free) {
+            put(&at(data, file), b"abc");
+        }
+        let held: Vec<File> = busy
+            .iter()
+            .map(|file| {
+                File::options()
+                    .read(true)
+                    .share_mode(0)
+                    .open(at(data, file))
+                    .unwrap()
+            })
+            .collect();
+
+        assert_eq!(
+            petalfall.clean_launcher_cache().await.unwrap(),
+            CleanCacheOutcome {
+                failed_files: 2,
+                ..cleaned(4, 12)
+            }
+        );
+        for file in free {
+            assert!(!at(data, file).exists(), "{file}");
+        }
+        assert!(!at(data, "cache/shots").exists());
+
+        drop(held);
+        for file in busy {
+            assert_eq!(std::fs::read(at(data, file)).unwrap(), b"abc");
+        }
+        assert_eq!(
+            petalfall.clean_launcher_cache().await.unwrap(),
+            cleaned(2, 6)
+        );
+        assert!(!at(data, "cache/art").exists());
     }
 
     #[tokio::test]
