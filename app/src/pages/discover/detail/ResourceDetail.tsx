@@ -33,7 +33,7 @@ import { IconButton } from "../../../ui/IconButton";
 import { Inset } from "../../../ui/Inset";
 import { List, ListRow } from "../../../ui/ListRow";
 import { Loadable } from "../../../ui/Loadable";
-import { LoaderDot, LoaderTag } from "../../../ui/LoaderTag";
+import { LoaderTag } from "../../../ui/LoaderTag";
 import { Modal } from "../../../ui/Modal";
 import { SegmentedControl } from "../../../ui/SegmentedControl";
 import { Skeleton } from "../../../ui/Skeleton";
@@ -717,8 +717,8 @@ function StatsBar({ detail, stale }: { detail: ProjectDetail; stale: boolean }) 
   const latest = detail.latest_version;
   return (
     <div className={cx(styles.stats, styles.dimmable)} data-stale={stale || undefined}>
-      <Stat icon="download" label={DETAIL_COPY.statDownloads} value={formatCount(detail.downloads)} />
-      <Stat icon="heart" label={DETAIL_COPY.statFollows} value={detail.follows === null ? DETAIL_COPY.notProvided : formatCount(detail.follows)} />
+      <Stat icon="download" label={DETAIL_COPY.statDownloads(PLATFORM_LABEL[detail.platform])} value={formatCount(detail.downloads)} />
+      <Stat icon="heart" label={DETAIL_COPY.statFollows(PLATFORM_LABEL[detail.platform])} value={detail.follows === null ? DETAIL_COPY.notProvided : formatCount(detail.follows)} />
       <Stat icon="layers" label={DETAIL_COPY.statLatest} value={latest === null ? DETAIL_COPY.noVersion : latest.version_number} />
       <Stat icon="clock" label={DETAIL_COPY.statUpdated} value={modified === null ? DETAIL_COPY.notProvided : formatRelativeLabel(modified, now)} />
       <Stat
@@ -961,7 +961,7 @@ function VersionsList({ detail, data, stale, showingPrevious, dim, filter, shown
                     showLoaders && loaders.length > 0 ? (
                       <span className={styles.versionLoaders} role="img" aria-label={DETAIL_COPY.loaderList(loaders.map((l) => LOADER_NAME[l]))}>
                         {loaders.map((l) => (
-                          <LoaderDot key={l} loader={l} />
+                          <LoaderTag key={l} loader={l} size="sm" />
                         ))}
                       </span>
                     ) : undefined

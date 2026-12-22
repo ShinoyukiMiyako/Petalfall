@@ -36,6 +36,15 @@ describe("骨架卡与结果卡逐行同高", () => {
     expect(value(".skeletonGrid", "grid-auto-rows")).toBe("1fr");
     expect(value(".skeletonSlot", "visibility")).toBe("hidden");
   });
+
+  it("底栏的加载器只露一行：全部名称排不下时折到第二行裁掉，由不占自然宽度的简写顶上，底栏不变高", () => {
+    expect(value(".cardLoaders", "height")).toBe(value(".cardFoot", "line-height"));
+    expect(value(".cardLoaders", "flex-wrap")).toBe("wrap");
+    expect(value(".cardLoaders", "overflow")).toBe("hidden");
+    expect(value(".loadersShort", "width")).toBe("0");
+    expect(value(".loadersShort", "flex")).toBe("1 0 0");
+    expect(value(".loadersFull", "flex")).toBe("none");
+  });
 });
 
 describe("结果卡色带上的标签", () => {

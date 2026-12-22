@@ -200,7 +200,10 @@ export const CARD_COPY = {
   byline: (author: string, relative: string | null) => (relative === null ? author : `${author} · ${relative}更新`),
   installed: (n: number) => `已安装到 ${n} 个实例`,
   fromPack: (n: number) => `已有 ${n} 个实例来自此整合包`,
-  loaders: (n: number) => `支持 ${n} 种加载器`,
+  /** 底栏加载器的读屏名与悬停提示。 */
+  loaders: (names: readonly string[]) => `支持 ${names.join("、")}`,
+  /** 底栏排不下全部加载器名称时的写法，first 是第一个的名称。 */
+  loadersMore: (first: string, total: number) => `${first} 等 ${total} 种`,
   downloads: (n: number) => `下载 ${formatCount(n)}`,
   follows: (n: number) => `关注 ${formatCount(n)}`,
 } as const;
@@ -223,8 +226,9 @@ export const DETAIL_COPY = {
   back: (name: string) => `返回 ${name}`,
   loadFailed: "无法加载资源详情",
   by: (author: string | null, summary: string) => `by ${author === null ? CARD_COPY.authorUnknown : author} · ${summary}`,
-  statDownloads: "下载量",
-  statFollows: "关注",
+  /** 详情里是当前来源一个平台的数，搜索结果的合并卡是两个平台之和：写明平台，免得看成同一个数前后不一。 */
+  statDownloads: (platform: string) => `${platform} 下载量`,
+  statFollows: (platform: string) => `${platform} 关注数`,
   statLatest: "最新版本",
   statUpdated: "更新于",
   statFileSize: "文件大小",
@@ -255,7 +259,7 @@ export const DETAIL_COPY = {
   gameVersionList: (versions: readonly string[]) => versions.join("、"),
   /** 列不下时：前几个加上总数。 */
   manyGameVersions: (head: readonly string[], total: number) => `${head.join("、")} 等 ${total} 个`,
-  /** 版本行的加载器圆点的读屏名。 */
+  /** 版本行的加载器标签的读屏名。 */
   loaderList: (names: readonly string[]) => names.join("、"),
   externalPage: "在网页上打开",
 } as const;
