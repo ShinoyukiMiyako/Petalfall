@@ -17,6 +17,8 @@ export const RESOURCES_PAGE_COPY = {
 } satisfies Copy<typeof zh.RESOURCES_PAGE_COPY>;
 
 export const GLOBAL_SHOTS_COPY = {
+  sharedButton: "共用資料夾",
+  sharedButtonOn: "共用資料夾：已開啟",
   sharedToggleTitle: "隔離實例共用螢幕擷圖資料夾",
   sharedToggleDesc: "開啟後，隔離實例下次啟動時，其螢幕擷圖資料夾將連結至遊戲目錄下的 screenshots 資料夾，現有螢幕擷圖一併移入。關閉後，已移入的螢幕擷圖不會移回。",
   sharedConfirmTitle: "開啟共用螢幕擷圖資料夾？",

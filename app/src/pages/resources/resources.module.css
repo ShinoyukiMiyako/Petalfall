@@ -47,6 +47,15 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 共用截图文件夹：开着时按钮文字换成强调色，收起浮层也看得出 */
+.sharedOn {
+  color: var(--sk-accent-strong);
+}
+
+.sharedPanel {
+  padding: 0 var(--sk-space-16);
+}
+
 .errorBody {
   display: flex;
   flex-direction: column;

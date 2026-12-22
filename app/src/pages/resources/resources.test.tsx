@@ -76,42 +76,55 @@ describe("资源库主页面", () => {
     mountPage("screenshots");
     await waitForFrames(() => {
       expect(document.querySelector("#resources-title")?.textContent).toBe("资源库");
-      expect(document.body.textContent).toContain("隔离实例共用截图文件夹");
       expect(document.body.textContent).toContain("2026-12-18_19.30.00.png");
+      expect(buttonWithText("共用文件夹").getAttribute("aria-expanded")).toBe("false");
     });
 
-    const toggle = document.querySelector<HTMLElement>('[role="switch"]')!;
-    const dialog = () => document.querySelector('[role="alertdialog"]:not([inert]), [role="dialog"]:not([inert])');
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    // 开关与说明收在工具栏按钮的浮层里；浮层与确认框不同时在场，按标题区分
+    const dialogs = () => [...document.querySelectorAll('[role="alertdialog"]:not([inert]), [role="dialog"]:not([inert])')];
+    const toggle = () => dialogs().flatMap((el) => [...el.querySelectorAll<HTMLElement>('[role="switch"]')])[0];
+    const openPanel = async (button: string) => {
+      act(() => buttonWithText(button).click());
+      await waitForFrames(() => {
+        expect(dialogs().map((el) => el.getAttribute("aria-label"))).toEqual(["隔离实例共用截图文件夹"]);
+      });
+    };
+    expect(dialogs()).toHaveLength(0);
 
-    act(() => toggle.click());
+    await openPanel("共用文件夹");
+    expect(dialogs()[0].textContent).toContain("关闭后，已移入的截图不会移回");
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    act(() => toggle().click());
     await waitForFrames(() => {
-      expect(dialog()?.textContent).toContain("开启共用截图文件夹？");
-      expect(dialog()?.textContent).toContain("关闭此设置后也不会移回");
+      expect(dialogs()).toHaveLength(1);
+      expect(dialogs()[0].textContent).toContain("开启共用截图文件夹？");
+      expect(dialogs()[0].textContent).toContain("关闭此设置后也不会移回");
     });
     act(() => buttonWithText("取消").click());
     await waitForFrames(() => {
-      expect(dialog()).toBeNull();
+      expect(dialogs()).toHaveLength(0);
     });
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
     expect(callsOf(ipc, "update_config")).toHaveLength(0);
 
-    act(() => toggle.click());
+    await openPanel("共用文件夹");
+    act(() => toggle().click());
     await waitForFrames(() => {
-      expect(dialog()).not.toBeNull();
+      expect(dialogs()[0]?.textContent).toContain("开启共用截图文件夹？");
     });
     act(() => buttonWithText("开启").click());
     await waitForFrames(() => {
-      expect(toggle.getAttribute("aria-checked")).toBe("true");
-      expect(dialog()).toBeNull();
+      expect(dialogs()).toHaveLength(0);
+      expect(buttonWithText("共用文件夹：已开启")).toBeDefined();
     });
     expect(callsOf(ipc, "update_config")).toEqual([{ sharedScreenshots: true }]);
 
-    act(() => toggle.click());
+    await openPanel("共用文件夹：已开启");
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    act(() => toggle().click());
     await waitForFrames(() => {
-      expect(toggle.getAttribute("aria-checked")).toBe("false");
+      expect(toggle().getAttribute("aria-checked")).toBe("false");
+      expect(buttonWithText("共用文件夹")).toBeDefined();
     });
-    expect(dialog()).toBeNull();
     expect(callsOf(ipc, "update_config")).toEqual([{ sharedScreenshots: true }, { sharedScreenshots: false }]);
   });
 

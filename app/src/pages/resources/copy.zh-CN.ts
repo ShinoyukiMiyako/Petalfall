@@ -15,6 +15,8 @@ export const RESOURCES_PAGE_COPY = {
 } as const;
 
 export const GLOBAL_SHOTS_COPY = {
+  sharedButton: "共用文件夹",
+  sharedButtonOn: "共用文件夹：已开启",
   sharedToggleTitle: "隔离实例共用截图文件夹",
   sharedToggleDesc: "开启后，隔离实例下次启动时，其截图文件夹将链接至游戏目录下的 screenshots 文件夹，已有截图一并移入。关闭后，已移入的截图不会移回。",
   sharedConfirmTitle: "开启共用截图文件夹？",

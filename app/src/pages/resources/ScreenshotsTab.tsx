@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { AnimatePresence } from "framer-motion";
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useState } from "react";
 import { clock, formatBytes, formatDate } from "../../domain/format";
 import {
   globalShotGridRows,
@@ -30,6 +30,7 @@ import { EmptyState } from "../../ui/EmptyState";
 import { IconButton } from "../../ui/IconButton";
 import { Loadable } from "../../ui/Loadable";
 import { Modal } from "../../ui/Modal";
+import { Popover } from "../../ui/Popover";
 import { Select, type SelectOption } from "../../ui/Select";
 import { SettingRow } from "../../ui/SettingRow";
 import { Skeleton } from "../../ui/Skeleton";
@@ -81,6 +82,8 @@ export function ScreenshotsTab() {
   const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [viewerKey, setViewerKey] = useState<string | null>(null);
   const [togglingShared, setTogglingShared] = useState(false);
+  const [sharedAnchor, setSharedAnchor] = useState<HTMLElement | null>(null);
+  const sharedPanelId = useId();
 
   const allShots = shotsQuery.status === "ready" ? shotsQuery.data : [];
 
@@ -143,6 +146,8 @@ export function ScreenshotsTab() {
   const onToggleShared = async (next: boolean) => {
     // 归并在实例下次启动时才发生，且关掉开关不会还原，只有打开这一步能提醒到
     if (next) {
+      // 浮层的层级在弹窗之上，留着会压在确认框与遮罩上面
+      setSharedAnchor(null);
       const ok = await confirm({
         title: GLOBAL_SHOTS_COPY.sharedConfirmTitle,
         body: GLOBAL_SHOTS_COPY.sharedConfirmBody,
@@ -200,7 +205,101 @@ export function ScreenshotsTab() {
 
   return (
     <div ref={stackFlow} className={styles.stack}>
-      <Card>
+      <div className={styles.toolbar}>
+        <div className={styles.toolbarLeft}>
+          <Select<string>
+            size="sm"
+            className={styles.filterSelect}
+            ariaLabel={GLOBAL_SHOTS_COPY.filterLabel}
+            value={effectiveFilter}
+            options={filterOptions}
+            onChange={setSourceFilter}
+          />
+          {shotsQuery.status === "ready" && (
+            <span className={styles.summaryText}>
+              {selectMode && activeSelected.size > 0
+                ? GLOBAL_SHOTS_COPY.selectedCount(activeSelected.size)
+                : GLOBAL_SHOTS_COPY.summary(visibleShots.length, totalBytes)}
+            </span>
+          )}
+        </div>
+        <div className={styles.toolbarRight}>
+          {selectMode ? (
+            <>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={visibleShots.length === 0}
+                onClick={() =>
+                  setSelectedKeys(
+                    activeSelected.size === visibleShots.length ? new Set() : new Set(visibleShots.map((s) => s.key)),
+                  )
+                }
+              >
+                {activeSelected.size === visibleShots.length && visibleShots.length > 0
+                  ? GLOBAL_SHOTS_COPY.clearSelection
+                  : GLOBAL_SHOTS_COPY.selectAll}
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                icon="trash"
+                disabled={activeSelected.size === 0}
+                onClick={() => void onTrashShots(visibleShots.filter((s) => activeSelected.has(s.key)))}
+              >
+                {GLOBAL_SHOTS_COPY.trashSelected(activeSelected.size)}
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setSelectMode(false);
+                  setSelectedKeys(new Set());
+                }}
+              >
+                {GLOBAL_SHOTS_COPY.cancelSelect}
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button
+                size="sm"
+                variant="ghost"
+                icon="folder"
+                aria-haspopup="dialog"
+                aria-expanded={sharedAnchor !== null}
+                aria-controls={sharedAnchor !== null ? sharedPanelId : undefined}
+                onClick={(e) => setSharedAnchor(sharedAnchor === null ? e.currentTarget : null)}
+              >
+                {sharedScreenshots ? <span className={styles.sharedOn}>{GLOBAL_SHOTS_COPY.sharedButtonOn}</span> : GLOBAL_SHOTS_COPY.sharedButton}
+              </Button>
+              {visibleShots.length > 0 && (
+                <Button size="sm" variant="secondary" onClick={() => setSelectMode(true)}>
+                  {GLOBAL_SHOTS_COPY.selectMode}
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="ghost"
+                icon="refresh"
+                loading={shotsQuery.status === "loading" || shotsQuery.refreshing}
+                onClick={() => shotsQuery.reload()}
+              >
+                {GLOBAL_SHOTS_COPY.refresh}
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+      <Popover
+        open={sharedAnchor !== null}
+        anchor={sharedAnchor}
+        onClose={() => setSharedAnchor(null)}
+        placement="bottom-end"
+        id={sharedPanelId}
+        aria-label={GLOBAL_SHOTS_COPY.sharedToggleTitle}
+        className={styles.sharedPanel}
+      >
         <SettingRow title={GLOBAL_SHOTS_COPY.sharedToggleTitle} description={GLOBAL_SHOTS_COPY.sharedToggleDesc}>
           <Toggle
             checked={sharedScreenshots}
@@ -209,85 +308,7 @@ export function ScreenshotsTab() {
             onChange={(next) => void onToggleShared(next)}
           />
         </SettingRow>
-      </Card>
-
-      <Card>
-        <div className={styles.toolbar}>
-          <div className={styles.toolbarLeft}>
-            <Select<string>
-              size="sm"
-              className={styles.filterSelect}
-              ariaLabel={GLOBAL_SHOTS_COPY.filterLabel}
-              value={effectiveFilter}
-              options={filterOptions}
-              onChange={setSourceFilter}
-            />
-            {shotsQuery.status === "ready" && (
-              <span className={styles.summaryText}>
-                {selectMode && activeSelected.size > 0
-                  ? GLOBAL_SHOTS_COPY.selectedCount(activeSelected.size)
-                  : GLOBAL_SHOTS_COPY.summary(visibleShots.length, totalBytes)}
-              </span>
-            )}
-          </div>
-          <div className={styles.toolbarRight}>
-            {selectMode ? (
-              <>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={visibleShots.length === 0}
-                  onClick={() =>
-                    setSelectedKeys(
-                      activeSelected.size === visibleShots.length ? new Set() : new Set(visibleShots.map((s) => s.key)),
-                    )
-                  }
-                >
-                  {activeSelected.size === visibleShots.length && visibleShots.length > 0
-                    ? GLOBAL_SHOTS_COPY.clearSelection
-                    : GLOBAL_SHOTS_COPY.selectAll}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="danger"
-                  icon="trash"
-                  disabled={activeSelected.size === 0}
-                  onClick={() => void onTrashShots(visibleShots.filter((s) => activeSelected.has(s.key)))}
-                >
-                  {GLOBAL_SHOTS_COPY.trashSelected(activeSelected.size)}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    setSelectMode(false);
-                    setSelectedKeys(new Set());
-                  }}
-                >
-                  {GLOBAL_SHOTS_COPY.cancelSelect}
-                </Button>
-              </>
-            ) : (
-              <>
-                {visibleShots.length > 0 && (
-                  <Button size="sm" variant="secondary" onClick={() => setSelectMode(true)}>
-                    {GLOBAL_SHOTS_COPY.selectMode}
-                  </Button>
-                )}
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon="refresh"
-                  loading={shotsQuery.status === "loading" || shotsQuery.refreshing}
-                  onClick={() => shotsQuery.reload()}
-                >
-                  {GLOBAL_SHOTS_COPY.refresh}
-                </Button>
-              </>
-            )}
-          </div>
-        </div>
-      </Card>
+      </Popover>
 
       <Card>
         <Loadable view={gate.view} skeleton={<ShotsSkeleton />}>

@@ -17,6 +17,8 @@ export const RESOURCES_PAGE_COPY = {
 } satisfies Copy<typeof zh.RESOURCES_PAGE_COPY>;
 
 export const GLOBAL_SHOTS_COPY = {
+  sharedButton: "Shared folder",
+  sharedButtonOn: "Shared folder: On",
   sharedToggleTitle: "Share one screenshots folder across isolated instances",
   sharedToggleDesc: "When turned on, each isolated instance links its screenshots folder to the screenshots folder in the game directory on its next launch, and its existing screenshots are moved there. Turning this off doesn't move them back.",
   sharedConfirmTitle: "Turn on the shared screenshots folder?",
