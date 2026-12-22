@@ -306,53 +306,31 @@
 }
 
 /* ---- 资源包与光影列表 ---- */
-.packList {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sk-space-10);
+/* 列表行的元信息默认单行裁切；这里放的是可点的实例标签，裁切会切掉焦点环，标签多时还要能折行 */
+.packItem :has(> .packMeta) {
+  overflow: visible;
 }
 
-.packRow {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--sk-space-14);
-  padding: var(--sk-space-14) var(--sk-space-16);
-  border: 1px solid var(--sk-line);
-  border-radius: var(--sk-r);
-  background: var(--sk-surface);
-  transition:
-    border-color var(--sk-dur-hover) var(--sk-ease),
-    background-color var(--sk-dur-hover) var(--sk-ease);
-}
-
-.packRow:hover {
-  border-color: var(--sk-line-2);
-  background: var(--sk-card-hover);
-}
-
-.packMain {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sk-space-4);
-  min-width: 0;
-}
-
+/* 上下留白写在内容上：平时不超过行的最小高，标签折行把行撑高时不贴边 */
 .packTitleRow {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--sk-space-8);
+  padding-top: var(--sk-space-8);
+}
+
+/* 说明按一枚实例标签的高度排，标签折行时说明与第一行标签对齐，不落到几行标签的中间 */
+.packMeta {
+  --pack-chip-height: 30px;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sk-space-10);
+  padding: var(--sk-space-2) 0 var(--sk-space-8);
 }
 
 .packName {
   overflow: hidden;
-  color: var(--sk-text);
-  font-size: var(--sk-fs-body);
-  line-height: var(--sk-lh-body);
-  font-weight: var(--sk-w-title);
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .packSize {
@@ -363,27 +341,32 @@
 }
 
 .packDesc {
-  margin: 0;
+  min-width: 0;
   overflow: hidden;
-  color: var(--sk-text-2);
-  font-size: var(--sk-fs-small);
-  line-height: var(--sk-lh-small);
+  line-height: var(--pack-chip-height);
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
+/* 标签先占满自己要的宽度，说明用剩下的、放不下就省略；标签至多占七成，再多折行，说明不会被挤没 */
 .mountsRow {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sk-space-6);
-  margin-top: var(--sk-space-2);
+  min-height: var(--pack-chip-height);
+  max-width: 70%;
+}
+
+.mountsRow:only-child {
+  max-width: 100%;
 }
 
 .mountChip {
   display: inline-flex;
   align-items: center;
   gap: var(--sk-space-6);
+  max-width: 100%;
   padding: var(--sk-space-2) var(--sk-space-8) var(--sk-space-2) var(--sk-space-4);
   border: 1px solid var(--sk-line);
   border-radius: var(--sk-r-pill);
@@ -412,14 +395,24 @@
   background: var(--sk-ok-soft);
 }
 
+.mountName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .mountSub {
+  flex: none;
   color: var(--sk-text-2);
 }
 
+/* 与说明同在一行，垫一层底与说明分开，占实例标签的位置 */
 .unmountedNote {
   color: var(--sk-text-3);
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
+  padding: var(--sk-space-2) var(--sk-space-8);
+  border-radius: var(--sk-r-pill);
+  background: var(--sk-bg-2);
 }
 
 .packActions {
@@ -531,10 +524,19 @@
   gap: var(--sk-space-10);
 }
 
+/* 与列表行同高、同内边距、同行距，读到后列表不跳 */
 .packSkeletonList {
   display: flex;
   flex-direction: column;
-  gap: var(--sk-space-10);
+  gap: var(--sk-space-2);
+}
+
+.packSkeletonRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-12);
+  min-height: 72px;
+  padding: 0 var(--sk-space-10);
 }
 
 :global([data-sk-tier="compact"]) .shotSkeletonGrid {
