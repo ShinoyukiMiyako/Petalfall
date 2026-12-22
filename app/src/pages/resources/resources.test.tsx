@@ -92,26 +92,26 @@ describe("资源库主页面", () => {
     expect(ipc.calls.some((c) => c.cmd === "update_config")).toBe(true);
   });
 
-  it("切换到资源包页签，列出共享池与各实例条目并支持管理挂载实例弹窗", async () => {
+  it("切换到资源包页签，列出共享池与各实例条目并支持选择使用的实例", async () => {
     mountPage("resourcepacks");
     await waitForFrames(() => {
       expect(document.body.textContent).toContain("Stay_True_1.21.zip");
-      expect(document.body.textContent).toContain("已共享");
+      expect(document.body.textContent).toContain("在共享池中");
+      expect(document.body.textContent).toContain("暂无实例使用");
       expect(document.body.textContent).toContain("Faithful 32x.zip");
     });
     const search = document.querySelector<HTMLInputElement>('input[placeholder="搜索名称、说明或实例"]');
     expect(search?.getAttribute("aria-label")).toBe("搜索资源包名称、说明或所在实例");
 
-    const manageBtn = buttonWithText("管理挂载…");
+    const manageBtn = buttonWithText("选择使用的实例…");
     act(() => {
       manageBtn.click();
     });
     await waitForFrames(() => {
-      expect(document.querySelector('[role="dialog"]:not([inert])')).not.toBeNull();
-      expect(document.body.textContent).toContain("挂载到实例");
+      expect(document.querySelector('[role="dialog"]:not([inert])')?.textContent).toContain("选择使用「Stay_True_1.21.zip」的实例");
     });
 
-    const saveBtn = buttonWithText("保存挂载");
+    const saveBtn = buttonWithText("保存");
     act(() => {
       saveBtn.click();
     });
@@ -127,13 +127,12 @@ describe("资源库主页面", () => {
       expect(document.body.textContent).toContain("ComplementaryReimagined_r5.3.zip");
     });
 
-    const promoteBtn = buttonWithText("加入共享…");
+    const promoteBtn = buttonWithText("加入共享池…");
     act(() => {
       promoteBtn.click();
     });
     await waitForFrames(() => {
-      expect(document.querySelector('[role="dialog"]:not([inert])')).not.toBeNull();
-      expect(document.body.textContent).toContain("加入共享池");
+      expect(document.querySelector('[role="dialog"]:not([inert])')?.textContent).toContain("将「ComplementaryReimagined_r5.3.zip」加入共享池");
     });
   });
 });
@@ -186,7 +185,7 @@ describe("挂载弹窗里共用游戏目录的实例", () => {
     await waitForFrames(() => {
       expect(document.body.textContent).toContain(PACK);
     });
-    act(() => buttonWithText(inPool ? "管理挂载…" : "加入共享…").click());
+    act(() => buttonWithText(inPool ? "选择使用的实例…" : "加入共享池…").click());
     await waitForFrames(() => {
       expect(box("甲")).not.toBeNull();
     });
@@ -217,14 +216,14 @@ describe("挂载弹窗里共用游戏目录的实例", () => {
     expect(checkedNames()).toEqual(["甲", "乙", "丙"]);
     click(box("甲"));
     expect(checkedNames()).toEqual(["丙"]);
-    expect(await submitted("保存挂载", "set_shared_pack_instances")).toEqual(["丙"]);
+    expect(await submitted("保存", "set_shared_pack_instances")).toEqual(["丙"]);
   });
 
   it("实例列表里隔离状态未知的未列出实例，按挂载记录的 shared_workdir 归入同组", async () => {
     const broken = instanceDto("坏的", { status: "broken", broken_reason: { kind: "missing_json" }, isolated: null });
     await openDialog([...fourInstances(), broken], [mount("甲", true), mount("乙", true), mount("坏的", true)]);
     click(box("乙"));
-    expect(await submitted("保存挂载", "set_shared_pack_instances")).toEqual([]);
+    expect(await submitted("保存", "set_shared_pack_instances")).toEqual([]);
   });
 
   it("勾选其中一个，整组一起勾选；隔离与隔离状态读不出的实例各自独立", async () => {
@@ -233,7 +232,7 @@ describe("挂载弹窗里共用游戏目录的实例", () => {
     expect(checkedNames()).toEqual(["丁"]);
     click(box("乙"));
     expect(checkedNames()).toEqual(["甲", "乙", "丁"]);
-    expect(await submitted("保存挂载", "set_shared_pack_instances")).toEqual(["甲", "乙", "丁"].sort());
+    expect(await submitted("保存", "set_shared_pack_instances")).toEqual(["甲", "乙", "丁"].sort());
   });
 
   it("组里有实例在运行时整组锁定，全选与全不选都不改动，并写明原因", async () => {
@@ -246,13 +245,13 @@ describe("挂载弹窗里共用游戏目录的实例", () => {
     expect(checkedNames()).toEqual(["甲", "乙", "丙", "丁"]);
     click(buttonWithText("全不选"));
     expect(checkedNames()).toEqual(["甲", "乙"]);
-    expect(await submitted("保存挂载", "set_shared_pack_instances")).toEqual(["甲", "乙"].sort());
+    expect(await submitted("保存", "set_shared_pack_instances")).toEqual(["甲", "乙"].sort());
   });
 
   it("组里有实例在运行且未挂载时，全选不会带上这一组", async () => {
     await openDialog(fourInstances("乙"), []);
     click(buttonWithText("全选"));
-    expect(await submitted("保存挂载", "set_shared_pack_instances")).toEqual(["丙", "丁"].sort());
+    expect(await submitted("保存", "set_shared_pack_instances")).toEqual(["丙", "丁"].sort());
   });
 
   it("实例标签写明已启用或未启用，独立副本另外标出", async () => {
