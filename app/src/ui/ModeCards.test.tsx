@@ -29,7 +29,7 @@ const OPTIONS: readonly ModeOption[] = [
   { value: "night", label: "夜樱", desc: "深紫灰底与紫水晶点缀" },
 ];
 
-const SYSTEM_OPTION: ModeOption = { value: "system", label: "跟随系统", desc: "随 Windows 的浅色、深色模式切换" };
+const SYSTEM_OPTION: ModeOption = { value: "system", label: "跟随系统", desc: "随 Windows 的明暗切换" };
 
 /** 有自己一套预览令牌的明暗；跟随系统借这两套左右并排画。 */
 const PAINTED_MODES = ["day", "night"] as const;
@@ -182,7 +182,7 @@ describe("ModeCards", () => {
     const onChange = vi.fn();
     view = render(<ModeCards value="system" accent="moss" options={[...OPTIONS, SYSTEM_OPTION]} onChange={onChange} ariaLabel="明暗" />);
     expect(radios().map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "false", "true"]);
-    expect(radios().map((r) => r.textContent)).toEqual(["日樱浅粉白底，适合白天", "夜樱深紫灰底与紫水晶点缀", "跟随系统随 Windows 的浅色、深色模式切换"]);
+    expect(radios().map((r) => r.textContent)).toEqual(["日樱浅粉白底，适合白天", "夜樱深紫灰底与紫水晶点缀", "跟随系统随 Windows 的明暗切换"]);
     const split = radios()[2].firstElementChild as HTMLElement;
     expect(split.getAttribute("aria-hidden")).toBe("true");
     // 两半是这一格的直接子元素，按文档顺序从左到右排
@@ -290,6 +290,13 @@ describe("迷你预览的取色", () => {
     expect(branch).toMatch(/position: absolute;/);
     expect(branch).toMatch(/top: -22px;/);
     expect(branch).toMatch(/right: -8px;/);
+  });
+
+  it("图标与单选圆按名称的行高居中、整行顶端对齐：某一张的说明折行时三张卡仍在一条线上", () => {
+    expect(ruleOf(".label")).toMatch(/align-items: flex-start;/);
+    expect(ruleOf(".name")).toMatch(/line-height: var\(--sk-lh-small\);/);
+    expect(ruleOf(".label > svg")).toContain("margin-top: calc((var(--sk-lh-small) - 16px) / 2);");
+    expect(ruleOf(".radio")).toContain("margin-top: calc((var(--sk-lh-small) - 18px) / 2);");
   });
 
   it("引用的预览令牌都已在令牌文件里声明", () => {
