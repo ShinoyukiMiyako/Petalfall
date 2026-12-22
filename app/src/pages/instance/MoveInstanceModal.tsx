@@ -276,13 +276,9 @@ function MovePreview({ preview, stale, busy, pinned, onRename }: { preview: Move
   const soleReason = preview.blockers.length === 1 ? moveBlockerReason(preview.blockers[0]) : null;
   return (
     <div ref={reflow} className={styles.preview} data-stale={stale || undefined} aria-busy={busy || undefined}>
-      {/* 存档、Mod 和游戏设置不跟着走是点「移动实例」之前必须看到的：排在摘要之前，矮窗口里主体不滚动也露得出来 */}
-      <Appear>{!preview.isolated && <WarnNote key="isolated">{MOVE_COPY.notIsolated}</WarnNote>}</Appear>
-      <Inset>
-        <KV rows={summaryRows(preview)} />
-      </Inset>
+      {/* 不能移动的原因，以及存档、Mod 和游戏设置不跟着走，都是点「移动实例」之前必须看到的：排在摘要之前，矮窗口里主体不滚动也露得出来 */}
       <Appear>
-        {blocked ? (
+        {blocked && (
           <Callout
             key="blocked"
             tone="danger"
@@ -298,10 +294,6 @@ function MovePreview({ preview, stale, busy, pinned, onRename }: { preview: Move
           >
             {soleReason === null ? MOVE_COPY.blockedTitle : soleReason}
           </Callout>
-        ) : (
-          <Callout key="volume" tone="info">
-            {preview.same_volume ? MOVE_COPY.sameVolume : MOVE_COPY.crossVolume}
-          </Callout>
         )}
         {blocked && soleReason === null && (
           <ul key="blockers" className={styles.blockers} aria-label={MOVE_COPY.blockedTitle}>
@@ -311,6 +303,17 @@ function MovePreview({ preview, stale, busy, pinned, onRename }: { preview: Move
               </li>
             ))}
           </ul>
+        )}
+        {!preview.isolated && <WarnNote key="isolated">{MOVE_COPY.notIsolated}</WarnNote>}
+      </Appear>
+      <Inset>
+        <KV rows={summaryRows(preview)} />
+      </Inset>
+      <Appear>
+        {!blocked && (
+          <Callout key="volume" tone="info">
+            {preview.same_volume ? MOVE_COPY.sameVolume : MOVE_COPY.crossVolume}
+          </Callout>
         )}
         {preview.missing_in_source > 0 && <WarnNote key="missing">{MOVE_COPY.missingInSource(preview.missing_in_source)}</WarnNote>}
         {pinned && !blocked && <WarnNote key="pinned">{MOVE_COPY.pinned}</WarnNote>}

@@ -422,6 +422,22 @@ describe("移动到其他游戏目录：弹窗", () => {
     expect(button("移动实例", dialog()).getAttribute("aria-disabled")).toBe("true");
   });
 
+  it("有拦截时原因排在最前：说明块与逐条原因在前，不跟着走的提醒其次，摘要与缺文件的提醒在后", async () => {
+    await openPage();
+    await openMove();
+    click(option("HMCL"));
+    await flush();
+    await answer(HMCL, previewDto(HMCL, { isolated: false, missing_in_source: 12, blockers: [{ kind: "name_taken" }, { kind: "insufficient_space", needed: 3 * GIB, available: GIB }] }));
+    const order = [...previewBlock().querySelectorAll<HTMLElement>(":scope > :not([inert])")].map((el) => (el.querySelector("dl") === null ? textOf(el) : "摘要"));
+    expect(order).toEqual([
+      "当前无法移动重命名实例",
+      `目标游戏目录中已存在同名版本，请先重命名此实例再移动目标磁盘空间不足：需要 ${formatBytes(3 * GIB)}，剩余 ${formatBytes(GIB)}`,
+      "此实例未开启版本隔离。存档、Mod 与游戏设置位于原游戏目录根下，与其他实例共用，不随实例移动。",
+      "摘要",
+      "原游戏目录中也缺少 12 个共用文件，移动后首次启动时将下载补齐。",
+    ]);
+  });
+
   it("有几条拦截：红色提示只写「当前无法移动」、逐条列出原因、主按钮禁用；同名时给「重命名实例」，点了关上弹窗、在头图上就地改名", async () => {
     await openPage();
     await openMove();
