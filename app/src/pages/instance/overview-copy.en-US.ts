@@ -468,7 +468,7 @@ export const DATA_PACK_COPY = {
   openFolder: "Open data pack folder",
   add: "Add data pack",
   checkUpdates: "Check for updates",
-  noUpdates: "All data packs are up to date",
+  noUpdates: "No data pack updates found",
   running: "Can't change data packs while the game is running",
   added: (name) => `Added data pack ${name}`,
   trashed: (name) => `Moved ${name} to the Recycle Bin`,
