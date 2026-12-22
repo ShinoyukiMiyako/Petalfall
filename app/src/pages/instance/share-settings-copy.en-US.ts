@@ -46,6 +46,7 @@ export const SHARE_SETTINGS_COPY = {
   previewFailedReason: "Couldn't read the game options. Retry, then apply",
   nonePartPicked: "Select what to apply",
   noneTargetPicked: "Select target instances",
+  willOverwrite: (count) => (count === 1 ? "1 instance will be overwritten" : `${count} instances will be overwritten`),
   applyError: "Couldn't apply game options",
 
   appliedOne: (source, target) => `Applied the game options of “${source}” to “${target}”`,
