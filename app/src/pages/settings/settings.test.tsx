@@ -1784,21 +1784,29 @@ describe("设置页：全局启动参数与备份", () => {
     });
   }
 
-  it("窗口尺寸校验上下界，清除后保留全屏开关", async () => {
+  it("窗口尺寸宽高各按自己的上下界校验，清除后保留全屏开关", async () => {
+    const pick = async (label: string) => {
+      await click(button(launchCopy.size));
+      const option = all('[role="option"]').find((el) => el.closest("[data-exiting]") === null && el.textContent?.includes(label));
+      if (!option) throw new Error(`未找到默认窗口选项「${label}」`);
+      await click(option);
+    };
+    const invalid = (label: string) => all("input").find((el) => el.getAttribute("aria-label") === label)?.getAttribute("aria-invalid") === "true";
     await mount("game");
     await click(button(launchCopy.fullscreen));
-    typeField(launchCopy.width, "16385");
-    typeField(launchCopy.height, "0");
-    expect(button(launchCopy.saveSize).getAttribute("aria-disabled")).toBe("true");
-    typeField(launchCopy.width, "16384");
-    typeField(launchCopy.height, "1");
+    await pick(launchCopy.custom);
+    for (const [width, height, bad] of [["7681", "4320", [true, false]], ["319", "240", [true, false]], ["7680", "4321", [false, true]], ["320", "239", [false, true]]] as const) {
+      typeField(launchCopy.width, width);
+      typeField(launchCopy.height, height);
+      expect([invalid(launchCopy.width), invalid(launchCopy.height)]).toEqual(bad);
+      expect(button(launchCopy.saveSize).getAttribute("aria-disabled")).toBe("true");
+    }
+    typeField(launchCopy.width, "7680");
+    typeField(launchCopy.height, "240");
     await click(button(launchCopy.saveSize));
-    expect(launcher.state.settings?.defaultResolution).toEqual({ width: 16384, height: 1 });
-    await click(button(launchCopy.size));
-    const option = all('[role="option"]').find((el) => el.textContent?.includes(launchCopy.unspecified));
-    if (!option) throw new Error("未找到默认窗口选项");
-    await click(option);
-    expect(callsOf(ipc, "update_config")).toEqual([{ defaultFullscreen: true }, { defaultResolution: { width: 16384, height: 1 } }, { clearDefaultResolution: true }]);
+    expect(launcher.state.settings?.defaultResolution).toEqual({ width: 7680, height: 240 });
+    await pick(launchCopy.unspecified);
+    expect(callsOf(ipc, "update_config")).toEqual([{ defaultFullscreen: true }, { defaultResolution: { width: 7680, height: 240 } }, { clearDefaultResolution: true }]);
     expect(launcher.state.settings).toMatchObject({ defaultFullscreen: true, defaultResolution: null });
   });
 

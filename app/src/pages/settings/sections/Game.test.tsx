@@ -617,9 +617,12 @@ describe("游戏 · 要点保存的启动参数与窗口尺寸", () => {
     return found;
   };
 
+  /** 窗口卡里还在的宽高输入框的值；退场中的不算。 */
+  const sizeFields = () => [...windowCard().querySelectorAll<HTMLInputElement>("input")].filter((el) => el.closest("[inert]") === null).map((el) => el.value);
+
   async function pickSize(label: string) {
     await click(sizeSelect());
-    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) => el.textContent?.trim() === label);
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) => el.closest("[data-exiting]") === null && el.textContent?.trim() === label);
     if (option === undefined) throw new Error(`找不到窗口尺寸「${label}」`);
     await click(option);
   }
@@ -677,11 +680,39 @@ describe("游戏 · 要点保存的启动参数与窗口尺寸", () => {
     expect(callsOf(ipc, "update_config")).toEqual([]);
   });
 
-  it("窗口尺寸：没有改动时按 Enter 不写入；选了自定义就算未保存，离开设置页再回来仍在；按 Enter 保存后标签消失", async () => {
+  it("窗口尺寸：不指定与选了预设时没有宽高输入与保存按钮，选自定义才出现", async () => {
     await mountGame();
-    await pressEnter(launchCopy.width);
-    expect(callsOf(ipc, "update_config")).toEqual([]);
-    expect([marked(windowCard()), saveDisabled(windowCard(), launchCopy.saveSize)]).toEqual([false, true]);
+    expect([sizeSelect().textContent?.trim(), sizeFields()]).toEqual([launchCopy.unspecified, []]);
+    expect(windowCard().textContent).not.toContain(launchCopy.saveSize);
+
+    await pickSize("1600 × 900");
+    expect([sizeSelect().textContent?.trim(), sizeFields()]).toEqual(["1600 × 900", []]);
+    expect(callsOf(ipc, "update_config")).toEqual([{ defaultResolution: { width: 1600, height: 900 } }]);
+
+    await pickSize(launchCopy.custom);
+    expect([sizeSelect().textContent?.trim(), sizeFields()]).toEqual([launchCopy.custom, ["1600", "900"]]);
+    expect(windowCard().textContent).toContain(launchCopy.saveSize);
+
+    await pickSize(launchCopy.unspecified);
+    expect([sizeSelect().textContent?.trim(), sizeFields()]).toEqual([launchCopy.unspecified, []]);
+    expect(callsOf(ipc, "update_config")).toHaveLength(2);
+  });
+
+  it("窗口尺寸：手填的值存下后正好是预设，输入收起，焦点交给下拉", async () => {
+    await mountGame();
+    await pickSize(launchCopy.custom);
+    type(launchCopy.width, "1920");
+    type(launchCopy.height, "1080");
+    act(() => field(launchCopy.height).focus());
+    await pressEnter(launchCopy.height);
+    expect(callsOf(ipc, "update_config")).toEqual([{ defaultResolution: { width: 1920, height: 1080 } }]);
+    expect([sizeSelect().textContent?.trim(), sizeFields()]).toEqual(["1920 × 1080", []]);
+    expect(document.activeElement).toBe(sizeSelect());
+  });
+
+  it("窗口尺寸：选了自定义就算未保存，离开设置页再回来仍在；按 Enter 保存后标签消失，没有改动时按 Enter 不写入", async () => {
+    await mountGame();
+    expect(marked(windowCard())).toBe(false);
 
     await pickSize(launchCopy.custom);
     expect([marked(windowCard()), saveDisabled(windowCard(), launchCopy.saveSize)]).toEqual([true, false]);
@@ -704,11 +735,12 @@ describe("游戏 · 要点保存的启动参数与窗口尺寸", () => {
 
   it("窗口尺寸：改到一半选了预设，草稿丢掉，写入的是预设", async () => {
     await mountGame();
+    await pickSize(launchCopy.custom);
     type(launchCopy.width, "1000");
     await pickSize("1920 × 1080");
     await settleMark();
     expect(callsOf(ipc, "update_config")).toEqual([{ defaultResolution: { width: 1920, height: 1080 } }]);
-    expect([field(launchCopy.width).value, field(launchCopy.height).value, marked(windowCard())]).toEqual(["1920", "1080", false]);
+    expect([sizeSelect().textContent?.trim(), sizeFields(), marked(windowCard())]).toEqual(["1920 × 1080", [], false]);
   });
 
   it("保存失败：两张卡的草稿与标签都留着，可以再存", async () => {
@@ -716,6 +748,7 @@ describe("游戏 · 要点保存的启动参数与窗口尺寸", () => {
     ipc.overrides.set("update_config", () => {
       throw new IpcError("io", "配置写入失败");
     });
+    await pickSize(launchCopy.custom);
     type(launchCopy.width, "1000");
     type(launchCopy.jvm, "-Xms1G");
     await click(buttonIn(windowCard(), launchCopy.saveSize));

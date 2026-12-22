@@ -1026,8 +1026,10 @@
   min-width: 0;
 }
 
+/* 与保存按钮同在 260 px 的一行里：放不下时先收窄，不把按钮挤到下一行 */
 .dimension {
-  width: 9ch;
+  flex: 1 1 8ch;
+  max-width: 9ch;
 }
 
 .envField {

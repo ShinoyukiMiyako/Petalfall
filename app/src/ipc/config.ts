@@ -164,7 +164,7 @@ export interface ConfigPatch {
   checkUpdates?: boolean;
   /** "auto"，或存在的 java 可执行文件的绝对路径。 */
   defaultJava?: string;
-  /** 全局默认窗口尺寸（1..16384）；与 clearDefaultResolution 同时给报 invalid_argument。 */
+  /** 全局默认窗口尺寸，宽 320-7680、高 240-4320；与 clearDefaultResolution 同时给报 invalid_argument。 */
   defaultResolution?: DefaultResolutionDto;
   /** 清掉全局默认窗口尺寸，回到不指定。 */
   clearDefaultResolution?: true;

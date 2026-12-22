@@ -328,7 +328,7 @@ export const LAUNCH_DEFAULTS_COPY = {
   custom: "自定义",
   width: "窗口宽度",
   height: "窗口高度",
-  invalidSize: "宽度和高度须为 1 到 16384 之间的整数",
+  invalidSize: "尺寸须为整数：宽 320 到 7680、高 240 到 4320",
   saveSize: "保存尺寸",
   launch: "全局默认启动参数",
   jvm: "全局追加 JVM 参数",
