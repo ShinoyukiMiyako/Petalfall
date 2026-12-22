@@ -121,7 +121,8 @@
 }
 
 /*
- * 计数槽按位数定宽、右对齐，位数在定宽以内变化时项不变宽，后面的项与相邻控件不被推开。
+ * 计数槽按位数定宽，位数在定宽以内变化时项不变宽，后面的项与相邻控件不被推开。
+ * 数字左对齐紧跟标签，没用上的位数留在右侧：右对齐时空位夹在标签与数字之间，数字离自己的标签与离下一项几乎一样远。
  * 1ch 取的是字体里比例数字 0 的宽，不是一位等宽数字：界面字体的 0 比等宽数字宽约一成，按位数乘 1ch 的槽放下这么多位还略有余
  */
 .count {
@@ -129,7 +130,7 @@
   color: var(--sk-text-2);
   font-size: var(--sk-fs-micro);
   font-variant-numeric: tabular-nums;
-  text-align: end;
+  text-align: start;
   transition: color var(--sk-dur-hover) var(--sk-ease);
 }
 
