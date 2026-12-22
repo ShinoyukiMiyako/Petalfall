@@ -35,6 +35,7 @@ export const HOME_COPY = {
   today: "今天",
   todayNone: "尚未開始",
   todayStreak: (n: number) => `今天 · 連續 ${n} 天`,
+  todayStreakShort: (n: number) => `今天 · ${n} 天`,
   streak: "連續遊玩",
   days: (n: number) => `${n} 天`,
   totalHours: (hours: number) => `${formatCount(hours)} 小時`,

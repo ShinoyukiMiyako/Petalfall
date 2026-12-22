@@ -227,6 +227,18 @@ describe("样式表里的动效约定", () => {
     expect(declaration(block(narrow, ".weekSlot"), "position")).toBe("relative");
   });
 
+  it("问候卡第二格：统计区窄于 192px 时今日时长换短写，窄于 168px 时说明也换；比一半宽的内容把这一格撑宽，不省略", () => {
+    for (const [width, scope] of [
+      [192, ".greetStatValue"],
+      [168, ".greetStat .ellipsis"],
+    ] as const) {
+      const narrow = narrower(width);
+      expect(declaration(block(narrow, `${scope} .fitFull`), "display")).toBe("none");
+      expect(declaration(block(narrow, `${scope} .fitShort`), "display")).toBe("inline");
+    }
+    expect(declaration(block(home, ".greetStats"), "grid-template-columns")).toBe("minmax(0, 1fr) minmax(min-content, 1fr)");
+  });
+
   it("大卡卡面换成平铺或图片时，名称、时间与信息行的字色随底图过渡", () => {
     for (const cls of [".heroName", ".heroWhen", ".heroLine"]) {
       expect(declaration(block(home, cls), "transition")).toBe("color var(--sk-dur-in) var(--sk-ease-out)");

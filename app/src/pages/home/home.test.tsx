@@ -253,8 +253,10 @@ describe("主页：问候与继续游玩", () => {
     expect(text()).toContain("10月30日 · 星期五");
     expect(text()).toContain("离线账户");
     expect(text()).toContain("43 小时累计游玩");
-    expect(text()).toContain("1 小时 35 分钟");
-    expect(text()).toContain("今天 · 连续 3 天");
+    // 今日时长与连续天数各带一份短写，露出哪一种由样式表按宽度定
+    const rhythm = [...document.querySelectorAll(`.${s.greetStat}`)][1];
+    expect([...rhythm.querySelectorAll(`.${s.fitFull}`)].map((el) => el.textContent)).toEqual(["1 小时 35 分钟", "今天 · 连续 3 天"]);
+    expect([...rhythm.querySelectorAll(`.${s.fitShort}`)].map((el) => el.textContent)).toEqual(["1.5 小时", "今天 · 3 天"]);
     expect(document.querySelector(`.${s.greetBranch}[data-mirror][data-dim]`)).not.toBeNull();
   });
 

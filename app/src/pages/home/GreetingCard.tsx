@@ -35,8 +35,9 @@ import { ProgressBar } from "../../ui/ProgressBar";
 import { Skeleton } from "../../ui/Skeleton";
 import { Tag } from "../../ui/Tag";
 import { Tooltip } from "../../ui/Tooltip";
-import { minutesOn, streakDays, topLoader, totalPlaytime, type PlayActivity } from "./activity";
+import { minutesOn, shortHours, streakDays, topLoader, totalPlaytime, type PlayActivity } from "./activity";
 import { type DownloadCounts, HOME_COPY, downloadsLine, greeting } from "./copy";
+import { FitText } from "./FitText";
 import { GREET_BRANCH_SIZE, SKELETON_SIZE } from "./layout";
 import { WeekBloom, type InstancesView } from "./PlayCards";
 import type { PlayView } from "./play-view";
@@ -271,7 +272,7 @@ function TotalCareerStat({ list }: { list: readonly InstanceSummary[] }) {
 }
 
 /**
- * 第二格节奏指标：今天已游玩写今日时长（连续满 2 天时附连续天数）；今天还没玩但昨天接得上连续天数时写连续天数；
+ * 第二格节奏指标：今天已游玩写今日时长（连续满 2 天时附连续天数），格子窄时两行各换成短写；今天还没玩但昨天接得上连续天数时写连续天数；
  * 其余情况若近 30 天有常玩加载器则展示常玩加载器，避免打开启动器首屏先摆出「尚未开始 + 0 天」两项零值。
  */
 function RhythmStat({ activity, instances, list }: { activity: PlayActivity; instances: InstancesView; list: readonly InstanceSummary[] }) {
@@ -280,10 +281,15 @@ function RhythmStat({ activity, instances, list }: { activity: PlayActivity; ins
   // 这一局的时长要等结束才入账，运行期间不说今天尚未开始
   const playing = useLauncherSelector((s) => activeSessions(s).some((session) => session.phase === "running"));
   if (today > 0) {
+    const hours = shortHours(today);
     return (
       <span className={s.greetStat}>
-        <b className={s.greetStatValue}>{formatPlaytime(today)}</b>
-        <span className={s.ellipsis}>{streak > 1 ? HOME_COPY.todayStreak(streak) : HOME_COPY.today}</span>
+        <b className={s.greetStatValue}>
+          <FitText full={formatPlaytime(today)} short={hours === null ? formatPlaytime(today) : HOME_COPY.totalHours(hours)} />
+        </b>
+        <span className={s.ellipsis}>
+          {streak > 1 ? <FitText full={HOME_COPY.todayStreak(streak)} short={HOME_COPY.todayStreakShort(streak)} /> : HOME_COPY.today}
+        </span>
       </span>
     );
   }

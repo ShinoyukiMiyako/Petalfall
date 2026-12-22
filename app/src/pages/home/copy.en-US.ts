@@ -44,6 +44,7 @@ export const HOME_COPY = {
   today: "Today",
   todayNone: "Not yet",
   todayStreak: (n: number) => `Today · ${days(n)}`,
+  todayStreakShort: (n: number) => `Today · ${n}d`,
   streak: "Streak",
   days,
   totalHours: (hours: number) => `${formatCount(hours)} ${hours === 1 ? "hr" : "hrs"}`,

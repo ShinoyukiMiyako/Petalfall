@@ -181,7 +181,7 @@
   padding-right: var(--home-figure-room);
 }
 
-/* 查询容器：近 7 天花期按这一块的宽度决定写几天的时长、星期写全还是写一个字（见 .weekBloom 末尾的容器查询） */
+/* 查询容器：第二格统计按这一块的宽度换短写；近 7 天花期按它决定写几天的时长、星期写全还是写一个字（见 .weekBloom 末尾的容器查询） */
 .greetCareer {
   container-type: inline-size;
   display: flex;
@@ -195,9 +195,10 @@
   display: none;
 }
 
+/* 两格平分；第二格的字（今日时长、连续天数、加载器名）比一半宽时按内容放宽，第一格让出它用不完的部分 */
 .greetStats {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) minmax(min-content, 1fr);
   gap: var(--sk-space-12);
   min-width: 0;
 }
@@ -225,6 +226,30 @@
 
 .greetStatSkeleton {
   min-width: 0;
+}
+
+/*
+ * 第二格换短写的界线，按第一格放得下「1,234 小时」（73px）再加 12px 列距算：今日时长最宽的「11 小时 35 分钟」是 104px，
+ * 合 189px，取日位 24px 时的 192px；「今天 · 连续 12 天」是 82px，合 167px。
+ */
+@container (width < 192px) {
+  .greetStatValue .fitFull {
+    display: none;
+  }
+
+  .greetStatValue .fitShort {
+    display: inline;
+  }
+}
+
+@container (width < 168px) {
+  .greetStat .ellipsis .fitFull {
+    display: none;
+  }
+
+  .greetStat .ellipsis .fitShort {
+    display: inline;
+  }
 }
 
 /* 立绘的落点：包裹层（出现时淡入）贴在问候卡右下角 */
