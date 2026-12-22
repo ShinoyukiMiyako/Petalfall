@@ -3,9 +3,10 @@ import type { MemoryAdviceDto, MemoryNeedFactor } from "../ipc/system";
 import type { InstanceSummary } from "./adapt";
 import { memoryBasis } from "./memory";
 
-type Inst = Pick<InstanceSummary, "loader" | "extraLoaders" | "mcVersion">;
+type Inst = Pick<InstanceSummary, "status" | "loader" | "extraLoaders" | "mcVersion">;
 
 const inst = (loader: Inst["loader"], mcVersion: string | null, extra: readonly ("optifine" | "liteloader")[] = []): Inst => ({
+  status: "ready",
   loader,
   mcVersion,
   extraLoaders: extra.map((kind) => ({ kind, version: null })),
@@ -35,6 +36,12 @@ describe("内存估算依据", () => {
 
   it("原版只有加载器与版本一片", () => {
     expect(memoryBasis(advice([VANILLA], 2560), inst("vanilla", "1.21.1")).sentence).toBe("原版 1.21.1，建议 2.5 GB");
+  });
+
+  it("版本信息读不出来的实例：不写成原版，只剩建议值；其余组成项照写", () => {
+    const unread: Inst = { ...inst("vanilla", null), status: "broken" };
+    expect(memoryBasis(advice([VANILLA], 2560), unread).sentence).toBe("建议 2.5 GB");
+    expect(memoryBasis(advice([VANILLA, { kind: "mods", count: 120, mb: 2457 }], 5632), unread).sentence).toBe("120 个 Mod，建议 5.5 GB");
   });
 
   it("只装 OptiFine 写 OptiFine；叠在 Forge 上时写 Forge；有 LiteLoader 时写 LiteLoader", () => {

@@ -20,6 +20,7 @@ export const PAGE_COPY = {
 export const HERO_COPY = {
   eyebrowVanilla: "原版實例",
   eyebrowModded: "自建模組實例",
+  eyebrowUnrecognized: "未辨識",
   eyebrowModpack: (source) => `整合包 · ${source}`,
   modpackLocal: "本機檔案",
   played: (minutes) => `已遊玩 ${formatPlaytime(minutes)}`,
@@ -252,6 +253,7 @@ export const OVERVIEW_COPY = {
   dirError: (reason) => `無法讀取實例資料夾：${reason}`,
   modsUnit: "個",
   modsVanilla: "原版不載入模組",
+  modsUnrecognized: "載入器未辨識",
   modsOutdated: (n) => `${n} 個有更新`,
   modsLatest: "未發現可用的更新",
   modsUnknown: "無法讀取模組數量",
@@ -311,6 +313,7 @@ export const OVERVIEW_COPY = {
   manage: "管理",
   vanillaPeek: "原版實例不載入模組。如需安裝 Sodium、JEI 等模組，請為此實例安裝載入器。",
   externalPeek: (loader) => `此實例已安裝 ${loader}，無法再安裝其他載入器。如需安裝 Sodium、JEI 等模組，請建立帶有載入器的實例。`,
+  unrecognizedPeek: "無法辨識載入器，因此無法列出模組。",
   newInstance: "建立實例",
   noModsPeek: "尚未安裝任何模組。",
   findMods: "前往探索頁尋找模組",

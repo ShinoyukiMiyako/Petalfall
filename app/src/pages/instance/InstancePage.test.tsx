@@ -2427,6 +2427,42 @@ describe("实例详情：补全修不好的损坏实例", () => {
     expect(key?.nextElementSibling?.textContent).toBe("未识别");
   });
 
+  it("头图与概览的卡片都不按原版说：名称上面写「未识别」，Mod 卡写无法识别加载器，不给安装加载器", async () => {
+    instances = instances.map((i) => (i.id === ID ? { ...i, mod_count: 2 } : i));
+    await open("overview");
+    expect(textOf(document.querySelector<HTMLElement>('[class*="_heroEyebrow_"]') as HTMLElement).startsWith("未识别")).toBe(true);
+    expect(text()).toContain("无法识别加载器，因此无法列出 Mod。");
+    expect(text()).toContain("加载器未识别");
+    expect(text()).not.toContain("原版");
+    expect(() => button("安装加载器")).toThrow("找不到按钮");
+  });
+
+  it("Mod 页说明版本信息读不出来与原因，不说原版；给的「删除实例」与概览横幅同一个动作", async () => {
+    await open("mods");
+    expect(text()).toContain("无法读取此实例的版本信息");
+    expect(text()).toContain(`无法识别加载器，因此无法列出 Mod。${UNREPAIRABLE}。`);
+    expect(text()).not.toContain("原版实例不加载 Mod");
+    expect(() => button("安装加载器")).toThrow("找不到按钮");
+    expect(callsOf(ipc, "list_mods")).toEqual([]);
+    click(button("删除实例"));
+    await flush();
+    expect(callsOf(ipc, "preview_instance_deletion")).toEqual([{ id: ID }]);
+  });
+
+  it("Mod 页：补全修得好的给「修复实例」，点了补全这个实例；补全进行中写正在补全，按钮带原因禁用", async () => {
+    instances = instances.map((i) => (i.id === ID ? { ...i, unrepairable: null } : i));
+    ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+    await open("mods");
+    expect(text()).toContain("无法识别加载器，因此无法列出 Mod。缺少版本 JSON。");
+    expect(() => button("删除实例")).toThrow("找不到按钮");
+    click(button("修复实例"));
+    await flush();
+    expect(callsOf(ipc, "repair_instance")).toHaveLength(1);
+    expect(callsOf(ipc, "repair_instance")[0]).toMatchObject({ id: ID });
+    expect(text()).toContain("无法识别加载器，因此无法列出 Mod。实例正在补全文件。");
+    expect(button("修复实例").getAttribute("aria-disabled")).toBe("true");
+  });
+
   it("概览横幅的「删除实例」走删除确认：先问后端删除预览，确认框写着要删的实例，确认后删的就是它，不发补全", async () => {
     await open("overview");
     const title = [...document.querySelectorAll("div")].find((el) => el.childElementCount === 0 && el.textContent === "实例文件不完整，无法通过补全修复" && live(el));

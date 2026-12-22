@@ -9,9 +9,9 @@
 
 import { AnimatePresence } from "framer-motion";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ACTION_ERROR, EXTRA_LOADER_NAME } from "../../copy/flows";
+import { ACTION_ERROR, EXTRA_LOADER_NAME, sentence, unreadableHint } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
-import { externalLoader } from "../../domain/rules";
+import { externalLoader, recognizedLoader, repairRefusal } from "../../domain/rules";
 import { SPRING_PARAMS } from "../../lib/motion";
 import { useReflow } from "../../lib/reflow";
 import { cssVars } from "../../lib/util";
@@ -32,7 +32,8 @@ import { Skeleton } from "../../ui/Skeleton";
 import { columnTemplate, HEADER_HEIGHT, ROW_HEIGHT, visibleColumns, type TableColumn } from "../../ui/Table";
 import { AddLoaderModal, addLoaderReason } from "./AddLoaderModal";
 import { ADD_LOADER_COPY } from "./add-loader-copy";
-import { MODS_COPY } from "./copy";
+import { BrokenActions } from "./BrokenActions";
+import { MODS_COPY, OVERVIEW_COPY } from "./copy";
 import styles from "./instance.module.css";
 import { disabledFileName, enabledFileName, isPendingModUpdate, type ModRow } from "./model";
 import type { InstanceOps } from "./ops";
@@ -77,8 +78,36 @@ function useHeld(active: boolean, holdMs: number): boolean {
 
 export function ModsTab({ inst, queryId, ops, updates }: ModsTabProps) {
   useJarDrop(inst, ops.modsReason);
+  if (recognizedLoader(inst) === null) return <UnrecognizedMods inst={inst} ops={ops} />;
   if (inst.loader === "vanilla") return <VanillaMods inst={inst} lockReason={ops.addLoaderLockReason} />;
   return <ModdedMods inst={inst} queryId={queryId} ops={ops} updates={updates} />;
+}
+
+/**
+ * 版本信息读不出来的实例：说不出它是不是原版，也就不给安装加载器的入口，说明原因、给与概览损坏横幅相同的几个按钮。
+ * 补全进行中同样走这里：按钮带原因禁用，补全完、版本信息读得出来后换成 Mod 列表或原版的说明。
+ */
+function UnrecognizedMods({ inst, ops }: { inst: InstanceSummary; ops: InstanceOps }) {
+  return (
+    <Card padding="lg">
+      <EmptyState
+        scene="book"
+        titleAs="h2"
+        title={MODS_COPY.unrecognizedTitle}
+        body={MODS_COPY.unrecognizedBody(unrecognizedReason(inst, ops.modsReason))}
+        action={<BrokenActions inst={inst} ops={ops} />}
+      />
+    </Card>
+  );
+}
+
+/** 版本信息为什么读不出来，已补好句末标点。损坏的与概览横幅的正文同一套说法；安装中的不带损坏原因，写挡着 Mod 改动的是什么。 */
+function unrecognizedReason(inst: InstanceSummary, modsReason: string | undefined): string {
+  const refusal = repairRefusal(inst);
+  if (refusal !== null) return inst.unrepairableKind === "unreadable" ? OVERVIEW_COPY.unreadableBody(sentence(refusal), unreadableHint(inst.incomplete !== null)) : sentence(refusal);
+  const reason = inst.brokenReason !== null ? inst.brokenReason : modsReason;
+  if (reason === undefined) throw new Error(`实例 ${inst.id} 的版本信息读不出来，却没有原因`);
+  return sentence(reason);
 }
 
 /**

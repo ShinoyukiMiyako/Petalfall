@@ -65,7 +65,7 @@ export function StatsCard({
   ];
 
   const modDelta = !modded
-    ? { direction: "flat" as const, text: OVERVIEW_COPY.modsVanilla }
+    ? { direction: "flat" as const, text: recognizedLoader(inst) === null ? OVERVIEW_COPY.modsUnrecognized : OVERVIEW_COPY.modsVanilla }
     : outdated === null
       ? undefined
       : outdated > 0

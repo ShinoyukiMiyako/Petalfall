@@ -5,7 +5,7 @@ import { KindTile } from "../../../art/illustrations/FeatureTile";
 import { hueOf } from "../../../art/illustrations/seed";
 import { ACTION_ERROR, EXTRA_LOADER_NAME } from "../../../copy/flows";
 import type { InstanceSummary } from "../../../domain/adapt";
-import { externalLoader } from "../../../domain/rules";
+import { externalLoader, recognizedLoader } from "../../../domain/rules";
 import { useReflow } from "../../../lib/reflow";
 import { useNav, useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
@@ -111,7 +111,9 @@ export function ModsPeekCard({
           )
         }
       />
-      {vanilla ? (
+      {recognizedLoader(inst) === null ? (
+        <Callout tone="info">{OVERVIEW_COPY.unrecognizedPeek}</Callout>
+      ) : vanilla ? (
         <Callout
           tone="info"
           action={
@@ -275,7 +277,7 @@ function packsByPriority(packs: readonly ContentPack[]): ContentPack[] {
 
 export function PacksCard({ inst, content, onTab }: { inst: InstanceSummary; content: ResourceResult<InstanceContentDto>; onTab(tab: InstanceTab): void }) {
   const { go } = useNav();
-  const vanilla = inst.loader === "vanilla";
+  const vanilla = recognizedLoader(inst) === "vanilla";
   const discover = () => go({ page: "discover", kind: "resourcepack", forInstance: inst.id });
   const load = useModuleView(content);
   // 读到之前按实例列表里的资源包数占位（见 packsPlaceholderRows），读到之后行数一样、卡片不长高；

@@ -12,7 +12,7 @@ import { PACK_CHECK_COPY } from "../../copy/pack-follow";
 import { SHORTCUT_COPY } from "../../copy/shortcut";
 import type { InstanceSummary } from "../../domain/adapt";
 import { percent } from "../../domain/format";
-import { needsReimport, repairExit } from "../../domain/rules";
+import { needsReimport, recognizedLoader, repairExit } from "../../domain/rules";
 import { fade, popMark } from "../../lib/motion";
 import { useReflow } from "../../lib/reflow";
 import { isImeComposing } from "../../lib/util";
@@ -147,9 +147,11 @@ export function Hero({ inst, queryId, ops, view, crashActive, renaming, onRenami
   const eyebrow =
     inst.modpack !== null
       ? HERO_COPY.eyebrowModpack(inst.modpack.platform === null ? HERO_COPY.modpackLocal : SOURCE_LABEL[inst.modpack.platform])
-      : inst.loader === "vanilla" && inst.extraLoaders.length === 0
-        ? HERO_COPY.eyebrowVanilla
-        : HERO_COPY.eyebrowModded;
+      : recognizedLoader(inst) === null
+        ? HERO_COPY.eyebrowUnrecognized
+        : inst.loader === "vanilla" && inst.extraLoaders.length === 0
+          ? HERO_COPY.eyebrowVanilla
+          : HERO_COPY.eyebrowModded;
 
   return (
     <Card padding="none" clip as="section" className={styles.hero}>
