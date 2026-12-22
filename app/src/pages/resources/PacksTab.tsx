@@ -337,8 +337,10 @@ function PackItemRow({
                 >
                   {inst !== undefined && <InstanceAvatar instance={inst} size={24} status={false} lift={false} />}
                   <span>{mount.instance_id}</span>
-                  {mount.active && <span className={styles.mountSub}>{`· ${GLOBAL_PACKS_COPY.activeTag}`}</span>}
-                  {!mount.active && item.in_pool && !mount.linked_to_pool && (
+                  <span className={styles.mountSub}>
+                    {`· ${mount.active ? GLOBAL_PACKS_COPY.activeTag : GLOBAL_PACKS_COPY.inactiveTag}`}
+                  </span>
+                  {item.in_pool && !mount.linked_to_pool && (
                     <span className={styles.mountSub}>{`· ${GLOBAL_PACKS_COPY.unlinkedHint}`}</span>
                   )}
                 </button>

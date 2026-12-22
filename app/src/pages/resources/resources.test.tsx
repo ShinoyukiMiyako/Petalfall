@@ -255,6 +255,19 @@ describe("挂载弹窗里共用游戏目录的实例", () => {
     expect(await submitted("保存挂载", "set_shared_pack_instances")).toEqual(["丙", "丁"].sort());
   });
 
+  it("实例标签写明已启用或未启用，独立副本另外标出", async () => {
+    await openDialog(fourInstances(), [
+      { ...mount("甲", true), active: true },
+      mount("丙", false),
+      { ...mount("丁", false), linked_to_pool: false },
+    ]);
+    const chip = (name: string) =>
+      [...document.querySelectorAll("button")].find((el) => !el.closest('[role="dialog"]') && el.textContent?.startsWith(`${name}·`))?.textContent;
+    expect(chip("甲")).toBe("甲· 已启用");
+    expect(chip("丙")).toBe("丙· 未启用");
+    expect(chip("丁")).toBe("丁· 未启用· 独立副本");
+  });
+
   it("加入共享池时，来源所在的组默认勾选且不能取消", async () => {
     await openDialog(fourInstances(), [mount("甲", true)], false);
     expect(checkedNames()).toEqual(["甲", "乙"]);
