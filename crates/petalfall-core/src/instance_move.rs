@@ -25,7 +25,8 @@ use std::time::{Duration, Instant};
 use petalfall_base::error_with_causes;
 use petalfall_download::CancellationToken;
 use petalfall_instance::{
-    VERSIONS_DIR, discover_versions, is_backup_file_name, is_safe_instance_id, list_version_dirs,
+    SCREENSHOTS_DIR, VERSIONS_DIR, discover_versions, is_backup_file_name, is_safe_instance_id,
+    list_version_dirs,
 };
 use serde::Serialize;
 use tokio::sync::{RwLock, RwLockReadGuard};
@@ -47,6 +48,7 @@ use crate::move_copy::{
 };
 use crate::move_deps::{DependencyFile, DependencyPlan, plan_dependencies};
 use crate::move_journal::{self, JournalEntry, MoveJournal, MoveStage};
+use crate::screenshots::is_shared_screenshots_link;
 use crate::world_backup::{instance_backups_dir_in, merge_staged_backups};
 
 mod recovery;
@@ -71,7 +73,7 @@ pub enum MoveBlocker {
     /// 别的实例经 `inheritsFrom` 依赖它；启动器自己落下、没人用的依赖版本目录不算（`blocking_dependents`）。
     HasDependents(Vec<String>),
     /// 实例目录或它的备份目录里有符号链接、目录联接（相对实例目录或备份目录的路径）。复制会把链接指向的
-    /// 内容复制一份，删原件时又可能顺着链接删到别处。
+    /// 内容复制一份，删原件时又可能顺着链接删到别处。启动前建的共用截图联接不算，它不随实例走。
     Links(Vec<PathBuf>),
     /// 目标里已有同名、却不能当成同一个基底复用的版本目录，挡着要带过去的基底版本。
     BaseConflict(Vec<BaseConflict>),
@@ -458,6 +460,8 @@ struct Footprint {
     instance: TreeScan,
     /// 实例名下的备份目录不在时为 `None`。
     backups: Option<TreeScan>,
+    /// 拦着移动的链接，见 [`link_paths`]。
+    links: Vec<PathBuf>,
     same_volume: bool,
     available: u64,
 }
@@ -574,13 +578,14 @@ impl Petalfall {
         }
         let backups_dir = instance_backups_dir_in(&source, id);
         let footprint = tokio::task::spawn_blocking({
-            let (instance_dir, backups_dir, source, target) = (
+            let (id, instance_dir, backups_dir, source, target) = (
+                id.to_owned(),
                 instance_dir.clone(),
                 backups_dir.clone(),
                 source.clone(),
                 target.clone(),
             );
-            move || take_footprint(&instance_dir, &backups_dir, &source, &target)
+            move || take_footprint(&id, &instance_dir, &backups_dir, &source, &target)
         });
         let plan = plan_dependencies(&source, &target, id, self.runtime()).await?;
         let dependents = blocking_dependents(&source, &discover_versions(&source).await?, id).await;
@@ -630,15 +635,8 @@ impl Petalfall {
         if !dependents.is_empty() {
             blockers.push(MoveBlocker::HasDependents(dependents));
         }
-        let links = link_paths(
-            id,
-            &footprint.instance,
-            footprint.backups.as_ref(),
-            &source,
-            &backups_dir,
-        );
-        if !links.is_empty() {
-            blockers.push(MoveBlocker::Links(links));
+        if !footprint.links.is_empty() {
+            blockers.push(MoveBlocker::Links(footprint.links));
         }
         if !plan.conflicting_bases.is_empty() {
             blockers.push(MoveBlocker::BaseConflict(plan.conflicting_bases.clone()));
@@ -683,14 +681,26 @@ impl Petalfall {
 }
 
 fn take_footprint(
+    id: &str,
     instance_dir: &Path,
     backups_dir: &Path,
     source: &Path,
     target: &Path,
 ) -> Result<Footprint> {
+    let instance = scan_tree(instance_dir)?;
+    let backups = scan_if_present(backups_dir)?;
+    let links = link_paths(
+        id,
+        &instance,
+        backups.as_ref(),
+        source,
+        instance_dir,
+        backups_dir,
+    )?;
     Ok(Footprint {
-        instance: scan_tree(instance_dir)?,
-        backups: scan_if_present(backups_dir)?,
+        instance,
+        backups,
+        links,
         same_volume: same_volume(source, target)?,
         available: available_space(target)?,
     })
@@ -728,18 +738,22 @@ async fn has_entry_named(dir: &Path, name: &str) -> Result<bool> {
 }
 
 /// 实例目录里的链接（相对实例目录，实例目录本身是链接时记作实例 id），加上备份目录里的链接（相对游戏目录，以
-/// `.petalfall/backups/...` 开头，与实例目录里的区分开；备份目录本身是链接时就是这个前缀）。
+/// `.petalfall/backups/...` 开头，与实例目录里的区分开；备份目录本身是链接时就是这个前缀）。启动前建的共用截图联接
+/// 不算：跨卷时不复制它，同卷提交时先把它收起来。阻塞函数。
 fn link_paths(
     id: &str,
     instance: &TreeScan,
     backups: Option<&TreeScan>,
     source: &Path,
+    instance_dir: &Path,
     backups_dir: &Path,
-) -> Vec<PathBuf> {
+) -> Result<Vec<PathBuf>> {
+    let shared_screenshots = is_shared_screenshots_link(source, instance_dir)?;
     // 空的相对路径是根目录本身；`join("")` 会多出一个末尾分隔符，所以单独处理。
     let mut links: Vec<PathBuf> = instance
         .links
         .iter()
+        .filter(|rel| !(shared_screenshots && rel.as_path() == Path::new(SCREENSHOTS_DIR)))
         .map(|rel| {
             if rel.as_os_str().is_empty() {
                 PathBuf::from(id)
@@ -758,7 +772,7 @@ fn link_paths(
             }
         }));
     }
-    links
+    Ok(links)
 }
 
 /// 备份目录（`instances/<id>`）下各存档目录里按文件名认得出的备份文件数，不读清单。

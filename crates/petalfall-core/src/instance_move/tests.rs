@@ -1132,6 +1132,115 @@ async fn an_instance_or_backups_directory_that_is_itself_a_junction_is_named() {
     assert!(real_instance.join(format!("{ID}.json")).is_file());
 }
 
+/// 照开着共用截图启动过一次的样子：实例的 `screenshots` 换成指向原游戏目录 `screenshots` 的联接，里面有一张截图。
+/// 返回没有截图目录时的实例内容。
+#[cfg(windows)]
+fn share_screenshots(dirs: &Dirs) -> BTreeMap<String, Vec<u8>> {
+    let link = dirs.instance_in(&dirs.source).join("screenshots");
+    std::fs::remove_dir(&link).unwrap();
+    let without = snapshot(&dirs.instance_in(&dirs.source));
+    put(&shared_shot(dirs), b"shot");
+    junction(&link, &dirs.source.join("screenshots"));
+    without
+}
+
+#[cfg(windows)]
+fn shared_shot(dirs: &Dirs) -> PathBuf {
+    dirs.source.join("screenshots").join("shot.png")
+}
+
+/// 共用截图的联接不拦移动，也不带走：目标里没有它，原游戏目录里共用的截图还在。
+#[cfg(windows)]
+#[tokio::test]
+async fn the_shared_screenshots_link_does_not_block_and_stays_behind() {
+    for env in [MoveEnv::default(), cross_volume()] {
+        let dirs = Dirs::new();
+        build_instance(&dirs).await;
+        let without = share_screenshots(&dirs);
+        let backups = snapshot(&dirs.backups_in(&dirs.source));
+        let petalfall = dirs.petalfall();
+
+        let inspection = petalfall
+            .inspect_move(ID, &dirs.target, &env)
+            .await
+            .unwrap();
+        let moved = petalfall
+            .move_instance_files_with(&dirs.request(), None, &env)
+            .await
+            .unwrap();
+
+        assert_eq!(inspection.preview.blockers, []);
+        assert_eq!(moved, outcome(&dirs, &moved.token));
+        assert_moved(&dirs, &moved, &without, &backups).await;
+        assert!(!dirs.target.join("screenshots").exists());
+        assert_eq!(std::fs::read(shared_shot(&dirs)).unwrap(), b"shot");
+    }
+}
+
+/// 联接收起之后实例改不了名：联接回到原位，仍指着原游戏目录。
+#[cfg(windows)]
+#[tokio::test]
+async fn a_failed_commit_puts_the_shared_screenshots_link_back() {
+    let dirs = Dirs::new();
+    build_instance(&dirs).await;
+    share_screenshots(&dirs);
+    let instance = snapshot(&dirs.instance_in(&dirs.source));
+    let backups = snapshot(&dirs.backups_in(&dirs.source));
+    let held = hold_exclusively(&dirs.instance_in(&dirs.source).join("options.txt"));
+
+    dirs.petalfall()
+        .move_instance_files(&dirs.request(), None)
+        .await
+        .unwrap_err();
+
+    drop(held);
+    assert_untouched(&dirs, &instance, &backups).await;
+    assert!(is_shared_screenshots_link(&dirs.source, &dirs.instance_in(&dirs.source)).unwrap());
+}
+
+/// 联接收起之后、实例改名之前进程没了：启动收尾把联接改回原位。
+#[cfg(windows)]
+#[tokio::test]
+async fn an_interrupted_commit_puts_the_shared_screenshots_link_back() {
+    let dirs = Dirs::new();
+    build_instance(&dirs).await;
+    share_screenshots(&dirs);
+    let instance = snapshot(&dirs.instance_in(&dirs.source));
+    let backups = snapshot(&dirs.backups_in(&dirs.source));
+    let mut journal = dirs.journal(true);
+    journal.stage = MoveStage::Committing;
+    rename(&dirs.backups_in(&dirs.source), &journal.old_backups());
+    rename(
+        &dirs.instance_in(&dirs.source).join("screenshots"),
+        &journal.old_screenshots(),
+    );
+    move_journal::write(&dirs.data, &journal).await.unwrap();
+
+    let recovered = dirs.petalfall().recover_instance_moves().await.unwrap();
+
+    assert_eq!(recovered, [rolled_back(&dirs)]);
+    assert_untouched(&dirs, &instance, &backups).await;
+    assert!(is_shared_screenshots_link(&dirs.source, &dirs.instance_in(&dirs.source)).unwrap());
+}
+
+/// 玩家自己把截图目录联接到别处：照样拦下。
+#[cfg(windows)]
+#[tokio::test]
+async fn a_screenshots_link_to_elsewhere_blocks() {
+    let dirs = Dirs::new();
+    build_instance(&dirs).await;
+    let link = dirs.instance_in(&dirs.source).join("screenshots");
+    std::fs::remove_dir(&link).unwrap();
+    junction(&link, &dirs.tmp.path().join("别处"));
+    assert_blocked(
+        &dirs,
+        &MoveEnv::default(),
+        &dirs.target,
+        &[MoveBlocker::Links(vec![PathBuf::from("screenshots")])],
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn too_little_space_on_the_target_blocks() {
     let dirs = Dirs::new();

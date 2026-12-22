@@ -11,12 +11,13 @@ impl Petalfall {
         err
     }
 
-    /// 回滚的收拾：收进旧目录的原备份改回原位；删暂存；要带的基底版本里没复制完的目录（没有版本 JSON 的只有这次
-    /// 复制的一部分）整个删掉，再从目标的依赖版本记录里收回没落下的（不收回的话，日后玩家在那边装出同名版本会被
-    /// 当成依赖版本藏起来）；旧目录空了删掉。都成了再删日志（日志删不掉只记日志：再来一遍做的是同样的事）。原件
-    /// 改回原位由调用方先做：旧目录里还有东西时删不掉它，报错，日志留着。
+    /// 回滚的收拾：收进旧目录的原备份与共用截图联接改回原位；删暂存；要带的基底版本里没复制完的目录（没有版本
+    /// JSON 的只有这次复制的一部分）整个删掉，再从目标的依赖版本记录里收回没落下的（不收回的话，日后玩家在那边装出
+    /// 同名版本会被当成依赖版本藏起来）；旧目录空了删掉。都成了再删日志（日志删不掉只记日志：再来一遍做的是同样的
+    /// 事）。原件改回原位由调用方先做：旧目录里还有东西时删不掉它，报错，日志留着。
     pub(super) async fn discard(&self, journal: &MoveJournal) -> Result<()> {
         restore_original_backups(journal).await?;
+        restore_screenshots_link(journal).await?;
         if let Some(staging) = journal.staging_dir.clone() {
             blocking(move || remove_tree(&staging)).await?;
         }
@@ -374,9 +375,14 @@ pub(super) async fn clean_up(
             }
         }
     }
+    // 联接不带走：目标那边下次启动时按开关另建。删的只是联接，原游戏目录里共用的截图不动。
+    let screenshots = journal.old_screenshots();
+    if present(&screenshots, follow_ups).await {
+        remove_leftover(id, screenshots.clone(), follow_ups).await;
+    }
     let mut remain = remove_container(
         &journal.old_dir,
-        &[journal.old_instance(), journal.old_backups()],
+        &[journal.old_instance(), journal.old_backups(), screenshots],
         follow_ups,
     )
     .await;
@@ -488,6 +494,25 @@ pub(super) async fn restore_original_backups(journal: &MoveJournal) -> Result<()
             std::fs::create_dir_all(parent).map_err(|source| io_error(parent, source))?;
         }
         rename_no_replace(&stashed, &original)
+    })
+    .await
+}
+
+/// 回滚时把收进旧目录的共用截图联接改回实例里。实例已经不在，或那里又有了 `screenshots`，就删掉收着的联接：它每次
+/// 启动按开关重建，不值得为它留着日志。
+pub(super) async fn restore_screenshots_link(journal: &MoveJournal) -> Result<()> {
+    let stashed = journal.old_screenshots();
+    let instance = journal.source_game_dir.join(VERSIONS_DIR).join(&journal.id);
+    blocking(move || {
+        if !path_exists_blocking(&stashed)? {
+            return Ok(());
+        }
+        let original = instance.join(SCREENSHOTS_DIR);
+        if path_exists_blocking(&instance)? && !path_exists_blocking(&original)? {
+            rename_no_replace(&stashed, &original)
+        } else {
+            remove_tree(&stashed)
+        }
     })
     .await
 }
