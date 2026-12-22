@@ -105,6 +105,7 @@ export const CRASH_CATEGORY_TEXT = {
     title: "Graphics driver or graphics API unavailable",
     explain: "The game couldn't create a window. This usually happens when the graphics driver is too old, or when the game runs on integrated graphics.",
     explainNamed: (file) => `The log points to ${file}, a graphics driver file. Update the driver first, then try switching the game to the dedicated graphics card.`,
+    explainNvidia: (file) => `The log points to ${file}, an NVIDIA graphics driver file. Update the graphics driver, then try again.`,
     cause: "The game couldn't create a window. This usually happens when the graphics driver is too old, or when the game runs on integrated graphics.",
     causeNamed: (file) => `The log points to ${file}, a graphics driver file.`,
   },

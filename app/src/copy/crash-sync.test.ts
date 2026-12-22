@@ -83,6 +83,7 @@ function explanations(): string[] {
   for (const category of ["graphics_driver", "intel_graphics_driver"] as const) {
     for (const detail of [null, "igvk64.dll"]) out.push(CRASH_CATEGORY[category].explain({ ...full, detail, graphicsApi: true }));
   }
+  out.push(CRASH_CATEGORY.graphics_driver.explain({ ...full, detail: "nvoglv64.dll" }));
   return out;
 }
 
@@ -95,9 +96,9 @@ describe("新增文案不用禁用词", () => {
   ];
 
   it("收齐了全部类别、退出码说明与启动提醒", () => {
-    // 17 类各有标签、标题与有 detail 的解释，除重复的 Mod 外再有无 detail 的解释，外加一条自带语言支持的分支、两类显卡线索能选图形 API 时的各两句
-    expect(explanations()).toHaveLength(17 * 3 + 16 + 1 + 2 * 2);
-    expect(texts).toHaveLength(72 + 3 * 2 + 4 + 14 * 3);
+    // 17 类各有标签、标题与有 detail 的解释，除重复的 Mod 外再有无 detail 的解释，外加一条自带语言支持的分支、两类显卡线索能选图形 API 时的各两句、NVIDIA 驱动的一句
+    expect(explanations()).toHaveLength(17 * 3 + 16 + 1 + 2 * 2 + 1);
+    expect(texts).toHaveLength(73 + 3 * 2 + 4 + 14 * 3);
   });
 
   it.each(FORBIDDEN)("不含「%s」", (word) => {

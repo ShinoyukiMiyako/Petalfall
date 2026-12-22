@@ -104,6 +104,7 @@ export const CRASH_CATEGORY_TEXT = {
     title: "顯示卡驅動程式或圖形 API 無法使用",
     explain: "遊戲無法建立視窗，多見於顯示卡驅動程式過舊，或遊戲在內建顯示卡上執行。",
     explainNamed: (file) => `記錄檔指向顯示卡的驅動程式檔案 ${file}。請先更新驅動程式，再嘗試讓遊戲改用獨立顯示卡。`,
+    explainNvidia: (file) => `記錄檔指向 NVIDIA 顯示卡的驅動程式檔案 ${file}。請更新顯示卡驅動程式後重試。`,
     cause: "遊戲無法建立視窗，多見於顯示卡驅動程式過舊，或遊戲在內建顯示卡上執行。",
     causeNamed: (file) => `記錄檔指向顯示卡的驅動程式檔案 ${file}。`,
   },

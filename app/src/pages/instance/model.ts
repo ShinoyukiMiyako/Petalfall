@@ -1,6 +1,7 @@
 // 实例详情页的派生计算：纯函数，不碰 React 与状态容器，五个标签页与头图共用同一份判断。
 // 输入一律是状态层给出的领域模型与 DTO；页面组件只负责把这里的结论画出来。
 
+import { isNvidiaDriver, isOpenglOnlyDriver } from "../../copy/crash";
 import { isForgeBuiltinProvider } from "../../copy/flows";
 import type { InstanceSettings, InstanceSummary, Settings } from "../../domain/adapt";
 import type { BaseBusyLock, InheritedLock } from "../../domain/instance-locks";
@@ -962,9 +963,10 @@ export function hasGraphicsClue(report: CrashReportDto): boolean {
   return report.diagnoses.some((clue) => GRAPHICS_CATEGORIES.includes(clue.category));
 }
 
-/** 有直接指向显卡的线索、这个游戏版本又能选图形 API：可以改用 OpenGL 再试。 */
+/** 有直接指向显卡的线索、这个游戏版本又能选图形 API：可以改用 OpenGL 再试。崩在 OpenGL 驱动里时游戏已经在用它，不提。 */
 export function offersOpengl(report: CrashReportDto, mcVersion: string | null): boolean {
-  return hasGraphicsClue(report) && hasGraphicsApi(mcVersion);
+  const clues = report.diagnoses.filter((clue) => GRAPHICS_CATEGORIES.includes(clue.category));
+  return clues.length > 0 && hasGraphicsApi(mcVersion) && !clues.some((clue) => isOpenglOnlyDriver(clue.detail));
 }
 
 export interface CrashFixContext {
@@ -990,11 +992,12 @@ export interface CrashFixContext {
 
 /**
  * 改用独立显卡只在真能换显卡时才提：两块能切换的显卡、独显偏好还没开、知道这次崩溃用的是哪个 java（要立即把它设成高性能）。
- * 独显偏好已开时游戏本就该跑在独显上，再点一次什么也不会变。
+ * 独显偏好已开、或崩在 NVIDIA 驱动里时，游戏本就跑在独显上，再点一次什么也不会变。
  */
 function dedicatedGpuOffer(report: CrashReportDto, ctx: CrashFixContext): DedicatedGpuOffer | null {
   if (ctx.gpu === null) throw new Error("报告里有显卡线索，推一键尝试前必须先读到本机显卡");
   if (ctx.preferDedicatedGpu || report.java === null) return null;
+  if (report.diagnoses.some((clue) => GRAPHICS_CATEGORIES.includes(clue.category) && isNvidiaDriver(clue.detail))) return null;
   const summary = gpuSummary(ctx.gpu);
   if (summary.kind !== "switchable") return null;
   return { javaPath: report.java.path, highPerformance: summary.highPerformance.name, powerSaving: summary.powerSaving.name };

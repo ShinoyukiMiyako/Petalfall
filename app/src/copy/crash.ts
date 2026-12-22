@@ -95,10 +95,29 @@ function categoryWithDetail(text: { readonly label: string; readonly title: stri
   return categoryCopy(text, (c) => (c.detail === null ? text.explain : text.explainNamed(c.detail)));
 }
 
+/** 只实现 OpenGL 的驱动文件：崩在里面说明游戏已经在用 OpenGL。NVIDIA 的 nvoglv 同时实现 Vulkan，不算。 */
+const OPENGL_ONLY_DRIVER = /^(?:ig[0-9a-z]*icd(?:32|64)|atio6axx|atioglxx)\.dll$/i;
+/** NVIDIA 的驱动文件：崩在里面说明游戏已经在用独立显卡。 */
+const NVIDIA_DRIVER = /^nvoglv(?:32|64)\.dll$/i;
+
+/** 线索里的驱动文件（没点出文件时为 null）说明游戏已经在用 OpenGL，再建议改成它没有用处。 */
+export function isOpenglOnlyDriver(detail: string | null): boolean {
+  return detail !== null && OPENGL_ONLY_DRIVER.test(detail);
+}
+
+/** 线索里的驱动文件说明游戏已经在用 NVIDIA 显卡，再建议改用独立显卡没有用处。 */
+export function isNvidiaDriver(detail: string | null): boolean {
+  return detail !== null && NVIDIA_DRIVER.test(detail);
+}
+
 /** 显卡类线索：能选图形 API 的版本默认可能用 Vulkan，先换成 OpenGL 比更新驱动、换显卡见效快。 */
 function graphicsCategory(text: typeof TEXT.intel_graphics_driver | typeof TEXT.graphics_driver): CrashCategoryCopy {
   const plain = categoryWithDetail(text);
-  return categoryCopy(text, (c) => (c.graphicsApi ? explainWithOpengl(c.detail === null ? text.cause : text.causeNamed(c.detail)) : plain.explain(c)));
+  return categoryCopy(text, (c) => {
+    if (c.graphicsApi && !isOpenglOnlyDriver(c.detail)) return explainWithOpengl(c.detail === null ? text.cause : text.causeNamed(c.detail));
+    if (c.detail !== null && isNvidiaDriver(c.detail)) return TEXT.graphics_driver.explainNvidia(c.detail);
+    return plain.explain(c);
+  });
 }
 
 export const CRASH_CATEGORY: Readonly<Record<CrashCategoryName, CrashCategoryCopy>> = {

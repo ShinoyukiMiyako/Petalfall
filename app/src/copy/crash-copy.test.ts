@@ -126,6 +126,17 @@ describe("崩溃诊断文案", () => {
     expect(graphics(BLANK)).toBe("游戏未能创建窗口，多见于显卡驱动过旧，或游戏运行在集成显卡上。");
   });
 
+  it("崩在只实现 OpenGL 的驱动里时不建议改用 OpenGL；崩在 NVIDIA 驱动里时不建议改用独立显卡", () => {
+    const intel = CRASH_CATEGORY.intel_graphics_driver.explain;
+    const graphics = CRASH_CATEGORY.graphics_driver.explain;
+    for (const graphicsApi of [true, false]) {
+      expect(intel({ ...BLANK, detail: "igxelpicd64.dll", graphicsApi })).toBe("日志指向 Intel 集成显卡的驱动文件 igxelpicd64.dll。请先更新驱动，再尝试让游戏改用独立显卡。");
+      expect(graphics({ ...BLANK, detail: "atio6axx.dll", graphicsApi })).toBe("日志指向显卡的驱动文件 atio6axx.dll。请先更新驱动，再尝试让游戏改用独立显卡。");
+    }
+    expect(graphics({ ...BLANK, detail: "nvoglv64.dll" })).toBe("日志指向 NVIDIA 显卡的驱动文件 nvoglv64.dll。请更新显卡驱动后重试。");
+    expect(graphics({ ...BLANK, detail: "nvoglv64.dll", graphicsApi: true })).toContain("请将图形 API 改为 OpenGL 后重试");
+  });
+
   it("26.2 起才能选图形 API，含它的快照与预发布版；读不出版本或认不出的版本号不算", () => {
     for (const version of ["26.2", "26.2-snapshot-1", "26.2-rc1", "26.2.1", "26.3", "26.4", "26.10", "27.1"]) expect(hasGraphicsApi(version), version).toBe(true);
     for (const version of ["26.1", "26.1.2", "25w41a", "1.21.11", "1.26.2", "b1.7.3", null]) expect(hasGraphicsApi(version), String(version)).toBe(false);

@@ -107,6 +107,7 @@ export const CRASH_CATEGORY_TEXT = {
     title: "显卡驱动或图形 API 不可用",
     explain: "游戏未能创建窗口，多见于显卡驱动过旧，或游戏运行在集成显卡上。",
     explainNamed: (file: string) => `日志指向显卡的驱动文件 ${file}。请先更新驱动，再尝试让游戏改用独立显卡。`,
+    explainNvidia: (file: string) => `日志指向 NVIDIA 显卡的驱动文件 ${file}。请更新显卡驱动后重试。`,
     cause: "游戏未能创建窗口，多见于显卡驱动过旧，或游戏运行在集成显卡上。",
     causeNamed: (file: string) => `日志指向显卡的驱动文件 ${file}。`,
   },

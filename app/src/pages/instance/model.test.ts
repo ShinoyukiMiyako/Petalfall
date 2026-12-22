@@ -1565,6 +1565,14 @@ describe("一键尝试：改用 OpenGL", () => {
     expect(kinds([clue("intel_graphics_driver"), clue("graphics_driver")], "26.4")).toEqual(["use_opengl", "driver_steps", "compare_log"]);
     expect(kinds([clue("native_crash", { source: "exit_code" })], "26.4")).toEqual(["driver_steps", "compare_log"]);
   });
+
+  it("崩在只实现 OpenGL 的驱动里时不出：游戏已经在用 OpenGL", () => {
+    expect(kinds([clue("intel_graphics_driver", { detail: "ig9icd64.dll" })], "26.4")).toEqual(["driver_steps", "compare_log"]);
+    expect(kinds([clue("graphics_driver", { detail: "atio6axx.dll" })], "26.4")).toEqual(["driver_steps", "compare_log"]);
+    for (const detail of ["amdvlk64.dll", "nvoglv64.dll"]) {
+      expect(kinds([clue("graphics_driver", { detail })], "26.4"), detail).toEqual(["use_opengl", "driver_steps", "compare_log"]);
+    }
+  });
 });
 
 describe("一键尝试：改用独立显卡", () => {
@@ -1603,6 +1611,7 @@ describe("一键尝试：改用独立显卡", () => {
       ["一块显卡都没找到", report([clue("graphics_driver")]), ctx({ gpu: { adapters: [], switchable: false } })],
       ["独显偏好已开", report([clue("intel_graphics_driver")]), ctx({ gpu: HYBRID_GPU, preferDedicatedGpu: true })],
       ["报告里没记 java", report([clue("intel_graphics_driver")], { java: null }), ctx({ gpu: HYBRID_GPU })],
+      ["崩在 NVIDIA 驱动里", report([clue("graphics_driver", { detail: "nvoglv64.dll" })]), ctx({ gpu: HYBRID_GPU })],
     ];
     for (const [name, r, c] of cases) {
       expect(gpuOf(crashFixes(r, c)), name).toBeNull();
