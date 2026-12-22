@@ -699,39 +699,78 @@ fn lock_backup_source(
     Ok((scope, guard))
 }
 
-/// 按原来源导出压缩包，无需读取当前存档。
+/// 按原来源导出压缩包，无需读取当前存档。长任务：进度经 core-event 推送并带 `task_id`，可取消，取消后不留半截
+/// 文件。以「改动」占住来源实例，挡开它的改名与移动，不挡它的游戏：复制的是已经打好的包，不碰存档。
+///
+/// `game_dir`（前端传 `gameDir`）是入队那一刻的游戏目录，当前目录已经不是它（切换目录后重试）就报
+/// `game_dir_changed`，什么都不动。
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn export_world_backup_archive(
+    app: AppHandle,
+    task_id: String,
+    game_dir: String,
     source: WorldSourceDto,
     world: String,
     file: String,
     destination: String,
     facade: State<'_, Facade>,
+    tasks: State<'_, TaskRegistry>,
     locks: State<'_, InstanceLocks>,
+    running: State<'_, RunningGame>,
     exports: State<'_, ExportedFiles>,
 ) -> Result<ExportResultDto, CommandError> {
-    let done =
-        export_world_backup_archive_with(&facade, &locks, source, &world, &file, &destination)
-            .await?;
-    exports.record(Path::new(&done.path));
-    Ok(done)
+    let env = WorldTaskEnv {
+        facade: &facade,
+        tasks: &tasks,
+        locks: &locks,
+        sessions: running.sessions(),
+    };
+    let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
+    let outcome = export_world_backup_archive_with(
+        &env,
+        &task_id,
+        &game_dir,
+        source,
+        &world,
+        &file,
+        &destination,
+        events.sink(),
+    )
+    .await;
+    events.finish().await;
+    // 完成通知上的「打开所在文件夹」要定位它
+    if let Ok(done) = &outcome {
+        exports.record(Path::new(&done.path));
+    }
+    outcome
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn export_world_backup_archive_with(
-    facade: &Facade,
-    locks: &InstanceLocks,
+    env: &WorldTaskEnv<'_>,
+    task_id: &str,
+    game_dir: &str,
     source: WorldSourceDto,
     world: &str,
     file: &str,
     destination: &str,
+    events: &EventSink,
 ) -> Result<ExportResultDto, CommandError> {
     let dest = check_export_dest(destination)?;
-    let petalfall = facade.snapshot().await;
-    let (scope, _guard) = lock_backup_source(&petalfall, locks, source, world, file)?;
-    let result = petalfall
-        .export_world_backup_archive(&scope, world, file, &dest)
-        .await
-        .map_err(instance_error)?;
+    let snapshot = env.facade.snapshot().await;
+    ensure_game_dir(&snapshot, game_dir)?;
+    let (scope, _guard) = lock_backup_source(&snapshot, env.locks, source, world, file)?;
+    let task = env.tasks.register(task_id)?;
+    let petalfall = snapshot.with_cancel(task.token().clone());
+    let result = task
+        .run(async {
+            petalfall
+                .export_world_backup_archive(&scope, world, file, &dest, Some(events))
+                .await
+                .map_err(instance_error)
+        })
+        .await?;
     Ok(ExportResultDto {
         path: result.path.display().to_string(),
         size_bytes: result.size_bytes,
@@ -1007,7 +1046,8 @@ pub(crate) async fn export_world_with(
 #[cfg(test)]
 mod global_backup_tests {
     use super::*;
-    use petalfall_core::PetalfallConfig;
+    use crate::commands::tasks::{assert_game_dir_changed, current_game_dir};
+    use petalfall_core::{CoreEvent, PetalfallConfig};
 
     struct TestBin(PathBuf);
 
@@ -1077,24 +1117,62 @@ mod global_backup_tests {
         .await
         .unwrap_err();
         assert_eq!(err.code, code::INSTANCE_BUSY);
-        let err =
-            export_world_backup_archive_with(&facade, &locks, source.clone(), "w", file, dest)
-                .await
-                .unwrap_err();
+        let tasks = TaskRegistry::default();
+        let sessions = GameSessions::new(Some(1));
+        let env = WorldTaskEnv {
+            facade: &facade,
+            tasks: &tasks,
+            locks: &locks,
+            sessions: &sessions,
+        };
+        let (events, mut received) = tokio::sync::mpsc::unbounded_channel::<CoreEvent>();
+        let game_dir = current_game_dir(&facade).await;
+        let export = async |game_dir: &str, world: &str| {
+            export_world_backup_archive_with(
+                &env,
+                "ex",
+                game_dir,
+                source.clone(),
+                world,
+                file,
+                dest,
+                &events,
+            )
+            .await
+        };
+        // 目录对不上先于占用报出来：不让新目录里同名实例的占用盖过它。
+        let elsewhere = tmp.path().join("另一个目录").display().to_string();
+        let err = export(&elsewhere, "w").await.unwrap_err();
+        assert_game_dir_changed(&err, &elsewhere, &game);
+        let err = export(&game_dir, "w").await.unwrap_err();
         assert_eq!(err.code, code::INSTANCE_BUSY);
         drop(moving);
-        let err =
-            export_world_backup_archive_with(&facade, &locks, source.clone(), "..", file, dest)
-                .await
-                .unwrap_err();
+        let err = export(&game_dir, "..").await.unwrap_err();
         assert_eq!(err.code, code::INVALID_ARGUMENT);
-        let done =
-            export_world_backup_archive_with(&facade, &locks, source.clone(), "w", file, dest)
-                .await
-                .unwrap();
+        // 排队时就点了取消：登记时已经是取消状态，什么都不写。
+        tasks.cancel("ex");
+        let err = export(&game_dir, "w").await.unwrap_err();
+        assert!(err.is_cancelled(), "{err:?}");
+        assert!(!Path::new(dest).exists());
+        assert!(received.try_recv().is_err(), "没开工的导出不报进度");
+        // 复制的是打好的包，来源实例的游戏开着也能导出。
+        let playing = locks
+            .in_dir(&game)
+            .acquire("gone", InstanceActivity::Launching)
+            .unwrap();
+        let done = export(&game_dir, "w").await.unwrap();
+        drop(playing);
         assert_eq!(done.size_bytes, 7);
         assert_eq!(done.path, dest);
         assert_eq!(std::fs::read(dest).unwrap(), b"archive");
+        assert!(!tasks.is_running("ex"));
+        let mut bytes = None;
+        while let Ok(event) = received.try_recv() {
+            if let CoreEvent::Download(p) = event {
+                bytes = Some((p.bytes, p.total_bytes));
+            }
+        }
+        assert_eq!(bytes, Some((7, Some(7))));
         delete_source_world_backup_with(&facade, &locks, source, "w", file, TestBin(bin.clone()))
             .await
             .unwrap();

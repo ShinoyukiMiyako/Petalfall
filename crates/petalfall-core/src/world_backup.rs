@@ -5,9 +5,11 @@
 //! 进度事件与取消。快照之间共享两类锁，写法与下载引擎按目标路径加锁相同：按存档的备份目录加的锁在
 //! 整个备份、恢复、导出、删除期间持有；备份根锁在清单读改写、清理与改名搬运期间持有，同时要两把时
 //! 先存档锁后根锁；从别处找回要两把存档锁，按固定次序拿（[`acquire_worlds`]）。不隔离的实例共用同一份存档，
-//! 两个实例同时操作它时就靠这两把锁排队。等锁期间响应取消。
+//! 两个实例同时操作它时就靠这两把锁排队。等锁期间响应取消。导出已有的备份只在核对清单、打开文件时占这两把锁，
+//! 复制期间都不占。
 
 use std::collections::{BTreeMap, HashSet};
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -33,6 +35,8 @@ use crate::instance_install::PhaseAnnouncer;
 
 /// 字节进度事件的最小间隔，与下载进度的节流一致。
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
+/// 复制压缩包的块大小，也是检查取消的粒度：每秒只写得进 1 MB 的网络盘上，取消也能在 1 秒内生效。
+const EXPORT_CHUNK: usize = 256 * 1024;
 const GIB: u64 = 1024 * 1024 * 1024;
 
 /// 一份备份。
@@ -580,23 +584,54 @@ impl Petalfall {
         Ok(())
     }
 
-    /// 原样复制一份已登记的压缩包，导出位置不得覆盖备份区内的任何文件。
+    /// 原样复制一份已登记的压缩包，导出位置不得覆盖备份区内的任何文件。逐块查取消、报字节进度，取消或失败时
+    /// 删掉写到一半的临时文件，导出位置原有的文件不变。
     pub async fn export_world_backup_archive(
         &self,
         source: &WorldScope,
         world: &str,
         file: &str,
         destination: &Path,
+        events: Option<&EventSink>,
     ) -> Result<ExportOutcome> {
         let id = backup_owner(source, world)?;
         check_backup_file(file)?;
         self.guard_game_dir(GuardMode::Use).await?;
         let root = self.world_backups_root();
         check_export_dest(destination, &root).await?;
+        let zip = self.backup_layout().world_dir(source, world).join(file);
+        let input = self.open_backup_archive(id, source, world, file).await?;
+        emit(
+            events,
+            CoreEvent::stage(format!("正在复制「{world}」的备份")),
+        );
+        let dest = destination.to_owned();
+        let cancel = self.cancel_token().cloned();
+        let mut reporter = Reporter::new(events);
+        tokio::task::spawn_blocking(move || {
+            let is_cancelled = || cancel.as_ref().is_some_and(CancellationToken::is_cancelled);
+            let done = copy_archive(input, &zip, &dest, &root, &is_cancelled, &mut |p| {
+                reporter.update(p)
+            })?;
+            reporter.finish();
+            Ok(done)
+        })
+        .await?
+    }
+
+    /// 核对清单并打开一份压缩包，两把锁只占到打开为止：复制到慢盘要几分钟，一直占着会让同一游戏目录里的其他备份
+    /// 写不了清单。标准库打开的文件允许别处改名与删除，此后这份备份被删除或清理，手里的句柄照样读得到完整内容。
+    async fn open_backup_archive(
+        &self,
+        id: &str,
+        source: &WorldScope,
+        world: &str,
+        file: &str,
+    ) -> Result<std::fs::File> {
         let dir = self.backup_layout().world_dir(source, world);
         let zip = dir.join(file);
         let _world = acquire(&WORLD_LOCKS, &dir, self.cancel_token()).await?;
-        let _root = acquire(&ROOT_LOCKS, &root, self.cancel_token()).await?;
+        let _root = acquire(&ROOT_LOCKS, &self.world_backups_root(), self.cancel_token()).await?;
         check_backup_path(
             self.game_dir(),
             &dir.join(petalfall_instance::BACKUP_INDEX_FILE),
@@ -608,8 +643,10 @@ impl Petalfall {
         {
             return Err(backup_not_found(id, world, file));
         }
-        let dest = destination.to_owned();
-        tokio::task::spawn_blocking(move || copy_archive(&zip, &dest, &root)).await?
+        match tokio::fs::File::open(&zip).await {
+            Ok(input) => Ok(input.into_std().await),
+            Err(source) => Err(petalfall_base::Error::Io { path: zip, source }.into()),
+        }
     }
 
     /// 把存档打成 zip 导出到 `dest`，结构与备份相同，解压进 saves 就能直接用。`dest` 必须是绝对路径、扩展名
@@ -933,12 +970,24 @@ async fn check_backup_path(game: &Path, path: &Path, file: bool) -> Result<bool>
     Ok(true)
 }
 
-/// 大存档按流复制，完整落盘后才替换玩家选定的旧文件。
-fn copy_archive(zip: &Path, dest: &Path, root: &Path) -> Result<ExportOutcome> {
-    use std::fs::File;
-    let io = |path: &Path, source| petalfall_base::Error::Io {
-        path: path.to_owned(),
-        source,
+/// 大存档按块复制，完整落盘后才替换玩家选定的旧文件。`zip` 是 `input` 的路径，只用来报错。
+///
+/// 每块查一次 `is_cancelled`，刷完盘、替换之前再查一次：刷盘可能要几秒，这期间取消的调用方可能已经不再等结果，
+/// 不能再动它选定的文件。
+fn copy_archive(
+    input: std::fs::File,
+    zip: &Path,
+    dest: &Path,
+    root: &Path,
+    is_cancelled: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(PackProgress),
+) -> Result<ExportOutcome> {
+    let io = |path: &Path, source| -> CoreError {
+        petalfall_base::Error::Io {
+            path: path.to_owned(),
+            source,
+        }
+        .into()
     };
     let real = |path: &Path| std::fs::canonicalize(path).map_err(|err| io(path, err));
     let parent = dest.parent().expect("导出路径已核对父目录");
@@ -952,22 +1001,54 @@ fn copy_archive(zip: &Path, dest: &Path, root: &Path) -> Result<ExportOutcome> {
         }
         .into());
     }
-    let mut input = File::open(zip).map_err(|err| io(zip, err))?;
+    let bytes_total = input.metadata().map_err(|err| io(zip, err))?.len();
     let temp = parent.join(format!(".petalfall-{:016x}.part", fastrand::u64(..)));
-    let mut output = File::create_new(&temp).map_err(|err| io(&temp, err))?;
-    let copied =
-        std::io::copy(&mut input, &mut output).and_then(|size| output.sync_all().map(|()| size));
-    drop(output);
-    match copied.and_then(|size| std::fs::rename(&temp, dest).map(|()| size)) {
-        Ok(size_bytes) => Ok(ExportOutcome {
+    let output = std::fs::File::create_new(&temp).map_err(|err| io(&temp, err))?;
+    let mut state = PackProgress {
+        files_total: 1,
+        files_done: 0,
+        bytes_total,
+        bytes_done: 0,
+    };
+    let copy = || -> Result<()> {
+        // 移进来，出了闭包就关掉：删临时文件时句柄不能还开着。
+        let (mut input, mut output) = (input, output);
+        let mut buffer = vec![0u8; EXPORT_CHUNK];
+        progress(state);
+        loop {
+            if is_cancelled() {
+                return Err(InstanceError::Cancelled.into());
+            }
+            let n = input.read(&mut buffer).map_err(|err| io(zip, err))?;
+            if n == 0 {
+                break;
+            }
+            output
+                .write_all(&buffer[..n])
+                .map_err(|err| io(dest, err))?;
+            state.bytes_done += n as u64;
+            progress(state);
+        }
+        output.sync_all().map_err(|err| io(dest, err))?;
+        drop(output);
+        if is_cancelled() {
+            return Err(InstanceError::Cancelled.into());
+        }
+        std::fs::rename(&temp, dest).map_err(|err| io(dest, err))?;
+        state.files_done = 1;
+        progress(state);
+        Ok(())
+    };
+    match copy() {
+        Ok(()) => Ok(ExportOutcome {
             path: dest.to_owned(),
-            size_bytes,
+            size_bytes: state.bytes_done,
         }),
         Err(err) => {
             if let Err(cleanup) = std::fs::remove_file(&temp) {
                 tracing::warn!(path = %temp.display(), error = %cleanup, "清理导出临时文件失败");
             }
-            Err(io(dest, err).into())
+            Err(err)
         }
     }
 }

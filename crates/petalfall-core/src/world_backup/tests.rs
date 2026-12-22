@@ -1770,12 +1770,18 @@ async fn global_export_and_delete_use_only_the_indexed_source() {
     write(&other, b"def");
     let dest = tmp.path().join("out.zip");
     write(&dest, b"old contents");
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let done = pf
-        .export_world_backup_archive(&gone, "w", file, &dest)
+        .export_world_backup_archive(&gone, "w", file, &dest, Some(&tx))
         .await
         .unwrap();
     assert_eq!(done.path, dest);
     assert_eq!(done.size_bytes, 3);
+    let events = drain(&mut rx);
+    assert_eq!(timeline(&events), vec!["正在复制「w」的备份", "进度"]);
+    let last = last_download(&events);
+    assert_eq!((last.finished, last.total), (1, 1));
+    assert_eq!((last.bytes, last.total_bytes), (3, Some(3)));
     assert_eq!(std::fs::read(&dest).unwrap(), b"abc");
     assert_eq!(std::fs::read(&zip).unwrap(), b"abc");
     let disposer = RecordingDisposer::new(tmp.path().join("trash"));
@@ -1788,7 +1794,7 @@ async fn global_export_and_delete_use_only_the_indexed_source() {
     let index = read_backup_index(zip.parent().unwrap()).await.unwrap();
     assert_eq!(index.entries.len(), 1);
     assert_eq!(index.entries[0].file, "2-auto.zip");
-    pf.export_world_backup_archive(&shared, "w", file, &dest)
+    pf.export_world_backup_archive(&shared, "w", file, &dest, None)
         .await
         .unwrap();
     assert_eq!(std::fs::read(&dest).unwrap(), b"def");
@@ -1831,7 +1837,7 @@ async fn global_operations_reject_unsafe_and_unindexed_archives() {
         (source.clone(), "w", "loose.zip"),
     ] {
         assert!(
-            pf.export_world_backup_archive(&scope, name, archive, &dest)
+            pf.export_world_backup_archive(&scope, name, archive, &dest, None)
                 .await
                 .is_err()
         );
@@ -1842,7 +1848,7 @@ async fn global_operations_reject_unsafe_and_unindexed_archives() {
         );
     }
     assert!(matches!(
-        pf.export_world_backup_archive(&source, "w", "2-auto.zip", &dest)
+        pf.export_world_backup_archive(&source, "w", "2-auto.zip", &dest, None)
             .await,
         Err(CoreError::WorldBackupNotFound { .. })
     ));
@@ -1852,7 +1858,7 @@ async fn global_operations_reject_unsafe_and_unindexed_archives() {
         tmp.path().join("out.txt"),
     ] {
         assert!(matches!(
-            pf.export_world_backup_archive(&source, "w", file, &bad)
+            pf.export_world_backup_archive(&source, "w", file, &bad, None)
                 .await,
             Err(CoreError::Instance(
                 InstanceError::InvalidBackupArgument { .. }
@@ -1863,6 +1869,113 @@ async fn global_operations_reject_unsafe_and_unindexed_archives() {
     assert_eq!(std::fs::read(dest).unwrap(), b"old");
     assert_eq!(std::fs::read(dir.join("loose.zip")).unwrap(), b"unindexed");
     assert_eq!(read_backup_index(&dir).await.unwrap().entries.len(), 2);
+}
+
+/// 复制途中取消，或全部写完、刷盘期间取消：都报已取消，玩家选定的旧文件不变，临时文件不留。
+#[tokio::test]
+async fn cancelled_archive_export_keeps_the_old_file_and_leaves_no_partial() {
+    // 每块之前查一次，读到末尾的那次读之前也查一次，刷完盘再查一次：3 块的包第 5 次就是刷盘之后那次。
+    for (cancel_at, copied) in [(2, EXPORT_CHUNK as u64), (5, 3 * EXPORT_CHUNK as u64)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let pf = petalfall_at(tmp.path());
+        let source = WorldScope::Shared;
+        let file = "1-auto.zip";
+        indexed(&pf, &source, "w", &[1]).await;
+        let zip = pf.backup_layout().world_dir(&source, "w").join(file);
+        let content = vec![7u8; 3 * EXPORT_CHUNK];
+        write(&zip, &content);
+        let out = tmp.path().join("out");
+        let dest = out.join("w.zip");
+        write(&dest, b"old");
+
+        let checks = std::cell::Cell::new(0);
+        let mut seen = Vec::new();
+        let err = copy_archive(
+            std::fs::File::open(&zip).unwrap(),
+            &zip,
+            &dest,
+            &pf.world_backups_root(),
+            &|| {
+                checks.set(checks.get() + 1);
+                checks.get() >= cancel_at
+            },
+            &mut |p| seen.push((p.files_done, p.bytes_done)),
+        )
+        .unwrap_err();
+
+        assert!(err.is_cancelled(), "第 {cancel_at} 次：{err:?}");
+        assert_eq!(seen.last(), Some(&(0, copied)), "第 {cancel_at} 次");
+        assert_eq!(
+            snapshot(&out),
+            BTreeMap::from([("w.zip".to_owned(), b"old".to_vec())]),
+            "第 {cancel_at} 次"
+        );
+        assert_eq!(std::fs::read(&zip).unwrap(), content);
+    }
+}
+
+/// 令牌已触发时不去打开备份，导出位置什么都不写。
+#[tokio::test]
+async fn archive_export_cancelled_before_it_starts_writes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pf = petalfall_at(tmp.path());
+    let source = WorldScope::Shared;
+    let file = "1-auto.zip";
+    indexed(&pf, &source, "w", &[1]).await;
+    write(
+        &pf.backup_layout().world_dir(&source, "w").join(file),
+        b"abc",
+    );
+    let token = CancellationToken::new();
+    token.cancel();
+    let before = snapshot(tmp.path());
+    let err = pf
+        .with_cancel(token)
+        .export_world_backup_archive(&source, "w", file, &tmp.path().join("w.zip"), None)
+        .await
+        .unwrap_err();
+    assert!(err.is_cancelled(), "{err:?}");
+    assert_eq!(snapshot(tmp.path()), before);
+}
+
+/// 打开之后就不占锁：复制期间照样能删掉这份备份、给同一游戏目录写清单，复制出来的内容仍然完整。
+#[tokio::test]
+async fn an_opened_archive_survives_its_deletion_and_holds_no_lock() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pf = petalfall_at(tmp.path());
+    let source = WorldScope::Shared;
+    let file = "1-auto.zip";
+    indexed(&pf, &source, "w", &[1]).await;
+    let zip = pf.backup_layout().world_dir(&source, "w").join(file);
+    write(&zip, b"abc");
+    let input = pf
+        .open_backup_archive("shared", &source, "w", file)
+        .await
+        .unwrap();
+
+    let disposer = RecordingDisposer::new(tmp.path().join("trash"));
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        pf.delete_source_world_backup(&source, "w", file, disposer.clone()),
+    )
+    .await
+    .expect("删除不应等复制做完")
+    .unwrap();
+    assert_eq!(disposer.seen(), vec![zip.clone()]);
+    assert!(!zip.exists());
+
+    let dest = tmp.path().join("w.zip");
+    let done = copy_archive(
+        input,
+        &zip,
+        &dest,
+        &pf.world_backups_root(),
+        &|| false,
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(done.size_bytes, 3);
+    assert_eq!(std::fs::read(&dest).unwrap(), b"abc");
 }
 
 fn listed(found: &RecoverableWorlds) -> Vec<(&str, WorldScope, bool, bool, u64)> {
