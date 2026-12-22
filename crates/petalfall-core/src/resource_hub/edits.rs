@@ -78,6 +78,14 @@ fn check_zip(name: &str) -> Result<()> {
     Ok(())
 }
 
+fn any_running(ids: &[String], running: &[String]) -> bool {
+    ids.iter().any(|id| {
+        running
+            .iter()
+            .any(|r| r.to_lowercase() == id.to_lowercase())
+    })
+}
+
 impl PackPlan {
     /// 实例在扫描期间可能被改名或改了隔离设置，拿到占用后再确认一次。
     pub async fn validate_locations(&self, pf: &Petalfall) -> Result<()> {
@@ -104,6 +112,15 @@ impl PackPlan {
     /// 只换算成工作目录，不算作受影响：已经挂载好、无需改动的实例可能正在运行游戏，不该拦住对其他实例的更改。
     fn selected(&self, ids: &[String]) -> Result<BTreeSet<PathBuf>> {
         ids.iter().map(|id| self.work(id).cloned()).collect()
+    }
+
+    /// 共用目录里有一个实例在运行游戏，整个目录都算在用。
+    fn in_use(&self, running: &[String]) -> BTreeSet<PathBuf> {
+        self.dirs
+            .iter()
+            .filter(|(_, ids)| any_running(ids, running))
+            .map(|(work, _)| work.clone())
+            .collect()
     }
 
     async fn scan(&self) -> Result<Groups> {
@@ -159,6 +176,7 @@ impl PackPlan {
         group: &[Entry],
         pool_name: &str,
         selected: &BTreeSet<PathBuf>,
+        in_use: &BTreeSet<PathBuf>,
         exact: bool,
     ) -> Result<()> {
         let pool = self.pool.join(pool_name);
@@ -171,7 +189,9 @@ impl PackPlan {
             let mut found = false;
             for entry in group.iter().filter(|e| e.work == *work) {
                 found = true;
-                if entry.linkable(self.volume) && !entry.linked(origin) {
+                // 换成链接只为省空间，这个卷建不成硬链接的不换。游戏运行中的目录已有这个包，留着原来的副本，
+                // 不拦住对其他实例的更改。
+                if entry.linkable(self.volume) && !entry.linked(origin) && !in_use.contains(work) {
                     self.link(&pool, entry);
                 }
             }
@@ -190,11 +210,8 @@ impl PackPlan {
                 .iter()
                 .filter(|e| !e.pool() && !selected.contains(&e.work))
             {
-                // 能建硬链接却是独立副本的没有挂载关系，不能仅因内容碰巧相同就删除。
-                let copied = entry.name == pool_name && !entry.linkable(self.volume);
-                if entry.linked(origin) || copied {
-                    self.remove(entry);
-                }
+                // 独立副本在挂载列表里同样显示为已勾选，取消勾选就是要从实例里移除，不分是不是链接。
+                self.remove(entry);
             }
         }
         Ok(())
@@ -330,15 +347,17 @@ impl Petalfall {
         })
     }
 
-    /// 外部文件始终复制，避免外部修改透过链接影响已安装的实例。
+    /// 外部文件始终复制，避免外部修改透过链接影响已安装的实例。`running` 是游戏在启动或运行的实例。
     pub async fn import_shared_packs(
         &self,
         kind: PackKind,
         paths: &[String],
         instance_ids: &[String],
+        running: &[String],
     ) -> Result<PackPlan> {
         let mut plan = self.pack_plan(kind).await?;
         let selected = plan.selected(instance_ids)?;
+        let in_use = plan.in_use(running);
         plan.dirs.retain(|w, _| selected.contains(w));
         let groups = plan.scan().await?;
         let mut added = HashSet::new();
@@ -369,23 +388,28 @@ impl Petalfall {
                 plan.add(path, &plan.pool.join(name), true).await?;
                 name
             };
-            plan.mount(group, pool_name, &selected, false).await?;
+            plan.mount(group, pool_name, &selected, &in_use, false)
+                .await?;
         }
         Ok(plan)
     }
 
-    /// 把来源实例的文件直接链接进共享池，建不成硬链接时复制一份。已有相同包时复用池内原名。
+    /// 把来源实例的文件直接链接进共享池，建不成硬链接时复制一份。已有相同包时复用池内原名。`running` 不豁免来源，
+    /// 它在运行游戏时仍会拦下。
     pub async fn promote_pack_to_shared(
         &self,
         kind: PackKind,
         source: &str,
         name: &str,
         ids: &[String],
+        running: &[String],
     ) -> Result<PackPlan> {
         check_zip(name)?;
         let mut plan = self.pack_plan(kind).await?;
         let mut selected = plan.selected(ids)?;
         selected.extend(plan.selected(&[source.to_owned()])?);
+        let mut in_use = plan.in_use(running);
+        in_use.remove(plan.work(source)?);
         plan.dirs.retain(|w, _| selected.contains(w));
         let groups = plan.scan().await?;
         let group = groups
@@ -406,20 +430,23 @@ impl Petalfall {
             plan.add(&from, &plan.pool.join(name), false).await?;
             name
         };
-        plan.mount(group, pool_name, &selected, false).await?;
+        plan.mount(group, pool_name, &selected, &in_use, false)
+            .await?;
         Ok(plan)
     }
 
-    /// 同一工作目录有一个实例勾选就保留，全部取消才移除。
+    /// 同一工作目录有一个实例勾选就保留，全部取消才移除，独立副本也一样。
     pub async fn set_shared_pack_instances(
         &self,
         kind: PackKind,
         name: &str,
         ids: &[String],
+        running: &[String],
     ) -> Result<PackPlan> {
         check_zip(name)?;
         let mut plan = self.pack_plan(kind).await?;
         let selected = plan.selected(ids)?;
+        let in_use = plan.in_use(running);
         let groups = plan.scan().await?;
         let group = groups
             .values()
@@ -428,7 +455,7 @@ impl Petalfall {
                     .any(|e| e.pool() && e.file.is_some() && e.name == name)
             })
             .ok_or_else(|| invalid("共享包不存在或为目录"))?;
-        plan.mount(group, name, &selected, true).await?;
+        plan.mount(group, name, &selected, &in_use, true).await?;
         Ok(plan)
     }
 
@@ -439,10 +466,7 @@ impl Petalfall {
         skip: &[String],
     ) -> Result<PackPlan> {
         let mut plan = self.pack_plan(kind).await?;
-        plan.dirs.retain(|_, ids| {
-            !ids.iter()
-                .any(|id| skip.iter().any(|s| s.to_lowercase() == id.to_lowercase()))
-        });
+        plan.dirs.retain(|_, ids| !any_running(ids, skip));
         for copies in plan.scan().await?.into_values() {
             let group = mergeable(&copies, plan.volume);
             let Some((first, origin)) = group.first().and_then(|e| Some((e, e.file?))) else {

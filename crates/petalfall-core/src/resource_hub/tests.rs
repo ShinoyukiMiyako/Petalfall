@@ -258,7 +258,7 @@ async fn promote_keeps_alias_and_selection_then_unmount_updates_options() {
     put(&b, b"same");
     let options = pf.version_dir("b").join("options.txt");
     put(&options, br#"resourcePacks:["vanilla","file/alias.zip"]"#);
-    pf.promote_pack_to_shared(PACK, "a", "pack.zip", &["b".into()])
+    pf.promote_pack_to_shared(PACK, "a", "pack.zip", &["b".into()], &[])
         .await
         .unwrap()
         .apply(Remove)
@@ -286,7 +286,7 @@ async fn promote_keeps_alias_and_selection_then_unmount_updates_options() {
             .iter()
             .any(|m| m.active && m.file_name == "alias.zip")
     );
-    pf.set_shared_pack_instances(PACK, "pack.zip", &["a".into()])
+    pf.set_shared_pack_instances(PACK, "pack.zip", &["a".into()], &[])
         .await
         .unwrap()
         .apply(Remove)
@@ -296,7 +296,7 @@ async fn promote_keeps_alias_and_selection_then_unmount_updates_options() {
     assert!(a.is_file() && pool.is_file());
     let after = fs::read_to_string(&options).unwrap();
     assert!(after.contains("vanilla") && !after.contains("alias.zip"));
-    pf.set_shared_pack_instances(PACK, "pack.zip", &["b".into()])
+    pf.set_shared_pack_instances(PACK, "pack.zip", &["b".into()], &[])
         .await
         .unwrap()
         .apply(Remove)
@@ -368,7 +368,7 @@ async fn dedup_counts_physical_copies_only_and_skips_directories() {
             .exists()
     );
     assert!(
-        pf.promote_pack_to_shared(PACK, "b", "folder", &[])
+        pf.promote_pack_to_shared(PACK, "b", "folder", &[], &[])
             .await
             .is_err()
     );
@@ -382,7 +382,7 @@ async fn external_import_copies_and_common_workdir_mount_is_indivisible() {
     put(&external, b"shader");
     let paths = [external.display().to_string()];
     let shader = PackKind::Shader;
-    pf.import_shared_packs(shader, &paths, &["a".into()])
+    pf.import_shared_packs(shader, &paths, &["a".into()], &[])
         .await
         .unwrap()
         .apply(Remove)
@@ -394,7 +394,11 @@ async fn external_import_copies_and_common_workdir_mount_is_indivisible() {
         identify(&target).unwrap().id
     );
     put(&external, b"changed");
-    assert!(pf.import_shared_packs(shader, &paths, &[]).await.is_err());
+    assert!(
+        pf.import_shared_packs(shader, &paths, &[], &[])
+            .await
+            .is_err()
+    );
     assert_eq!(fs::read(&target).unwrap(), b"shader");
     let list = pf
         .list_global_packs(shader, &pf.texture_service())
@@ -408,7 +412,7 @@ async fn external_import_copies_and_common_workdir_mount_is_indivisible() {
             .iter()
             .all(|m| m.shared_workdir && m.linked_to_pool)
     );
-    pf.set_shared_pack_instances(shader, "s.zip", &["b".into()])
+    pf.set_shared_pack_instances(shader, "s.zip", &["b".into()], &[])
         .await
         .unwrap()
         .apply(Remove)
@@ -450,24 +454,146 @@ async fn already_mounted_instances_are_not_affected_by_mounting_elsewhere() {
     put(&external, b"pack");
     let paths = [external.display().to_string()];
     let plan = pf
-        .import_shared_packs(PACK, &paths, &["a".into()])
+        .import_shared_packs(PACK, &paths, &["a".into()], &[])
         .await
         .unwrap();
     assert_eq!(plan.affected_instances().collect::<Vec<_>>(), ["a"]);
     plan.apply(Remove).await.unwrap();
 
     let plan = pf
-        .set_shared_pack_instances(PACK, "p.zip", &["a".into(), "b".into()])
+        .set_shared_pack_instances(PACK, "p.zip", &["a".into(), "b".into()], &[])
         .await
         .unwrap();
     assert_eq!(plan.affected_instances().collect::<Vec<_>>(), ["b"]);
     plan.apply(Remove).await.unwrap();
 
     let plan = pf
-        .set_shared_pack_instances(PACK, "p.zip", &["a".into()])
+        .set_shared_pack_instances(PACK, "p.zip", &["a".into()], &[])
         .await
         .unwrap();
     assert_eq!(plan.affected_instances().collect::<Vec<_>>(), ["b"]);
+}
+
+#[tokio::test]
+async fn running_copy_is_left_alone_until_it_must_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pf = setup(tmp.path(), true);
+    let external = tmp.path().join("p.zip");
+    put(&external, b"pack");
+    pf.import_shared_packs(PACK, &[external.display().to_string()], &[], &[])
+        .await
+        .unwrap()
+        .apply(Remove)
+        .await
+        .unwrap();
+    let pool = catalog::pool_root(pf.game_dir()).join("resourcepacks/p.zip");
+    let copy = pack(&pf, "a", "p.zip");
+    put(&copy, b"pack");
+    let before = identify(&copy).unwrap().id;
+
+    let ids = ["a".to_owned(), "b".to_owned()];
+    let plan = pf
+        .set_shared_pack_instances(PACK, "p.zip", &ids, &["A".into()])
+        .await
+        .unwrap();
+    assert_eq!(plan.affected_instances().collect::<Vec<_>>(), ["b"]);
+    plan.apply(Remove).await.unwrap();
+    assert_eq!(identify(&copy).unwrap().id, before);
+    assert_eq!(
+        identify(&pack(&pf, "b", "p.zip")).unwrap().id,
+        identify(&pool).unwrap().id
+    );
+
+    let plan = pf
+        .set_shared_pack_instances(PACK, "p.zip", &["b".into()], &["a".into()])
+        .await
+        .unwrap();
+    assert_eq!(plan.affected_instances().collect::<Vec<_>>(), ["a"]);
+    drop(plan);
+
+    let plan = pf
+        .set_shared_pack_instances(PACK, "p.zip", &ids, &[])
+        .await
+        .unwrap();
+    assert_eq!(plan.affected_instances().collect::<Vec<_>>(), ["a"]);
+    plan.apply(Remove).await.unwrap();
+    assert_eq!(identify(&copy).unwrap().id, identify(&pool).unwrap().id);
+}
+
+#[tokio::test]
+async fn promotion_skips_other_running_copy_but_not_the_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pf = setup(tmp.path(), true);
+    for id in ["a", "b"] {
+        put(&pack(&pf, id, "p.zip"), b"pack");
+    }
+    let plan = pf
+        .promote_pack_to_shared(PACK, "a", "p.zip", &["b".into()], &["a".into()])
+        .await
+        .unwrap();
+    assert_eq!(plan.affected_instances().collect::<Vec<_>>(), ["a", "b"]);
+    drop(plan);
+
+    let before = identify(&pack(&pf, "b", "p.zip")).unwrap().id;
+    let plan = pf
+        .promote_pack_to_shared(PACK, "a", "p.zip", &["b".into()], &["b".into()])
+        .await
+        .unwrap();
+    assert_eq!(plan.affected_instances().collect::<Vec<_>>(), ["a"]);
+    plan.apply(Remove).await.unwrap();
+    let pool = catalog::pool_root(pf.game_dir()).join("resourcepacks/p.zip");
+    assert_eq!(
+        identify(&pack(&pf, "a", "p.zip")).unwrap().id,
+        identify(&pool).unwrap().id
+    );
+    assert_eq!(identify(&pack(&pf, "b", "p.zip")).unwrap().id, before);
+}
+
+#[tokio::test]
+async fn unchecking_removes_independent_copy_and_its_selection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pf = setup(tmp.path(), true);
+    let external = tmp.path().join("p.zip");
+    put(&external, b"pack");
+    pf.import_shared_packs(PACK, &[external.display().to_string()], &["a".into()], &[])
+        .await
+        .unwrap()
+        .apply(Remove)
+        .await
+        .unwrap();
+    let copies = ["p.zip", "renamed.zip"].map(|name| pack(&pf, "b", name));
+    for copy in &copies {
+        put(copy, b"pack");
+    }
+    let options = pf.version_dir("b").join("options.txt");
+    put(
+        &options,
+        br#"resourcePacks:["vanilla","file/p.zip","file/renamed.zip"]"#,
+    );
+
+    pf.set_shared_pack_instances(PACK, "p.zip", &["a".into()], &[])
+        .await
+        .unwrap()
+        .apply(Remove)
+        .await
+        .unwrap();
+    assert!(copies.iter().all(|copy| !copy.exists()));
+    let after = fs::read_to_string(&options).unwrap();
+    assert!(after.contains("vanilla"));
+    assert!(!after.contains("p.zip") && !after.contains("renamed.zip"));
+    let list = pf
+        .list_global_packs(PACK, &pf.texture_service())
+        .await
+        .unwrap();
+    assert_eq!(list.items[0].pool_file_name.as_deref(), Some("p.zip"));
+    assert_eq!(
+        list.items[0]
+            .instances
+            .iter()
+            .map(|m| m.instance_id.as_str())
+            .collect::<Vec<_>>(),
+        ["a"]
+    );
 }
 
 /// 目录里已有的文件与池不同盘或无从链接时，去重必须一个字节都不写。

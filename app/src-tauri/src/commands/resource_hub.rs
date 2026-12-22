@@ -171,6 +171,15 @@ pub async fn list_global_packs(
         .map_err(instance_error)
 }
 
+/// 游戏在启动或运行的实例。
+fn in_game(pf: &Petalfall, locks: &InstanceLocks) -> Vec<String> {
+    let scoped = locks.in_dir(pf.game_dir());
+    [InstanceActivity::Launching, InstanceActivity::Running]
+        .into_iter()
+        .flat_map(|activity| scoped.holding(activity))
+        .collect()
+}
+
 async fn apply(
     pf: &Petalfall,
     locks: &InstanceLocks,
@@ -202,8 +211,9 @@ pub async fn import_shared_packs(
     locks: State<'_, InstanceLocks>,
 ) -> Result<(), CommandError> {
     let pf = facade.snapshot().await;
+    let running = in_game(&pf, &locks);
     let plan = pf
-        .import_shared_packs(kind.into(), &paths, &instance_ids)
+        .import_shared_packs(kind.into(), &paths, &instance_ids, &running)
         .await
         .map_err(instance_error)?;
     apply(&pf, &locks, plan, RecycleBin).await?;
@@ -220,8 +230,15 @@ pub async fn promote_pack_to_shared(
     locks: State<'_, InstanceLocks>,
 ) -> Result<(), CommandError> {
     let pf = facade.snapshot().await;
+    let running = in_game(&pf, &locks);
     let plan = pf
-        .promote_pack_to_shared(kind.into(), &source_instance, &file_name, &instance_ids)
+        .promote_pack_to_shared(
+            kind.into(),
+            &source_instance,
+            &file_name,
+            &instance_ids,
+            &running,
+        )
         .await
         .map_err(instance_error)?;
     apply(&pf, &locks, plan, RecycleBin).await?;
@@ -236,12 +253,31 @@ pub async fn set_shared_pack_instances(
     facade: State<'_, Facade>,
     locks: State<'_, InstanceLocks>,
 ) -> Result<(), CommandError> {
-    let pf = facade.snapshot().await;
+    set_instances(
+        &facade.snapshot().await,
+        &locks,
+        kind.into(),
+        &pool_file_name,
+        &instance_ids,
+        RecycleBin,
+    )
+    .await
+}
+
+async fn set_instances(
+    pf: &Petalfall,
+    locks: &InstanceLocks,
+    kind: PackKind,
+    name: &str,
+    ids: &[String],
+    disposer: impl Disposer + 'static,
+) -> Result<(), CommandError> {
+    let running = in_game(pf, locks);
     let plan = pf
-        .set_shared_pack_instances(kind.into(), &pool_file_name, &instance_ids)
+        .set_shared_pack_instances(kind, name, ids, &running)
         .await
         .map_err(instance_error)?;
-    apply(&pf, &locks, plan, RecycleBin).await?;
+    apply(pf, locks, plan, disposer).await?;
     Ok(())
 }
 
@@ -250,13 +286,8 @@ async fn deduplicate(
     locks: &InstanceLocks,
     kind: PackKind,
 ) -> Result<DeduplicatePacksResultDto, CommandError> {
-    let scoped = locks.in_dir(pf.game_dir());
-    let skip: Vec<_> = [InstanceActivity::Launching, InstanceActivity::Running]
-        .into_iter()
-        .flat_map(|activity| scoped.holding(activity))
-        .collect();
     let plan = pf
-        .deduplicate_packs_to_shared(kind, &skip)
+        .deduplicate_packs_to_shared(kind, &in_game(pf, locks))
         .await
         .map_err(instance_error)?;
     apply(pf, locks, plan, RecycleBin).await

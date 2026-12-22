@@ -80,7 +80,7 @@ async fn running_shared_peer_blocks_promotion_and_busy_batch_writes_nothing() {
     for activity in [InstanceActivity::Running, InstanceActivity::Renaming] {
         let _busy = locks.in_dir(pf.game_dir()).acquire("b", activity).unwrap();
         let plan = pf
-            .promote_pack_to_shared(kind, "a", "p.zip", &[])
+            .promote_pack_to_shared(kind, "a", "p.zip", &[], &in_game(&pf, &locks))
             .await
             .unwrap();
         assert_eq!(
@@ -96,7 +96,7 @@ async fn running_shared_peer_blocks_promotion_and_busy_batch_writes_nothing() {
         );
     }
     let plan = pf
-        .promote_pack_to_shared(kind, "a", "p.zip", &[])
+        .promote_pack_to_shared(kind, "a", "p.zip", &[], &[])
         .await
         .unwrap();
     apply(&pf, &locks, plan, Remove).await.unwrap();
@@ -157,6 +157,52 @@ async fn dedup_skips_running_instance_and_later_merges_remaining_copy() {
             .total_reclaimable_bytes,
         0
     );
+}
+
+#[tokio::test]
+async fn running_instance_with_own_copy_does_not_block_mounting_elsewhere() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pf = setup(tmp.path());
+    for id in ["a", "b", "c"] {
+        let dir = pf.version_dir(id);
+        fs::create_dir_all(dir.join("mods")).unwrap();
+        fs::write(dir.join("mods/m.jar"), b"x").unwrap();
+    }
+    let shader = |id: &str| pf.version_dir(id).join("shaderpacks/s.zip");
+    for id in ["a", "c"] {
+        fs::create_dir_all(shader(id).parent().unwrap()).unwrap();
+        fs::write(shader(id), b"shader").unwrap();
+    }
+    let locks = InstanceLocks::default();
+    let kind = PackKind::Shader;
+    let plan = pf
+        .promote_pack_to_shared(kind, "c", "s.zip", &[], &[])
+        .await
+        .unwrap();
+    apply(&pf, &locks, plan, Remove).await.unwrap();
+
+    let game = locks
+        .in_dir(pf.game_dir())
+        .acquire("a", InstanceActivity::Running)
+        .unwrap();
+    let ids = |list: &[&str]| list.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+    set_instances(&pf, &locks, kind, "s.zip", &ids(&["a", "b", "c"]), Remove)
+        .await
+        .unwrap();
+    assert_eq!(fs::read(shader("b")).unwrap(), b"shader");
+
+    let err = set_instances(&pf, &locks, kind, "s.zip", &ids(&["b"]), Remove)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, code::INSTANCE_BUSY);
+    assert!(shader("a").is_file() && shader("c").is_file());
+
+    drop(game);
+    set_instances(&pf, &locks, kind, "s.zip", &ids(&["b"]), Remove)
+        .await
+        .unwrap();
+    assert!(!shader("a").exists() && !shader("c").exists());
+    assert!(shader("b").is_file());
 }
 
 #[test]
