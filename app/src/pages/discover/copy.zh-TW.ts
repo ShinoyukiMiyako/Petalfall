@@ -140,7 +140,7 @@ export const SORT_LABEL = {
 export const SEARCH_COPY = {
   eyebrow: "Modrinth · CurseForge",
   importButton: "匯入整合包檔案",
-  placeholder: "搜尋模組、整合包、資源包、光影…",
+  placeholder: "搜尋模組、整合包等資源…",
   label: "搜尋資源",
   hotCategories: "熱門分類",
   moreCategories: "更多",

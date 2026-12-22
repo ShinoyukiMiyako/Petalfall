@@ -147,7 +147,7 @@ export const SORT_LABEL: Readonly<Record<SortField, string>> = {
 export const SEARCH_COPY = {
   eyebrow: "Modrinth · CurseForge",
   importButton: "导入整合包文件",
-  placeholder: "搜索 Mod、整合包、资源包、光影…",
+  placeholder: "搜索 Mod、整合包等资源…",
   label: "搜索资源",
   hotCategories: "热门分类",
   /** 热门分类那一排末尾的展开键：展开后列出这种类型的全部分类。 */
