@@ -171,8 +171,9 @@ describe("资源库主页面", () => {
   });
 });
 
-describe("挂载弹窗里共用游戏目录的实例", () => {
+describe("挂载弹窗里共用包文件夹的实例", () => {
   const PACK = "Shared.zip";
+  const ROOT_GROUP = ["甲", "乙"];
 
   beforeEach(() => {
     stubMatchMedia(false);
@@ -197,7 +198,7 @@ describe("挂载弹窗里共用游戏目录的实例", () => {
     return { instance_id: id, file_name: PACK, active: false, linked_to_pool: true, shared_workdir: sharedWorkdir };
   }
 
-  async function openDialog(instances: InstanceDto[], mounts: GlobalPackMountDto[], inPool = true) {
+  async function openDialog(instances: InstanceDto[], mounts: GlobalPackMountDto[], sharedFolders: string[][] = [ROOT_GROUP], inPool = true) {
     const item: GlobalPackItemDto = {
       key: "sha1:1",
       file_name: PACK,
@@ -210,7 +211,13 @@ describe("挂载弹窗里共用游戏目录的实例", () => {
       instances: mounts,
       reclaimable_bytes: 0,
     };
-    const catalog: GlobalPackCatalogDto = { items: [item], total_items: 1, pooled_items: inPool ? 1 : 0, total_reclaimable_bytes: 0 };
+    const catalog: GlobalPackCatalogDto = {
+      items: [item],
+      total_items: 1,
+      pooled_items: inPool ? 1 : 0,
+      total_reclaimable_bytes: 0,
+      shared_folders: sharedFolders,
+    };
     ipc.overrides.set("list_instances", () => instances);
     ipc.overrides.set("list_global_packs", () => catalog);
     ipc.overrides.set("set_shared_pack_instances", () => null);
@@ -246,21 +253,35 @@ describe("挂载弹窗里共用游戏目录的实例", () => {
     const unfinished = instanceDto("没装完", {
       incomplete: { kind: "repair", outcome: "cancelled", started_at: 1, spec: null, error: null },
     });
-    await openDialog([...fourInstances(), unfinished], [mount("甲", true), mount("乙", true), mount("没装完", true), mount("丙", false)]);
+    await openDialog(
+      [...fourInstances(), unfinished],
+      [mount("甲", true), mount("乙", true), mount("没装完", true), mount("丙", false)],
+      [[...ROOT_GROUP, "没装完"]],
+    );
     expect(checkedNames()).toEqual(["甲", "乙", "丙"]);
     click(box("甲"));
     expect(checkedNames()).toEqual(["丙"]);
     expect(await submitted("保存挂载", "set_shared_pack_instances")).toEqual(["丙"]);
   });
 
-  it("实例列表里隔离状态未知的未列出实例，按挂载记录的 shared_workdir 归入同组", async () => {
-    const broken = instanceDto("坏的", { status: "broken", broken_reason: { kind: "missing_json" }, isolated: null });
-    await openDialog([...fourInstances(), broken], [mount("甲", true), mount("乙", true), mount("坏的", true)]);
+  it("文件夹联接到同一处的隔离实例另成一组，与未隔离的一组互不牵连", async () => {
+    await openDialog(fourInstances("丁"), [mount("甲", true), mount("乙", true)], [ROOT_GROUP, ["丙", "丁"]]);
+    expect(box("丙").disabled).toBe(true);
+    expect(document.body.textContent).toContain("与其他实例共用资源包文件夹，勾选会同步");
+    expect(document.body.textContent).toContain("共用资源包文件夹的实例「丁」正在运行游戏，暂不可更改");
     click(box("乙"));
+    expect(checkedNames()).toEqual([]);
     expect(await submitted("保存挂载", "set_shared_pack_instances")).toEqual([]);
   });
 
-  it("勾选其中一个，整组一起勾选；隔离与隔离状态读不出的实例各自独立", async () => {
+  it("勾选其中一个隔离实例，文件夹联接到同一处的另一个一起勾选", async () => {
+    await openDialog(fourInstances(), [], [ROOT_GROUP, ["丙", "丁"]]);
+    click(box("丙"));
+    expect(checkedNames()).toEqual(["丙", "丁"]);
+    expect(await submitted("保存挂载", "set_shared_pack_instances")).toEqual(["丙", "丁"].sort());
+  });
+
+  it("勾选其中一个，整组一起勾选；不在组里的实例各自独立", async () => {
     await openDialog(fourInstances(), []);
     click(box("丁"));
     expect(checkedNames()).toEqual(["丁"]);
@@ -274,7 +295,7 @@ describe("挂载弹窗里共用游戏目录的实例", () => {
     expect(box("甲").disabled).toBe(true);
     expect(box("乙").disabled).toBe(true);
     expect(box("丙").disabled).toBe(false);
-    expect(document.body.textContent).toContain("共用游戏目录的实例「甲」正在运行游戏，暂不可更改");
+    expect(document.body.textContent).toContain("共用资源包文件夹的实例「甲」正在运行游戏，暂不可更改");
     click(buttonWithText("全选"));
     expect(checkedNames()).toEqual(["甲", "乙", "丙", "丁"]);
     click(buttonWithText("全不选"));
@@ -289,7 +310,7 @@ describe("挂载弹窗里共用游戏目录的实例", () => {
   });
 
   it("加入共享池时，来源所在的组默认勾选且不能取消", async () => {
-    await openDialog(fourInstances(), [mount("甲", true)], false);
+    await openDialog(fourInstances(), [mount("甲", true)], [ROOT_GROUP], false);
     expect(checkedNames()).toEqual(["甲", "乙"]);
     expect(box("乙").disabled).toBe(true);
     click(buttonWithText("全不选"));

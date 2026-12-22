@@ -32,7 +32,7 @@ export interface GlobalPackMountDto {
   active: boolean;
   /** 与共享池中的文件指向同一份磁盘文件内容（硬链接或共用目录）。 */
   linked_to_pool: boolean;
-  /** 该实例未开启版本隔离，与游戏根目录或其他不隔离实例共用工作目录。 */
+  /** 该实例与游戏根目录或其他实例共用这个包所在的文件夹：未开启版本隔离，或文件夹联接到同一处。 */
   shared_workdir: boolean;
 }
 
@@ -59,6 +59,8 @@ export interface GlobalPackCatalogDto {
   total_items: number;
   pooled_items: number;
   total_reclaimable_bytes: number;
+  /** 共用同一个包文件夹的实例 id，每组至少两个；它们的挂载只能一起改。 */
+  shared_folders: string[][];
 }
 
 export interface DeduplicatePacksResultDto {

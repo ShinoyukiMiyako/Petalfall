@@ -2,11 +2,13 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use petalfall_instance::{PETALFALL_META_DIR, PackEntry, PackInfo, PackKind, read_instance_packs};
+use petalfall_instance::{
+    PETALFALL_META_DIR, PackEntry, PackInfo, PackKind, is_pack_active, read_instance_packs,
+};
 use serde::Serialize;
 
 use super::storage::{FileId, Identity, PackDigests, identify, link_volume};
-use super::{Petalfall, Result, TextureService, invalid};
+use super::{Petalfall, Result, TextureService, canonical, invalid};
 use crate::pack_folder;
 
 #[derive(Debug, Serialize)]
@@ -38,20 +40,35 @@ pub struct GlobalPackCatalog {
     pub total_items: u32,
     pub pooled_items: u32,
     pub total_reclaimable_bytes: u64,
+    /// 共用同一个包文件夹的实例，每组至少两个。它们的挂载只能一起改。
+    pub shared_folders: Vec<Vec<String>>,
 }
+
+#[derive(Clone)]
+pub(super) struct WorkDir {
+    pub work: PathBuf,
+    pub ids: Vec<String>,
+}
+
+/// 按包文件夹归组的工作目录，键是组里的第一个，包文件都经它存取。几个工作目录的包文件夹可以联接到同一处：
+/// 包文件只有一份，启用项仍各写在各自的设置文件里，所以组内保留每个工作目录。
+pub(super) type PackDirs = BTreeMap<PathBuf, Vec<WorkDir>>;
 
 pub(super) struct Entry {
     pub work: PathBuf,
-    pub ids: Vec<String>,
+    /// 用到这个包的工作目录与包在其中是否启用，共享池的条目为空。
+    pub users: Vec<(WorkDir, bool)>,
     pub name: String,
     pub file: Option<Identity>,
-    pub active: bool,
     pub info: PackInfo,
 }
 
 impl Entry {
     pub fn pool(&self) -> bool {
-        self.ids.is_empty()
+        self.users.is_empty()
+    }
+    pub fn ids(&self) -> impl Iterator<Item = &String> {
+        self.users.iter().flat_map(|(dir, _)| &dir.ids)
     }
     pub fn path(&self, kind: PackKind) -> PathBuf {
         self.work.join(pack_folder(kind)).join(&self.name)
@@ -70,7 +87,7 @@ impl Entry {
         if let Some(file) = self.file {
             return format!("file:{:x}-{:x}", file.id.0, file.id.1);
         }
-        let owner = match self.ids.first() {
+        let owner = match self.ids().next() {
             Some(id) if id == "shared" => "instance:shared",
             Some(id) => id.as_str(),
             None => "shared",
@@ -110,18 +127,27 @@ async fn entries(work: &Path, kind: PackKind) -> Result<Vec<(PackEntry, PackInfo
 /// 长度不同内容必然不同，只有一样长的文件才读内容算摘要。`incoming` 是还没落盘的导入文件的长度，与它们一样长的也要算。
 pub(super) async fn scan(
     pool: &Path,
-    dirs: &BTreeMap<PathBuf, Vec<String>>,
+    dirs: &PackDirs,
     kind: PackKind,
     digests: &PackDigests,
     incoming: &[u64],
 ) -> Result<Vec<Group>> {
     let mut found = Vec::new();
 
-    for (work, ids) in std::iter::once((pool, &[][..]))
-        .chain(dirs.iter().map(|(w, i)| (w.as_path(), i.as_slice())))
+    for (work, members) in std::iter::once((pool, &[][..]))
+        .chain(dirs.iter().map(|(w, m)| (w.as_path(), m.as_slice())))
     {
         for (pack, info, active) in entries(work, kind).await? {
             let name = pack.file_name;
+            let mut users = Vec::with_capacity(members.len());
+            for dir in members {
+                let active = if dir.work == work {
+                    active
+                } else {
+                    is_pack_active(&dir.work, kind, &name).await?
+                };
+                users.push((dir.clone(), active));
+            }
             let file = if pack.is_dir {
                 None
             } else {
@@ -130,10 +156,9 @@ pub(super) async fn scan(
             };
             let entry = Entry {
                 work: work.to_owned(),
-                ids: ids.to_vec(),
+                users,
                 name,
                 file,
-                active,
                 info,
             };
             found.push((file.map_or(pack.size_bytes, |f| f.len), entry));
@@ -199,13 +224,29 @@ pub(super) fn reclaimable(group: &[Entry], size: u64, volume: Option<u64>) -> u6
 }
 
 impl Petalfall {
+    /// 只按工作目录归组会把联接到同一处的包文件夹算成几份，从一个实例移除时另一个实例的包也会消失。
+    pub(super) async fn pack_dirs(&self, kind: PackKind) -> Result<PackDirs> {
+        let mut folders = BTreeMap::<PathBuf, Vec<WorkDir>>::new();
+        for (work, ids) in self.resource_dirs().await? {
+            let folder = canonical(&work.join(pack_folder(kind))).await?;
+            folders
+                .entry(folder)
+                .or_default()
+                .push(WorkDir { work, ids });
+        }
+        Ok(folders
+            .into_values()
+            .map(|members| (members[0].work.clone(), members))
+            .collect())
+    }
+
     /// 列出资源包或光影，图标与实例侧共用 /pack/ 登记表。
     pub async fn list_global_packs(
         &self,
         kind: PackKind,
         textures: &TextureService,
     ) -> Result<GlobalPackCatalog> {
-        let dirs = self.resource_dirs().await?;
+        let dirs = self.pack_dirs(kind).await?;
         let pool = pool_root(self.game_dir());
         let groups = scan(&pool, &dirs, kind, &self.pack_digests, &[]).await?;
         let folder = pool.join(pack_folder(kind));
@@ -243,14 +284,17 @@ impl Petalfall {
                 reclaimable_bytes,
             };
             for entry in group {
-                for id in &entry.ids {
-                    item.instances.push(GlobalPackMount {
-                        instance_id: id.clone(),
-                        file_name: entry.name.clone(),
-                        active: entry.active,
-                        linked_to_pool: entry.linked(pool),
-                        shared_workdir: entry.ids.len() > 1 || entry.work == self.game_dir(),
-                    });
+                let shared = entry.ids().nth(1).is_some();
+                for (dir, active) in &entry.users {
+                    for id in &dir.ids {
+                        item.instances.push(GlobalPackMount {
+                            instance_id: id.clone(),
+                            file_name: entry.name.clone(),
+                            active: *active,
+                            linked_to_pool: entry.linked(pool),
+                            shared_workdir: shared || dir.work == self.game_dir(),
+                        });
+                    }
                 }
             }
             items.push(item);
@@ -260,6 +304,16 @@ impl Petalfall {
             total_items: items.len() as u32,
             pooled_items: items.iter().filter(|i| i.in_pool).count() as u32,
             total_reclaimable_bytes: items.iter().map(|i| i.reclaimable_bytes).sum(),
+            shared_folders: dirs
+                .into_values()
+                .map(|members| {
+                    members
+                        .into_iter()
+                        .flat_map(|dir| dir.ids)
+                        .collect::<Vec<_>>()
+                })
+                .filter(|ids| ids.len() > 1)
+                .collect(),
             items,
         })
     }

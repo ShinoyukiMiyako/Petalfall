@@ -1,5 +1,5 @@
 //! 先生成本次要改动的目录与文件清单，外壳占齐实例后才执行。池锁覆盖计划到落盘的整个过程。
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -9,7 +9,7 @@ use petalfall_instance::{
 use serde::{Deserialize, Serialize};
 use tokio::sync::OwnedMutexGuard;
 
-use super::catalog::{Entry, Group, mergeable, pool_root, scan};
+use super::catalog::{Entry, Group, PackDirs, WorkDir, mergeable, pool_root, scan};
 use super::storage::{FileId, PackDigests, identify, link_volume, place, replace};
 use super::{GuardMode, Petalfall, Result, invalid, io_error};
 use crate::modfs::{ensure_not_held, is_plain_file_name};
@@ -43,9 +43,10 @@ enum Change {
         expected: FileId,
     },
     Remove {
-        work: PathBuf,
+        path: PathBuf,
         name: String,
-        pool: bool,
+        /// 要清理启用项的工作目录，移除共享池的主文件时为空。
+        works: Vec<PathBuf>,
         expected: Option<FileId>,
     },
 }
@@ -54,7 +55,7 @@ enum Change {
 pub struct PackPlan {
     _lock: OwnedMutexGuard<()>,
     kind: PackKind,
-    dirs: BTreeMap<PathBuf, Vec<String>>,
+    dirs: PackDirs,
     affected: BTreeSet<String>,
     pool: PathBuf,
     /// 池所在的卷，见 [`link_volume`]。
@@ -79,8 +80,8 @@ fn check_zip(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn any_running(ids: &[String], running: &[String]) -> bool {
-    ids.iter().any(|id| {
+fn any_running(group: &[WorkDir], running: &[String]) -> bool {
+    group.iter().flat_map(|dir| &dir.ids).any(|id| {
         running
             .iter()
             .any(|r| r.to_lowercase() == id.to_lowercase())
@@ -90,22 +91,33 @@ fn any_running(ids: &[String], running: &[String]) -> bool {
 impl PackPlan {
     /// 实例在扫描期间可能被改名或改了隔离设置，拿到占用后再确认一次。
     pub async fn validate_locations(&self, pf: &Petalfall) -> Result<()> {
-        for id in self.affected_instances() {
-            if pf.resolve_working_dir(id).await?.working_dir != *self.work(id)? {
-                return Err(invalid(format!("实例工作目录已改变：{id}")));
+        for WorkDir { work, ids } in self.affected_dirs() {
+            for id in ids {
+                if pf.resolve_working_dir(id).await?.working_dir != *work {
+                    return Err(invalid(format!("实例工作目录已改变：{id}")));
+                }
             }
         }
         Ok(())
+    }
+
+    /// 改动以组为单位，组内的实例要么都受影响，要么都不受影响。
+    fn affected_dirs(&self) -> impl Iterator<Item = &WorkDir> {
+        self.dirs
+            .values()
+            .flatten()
+            .filter(|dir| dir.ids.iter().any(|id| self.affected.contains(id)))
     }
 
     pub fn affected_instances(&self) -> impl Iterator<Item = &str> {
         self.affected.iter().map(String::as_str)
     }
 
+    /// 实例所在组的键，见 [`PackDirs`]。
     fn work(&self, id: &str) -> Result<&PathBuf> {
         self.dirs
             .iter()
-            .find(|(_, ids)| ids.iter().any(|x| x == id))
+            .find(|(_, group)| group.iter().any(|dir| dir.ids.iter().any(|x| x == id)))
             .map(|(w, _)| w)
             .ok_or_else(|| crate::CoreError::VersionNotInstalled { id: id.to_owned() })
     }
@@ -115,11 +127,11 @@ impl PackPlan {
         ids.iter().map(|id| self.work(id).cloned()).collect()
     }
 
-    /// 共用目录里有一个实例在运行游戏，整个目录都算在用。
+    /// 共用包文件夹的实例有一个在运行游戏，整组都算在用。
     fn in_use(&self, running: &[String]) -> BTreeSet<PathBuf> {
         self.dirs
             .iter()
-            .filter(|(_, ids)| any_running(ids, running))
+            .filter(|(_, group)| any_running(group, running))
             .map(|(work, _)| work.clone())
             .collect()
     }
@@ -156,7 +168,7 @@ impl PackPlan {
 
     fn link(&mut self, pool: &Path, entry: &Entry) {
         let expected = entry.file.expect("目录包不进入链接计划").id;
-        self.affected.extend(entry.ids.iter().cloned());
+        self.affected.extend(entry.ids().cloned());
         self.changes.push(Change::Link {
             pool: pool.to_owned(),
             target: entry.path(self.kind),
@@ -165,11 +177,15 @@ impl PackPlan {
     }
 
     fn remove(&mut self, entry: &Entry) {
-        self.affected.extend(entry.ids.iter().cloned());
+        self.affected.extend(entry.ids().cloned());
         self.changes.push(Change::Remove {
-            work: entry.work.clone(),
+            path: entry.path(self.kind),
             name: entry.name.clone(),
-            pool: entry.pool(),
+            works: entry
+                .users
+                .iter()
+                .map(|(dir, _)| dir.work.clone())
+                .collect(),
             expected: entry.file.map(|file| file.id),
         });
     }
@@ -199,7 +215,11 @@ impl PackPlan {
                 }
             }
             if !found {
-                self.affected.extend(self.dirs[work].iter().cloned());
+                self.affected.extend(
+                    self.dirs[work]
+                        .iter()
+                        .flat_map(|dir| dir.ids.iter().cloned()),
+                );
                 self.add(
                     &pool,
                     &work.join(pack_folder(self.kind)).join(pool_name),
@@ -222,11 +242,11 @@ impl PackPlan {
 
     /// 执行前由命令层核对游戏状态。所有包替换都沿用原名，无需重写加载顺序。
     pub async fn apply(self, disposer: impl Disposer + 'static) -> Result<DeduplicatePacksResult> {
+        // 资源包与光影的归组可以不同，统一按工作目录的顺序取锁，两种计划同时执行时才不会互相等待。
+        let works: BTreeSet<_> = self.affected_dirs().map(|dir| &dir.work).collect();
         let mut guards = Vec::new();
-        for (work, ids) in &self.dirs {
-            if ids.iter().any(|id| self.affected.contains(id)) {
-                guards.push(SETTINGS_LOCKS.slot(work).lock_owned().await);
-            }
+        for work in works {
+            guards.push(SETTINGS_LOCKS.slot(work).lock_owned().await);
         }
         let mut result = DeduplicatePacksResult::default();
         let disposer = Arc::new(disposer);
@@ -260,12 +280,11 @@ impl PackPlan {
                     }
                 }
                 Change::Remove {
-                    work,
+                    path,
                     name,
-                    pool,
+                    works,
                     expected,
                 } => {
-                    let path = work.join(pack_folder(self.kind)).join(&name);
                     let meta = tokio::fs::symlink_metadata(&path)
                         .await
                         .map_err(|e| io_error(&path, e))?;
@@ -283,7 +302,7 @@ impl PackPlan {
                         return Err(invalid("原来的目录包已经不存在"));
                     }
                     dispose(&disposer, path).await?;
-                    if !pool {
+                    for work in works {
                         disable(&work, self.kind, &name).await?;
                     }
                 }
@@ -341,7 +360,7 @@ impl Petalfall {
         Ok(PackPlan {
             _lock: lock,
             kind,
-            dirs: self.resource_dirs().await?,
+            dirs: self.pack_dirs(kind).await?,
             affected: BTreeSet::new(),
             pool,
             volume,
@@ -427,9 +446,8 @@ impl Petalfall {
             .iter()
             .map(|g| &g.entries)
             .find(|g| {
-                g.iter().any(|e| {
-                    e.file.is_some() && e.name == name && e.ids.iter().any(|id| id == source)
-                })
+                g.iter()
+                    .any(|e| e.file.is_some() && e.name == name && e.ids().any(|id| id == source))
             })
             .ok_or_else(|| invalid("来源包不存在或为目录"))?;
         let pool_name = if let Some(p) = group.iter().find(|e| e.pool()) {
@@ -438,7 +456,8 @@ impl Petalfall {
             let work = plan.work(source)?.clone();
             let from = work.join(pack_folder(kind)).join(name);
             // 复制进池时来源自己没有改动，读完之前仍要占住它。
-            plan.affected.extend(plan.dirs[&work].iter().cloned());
+            plan.affected
+                .extend(plan.dirs[&work].iter().flat_map(|dir| &dir.ids).cloned());
             plan.add(&from, &plan.pool.join(name), false).await?;
             name
         };
@@ -447,7 +466,7 @@ impl Petalfall {
         Ok(plan)
     }
 
-    /// 同一工作目录有一个实例勾选就保留，全部取消才移除，独立副本也一样。
+    /// 共用包文件夹的实例有一个勾选就保留，全部取消才移除，独立副本也一样。
     pub async fn set_shared_pack_instances(
         &self,
         kind: PackKind,
@@ -479,7 +498,7 @@ impl Petalfall {
         skip: &[String],
     ) -> Result<PackPlan> {
         let mut plan = self.pack_plan(kind).await?;
-        plan.dirs.retain(|_, ids| !any_running(ids, skip));
+        plan.dirs.retain(|_, group| !any_running(group, skip));
         for Group { entries, .. } in plan.scan(&[]).await? {
             let group = mergeable(&entries, plan.volume);
             let Some((first, origin)) = group.first().and_then(|e| Some((e, e.file?))) else {
@@ -502,7 +521,7 @@ impl Petalfall {
                         .join(format!("{} ({n}).zip", &first.name[..first.name.len() - 4]));
                     n += 1;
                 }
-                plan.affected.extend(first.ids.iter().cloned());
+                plan.affected.extend(first.ids().cloned());
                 plan.add(&first.path(kind), &pool, false).await?;
                 plan.merged.insert(pool.clone());
             }
@@ -516,7 +535,7 @@ impl Petalfall {
         Ok(plan)
     }
 
-    /// 精确匹配扫描出的条目，同一工作目录的重复目标只移一次。
+    /// 精确匹配扫描出的条目，共用包文件夹的重复目标只移一次。
     pub async fn remove_global_pack(
         &self,
         kind: PackKind,
