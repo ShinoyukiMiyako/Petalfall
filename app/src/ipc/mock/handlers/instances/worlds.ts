@@ -270,7 +270,7 @@ function ensureSavesNotRead(id: string): void {
 /** 备份、恢复、导出存档与带存档的导出整合包：本实例或共用这份存档的实例正在装数据包时报 instance_busy。 */
 function ensureSavesNotWritten(id: string): void {
   const writer = savesHolder(id, savesWriters);
-  if (writer !== undefined) throw savesBusy(writer, `实例 ${writer} 正在向存档安装数据包，请稍后重试`);
+  if (writer !== undefined) throw savesBusy(writer, `实例 ${writer} 正在安装数据包或地图，请稍后重试`);
 }
 
 /** 与后端 ensure_saves_settled_for_reading 一致：导出整合包要把存档整份读走，存档会变的时候报 instance_busy。 */

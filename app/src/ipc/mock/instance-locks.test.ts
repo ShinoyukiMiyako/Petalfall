@@ -576,7 +576,7 @@ describe("mock 的存档读写互斥与后端同序", () => {
 
     const unmark = markMockSavesWritten(SHARED_B);
     const written = await rejection(withSaves("t-written", SHARED_A));
-    expect([written.message, written.detail]).toEqual([`实例 ${SHARED_B} 正在向存档安装数据包，请稍后重试`, { id: SHARED_B, activity: "modifying" }]);
+    expect([written.message, written.detail]).toEqual([`实例 ${SHARED_B} 正在安装数据包或地图，请稍后重试`, { id: SHARED_B, activity: "modifying" }]);
     unmark();
     expect((await withSaves("t-settled", SHARED_A)).path).toBe(OPTIONS.destination);
   });
@@ -613,7 +613,7 @@ describe("mock 的存档读写互斥与后端同序", () => {
 
   it("正在装数据包：备份与带存档的导出都报 instance_busy，写明在装数据包，结束后放开", async () => {
     const unmark = markMockSavesWritten(ISOLATED);
-    const expected = [`实例 ${ISOLATED} 正在向存档安装数据包，请稍后重试`, { id: ISOLATED, activity: "modifying" }];
+    const expected = [`实例 ${ISOLATED} 正在安装数据包或地图，请稍后重试`, { id: ISOLATED, activity: "modifying" }];
     expect(await busy(backupWorld("t-backup", mockGameDir(), ISOLATED, WORLD))).toEqual(expected);
     expect(await busy(withSaves("t-saves"))).toEqual(expected);
     unmark();
