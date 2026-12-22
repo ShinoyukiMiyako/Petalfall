@@ -16,10 +16,11 @@
   /* 日历当日详情的最小宽与实例列表的最大高 */
   --home-day-detail-min: 150px;
   --home-day-list-max: 168px;
-  /* 近 7 天花期（嵌在问候卡左下）：整行高 72、没玩那天的圆点、选中环（与日历选中环同一画法） */
+  /* 近 7 天花期（嵌在问候卡左下）：整行高 72、没玩那天的圆点、选中环（与日历选中环同一画法）、日位窄时向内画的选中环 */
   --home-week-height: 72px;
   --home-week-dot: 4px;
   --home-picked-ring: 0 0 0 2px var(--sk-surface), 0 0 0 4px var(--sk-accent-strong);
+  --home-picked-ring-inner: inset 0 0 0 2px var(--sk-accent-strong);
   /* 服务器信号格：4 格依次增高 */
   --home-signal-height: 16px;
   --home-signal-bar-width: 4px;
@@ -180,7 +181,9 @@
   padding-right: var(--home-figure-room);
 }
 
+/* 查询容器：近 7 天花期按这一块的宽度决定写几天的时长（见 .weekBloom 末尾的容器查询） */
 .greetCareer {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-8);
@@ -871,6 +874,30 @@ button.weekDay:focus-visible {
 .weekDay[data-today] .weekLabel {
   font-weight: var(--sk-w-title);
   color: var(--sk-accent-strong);
+}
+
+/*
+ * 日位窄于 24px（七个日位加六道 4px 间距不到 192px）时，「1.5h」比日位还宽，逐天都写会首尾相叠：只写选中那天的，
+ * 其余看花的档位与悬停提示。间距并进日位，选中环改成向内画、从时长下面起，不再压到相邻的日位与自己的时长；
+ * 花比环内略宽，排在环的上层，不被环边切掉。
+ */
+@container (width < 192px) {
+  .weekBloom {
+    gap: 0;
+  }
+
+  .weekDay::before {
+    inset: calc(var(--sk-space-6) + var(--sk-lh-micro)) 0 0;
+    box-shadow: var(--home-picked-ring-inner);
+  }
+
+  .weekDay:not([data-picked]) .weekValue {
+    opacity: 0;
+  }
+
+  .weekSlot {
+    position: relative;
+  }
 }
 
 /* ---------------------------------------------------------------- 资讯与服务器的行骨架 */

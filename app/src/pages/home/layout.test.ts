@@ -122,7 +122,7 @@ describe("样式表里的动效约定", () => {
 
   it("近 7 天花期的选中环画在日位常驻的 ::before 叠层上、只过渡透明度；键盘焦点环顶替它", () => {
     const picked = [...home.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => m[1].includes("[data-picked]"));
-    expect(picked.map((m) => m[1].trim()).sort()).toEqual([".weekDay[data-picked] .weekValue", ".weekDay[data-picked]::before", ".weekDay[data-picked]:focus-visible::before"].sort());
+    expect(picked.map((m) => m[1].trim()).sort()).toEqual([".weekDay[data-picked] .weekValue", ".weekDay:not([data-picked]) .weekValue", ".weekDay[data-picked]::before", ".weekDay[data-picked]:focus-visible::before"].sort());
     for (const [, , body] of picked) expect(body).not.toMatch(/box-shadow|outline|border/);
 
     const ring = block(home, ".weekDay::before");
@@ -196,6 +196,23 @@ describe("样式表里的动效约定", () => {
     expect(declaration(picked, "color")).toBe("var(--sk-accent-strong)");
     expect(declaration(picked, "font-weight")).toBe("var(--sk-w-title)");
     expect(() => block(home, ".weekDay[data-today] .weekValue")).toThrow();
+  });
+
+  it("近 7 天花期的日位窄于 24px 时只写选中那天的时长；间距并进日位，选中环从时长下面起、向内画", () => {
+    expect(declaration(block(home, ".greetCareer"), "container-type")).toBe("inline-size");
+    const query = /@container \(width < (\d+)px\) \{((?:[^{}]*\{[^{}]*\})*)\s*\}/.exec(home);
+    if (query === null) throw new Error("样式表里没有按问候卡统计区宽度的容器查询");
+    expect(Number(query[1])).toBe(24 * 7 + tokenPx("--sk-space-4") * 6);
+
+    const narrow = query[2];
+    expect(declaration(block(narrow, ".weekDay:not([data-picked]) .weekValue"), "opacity")).toBe("0");
+    expect(declaration(block(narrow, ".weekBloom"), "gap")).toBe("0");
+    const ring = block(narrow, ".weekDay::before");
+    expect(declaration(ring, "inset")).toBe("calc(var(--sk-space-6) + var(--sk-lh-micro)) 0 0");
+    expect(declaration(ring, "box-shadow")).toBe("var(--home-picked-ring-inner)");
+    expect(declaration(block(home, ".home"), "--home-picked-ring-inner")).toBe("inset 0 0 0 2px var(--sk-accent-strong)");
+    // 花（18 宽）比环内宽，要排在环的上层
+    expect(declaration(block(narrow, ".weekSlot"), "position")).toBe("relative");
   });
 
   it("大卡卡面换成平铺或图片时，名称、时间与信息行的字色随底图过渡", () => {
