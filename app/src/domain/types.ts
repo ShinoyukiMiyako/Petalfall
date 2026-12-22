@@ -51,7 +51,7 @@ export const LOADER_KINDS = ["vanilla", "fabric", "quilt", "forge", "neoforge"] 
 export type LoaderKind = (typeof LOADER_KINDS)[number];
 
 export type AccountKind = "microsoft" | "offline" | "authlib";
-export type ResourceKind = "mod" | "modpack" | "resourcepack" | "shader" | "datapack";
+export type ResourceKind = "mod" | "modpack" | "resourcepack" | "shader" | "datapack" | "world";
 export const PLATFORMS = ["modrinth", "curseforge"] as const;
 export type Platform = (typeof PLATFORMS)[number];
 
@@ -128,8 +128,9 @@ export interface Session {
  * 折成旧种类（见 adapt.ts 的 JOURNAL_KIND），读回时按命令认回。
  * world_import：从压缩包或文件夹导入存档；world_copy：复制存档到本实例或别的实例，以及切换版本隔离时把存档复制到新位置。
  * 后端同样记为 backing_up，写进任务日志时分别折成 world_restore、world_backup。
+ * world：安装地图，下载后导入成存档；写进任务日志时折成 world_restore。
  */
-export const TASK_KINDS = ["game", "loader", "mod", "modpack", "java", "resourcepack", "shader", "datapack", "repair", "world_backup", "world_restore", "modpack_export", "instance_move", "instance_clone", "instance_upgrade", "world_import", "world_copy"] as const;
+export const TASK_KINDS = ["game", "loader", "mod", "modpack", "java", "resourcepack", "shader", "datapack", "world", "repair", "world_backup", "world_restore", "modpack_export", "instance_move", "instance_clone", "instance_upgrade", "world_import", "world_copy"] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
 
 /** 任务日志里的任务状态。 */

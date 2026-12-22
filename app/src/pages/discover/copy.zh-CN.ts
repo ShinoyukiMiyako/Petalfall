@@ -15,6 +15,7 @@ export const KIND_LABEL: Readonly<Record<DiscoverKind, string>> = {
   resourcepack: "资源包",
   shader: "光影",
   datapack: "数据包",
+  world: "地图",
 };
 
 /** 类型标签条：点开看一类资源。英文在这里用复数，与类型标的单数不同。 */
@@ -25,6 +26,7 @@ export const KIND_TAB_LABEL: Readonly<Record<DiscoverKind, string>> = {
   resourcepack: "资源包",
   shader: "光影",
   datapack: "数据包",
+  world: "地图",
 };
 
 /** 搜不到时空状态的标题，按类型各写一句。 */
@@ -35,6 +37,7 @@ export const EMPTY_WITH_QUERY: Readonly<Record<DiscoverKind, (query: string) => 
   resourcepack: (query) => `未找到与「${query}」相关的资源包`,
   shader: (query) => `未找到与「${query}」相关的光影`,
   datapack: (query) => `未找到与「${query}」相关的数据包`,
+  world: (query) => `未找到与「${query}」相关的地图`,
 };
 
 /** 没有关键词、只按筛选条件也找不到时的标题。 */
@@ -45,6 +48,7 @@ export const EMPTY_NO_QUERY: Readonly<Record<DiscoverKind, string>> = {
   resourcepack: "暂无符合条件的资源包",
   shader: "暂无符合条件的光影",
   datapack: "暂无符合条件的数据包",
+  world: "暂无符合条件的地图",
 };
 
 /**
@@ -158,6 +162,8 @@ export const SEARCH_COPY = {
   sortLabel: "排序",
   platformRow: "平台",
   platformAll: "全部",
+  /** 这一类资源只有一个平台有：平台那一行不能选，写明是哪个。kind 取标签条上的写法。 */
+  platformOnly: (kind: string, platform: string) => `${kind}仅由 ${platform} 提供`,
   gameVersionRow: "游戏版本",
   gameVersionAny: "不限",
   showSnapshots: "显示快照",

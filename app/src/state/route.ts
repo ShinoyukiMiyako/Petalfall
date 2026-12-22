@@ -17,7 +17,7 @@ export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 export const RESOURCE_HUB_TABS = ["screenshots", "resourcepacks", "shaders"] as const;
 export type ResourceHubTab = (typeof RESOURCE_HUB_TABS)[number];
 
-export type DiscoverKind = "all" | "mod" | "modpack" | "resourcepack" | "shader" | "datapack";
+export type DiscoverKind = "all" | "mod" | "modpack" | "resourcepack" | "shader" | "datapack" | "world";
 
 /** 下载任务页的状态筛选：全部 / 进行中 / 已完成 / 失败与取消。 */
 export type TaskFilter = "all" | "active" | "done" | "failed";

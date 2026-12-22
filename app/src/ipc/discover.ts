@@ -8,11 +8,12 @@ import type { ModLoader, ModVersionInfo, SkipNoteDto } from "./mods";
 export type { DependencyKind, ModDependency, ModVersionInfo, ReleaseChannel } from "./mods";
 
 export type PlatformId = Platform;
-export type ResourceType = "mod" | "modpack" | "resource_pack" | "shader" | "data_pack" | "plugin";
+/** world 是地图：下载后导入成存档，只有 CurseForge 有；搜全部类型时不含它，要单独选。 */
+export type ResourceType = "mod" | "modpack" | "resource_pack" | "shader" | "data_pack" | "plugin" | "world";
 /** 发现页能搜的类型。 */
 export type DiscoverableType = Exclude<ResourceType, "plugin">;
 /** 能作为单个文件装进实例的类型（整合包走 installModpack）。 */
-export type InstallableResourceType = "mod" | "resource_pack" | "shader" | "data_pack";
+export type InstallableResourceType = "mod" | "resource_pack" | "shader" | "data_pack" | "world";
 export type SortField = "relevance" | "downloads" | "follows" | "newest" | "updated";
 /** 某平台没参与本次搜索的原因：只搜了另一个平台 / 没有 CurseForge API key / 该分类在 CurseForge 没有对应。 */
 export type SkipReason = "filtered" | "key_missing" | "category_unmapped";
@@ -201,6 +202,7 @@ export interface ModInstallOutcomeDto {
 }
 
 export interface ResourceInstallOutcomeDto {
+  /** 落盘的文件名；地图是导入后的存档文件夹名，与已有存档重名时带着序号。 */
   file_name: string;
   path: string;
   platform: PlatformId;
@@ -209,7 +211,7 @@ export interface ResourceInstallOutcomeDto {
   world: string | null;
   /** 换下来、已移至回收站的旧文件名；首次安装、没认出旧版本时为空。 */
   replaced: string[];
-  /** 新文件此刻在不在用：资源包看启用列表，光影看是不是当前光影；数据包为 null。 */
+  /** 新文件此刻在不在用：资源包看启用列表，光影看是不是当前光影；数据包与地图为 null。 */
   active: boolean | null;
 }
 
@@ -261,7 +263,7 @@ export const installMod = (
   invoke<ModInstallOutcomeDto>("install_mod", { taskId, gameDir, versionId, platform, projectId, modVersionId, step, asDependency });
 
 /**
- * 长任务：资源包进 resourcepacks/，光影进 shaderpacks/，数据包进 saves/<存档>/datapacks/。Mod 不走这里（报 invalid_argument），用 installMod。
+ * 长任务：资源包进 resourcepacks/，光影进 shaderpacks/，数据包进 saves/<存档>/datapacks/，地图导入成 saves/ 下的新存档。Mod 不走这里（报 invalid_argument），用 installMod。
  * 目录里认得出同一工程的旧版本时换掉它，这时本实例或共用工作目录的实例开着游戏报 instance_busy；只新增时不限制。
  */
 export const installResource = (args: InstallResourceArgs): Promise<ResourceInstallOutcomeDto> =>

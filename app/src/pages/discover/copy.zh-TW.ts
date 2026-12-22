@@ -17,6 +17,7 @@ export const KIND_LABEL = {
   resourcepack: "資源包",
   shader: "光影",
   datapack: "資料包",
+  world: "地圖",
 } satisfies Copy<typeof zh.KIND_LABEL>;
 
 export const KIND_TAB_LABEL = {
@@ -26,6 +27,7 @@ export const KIND_TAB_LABEL = {
   resourcepack: "資源包",
   shader: "光影",
   datapack: "資料包",
+  world: "地圖",
 } satisfies Copy<typeof zh.KIND_TAB_LABEL>;
 
 export const EMPTY_WITH_QUERY = {
@@ -35,6 +37,7 @@ export const EMPTY_WITH_QUERY = {
   resourcepack: (query) => `找不到與「${query}」相關的資源包`,
   shader: (query) => `找不到與「${query}」相關的光影`,
   datapack: (query) => `找不到與「${query}」相關的資料包`,
+  world: (query) => `找不到與「${query}」相關的地圖`,
 } satisfies Copy<typeof zh.EMPTY_WITH_QUERY>;
 
 export const EMPTY_NO_QUERY = {
@@ -44,6 +47,7 @@ export const EMPTY_NO_QUERY = {
   resourcepack: "沒有符合條件的資源包",
   shader: "沒有符合條件的光影",
   datapack: "沒有符合條件的資料包",
+  world: "沒有符合條件的地圖",
 } satisfies Copy<typeof zh.EMPTY_NO_QUERY>;
 
 export const CATEGORY_NAME = {
@@ -151,6 +155,7 @@ export const SEARCH_COPY = {
   sortLabel: "排序",
   platformRow: "平台",
   platformAll: "全部",
+  platformOnly: (kind, platform) => `${kind}僅由 ${platform} 提供`,
   gameVersionRow: "遊戲版本",
   gameVersionAny: "不限",
   showSnapshots: "顯示快照",

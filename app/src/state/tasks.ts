@@ -214,6 +214,7 @@ export const DOWNLOADS_WHEN_RUNNING: Readonly<Record<TaskKind, boolean>> = {
   resourcepack: true,
   shader: true,
   datapack: true,
+  world: true,
   repair: true,
   world_backup: false,
   world_restore: false,
@@ -401,12 +402,12 @@ function touchesSaves(task: Task): boolean {
 }
 
 /**
- * a 与 b 在抢这份存档：存档任务撞上导出整合包（后端只拒勾了存档的导出，这里不拆开导出参数，一律排开）或装数据包，
- * 导出整合包撞上装数据包。两个数据包各写各的，不算。
+ * a 与 b 在抢这份存档：存档任务撞上导出整合包（后端只拒勾了存档的导出，这里不拆开导出参数，一律排开）或装数据包、地图，
+ * 导出整合包撞上装数据包、地图。两个数据包、地图各写各的，不算。
  */
 function savesConflict(a: Task, b: Task): boolean {
-  const dataPack = b.spec.command === "install_resource" && b.spec.args.resourceType === "data_pack";
-  return (dataPack && (touchesSaves(a) || a.spec.command === "export_modpack")) || (touchesSaves(a) && b.spec.command === "export_modpack");
+  const writesSaves = b.spec.command === "install_resource" && (b.spec.args.resourceType === "data_pack" || b.spec.args.resourceType === "world");
+  return (writesSaves && (touchesSaves(a) || a.spec.command === "export_modpack")) || (touchesSaves(a) && b.spec.command === "export_modpack");
 }
 
 /** 复制任务要建的新实例的锁键（小写的 newName）；别的任务为 null。 */

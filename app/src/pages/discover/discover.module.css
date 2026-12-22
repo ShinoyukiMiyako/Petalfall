@@ -252,6 +252,12 @@
   color: var(--sk-text-2);
 }
 
+.filterFixed {
+  font-size: var(--sk-fs-body);
+  line-height: var(--sk-lh-body);
+  color: var(--sk-text);
+}
+
 .filterFoot {
   display: flex;
   justify-content: flex-end;

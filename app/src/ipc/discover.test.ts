@@ -119,6 +119,26 @@ describe("发现 mock", () => {
     expect(keyword.hits.map((h) => h.title)).toEqual(["Iris Shaders", "Complementary Shaders - Reimagined"]);
   });
 
+  it("地图要单独选才搜得到，只发往 CurseForge", async () => {
+    const all = await searchResources({ ...base, limit: 50 });
+    expect(all.hits.filter((h) => h.resource_type === "world")).toEqual([]);
+    const maps = await searchResources({ ...base, resourceTypes: ["world"], platform: null, limit: 50 });
+    expect(maps.hits.map((h) => h.title)).toContain("SkyBlock");
+    for (const hit of maps.hits) expect(hit.sources.map((s) => s.platform), hit.title).toEqual(["curseforge"]);
+    expect(maps.skipped).toEqual([{ platform: "modrinth", reason: "filtered", categories: [] }]);
+  });
+
+  it("装地图导入成新存档，出参给文件夹名；再装一次另起一个名字，不覆盖原来的", async () => {
+    const map = { gameDir: mockGameDir(), versionId: "樱花生存", resourceType: "world", world: null, platform: "curseforge", projectId: "292331", fileVersionId: "6418803" } as const;
+    const before = (await listInstanceContent("樱花生存")).worlds.map((w) => w.dir_name);
+    const first = await installResource({ ...map, taskId: "t-map1" });
+    const second = await installResource({ ...map, taskId: "t-map2" });
+    expect(first).toMatchObject({ resource_type: "world", file_name: "SkyBlock", world: null, replaced: [], active: null });
+    expect(second.file_name).not.toBe("SkyBlock");
+    const after = (await listInstanceContent("樱花生存")).worlds.map((w) => w.dir_name);
+    expect(after.filter((dir) => !before.includes(dir)).sort()).toEqual(["SkyBlock", second.file_name].sort());
+  });
+
   it("选了 CurseForge 没有对应的分类时不搜 CurseForge，记 category_unmapped 并按查询顺序列出这几个键", async () => {
     // 带分类时 CurseForge 只按第一种类型换算：整合包下 optimization 没有对应，lightweight 有
     const modpacks = await searchResources({ ...base, resourceTypes: ["modpack"], categories: ["lightweight", "optimization"] });
@@ -180,7 +200,7 @@ describe("发现 mock", () => {
       { ...base, categories: ["Optimization"] },
       { ...base, categories: ["utility", "a b"] },
       { ...base, gameVersions: [" "] },
-      { ...base, resourceTypes: ["world" as never] },
+      { ...base, resourceTypes: ["save" as never] },
       { ...base, platform: "curse_forge" as never },
       { ...base, sort: "hot" as never },
     ]) {

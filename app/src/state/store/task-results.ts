@@ -566,6 +566,12 @@ export function createTaskResults(store: StoreRuntime) {
       case "resource": {
         const outcome = result as ResourceInstallOutcomeDto;
         invalidateResources(`content:${meta.instanceId}`);
+        // 地图落地后是一个普通存档：落位矩阵不认它装没装，也不等下次启动才生效
+        if (outcome.resource_type === "world") {
+          const imported = TASK_TOAST.mapImported(meta.name, outcome.file_name, meta.instanceId);
+          store.pushToast("success", imported.title, imported.body);
+          return;
+        }
         // 换游戏目录之后才落地的任务，实例不在当前列表里，没有要重查的
         if ((outcome.resource_type === "resource_pack" || outcome.resource_type === "shader") && store.getState().instances.some((i) => i.id === meta.instanceId)) {
           store.instances.packFilesChanged(meta.instanceId);

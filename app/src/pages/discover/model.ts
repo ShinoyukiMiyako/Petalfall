@@ -15,7 +15,7 @@ export const MAX_RESULTS = 480;
 /** 滚到距列表底这么远时预取下一页。 */
 export const PREFETCH_MARGIN_PX = 600;
 
-export const DISCOVER_KINDS: readonly DiscoverKind[] = ["all", "mod", "modpack", "resourcepack", "shader", "datapack"];
+export const DISCOVER_KINDS: readonly DiscoverKind[] = ["all", "mod", "modpack", "resourcepack", "shader", "datapack", "world"];
 
 export const SORT_FIELDS: readonly SortField[] = ["relevance", "downloads", "follows", "newest", "updated"];
 
@@ -28,11 +28,23 @@ const KIND_TYPES: Readonly<Record<DiscoverKind, DiscoverableType[]>> = {
   resourcepack: ["resource_pack"],
   shader: ["shader"],
   datapack: ["data_pack"],
+  world: ["world"],
 };
 
-/** 「全部」对应空数组：后端把空数组当作全部可搜类型。 */
+/** 「全部」对应空数组：后端把空数组当作两个平台都有的那几类，不含地图。 */
 export function resourceTypesOf(kind: DiscoverKind): DiscoverableType[] {
   return KIND_TYPES[kind];
+}
+
+/** 只有一个平台有的类型固定搜那个平台，其余为 null。Modrinth 没有地图。 */
+export function onlyPlatform(kind: DiscoverKind): Platform | null {
+  return kind === "world" ? "curseforge" : null;
+}
+
+/** 这一次搜索生效的平台。玩家在浮层里选的那一项留在筛选里，换回别的类型时照旧生效。 */
+function effectivePlatform(filters: DiscoverFilters): Platform | null {
+  const only = onlyPlatform(filters.kind);
+  return only === null ? filters.platform : only;
 }
 
 /** 后端资源类型到界面资源类别。plugin 不在发现页的搜索范围里，出现即契约被破坏。 */
@@ -48,6 +60,8 @@ export function resourceKindOf(type: ResourceType): ResourceKind {
       return "shader";
     case "data_pack":
       return "datapack";
+    case "world":
+      return "world";
     case "plugin":
       throw new Error("发现页不搜索服务端插件，却收到了 plugin 类型的结果");
   }
@@ -65,7 +79,10 @@ const MODPACK_HOT: readonly CategoryKey[] = ["adventure", "technology", "magic",
 const RESOURCEPACK_HOT: readonly CategoryKey[] = ["vanilla-like", "simplistic", "realistic", "themed", "gui", "fonts", "audio"];
 const SHADER_HOT: readonly CategoryKey[] = ["vanilla-like", "realistic", "semi-realistic", "cartoon", "fantasy", "potato", "screenshot"];
 
-/** 每种类型固定 7 枚热门分类，常驻在搜索框下面；键是 Modrinth 的分类名，CurseForge 的对应由后端换算。 */
+/**
+ * 每种类型固定 7 枚热门分类，常驻在搜索框下面；键是 Modrinth 的分类名，CurseForge 的对应由后端换算。
+ * 地图只在 CurseForge 上有，没有能换算过去的分类：一枚都不列，那一排整个不出现。
+ */
 export const HOT_CATEGORIES: Readonly<Record<DiscoverKind, readonly CategoryChip[]>> = {
   all: chips(COMMON_HOT),
   mod: chips(COMMON_HOT),
@@ -73,6 +90,7 @@ export const HOT_CATEGORIES: Readonly<Record<DiscoverKind, readonly CategoryChip
   modpack: chips(MODPACK_HOT),
   resourcepack: chips(RESOURCEPACK_HOT),
   shader: chips(SHADER_HOT),
+  world: [],
 };
 
 /** 展开后的一组分类，照 Modrinth 标签表的分组：资源包分风格、内容与分辨率，光影分风格、特性与性能档，其余类型只有一组。 */
@@ -109,6 +127,7 @@ export const CATEGORY_GROUPS: Readonly<Record<DiscoverKind, readonly CategoryGro
     { id: "features", categories: chips(["shadows", "reflections", "colored-lighting", "path-tracing", "pbr", "bloom", "atmosphere", "foliage"]) },
     { id: "performance", categories: chips(["potato", "low", "medium", "high", "screenshot"]) },
   ],
+  world: [],
 };
 
 /** 一种类型的全部分类键，按展开后的先后。已选分类按它排序：同一组分类不论点选的先后，搜索参数与说明行都一样。 */
@@ -136,7 +155,7 @@ export function categoryDisplay(key: string): string | null {
   return Object.hasOwn(CATEGORY_NAME, key) ? CATEGORY_NAME[key as CategoryKey] : null;
 }
 
-/** 加载器筛选只对 Mod 与整合包有意义；资源包、光影、数据包不分加载器。 */
+/** 加载器筛选只对 Mod 与整合包有意义；资源包、光影、数据包、地图不分加载器。 */
 export function loaderFilterApplies(kind: DiscoverKind): boolean {
   return kind === "all" || kind === "mod" || kind === "modpack";
 }
@@ -242,10 +261,10 @@ export function clearFilters(filters: DiscoverFilters): DiscoverFilters {
   return clearCategories(resetPopoverFilters(filters));
 }
 
-/** 筛选按钮后缀的条件数：只数浮层里生效的条件。 */
+/** 筛选按钮后缀的条件数：只数浮层里生效的条件。类型自带的平台清不掉，不算一个条件。 */
 export function popoverFilterCount(filters: DiscoverFilters): number {
   let n = 0;
-  if (filters.platform !== null) n++;
+  if (filters.platform !== null && onlyPlatform(filters.kind) === null) n++;
   if (filters.gameVersion !== null) n++;
   if (filters.loader !== null && loaderFilterApplies(filters.kind)) n++;
   return n;
@@ -309,7 +328,7 @@ export function searchArgsOf(filters: DiscoverFilters, query: string, candidates
     query: trimmed === "" ? null : trimmed,
     resourceTypes: resourceTypesOf(filters.kind),
     categories: [...filters.categories],
-    platform: filters.platform,
+    platform: effectivePlatform(filters),
     loaders: searchLoaders(filters, candidates),
     gameVersions: filters.gameVersion === null ? [] : [filters.gameVersion],
     sort: filters.sort,
@@ -335,7 +354,8 @@ export function conditionParts(filters: DiscoverFilters, labels: ConditionLabels
   if (filters.gameVersion !== null) parts.push(filters.gameVersion);
   if (filters.loader !== null && loaderFilterApplies(filters.kind)) parts.push(labels.loaderName[filters.loader]);
   for (const key of filters.categories) parts.push(categoryLabel(filters.kind, key));
-  if (filters.platform !== null) parts.push(labels.platformName[filters.platform]);
+  const platform = effectivePlatform(filters);
+  if (platform !== null) parts.push(labels.platformName[platform]);
   return parts;
 }
 

@@ -30,6 +30,7 @@ import {
   popoverFilterCount,
   projectOrigins,
   resetPopoverFilters,
+  resourceKindOf,
   routeFilters,
   routeOfFilters,
   routeSignature,
@@ -84,11 +85,12 @@ describe("分类显示名", () => {
     expect(["brand-new-tag", "datapack", "Technology", "Armor, Tools, and Weapons", "", "constructor", "__proto__"].map(categoryDisplay)).toEqual([null, null, null, null, null, null, null]);
   });
 
-  it("热门分类与详情标签用同一份中文名，每种类型固定 7 枚", () => {
-    for (const list of Object.values(HOT_CATEGORIES)) {
-      expect(list).toHaveLength(7);
+  it("热门分类与详情标签用同一份中文名，每种类型固定 7 枚；地图没有分类可选", () => {
+    for (const [kind, list] of Object.entries(HOT_CATEGORIES)) {
+      expect(list, kind).toHaveLength(kind === "world" ? 0 : 7);
       for (const c of list) expect(c.label).toBe(categoryDisplay(c.key));
     }
+    expect(CATEGORY_GROUPS.world).toEqual([]);
     expect(HOT_CATEGORIES.mod.map((c) => c.label)).toEqual(["优化", "科技", "魔法", "冒险", "装饰", "实用", "世界生成"]);
     expect(HOT_CATEGORIES.modpack.map((c) => c.label)).toEqual(["冒险", "科技", "魔法", "轻量", "任务", "多人", "优化"]);
     expect(HOT_CATEGORIES.resourcepack.map((c) => c.label)).toEqual(["原版风", "简约", "写实", "主题", "界面", "字体", "音效"]);
@@ -155,6 +157,15 @@ describe("搜索参数", () => {
     expect(shader.platform).toBe("curseforge");
     expect(searchArgsOf({ ...base, kind: "resourcepack" }, "", []).resourceTypes).toEqual(["resource_pack"]);
     expect(searchArgsOf({ ...base, kind: "datapack" }, "", []).resourceTypes).toEqual(["data_pack"]);
+  });
+
+  it("地图固定搜 CurseForge、不带加载器；浮层里选过的平台留着，换回别的类型照旧生效", () => {
+    const f: DiscoverFilters = { ...DEFAULT_FILTERS, kind: "world", platform: "modrinth", loader: "fabric", gameVersion: "1.21.1" };
+    const args = searchArgsOf(f, "", []);
+    expect(args).toMatchObject({ resourceTypes: ["world"], platform: "curseforge", loaders: [], gameVersions: ["1.21.1"] });
+    expect(searchArgsOf({ ...DEFAULT_FILTERS, kind: "world" }, "", []).platform).toBe("curseforge");
+    expect(searchArgsOf({ ...f, kind: "mod" }, "", []).platform).toBe("modrinth");
+    expect(resourceKindOf("world")).toBe("world");
   });
 
   it("展开后列出的每一枚分类单独选中时都能搜：分类键过得了搜索命令的校验，分辨率档 512x+ 也在内", async () => {
@@ -347,6 +358,13 @@ describe("筛选状态的变换", () => {
     expect(popoverFilterCount(f)).toBe(3);
     expect(popoverFilterCount({ ...f, kind: "resourcepack" })).toBe(2);
     expect(popoverFilterCount(DEFAULT_FILTERS)).toBe(0);
+  });
+
+  it("地图自带的平台不算条件，结果说明行照样写出 CurseForge", () => {
+    const f: DiscoverFilters = { ...DEFAULT_FILTERS, kind: "world", platform: "modrinth", gameVersion: "1.21.1" };
+    expect(popoverFilterCount(f)).toBe(1);
+    expect(hasConditions({ ...f, gameVersion: null })).toBe(false);
+    expect(conditionParts(f, LABELS)).toEqual(["1.21.1", "CurseForge"]);
   });
 
   it("结果说明行按「版本 · 加载器 · 分类 · 平台」排列，几个分类各占一段", () => {

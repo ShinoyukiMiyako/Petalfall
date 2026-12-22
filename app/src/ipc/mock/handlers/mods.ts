@@ -335,6 +335,7 @@ function parseMatchType(value: unknown): InstallableResourceType {
     case "resource_pack":
     case "shader":
     case "data_pack":
+    case "world":
       return raw;
     case "modpack":
     case "plugin":
@@ -1412,6 +1413,9 @@ export const handlers: MockHandlers = {
       } else if (type === "data_pack") {
         worldCopies = installedWorldPacks(id, newestFirst(known));
         installed = worldCopies.length === 0 ? null : worldCopies[0];
+      } else if (type === "world") {
+        // 导入后是普通存档，与后端一样认不出来自哪个工程
+        installed = null;
       } else {
         installed = installedPack(id, type, newestFirst(known));
       }

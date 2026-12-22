@@ -40,6 +40,7 @@ export const TASK_KIND_LABEL: Readonly<Record<TaskKind, string>> = {
   resourcepack: "资源包",
   shader: "光影",
   datapack: "数据包",
+  world: "地图",
   repair: "游戏",
   world_backup: "存档",
   world_restore: "存档",
@@ -424,6 +425,8 @@ export const TASK_TOAST = {
   shaderUpdated: (name: string, body: string) => ({ title: `已更新光影 ${name}`, body }),
   datapack: (name: string, body: string) => ({ title: `已安装数据包 ${name}`, body }),
   datapackUpdated: (name: string, body: string) => ({ title: `已更新数据包 ${name}`, body }),
+  /** 地图装好后就是一个普通存档：标题写存档的文件夹名，在存档列表里认得出是哪一个。 */
+  mapImported: (map: string, folder: string, instance: string) => ({ title: `已导入存档「${folder}」`, body: `来自地图 ${map}，已放入「${instance}」` }),
   java: (major: number) => ({ title: `Java ${major} 已就绪`, body: "需要此 Java 的实例将自动使用" }),
   /** 下载完已固定给某个实例（崩溃诊断里的「下载 Java N」）。 */
   javaPinned: (major: number, instance: string) => ({ title: `Java ${major} 已就绪`, body: `「${instance}」将在下次启动时使用` }),

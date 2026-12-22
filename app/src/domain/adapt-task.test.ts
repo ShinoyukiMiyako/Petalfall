@@ -119,6 +119,18 @@ describe("任务的适配：任务日志", () => {
       expect(taskToRecord(taskFromRecord(copied))).toEqual(copied);
     });
 
+    it("安装地图与另存地图写成 world_restore，读回时认回地图；同两条命令上别的资源照旧", () => {
+      const install = { ...base, kind: "world_restore" as const, spec: { command: "install_resource", args: { versionId: "生存", resourceType: "world", world: null } } };
+      const save = { ...base, kind: "world_restore" as const, spec: { command: "save_resource_file", args: { folder: "D:\\地图" } } };
+      const pack = { ...base, kind: "datapack" as const, spec: { command: "install_resource", args: { versionId: "生存", resourceType: "data_pack", world: "w1" } } };
+      for (const record of [install, save]) {
+        expect(taskFromRecord(record).kind).toBe("world");
+        expect(taskToRecord(taskFromRecord(record))).toEqual(record);
+      }
+      expect(taskFromRecord(pack).kind).toBe("datapack");
+      expect(taskToRecord(taskFromRecord(pack))).toEqual(pack);
+    });
+
     it("别的命令不折叠：移动与补全的种类原样往返", () => {
       const move = { ...base, kind: "instance_move" as const, spec: { command: "move_instance", args: { id: "生存", targetDir: "E:\\MC" } } };
       expect(taskFromRecord(move).kind).toBe("instance_move");

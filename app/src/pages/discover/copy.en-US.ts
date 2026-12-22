@@ -25,6 +25,7 @@ export const KIND_LABEL = {
   resourcepack: "Resource pack",
   shader: "Shader pack",
   datapack: "Data pack",
+  world: "Map",
 } satisfies Copy<typeof zh.KIND_LABEL>;
 
 export const KIND_TAB_LABEL = {
@@ -34,6 +35,7 @@ export const KIND_TAB_LABEL = {
   resourcepack: "Resource packs",
   shader: "Shader packs",
   datapack: "Data packs",
+  world: "Maps",
 } satisfies Copy<typeof zh.KIND_TAB_LABEL>;
 
 export const EMPTY_WITH_QUERY = {
@@ -43,6 +45,7 @@ export const EMPTY_WITH_QUERY = {
   resourcepack: (query) => `No resource packs found for “${query}”`,
   shader: (query) => `No shader packs found for “${query}”`,
   datapack: (query) => `No data packs found for “${query}”`,
+  world: (query) => `No maps found for “${query}”`,
 } satisfies Copy<typeof zh.EMPTY_WITH_QUERY>;
 
 export const EMPTY_NO_QUERY = {
@@ -52,6 +55,7 @@ export const EMPTY_NO_QUERY = {
   resourcepack: "No resource packs match these filters",
   shader: "No shader packs match these filters",
   datapack: "No data packs match these filters",
+  world: "No maps match these filters",
 } satisfies Copy<typeof zh.EMPTY_NO_QUERY>;
 
 /** 按 Modrinth 官方的英文分类名，改成句首大写；性能影响三档单看认不出说的是什么，补上 impact。 */
@@ -160,6 +164,7 @@ export const SEARCH_COPY = {
   sortLabel: "Sort by",
   platformRow: "Platform",
   platformAll: "All",
+  platformOnly: (kind, platform) => `${kind} are only available on ${platform}`,
   gameVersionRow: "Game version",
   gameVersionAny: "Any",
   showSnapshots: "Show snapshots",
