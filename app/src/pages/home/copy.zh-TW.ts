@@ -144,7 +144,7 @@ export const HOME_COPY = {
   pinnedError: "無法讀取釘選的伺服器",
   pingError: (reason: string) => `無法測量延遲：${reason}`,
   online: (online: number, max: number) => `線上 ${formatCount(online)}/${formatCount(max)}`,
-  lastOnline: (relative: string, online: number) => `${relative}有 ${formatCount(online)} 人在線上`,
+  lastOnline: (relative: string, online: number) => `${relative} ${`${formatCount(online)} 人在線上`.replaceAll(" ", "\u00a0")}`,
   latency: (ms: number) => `${ms} ms`,
   unreachable: "無法連線",
   pinging: "測速中",

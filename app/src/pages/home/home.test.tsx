@@ -1152,7 +1152,7 @@ describe("主页：固定的服务器", () => {
     });
     expect(text()).toContain("2 个 · 在线人数与延迟");
     expect(text()).toContain("无法连接");
-    expect(text()).toContain("上次 2 小时前在线 1.2 万");
+    expect(text()).toContain("2 小时前 1.2\u00a0万\u00a0人在线");
 
     await openMenu(buttonByLabel("晨星 的更多操作"));
     click(menuItem("取消固定"));
@@ -1462,7 +1462,7 @@ describe("主页：固定的服务器", () => {
     expect(signals()).toEqual(["paused", "paused"]);
     expect(document.querySelectorAll("[data-on]")).toHaveLength(0);
     expect(text()).toContain("127/500 在线");
-    expect(text()).toContain("上次 2 小时前在线 1.2 万");
+    expect(text()).toContain("2 小时前 1.2\u00a0万\u00a0人在线");
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3 * 60_000);
     });

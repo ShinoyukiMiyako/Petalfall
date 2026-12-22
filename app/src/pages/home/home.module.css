@@ -1099,6 +1099,9 @@ button.weekDay:focus-visible {
   line-height: var(--sk-lh-caption);
   color: var(--sk-text-2);
   font-variant-numeric: tabular-nums;
+  /* 只在空格处折行，不把「人在线」拆成两半；一整段比列还宽时才从中间断开 */
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 .onlineDot {

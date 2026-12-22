@@ -152,7 +152,8 @@ export const HOME_COPY = {
   pinnedError: "无法读取固定的服务器",
   pingError: (reason: string) => `无法测量延迟：${reason}`,
   online: (online: number, max: number) => `${formatCount(online)}/${formatCount(max)} 在线`,
-  lastOnline: (relative: string, online: number) => `上次 ${relative}在线 ${formatCount(online)}`,
+  // 人数里的空格都不换行（「1.2 万」自己也带一个）：窄卡上折行只折在时间与人数之间，不把数字单独甩到下一行
+  lastOnline: (relative: string, online: number) => `${relative} ${`${formatCount(online)} 人在线`.replaceAll(" ", "\u00a0")}`,
   latency: (ms: number) => `${ms} ms`,
   unreachable: "无法连接",
   pinging: "测速中",

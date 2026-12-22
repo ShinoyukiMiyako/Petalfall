@@ -154,7 +154,7 @@ export const HOME_COPY = {
   pinnedError: "Couldn't load the pinned servers",
   pingError: (reason: string) => `Couldn't measure latency: ${reason}`,
   online: (online: number, max: number) => `${formatCount(online)}/${formatCount(max)} online`,
-  lastOnline: (relative: string, online: number) => `Last seen ${relative}, ${formatCount(online)} online`,
+  lastOnline: (relative: string, online: number) => `${formatCount(online)}\u00a0online ${relative}`,
   latency: (ms: number) => `${ms} ms`,
   unreachable: "Unreachable",
   pinging: "Pinging…",
