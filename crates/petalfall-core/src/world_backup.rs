@@ -631,8 +631,9 @@ impl Petalfall {
     ) -> Result<std::fs::File> {
         let dir = self.backup_layout().world_dir(source, world);
         let zip = dir.join(file);
+        let root = self.world_backups_root();
         let _world = acquire(&WORLD_LOCKS, &dir, self.cancel_token()).await?;
-        let _root = acquire(&ROOT_LOCKS, &self.world_backups_root(), self.cancel_token()).await?;
+        let _root = acquire(&ROOT_LOCKS, &root, self.cancel_token()).await?;
         check_backup_path(
             &root,
             &dir.join(petalfall_instance::BACKUP_INDEX_FILE),
