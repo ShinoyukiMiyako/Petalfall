@@ -18,6 +18,8 @@ export const SHOTS_COPY = {
   summary: (n, bytes) => `${n} 張 · ${formatBytes(bytes)}`,
   dayCount: (n) => `${n} 張`,
   select: (moment) => `選取 ${moment} 的螢幕截圖`,
+  startSelecting: "選取",
+  finishSelecting: "完成",
   selected: (n) => `已選取 ${n} 張`,
   clearSelection: "取消選取",
   trash: "移至資源回收筒",

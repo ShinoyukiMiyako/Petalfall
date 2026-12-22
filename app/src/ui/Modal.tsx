@@ -124,6 +124,8 @@ export interface ModalProps {
    * 带内边距的主体总是常驻（右内边距已扣掉槽宽），不用传。
    */
   stableGutter?: boolean;
+  /** 标题行右侧、关闭按钮左边的动作，作用于整个弹窗的内容（截图窗口的「选择」）。用 sm 档按钮。 */
+  headActions?: ReactNode;
   /** 不显示右上角关闭按钮（ConfirmDialog 用）。 */
   hideClose?: boolean;
   className?: string;
@@ -176,6 +178,7 @@ function ModalFrame({
   dismissible = true,
   padded = true,
   stableGutter = false,
+  headActions,
   hideClose = false,
   layoutKey,
   motionMode,
@@ -299,6 +302,7 @@ function ModalFrame({
               )}
               {subtitle !== undefined && <ModalSubtitle id={subtitleId} value={subtitle} />}
             </div>
+            {headActions !== undefined && <div className={styles.headActions}>{headActions}</div>}
             {showClose && <IconButton icon="x" label={MODAL_CLOSE_LABEL} tooltip={false} className={styles.close} onClick={onClose} />}
           </motion.div>
         )}

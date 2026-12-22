@@ -18,6 +18,9 @@ export const SHOTS_COPY = {
   summary: (n: number, bytes: number) => `${n} 张 · ${formatBytes(bytes)}`,
   dayCount: (n: number) => `${n} 张`,
   select: (moment: string) => `选择 ${moment} 的截图`,
+  /** 标题行右侧进出多选的按钮。 */
+  startSelecting: "选择",
+  finishSelecting: "完成",
   selected: (n: number) => `已选 ${n} 张`,
   clearSelection: "取消选择",
   trash: "移至回收站",

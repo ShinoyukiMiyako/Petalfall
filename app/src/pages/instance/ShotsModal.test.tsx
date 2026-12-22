@@ -90,7 +90,10 @@ function subtitle(): string {
 }
 
 function button(text: string): HTMLButtonElement {
-  const found = [...dialog().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.getAttribute("aria-label") === text || b.textContent?.trim() === text);
+  // 会换字的按钮把几条文案叠在一格里，看得见的只有标着 data-current 的那条
+  const found = [...dialog().querySelectorAll<HTMLButtonElement>("button")].find(
+    (b) => b.getAttribute("aria-label") === text || b.textContent?.trim() === text || b.querySelector("[data-current]")?.textContent === text,
+  );
   if (found === undefined) throw new Error(`弹窗里没有按钮「${text}」`);
   return found;
 }
@@ -287,6 +290,44 @@ describe("截图窗口：照片展开和返回", () => {
     expect(document.querySelector(`.${styles.flightLayer}`)).toBeNull();
     expect(document.querySelector("[data-shot-in-flight]")).toBeNull();
     expect(focused()).toBe(tiles[0]);
+  });
+});
+
+describe("截图窗口：标题行的「选择」", () => {
+  const selecting = () => dialog().querySelector(`.${styles.gridInner}`)?.hasAttribute("data-selecting");
+
+  it("进多选后一张没选也留在多选里，点图是勾选；「完成」清空勾选并退出，点图又是打开大图", async () => {
+    await openModal({ kind: "grid" });
+    expect(selecting()).toBe(false);
+
+    act(() => button("选择").click());
+    expect(selecting()).toBe(true);
+    expect(dialog().textContent).toContain("已选 0 张");
+    expect(button("移至回收站").disabled).toBe(true);
+
+    const tile = button(`选择 ${momentOf(1)} 的截图`);
+    act(() => tile.click());
+    expect(tile.getAttribute("aria-pressed")).toBe("true");
+    expect(dialog().textContent).toContain("已选 1 张");
+    expect(button("移至回收站").disabled).toBe(false);
+
+    act(() => button("取消选择").click());
+    expect(dialog().textContent).toContain("已选 0 张");
+    expect(selecting()).toBe(true);
+
+    act(() => tile.click());
+    act(() => button("完成").click());
+    expect(selecting()).toBe(false);
+    expect(dialog().textContent).not.toContain("已选");
+    act(() => button(`查看 ${momentOf(1)} 的截图`).click());
+    expect(subtitle()).toMatch(/^2 \/ 3 · /);
+    expect(() => button("选择")).toThrow();
+  });
+
+  it("没有截图时不给「选择」", async () => {
+    shots = [];
+    await openModal({ kind: "grid" });
+    expect(() => button("选择")).toThrow();
   });
 });
 

@@ -20,6 +20,8 @@ export const SHOTS_COPY = {
   summary: (n, bytes) => `${shots(n)} · ${formatBytes(bytes)}`,
   dayCount: (n) => shots(n),
   select: (moment) => `Select the screenshot from ${moment}`,
+  startSelecting: "Select",
+  finishSelecting: "Done",
   selected: (n) => `${n} selected`,
   clearSelection: "Clear selection",
   trash: "Move to Recycle Bin",
