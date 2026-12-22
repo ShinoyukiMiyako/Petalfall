@@ -136,7 +136,7 @@ describe("导入建账与检查", () => {
 
   it("当前版本被撤下：检查报 current_missing，状态里记下架信号与暂停", async () => {
     setMockModpackFault({ kind: "taken_down", target: "current" });
-    expect((await checkModpackUpdate(FO)).kind).toBe("current_missing");
+    expect(await checkModpackUpdate(FO)).toMatchObject({ kind: "current_missing", version_id: "fo-641" });
     const status = await modpackSyncStatus(FO);
     expect([status.delisted?.kind, status.delisted?.version_id, status.paused]).toEqual(["version", "fo-641", "delisted"]);
   });

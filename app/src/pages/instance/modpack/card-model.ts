@@ -213,6 +213,15 @@ export interface CheckState {
   checkedAt: number | null;
 }
 
+/**
+ * 此刻还算数的检查结果：查不到当前版本与检出恶意只说检查时的那一版，换过版本后不能算到现在这一版头上，按没有结果处理；
+ * 没带版本号的不知道说的是哪一版，同样不算。其余结果原样给出。
+ */
+function currentCheck(status: Pick<ModpackSyncStatusDto, "current">, check: ModpackUpdateCheckDto | undefined): ModpackUpdateCheckDto | undefined {
+  if (check === undefined || (check.kind !== "current_missing" && check.kind !== "platform_malware")) return check;
+  return status.current !== null && check.version_id === status.current.version_id ? check : undefined;
+}
+
 /** 一份检查结果在「更新」一行写什么；后端按盘上的记录回报不检查时没有可写的状态。 */
 function fromCheck(check: ModpackUpdateCheckDto): CheckState | null {
   switch (check.kind) {
@@ -235,9 +244,15 @@ function fromCheck(check: ModpackUpdateCheckDto): CheckState | null {
 /**
  * 「更新」一行。on：此刻订阅着检查（跟随级别不是不跟随，或玩家点过「检查更新」）；eligible：实例此刻该不该查（见 checksModpackUpdate）。
  * 订阅着时按检查的资源写，重查期间写正在检查、时刻留着上一次的；不跟随又没点过时写已关闭；此刻不该查（正在更新、损坏）时
- * 写这次会话里已知的结果，没有就不写这一行。
+ * 写这次会话里已知的结果，没有就不写这一行。留着的结果说的是换之前那一版时同样按没有处理（见 currentCheck）。
  */
-export function checkState(on: boolean, eligible: boolean, update: ResourceResult<ModpackUpdateCheckDto>, known: ModpackUpdateCheckDto | undefined): CheckState | null {
+export function checkState(
+  status: Pick<ModpackSyncStatusDto, "current">,
+  on: boolean,
+  eligible: boolean,
+  update: ResourceResult<ModpackUpdateCheckDto>,
+  known: ModpackUpdateCheckDto | undefined,
+): CheckState | null {
   if (on) {
     if (update.status === "loading") return { line: { kind: "checking" }, checkedAt: null };
     if (update.status === "error") {
@@ -245,12 +260,15 @@ export function checkState(on: boolean, eligible: boolean, update: ResourceResul
       const line: CheckLine = networkFailureOf(update.error) !== null ? { kind: "offline" } : { kind: "failed", message: describeError(update.error) };
       return { line, checkedAt: null };
     }
-    const shown = fromCheck(update.data);
+    const own = currentCheck(status, update.data);
+    if (own === undefined) return update.refreshing ? { line: { kind: "checking" }, checkedAt: null } : null;
+    const shown = fromCheck(own);
     if (shown === null) return null;
     return update.refreshing ? { line: { kind: "checking" }, checkedAt: shown.checkedAt } : shown;
   }
   if (eligible) return { line: { kind: "off" }, checkedAt: null };
-  return known === undefined ? null : fromCheck(known);
+  const own = currentCheck(status, known);
+  return own === undefined ? null : fromCheck(own);
 }
 
 export type CheckTone = "accent" | "warn" | "danger";
@@ -353,9 +371,14 @@ export type CardNotice =
   | { kind: "unlisted" }
   | { kind: "other_line"; version: ModpackVersionBriefDto };
 
+/** 当前版本被检出恶意：只认说的就是当前版本的那份检查结果。 */
+function flaggedMalware(status: ModpackSyncStatusDto, check: ModpackUpdateCheckDto | undefined): boolean {
+  return currentCheck(status, check)?.kind === "platform_malware";
+}
+
 /** 当前版本被撤下：检查时整个工程或当前版本已查不到，或状态里记着的下架信号指向整个工程或当前版本。 */
 function takenDown(status: ModpackSyncStatusDto, check: ModpackUpdateCheckDto | undefined): boolean {
-  if (check !== undefined && check.kind === "current_missing") return true;
+  if (currentCheck(status, check)?.kind === "current_missing") return true;
   const signal = status.delisted;
   if (signal === null) return false;
   if (signal.kind === "project") return true;
@@ -368,7 +391,7 @@ function takenDown(status: ModpackSyncStatusDto, check: ModpackUpdateCheckDto | 
  */
 export function cardNotices(status: ModpackSyncStatusDto, inst: Pick<InstanceSummary, "isolated">, check: ModpackUpdateCheckDto | undefined): CardNotice[] {
   const current = status.current;
-  const malware = check !== undefined && check.kind === "platform_malware";
+  const malware = flaggedMalware(status, check);
   const all: (CardNotice | null)[] = [
     status.pending === null ? null : { kind: "unfinished", pending: status.pending },
     malware ? { kind: "platform_malware" } : null,
@@ -403,11 +426,10 @@ export function unfinishedBody(pending: PendingApplyDto): string {
 // ---------------------------------------------------------------- 头图标签
 
 /**
- * 头图上当前版本的警示标签：被平台标记为恶意代码优先于被撤下，都没有为 null。换了版本而重查失败时，check 还是换之前那一版的
- * 结果：恶意要核对版本；撤下只认状态里记着的信号（检查时查不到当前版本就会记下），不看不带版本的 current_missing。
+ * 头图上当前版本的警示标签：被平台标记为恶意代码优先于被撤下，都没有为 null。与卡上的两条红色提示同一口径，
+ * 检查结果说的是换之前那一版时不算。
  */
 export function packAlert(status: ModpackSyncStatusDto, check: ModpackUpdateCheckDto | undefined): "malware" | "taken_down" | null {
-  const current = status.current;
-  if (check !== undefined && check.kind === "platform_malware" && (current === null || check.version_id === current.version_id)) return "malware";
-  return takenDown(status, undefined) ? "taken_down" : null;
+  if (flaggedMalware(status, check)) return "malware";
+  return takenDown(status, check) ? "taken_down" : null;
 }

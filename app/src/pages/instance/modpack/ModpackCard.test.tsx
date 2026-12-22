@@ -601,7 +601,7 @@ describe("Modrinth 整合包卡", () => {
 
   it("当前版本被撤下：危险提示在卡头正下方、常驻保号说明，给微软账户页面的外链；暂停行与检查行不重复原因", async () => {
     ipc.overrides.set("modpack_sync_status", () => status({ paused: "delisted" }));
-    ipc.overrides.set("check_modpack_update", (): ModpackUpdateCheckDto => ({ kind: "current_missing", checked_at_ms: Date.now() - FIVE_MINUTES_MS }));
+    ipc.overrides.set("check_modpack_update", (): ModpackUpdateCheckDto => ({ kind: "current_missing", checked_at_ms: Date.now() - FIVE_MINUTES_MS, version_id: "fo-641" }));
     await mount();
     const strip = notice("taken_down");
     expect(precedes(strip, card().querySelector("dl"))).toBe(true);
@@ -632,11 +632,35 @@ describe("Modrinth 整合包卡", () => {
   it("撤下提示被未完成与关了隔离挤掉时，暂停行与检查行照写原因", async () => {
     const pending: ModpackSyncStatusDto["pending"] = { kind: "update", from: null, to: { version_id: "fo-650", version_number: "6.5.0", name: null, published_at: null }, created_at: 1 };
     ipc.overrides.set("modpack_sync_status", () => status({ paused: "delisted", pending }));
-    ipc.overrides.set("check_modpack_update", (): ModpackUpdateCheckDto => ({ kind: "current_missing", checked_at_ms: Date.now() }));
+    ipc.overrides.set("check_modpack_update", (): ModpackUpdateCheckDto => ({ kind: "current_missing", checked_at_ms: Date.now(), version_id: "fo-641" }));
     await mount(MODRINTH_PACK, { isolated: false });
     expect(noticeKinds()).toEqual(["unfinished", "not_isolated"]);
     expect(statusText()).toBe("在 Modrinth 上未找到当前版本");
     expect(textOf(card().querySelector("[data-follow-paused]"))).toContain(PACK_SOURCE_COPY.pausedDelisted("modrinth"));
+  });
+
+  it.each<[string, string, ModpackUpdateCheckDto]>([
+    ["撤下", "taken_down", { kind: "current_missing", checked_at_ms: 1, version_id: "fo-641" }],
+    ["检出恶意", "platform_malware", { kind: "platform_malware", checked_at_ms: 1, version_id: "fo-641" }],
+  ])("回到上一版已经落地、收尾时失败：留着的还是换之前那一版的检查结果，不把上一版说成%s", async (_label, kind, result) => {
+    let version = "fo-641";
+    ipc.overrides.set("modpack_sync_status", () => status({ current: { version_id: version, version_number: null, name: null, published_at: null } }));
+    ipc.overrides.set("check_modpack_update", () => result);
+    await mount();
+    expect(noticeKinds()).toEqual([kind]);
+
+    ipc.overrides.set("rollback_modpack", () => {
+      version = "fo-630";
+      throw new IpcError("io", "另一个程序正在使用此文件，进程无法访问");
+    });
+    await act(async () => {
+      await launcher.actions.rollbackModpack({ instanceId: ID, packName: "Fabulously Optimized", fromVersion: "6.4.1", toVersion: "6.3.0", backupId: "bk-630", allowUnlisted: true });
+    });
+    await flush();
+    expect(launcher.state.tasks.map((t) => t.status)).toEqual(["failed"]);
+    expect(callsOf(ipc, "check_modpack_update")).toHaveLength(1);
+    expect(noticeKinds()).toEqual([]);
+    expect(statusKind()).toBeUndefined();
   });
 
   it("作者收起与其他线有更新的版本", async () => {

@@ -225,36 +225,47 @@ describe("默认选中与主按钮", () => {
 describe("「更新」状态行", () => {
   const AT = 1_700_000_000_000;
   const checked = modpackUpdateCheckDto({ checked_at_ms: AT });
+  const status = modpackSyncStatusDto();
 
   it("订阅着：读取中写正在检查；有新版本写版本号与时刻；没有写已是最新", () => {
-    expect(checkState(true, true, loading(), undefined)).toEqual({ line: { kind: "checking" }, checkedAt: null });
-    expect(checkState(true, true, ready(checked), undefined)).toEqual({ line: { kind: "newer", version: "6.5.0" }, checkedAt: AT });
-    expect(checkState(true, true, ready(modpackUpdateCheckDto({ newer: null, checked_at_ms: AT })), undefined)).toEqual({ line: { kind: "up_to_date" }, checkedAt: AT });
+    expect(checkState(status, true, true, loading(), undefined)).toEqual({ line: { kind: "checking" }, checkedAt: null });
+    expect(checkState(status, true, true, ready(checked), undefined)).toEqual({ line: { kind: "newer", version: "6.5.0" }, checkedAt: AT });
+    expect(checkState(status, true, true, ready(modpackUpdateCheckDto({ newer: null, checked_at_ms: AT })), undefined)).toEqual({ line: { kind: "up_to_date" }, checkedAt: AT });
   });
 
   it("重查期间写正在检查，时刻留着上一次的", () => {
-    expect(checkState(true, true, ready(checked, true), undefined)).toEqual({ line: { kind: "checking" }, checkedAt: AT });
+    expect(checkState(status, true, true, ready(checked, true), undefined)).toEqual({ line: { kind: "checking" }, checkedAt: AT });
+  });
+
+  it.each<[string, ModpackUpdateCheckDto]>([
+    ["查不到换之前那一版", { kind: "current_missing", checked_at_ms: AT, version_id: "fo-650" }],
+    ["没带版本号的查不到", { kind: "current_missing", checked_at_ms: AT }],
+    ["换之前那一版检出恶意", { kind: "platform_malware", checked_at_ms: AT, version_id: "fo-650" }],
+  ])("换过版本，留着的结果是%s：不写状态，重查期间只写正在检查、不写旧的时刻", (_label, stale) => {
+    expect(checkState(status, true, true, ready(stale), undefined)).toBeNull();
+    expect(checkState(status, true, true, ready(stale, true), undefined)).toEqual({ line: { kind: "checking" }, checkedAt: null });
+    expect(checkState(status, false, false, loading(), stale)).toBeNull();
   });
 
   it("网络层失败写无法连接；别的错误写原文；都不写时刻", () => {
     const offline = new IpcError("mod_platform_failed", "无法连接到 api.modrinth.com", { network: "connect" });
-    expect(checkState(true, true, failed(offline), undefined)).toEqual({ line: { kind: "offline" }, checkedAt: null });
+    expect(checkState(status, true, true, failed(offline), undefined)).toEqual({ line: { kind: "offline" }, checkedAt: null });
     const broken = new IpcError("mod_platform_failed", "Modrinth 返回的版本列表无法解析");
-    expect(checkState(true, true, failed(broken), undefined)).toEqual({ line: { kind: "failed", message: "Modrinth 返回的版本列表无法解析" }, checkedAt: null });
+    expect(checkState(status, true, true, failed(broken), undefined)).toEqual({ line: { kind: "failed", message: "Modrinth 返回的版本列表无法解析" }, checkedAt: null });
   });
 
   it("当前版本查不到写未找到；后端回报不检查时没有这一行", () => {
-    expect(checkState(true, true, ready<ModpackUpdateCheckDto>({ kind: "current_missing", checked_at_ms: AT }), undefined)).toEqual({ line: { kind: "missing" }, checkedAt: AT });
-    expect(checkState(true, true, ready<ModpackUpdateCheckDto>({ kind: "not_checked" }), undefined)).toBeNull();
+    expect(checkState(status, true, true, ready<ModpackUpdateCheckDto>({ kind: "current_missing", checked_at_ms: AT, version_id: "fo-641" }), undefined)).toEqual({ line: { kind: "missing" }, checkedAt: AT });
+    expect(checkState(status, true, true, ready<ModpackUpdateCheckDto>({ kind: "not_checked" }), undefined)).toBeNull();
   });
 
   it("不跟随又没点过「检查更新」：写已关闭，不看已知的结果", () => {
-    expect(checkState(false, true, loading(), checked)).toEqual({ line: { kind: "off" }, checkedAt: null });
+    expect(checkState(status, false, true, loading(), checked)).toEqual({ line: { kind: "off" }, checkedAt: null });
   });
 
   it("此刻不该查（正在更新、损坏）：写这次会话里已知的结果，没有就不写", () => {
-    expect(checkState(false, false, loading(), checked)).toEqual({ line: { kind: "newer", version: "6.5.0" }, checkedAt: AT });
-    expect(checkState(false, false, loading(), undefined)).toBeNull();
+    expect(checkState(status, false, false, loading(), checked)).toEqual({ line: { kind: "newer", version: "6.5.0" }, checkedAt: AT });
+    expect(checkState(status, false, false, loading(), undefined)).toBeNull();
   });
 
   it("各种状态的文字、色调与叠放候选", () => {
@@ -282,11 +293,11 @@ describe("「更新」状态行", () => {
   });
 
   it("检查结果返回 unreachable 或 platform_malware 时的状态推导", () => {
-    expect(checkState(true, true, ready<ModpackUpdateCheckDto>({ kind: "unreachable", checked_at_ms: AT, reason: "key_rejected" }), undefined)).toEqual({
+    expect(checkState(status, true, true, ready<ModpackUpdateCheckDto>({ kind: "unreachable", checked_at_ms: AT, reason: "key_rejected" }), undefined)).toEqual({
       line: { kind: "unreachable", reason: "key_rejected" },
       checkedAt: null,
     });
-    expect(checkState(true, true, ready<ModpackUpdateCheckDto>({ kind: "platform_malware", checked_at_ms: AT, version_id: "5880001" }), undefined)).toEqual({
+    expect(checkState(status, true, true, ready<ModpackUpdateCheckDto>({ kind: "platform_malware", checked_at_ms: AT, version_id: "fo-641" }), undefined)).toEqual({
       line: { kind: "malware" },
       checkedAt: AT,
     });
@@ -369,10 +380,23 @@ describe("提示条", () => {
   });
 
   it("撤下：检查时当前版本查不到，或下架信号指向整个工程或当前版本；指向别的版本不算", () => {
-    expect(kinds(modpackSyncStatusDto(), true, { kind: "current_missing", checked_at_ms: 1 })).toEqual(["taken_down"]);
+    expect(kinds(modpackSyncStatusDto(), true, { kind: "current_missing", checked_at_ms: 1, version_id: CURRENT_ID })).toEqual(["taken_down"]);
     expect(kinds(modpackSyncStatusDto({ delisted: { kind: "version", version_id: CURRENT_ID, seen_at: 1 } }), true, undefined)).toEqual(["taken_down"]);
     expect(kinds(modpackSyncStatusDto({ delisted: { kind: "version", version_id: "fo-630", seen_at: 1 } }), true, undefined)).toEqual([]);
     expect(kinds(modpackSyncStatusDto({ delisted: { kind: "unknown", version_id: CURRENT_ID, seen_at: 1 } }), true, undefined)).toEqual([]);
+  });
+
+  it("回到上一版后，留着的结果还是换之前那一版的：撤下与恶意都不出，没带版本号的也不出；状态里的信号照认", () => {
+    const back = { version_id: "fo-630", version_number: "6.3.0", name: null, published_at: null };
+    const missing: ModpackUpdateCheckDto = { kind: "current_missing", checked_at_ms: 1, version_id: CURRENT_ID };
+    const malware: ModpackUpdateCheckDto = { kind: "platform_malware", checked_at_ms: 1, version_id: CURRENT_ID };
+    const rolledBack = modpackSyncStatusDto({ current: back, delisted: { kind: "version", version_id: CURRENT_ID, seen_at: 1 } });
+    expect(kinds(rolledBack, true, missing)).toEqual([]);
+    expect(kinds(rolledBack, true, malware)).toEqual([]);
+    expect(kinds(modpackSyncStatusDto(), true, { kind: "current_missing", checked_at_ms: 1 })).toEqual([]);
+    expect(kinds(modpackSyncStatusDto({ current: null }), true, malware)).toEqual([]);
+    // 整个工程没了时换到哪一版都一样；旧的恶意结果不算，也不挡住撤下
+    expect(kinds(modpackSyncStatusDto({ current: back, delisted: { kind: "project", version_id: CURRENT_ID, seen_at: 1 } }), true, malware)).toEqual(["taken_down"]);
   });
 
   it("检出恶意排在未完成之后、隔离与撤下之前", () => {
@@ -389,7 +413,7 @@ describe("提示条", () => {
   it("放在卡头下的只有检出恶意与撤下", () => {
     const danger = (status: ModpackSyncStatusDto, isolated: boolean, check: ModpackUpdateCheckDto) => cardNotices(status, { isolated }, check).filter(isDangerNotice).map((n) => n.kind);
     expect(danger(modpackSyncStatusDto({ pending }), true, { kind: "platform_malware", checked_at_ms: 1, version_id: CURRENT_ID })).toEqual(["platform_malware"]);
-    expect(danger(modpackSyncStatusDto({ modified_versions: [CURRENT_ID] }), true, { kind: "current_missing", checked_at_ms: 1 })).toEqual(["taken_down"]);
+    expect(danger(modpackSyncStatusDto({ modified_versions: [CURRENT_ID] }), true, { kind: "current_missing", checked_at_ms: 1, version_id: CURRENT_ID })).toEqual(["taken_down"]);
     expect(danger(modpackSyncStatusDto({ pending }), false, modpackUpdateCheckDto())).toEqual([]);
   });
 
@@ -410,15 +434,17 @@ describe("头图警示标签", () => {
   const malware: ModpackUpdateCheckDto = { kind: "platform_malware", checked_at_ms: 1, version_id: CURRENT_ID };
   const delisted = (kind: "project" | "version", versionId: string) => modpackSyncStatusDto({ delisted: { kind, version_id: versionId, seen_at: 1 } });
 
-  it("撤下凭状态里记着的信号认，没有检查结果也算；恶意优先于撤下", () => {
+  it("撤下凭检查时查不到当前版本或状态里记着的信号认，没有检查结果也算；恶意优先于撤下", () => {
     expect(packAlert(modpackSyncStatusDto(), modpackUpdateCheckDto())).toBeNull();
+    expect(packAlert(modpackSyncStatusDto(), { kind: "current_missing", checked_at_ms: 1, version_id: CURRENT_ID })).toBe("taken_down");
     expect(packAlert(delisted("version", CURRENT_ID), undefined)).toBe("taken_down");
     expect(packAlert(delisted("project", CURRENT_ID), undefined)).toBe("taken_down");
     expect(packAlert(delisted("version", CURRENT_ID), malware)).toBe("malware");
   });
 
   it("换了版本、检查结果还是换之前那一版的：撤下与恶意都不算到现在这一版头上", () => {
-    expect(packAlert(delisted("version", "fo-630"), { kind: "current_missing", checked_at_ms: 1 })).toBeNull();
+    expect(packAlert(delisted("version", "fo-630"), { kind: "current_missing", checked_at_ms: 1, version_id: "fo-630" })).toBeNull();
+    expect(packAlert(modpackSyncStatusDto(), { kind: "current_missing", checked_at_ms: 1 })).toBeNull();
     expect(packAlert(modpackSyncStatusDto(), { ...malware, version_id: "fo-630" })).toBeNull();
   });
 });
