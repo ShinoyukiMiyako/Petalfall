@@ -20,7 +20,7 @@ import { List, ListRow } from "../../ui/ListRow";
 import { Modal } from "../../ui/Modal";
 import { Tag } from "../../ui/Tag";
 import { GLOBAL_PACKS_COPY } from "./copy";
-import { applySelection, lockWithGroup, mountableInstances, sharedWorkdirIds } from "./mount-selection";
+import { applySelection, folderGroupOf, lockWithGroup, mountableInstances, type FolderGroups } from "./mount-selection";
 import styles from "./resources.module.css";
 
 export type MountDialogMode =
@@ -36,10 +36,12 @@ function instanceSubline(inst: InstanceSummary): string {
 export function PackMountModal({
   kind,
   dialog,
+  sharedFolders,
   onClose,
 }: {
   kind: PackKindDto;
   dialog: MountDialogMode;
+  sharedFolders: FolderGroups;
   onClose: () => void;
 }) {
   const copy = GLOBAL_PACKS_COPY.importModal;
@@ -59,12 +61,11 @@ export function PackMountModal({
 
   const candidates = mountableInstances(instances);
   const mounts = dialog.mode === "import" ? [] : dialog.item.instances;
-  const shared = sharedWorkdirIds(instances, mounts);
 
   const initialSelected = (): Set<string> => {
     const initial = mounts.map((m) => m.instance_id);
     if (dialog.mode === "promote") initial.push(dialog.sourceInstance);
-    return applySelection(new Set(initial), initial, true, shared, candidates);
+    return applySelection(new Set(initial), initial, true, sharedFolders, candidates);
   };
 
   const [checked, setChecked] = useState<Set<string>>(initialSelected);
@@ -72,12 +73,11 @@ export function PackMountModal({
 
   const lockedSelf = new Set<string>(runningIds);
   if (dialog.mode === "promote") lockedSelf.add(dialog.sourceInstance);
-  const lockedIds = lockWithGroup(lockedSelf, shared);
-  const runningInShared = [...shared].find((id) => runningIds.has(id));
+  const lockedIds = lockWithGroup(lockedSelf, sharedFolders);
 
   const setSelected = (ids: readonly string[], on: boolean) => {
     const targets = ids.filter((id) => !lockedIds.has(id));
-    setChecked((prev) => applySelection(prev, targets, on, shared, candidates));
+    setChecked((prev) => applySelection(prev, targets, on, sharedFolders, candidates));
   };
   const setAll = (on: boolean) => setSelected(candidates.map((i) => i.id), on);
 
@@ -131,11 +131,13 @@ export function PackMountModal({
   const mountLookup = new Map(mounts.map((m) => [m.instance_id, m]));
 
   const sublineOf = (inst: InstanceSummary): string => {
-    if (!shared.has(inst.id)) return instanceSubline(inst);
+    const group = folderGroupOf(inst.id, sharedFolders);
+    if (group === null) return instanceSubline(inst);
+    const running = group.find((id) => runningIds.has(id));
     const note =
-      runningInShared !== undefined && !runningIds.has(inst.id)
-        ? copy.sharedWorkdirRunning(runningInShared)
-        : copy.sharedWorkdirNote;
+      running !== undefined && !runningIds.has(inst.id)
+        ? copy.sharedFolderRunning(noun, running)
+        : copy.sharedFolderNote(noun);
     return `${instanceSubline(inst)} · ${note}`;
   };
 

@@ -323,6 +323,126 @@ async fn external_import_copies_and_common_workdir_mount_is_indivisible() {
     );
 }
 
+/// 目录联接不要管理员权限，玩家让几个实例共用资源包文件夹时常这样建。
+fn link_dir(link: &Path, target: &Path) {
+    fs::create_dir_all(target).unwrap();
+    #[cfg(windows)]
+    {
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
+/// 隔离实例 a、b 的 resourcepacks 联接到同一个文件夹，c 用自己的；两边都启用了 p.zip，p.zip 已从库外导入并挂载。
+async fn linked_folders(root: &Path) -> (Petalfall, PathBuf) {
+    let pf = setup(root, true);
+    write_version(pf.game_dir(), "c", &vanilla_json("c"));
+    let common = root.join("packs");
+    for id in ["a", "b"] {
+        link_dir(&pf.version_dir(id).join("resourcepacks"), &common);
+        put(
+            &pf.version_dir(id).join("options.txt"),
+            br#"resourcePacks:["vanilla","file/p.zip"]"#,
+        );
+    }
+    let external = root.join("p.zip");
+    put(&external, b"pack");
+    let plan = pf
+        .import_shared_packs(
+            PACK,
+            &[external.display().to_string()],
+            &["a".into(), "b".into(), "c".into()],
+        )
+        .await
+        .unwrap();
+    plan.validate_locations(&pf).await.unwrap();
+    plan.apply(Remove).await.unwrap();
+    (pf, common.join("p.zip"))
+}
+
+fn enabled(pf: &Petalfall, id: &str) -> bool {
+    fs::read_to_string(pf.version_dir(id).join("options.txt"))
+        .unwrap()
+        .contains("p.zip")
+}
+
+#[tokio::test]
+async fn folders_linked_to_one_place_keep_the_pack_until_every_instance_is_unchecked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (pf, shared) = linked_folders(tmp.path()).await;
+    let pool = catalog::pool_root(pf.game_dir()).join("resourcepacks/p.zip");
+    assert_eq!(identify(&shared).unwrap().id, identify(&pool).unwrap().id);
+    // 只有 a 停用了它：文件是同一份，启用与否仍各看各的设置。
+    put(
+        &pf.version_dir("a").join("options.txt"),
+        br#"resourcePacks:["vanilla"]"#,
+    );
+    let list = pf
+        .list_global_packs(PACK, &pf.texture_service())
+        .await
+        .unwrap();
+    assert_eq!(list.shared_folders, [["a", "b"]]);
+    assert_eq!(
+        list.items[0]
+            .instances
+            .iter()
+            .map(|m| (m.instance_id.as_str(), m.active, m.shared_workdir))
+            .collect::<Vec<_>>(),
+        [("a", false, true), ("b", true, true), ("c", false, false)]
+    );
+
+    let plan = pf
+        .set_shared_pack_instances(PACK, "p.zip", &["a".into()])
+        .await
+        .unwrap();
+    assert_eq!(plan.affected_instances().collect::<Vec<_>>(), ["c"]);
+    plan.apply(Remove).await.unwrap();
+    assert!(shared.is_file());
+    assert!(enabled(&pf, "b"));
+    assert!(!pack(&pf, "c", "p.zip").exists());
+
+    let plan = pf
+        .set_shared_pack_instances(PACK, "p.zip", &[])
+        .await
+        .unwrap();
+    assert_eq!(plan.affected_instances().collect::<Vec<_>>(), ["a", "b"]);
+    plan.apply(Remove).await.unwrap();
+    assert!(!shared.exists());
+    assert!(!enabled(&pf, "b"));
+    assert!(pool.is_file());
+}
+
+#[tokio::test]
+async fn removing_from_folders_linked_to_one_place_disposes_once_and_reaches_the_pool() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (pf, shared) = linked_folders(tmp.path()).await;
+    let targets = ["a", "b", "c"].map(|id| GlobalPackTarget {
+        instance_id: id.into(),
+        file_name: "p.zip".into(),
+    });
+    pf.remove_global_pack(PACK, Some("p.zip"), &targets, true)
+        .await
+        .unwrap()
+        .apply(Remove)
+        .await
+        .unwrap();
+    assert!(!shared.exists());
+    assert!(!pack(&pf, "c", "p.zip").exists());
+    assert!(!enabled(&pf, "a") && !enabled(&pf, "b"));
+    assert!(
+        !catalog::pool_root(pf.game_dir())
+            .join("resourcepacks/p.zip")
+            .exists()
+    );
+}
+
 #[tokio::test]
 async fn already_mounted_instances_are_not_affected_by_mounting_elsewhere() {
     let tmp = tempfile::tempdir().unwrap();

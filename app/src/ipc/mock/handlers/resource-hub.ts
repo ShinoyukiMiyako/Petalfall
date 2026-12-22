@@ -238,6 +238,7 @@ function buildCatalog(kind: PackKindDto): GlobalPackCatalogDto {
     total_items: items.length,
     pooled_items: pooledCount,
     total_reclaimable_bytes: totalReclaimable,
+    shared_folders: workingDirs().filter((ids) => ids.length > 1),
   };
 }
 

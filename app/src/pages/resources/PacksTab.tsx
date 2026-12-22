@@ -264,7 +264,14 @@ export function PacksTab({ kind }: { kind: PackKindDto }) {
 
       <AnimatePresence>
         {mountDialog !== null && (
-          <PackMountModal key="mount-modal" kind={kind} dialog={mountDialog} onClose={() => setMountDialog(null)} />
+          <PackMountModal
+            key="mount-modal"
+            kind={kind}
+            dialog={mountDialog}
+            // 目录没读出来时只能打开导入，导入只增不减，不联动也不会误移除
+            sharedFolders={catalog === null ? [] : catalog.shared_folders}
+            onClose={() => setMountDialog(null)}
+          />
         )}
       </AnimatePresence>
       <AnimatePresence>
