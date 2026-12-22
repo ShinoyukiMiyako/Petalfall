@@ -1097,6 +1097,17 @@ describe("主页：固定的服务器", () => {
     expect(callsOf(ipc, "set_pinned_servers")).toEqual([{ servers: [{ name: "", address: "play.example", instance: null }, other] }]);
   });
 
+  it("名称就是地址的服务器：名称框留空，只改地址保存后名称交给后端按新地址补", async () => {
+    pinned = [{ name: "old.example:25570", address: "old.example:25570", instance: "A" }];
+    await mount();
+    const { nameInput, address, save } = await openEditor("old.example:25570");
+    expect([nameInput.value, address.value]).toEqual(["", "old.example:25570"]);
+    typeInto(address, "new.example");
+    click(save);
+    await flush();
+    expect(callsOf(ipc, "set_pinned_servers")).toEqual([{ servers: [{ name: "", address: "new.example", instance: "A" }] }]);
+  });
+
   it("地址被后端拒绝时保留输入，修正后可以重试", async () => {
     pinned = [{ name: "Play", address: "play.example", instance: null }];
     const write = ipc.overrides.get("set_pinned_servers");

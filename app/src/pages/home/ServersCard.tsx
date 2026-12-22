@@ -416,7 +416,9 @@ interface EditServerDialogProps {
 }
 
 function EditServerDialog({ open, server, servers, saving, onSave, onClose }: EditServerDialogProps) {
-  const [name, setName] = useState(server.name);
+  // 固定时名称留空，后端存的名称就是当时的地址。照原样预填的话，只改地址保存会把旧地址当成自定义名称存回去；
+  // 留空交给后端按新地址补
+  const [name, setName] = useState(server.name === server.address ? "" : server.name);
   const [address, setAddress] = useState(server.address);
   const index = servers.findIndex((s) => s.address === server.address);
   const key = addressKey(address);
