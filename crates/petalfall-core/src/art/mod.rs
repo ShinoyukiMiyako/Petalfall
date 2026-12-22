@@ -260,6 +260,11 @@ impl Petalfall {
         TextureService::new(self.data_dir().join("cache"), self.http())
     }
 
+    /// 手动下载的原版材质放在这里。
+    pub(crate) fn downloaded_art_dir(&self) -> PathBuf {
+        disk_cache::download_cache_dir(&self.data_dir().join("cache").join("vanilla-art"))
+    }
+
     /// 让材质服务改用这个门面此刻的 HTTP 客户端。外壳托管的那个材质服务是启动时用门面当时的客户端建的，改代理设置
     /// 重建的只是门面的共享客户端；不换的话远程皮肤、披风与缩略图的下载一直走旧线路，要重启才跟上。
     pub fn refresh_texture_client(&self, textures: &TextureService) {

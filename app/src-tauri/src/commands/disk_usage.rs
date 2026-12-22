@@ -83,7 +83,7 @@ pub struct CleanCacheResultDto {
     pub bytes: u64,
 }
 
-/// 清理后重选材质源，避免继续引用已经移除的下载材质。
+/// 清理后重选材质源：从本机版本抽出来的材质也在缓存里，要重新抽一份。
 #[tauri::command]
 pub async fn clean_launcher_cache(
     app: tauri::AppHandle,
