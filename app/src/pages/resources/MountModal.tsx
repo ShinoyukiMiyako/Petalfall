@@ -70,6 +70,8 @@ export function PackMountModal({
   const [saving, setSaving] = useState(false);
   const rows = initialFirst(candidates, initial, dialog.mode === "promote" ? dialog.sourceInstance : null);
   const checkedRows = rows.filter((inst) => checked.has(inst.id)).length;
+  // 导入与加入共享池不改勾选也有事可做：文件要先进共享池
+  const unchanged = dialog.mode === "manage" && checked.size === initial.size && [...checked].every((id) => initial.has(id));
 
   const lockedSelf = new Set<string>(runningIds);
   if (dialog.mode === "promote") lockedSelf.add(dialog.sourceInstance);
@@ -153,7 +155,7 @@ export function PackMountModal({
           <Button variant="ghost" disabled={saving} onClick={onClose}>
             {copy.cancel}
           </Button>
-          <Button loading={saving} onClick={() => void submit()}>
+          <Button variant="primary" loading={saving} disabledReason={unchanged ? copy.unchangedReason : undefined} onClick={() => void submit()}>
             {confirmLabel}
           </Button>
         </div>

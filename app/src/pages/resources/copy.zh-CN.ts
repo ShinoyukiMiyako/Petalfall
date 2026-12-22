@@ -116,6 +116,7 @@ export const GLOBAL_PACKS_COPY = {
     instancesHeading: "挂载到实例",
     selectAll: "全选",
     selectedCount: (selected: number, total: number) => `已选 ${selected} 个，共 ${total} 个`,
+    unchangedReason: "所选实例未更改",
     selectNone: "全不选",
     noInstances: "当前游戏目录中暂无可用实例，文件将先保存在共享池中。",
     sourceBadge: "来源实例",

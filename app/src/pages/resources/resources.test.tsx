@@ -109,6 +109,7 @@ describe("资源库主页面", () => {
       expect(document.body.textContent).toContain("挂载到实例");
     });
 
+    act(() => document.querySelector<HTMLButtonElement>('[role="dialog"] [role="checkbox"][aria-label="1.20.1-Forge"]')!.click());
     const saveBtn = buttonWithText("保存挂载");
     act(() => {
       saveBtn.click();
@@ -244,7 +245,23 @@ describe("挂载弹窗里共用游戏目录的实例", () => {
     expect(checkedNames()).toEqual(["甲", "乙", "丙", "丁"]);
     click(buttonWithText("全不选"));
     expect(checkedNames()).toEqual(["甲", "乙"]);
-    expect(await submitted("保存挂载", "set_shared_pack_instances")).toEqual(["甲", "乙"].sort());
+    click(box("丙"));
+    expect(await submitted("保存挂载", "set_shared_pack_instances")).toEqual(["甲", "乙", "丙"].sort());
+  });
+
+  it("管理挂载时勾选与打开时一致就不能保存，改动后才可提交", async () => {
+    await openDialog(fourInstances(), [mount("丙", false)]);
+    const save = buttonWithText("保存挂载");
+    expect(save.dataset.variant).toBe("primary");
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    click(save);
+    click(box("丁"));
+    expect(save.getAttribute("aria-disabled")).toBeNull();
+    click(box("丁"));
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    expect(callsOf(ipc, "set_shared_pack_instances")).toHaveLength(0);
+    click(box("丙"));
+    expect(await submitted("保存挂载", "set_shared_pack_instances")).toEqual([]);
   });
 
   it("组里有实例在运行且未挂载时，全选不会带上这一组", async () => {

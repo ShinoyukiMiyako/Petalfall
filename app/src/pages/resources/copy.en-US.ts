@@ -118,6 +118,7 @@ export const GLOBAL_PACKS_COPY = {
     instancesHeading: "Mount to instances",
     selectAll: "Select all",
     selectedCount: (selected: number, total: number) => `${selected}/${total} selected`,
+    unchangedReason: "The selection hasn't changed",
     selectNone: "Clear all",
     noInstances: "No ready instances in this game directory yet. Files will be saved in the shared pool.",
     sourceBadge: "Source",
