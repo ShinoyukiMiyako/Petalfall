@@ -143,11 +143,12 @@ export const NEW_INSTANCE_TEXT = {
   sourceUnsaved: { before: "取自「", after: "」" },
   unknownSource: "已保存默认设置文件（来自数据目录）",
   files: (names: readonly string[]) => `包含文件：${names.join("、")}`,
-  absent: "暂无默认设置，可从已有实例提取保存。",
+  absent: "暂无默认设置",
   noInstancesHint: "当前游戏目录中暂无实例，新建或导入并启动一次游戏后即可提取。",
   noReadyInstancesHint: "现有实例正在安装，完成后即可提取。",
   readFailed: "无法读取默认设置",
-  instanceLabel: "用于提取默认设置的实例",
+  sourceTitle: "来源实例",
+  sourceDesc: "从所选实例提取游戏设置，保存为默认设置或应用到其他实例。",
   noInstancesPlaceholder: "暂无可用实例",
   noInstancesReason: "当前游戏目录中暂无实例",
   noReadyInstancesReason: "现有实例正在安装，完成后才能提取",
@@ -317,8 +318,6 @@ export const PLUGINS_COPY = {
 } as const;
 
 export const LAUNCH_DEFAULTS_COPY = {
-  sync: "同步到已有实例",
-  syncDesc: "将上方所选实例的游戏设置应用到其他实例，也可恢复所选实例的设置。",
   share: "应用到其他实例…",
   restore: "恢复上次覆盖前的设置…",
   window: "默认窗口与全屏",

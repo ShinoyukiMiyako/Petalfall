@@ -309,7 +309,7 @@ function NewInstanceCard() {
   const noInstanceReason = available.length > 0 ? undefined : instances.length === 0 ? NEW_INSTANCE_COPY.noInstancesReason : NEW_INSTANCE_COPY.noReadyInstancesReason;
   const saveLocked = target === undefined ? noInstanceReason : templateBusyReason(target);
 
-  // 清除后「清除」进入不可交互的透明占位层：焦点还在它身上或已落回 body 时，交给同一行的「保存为默认」
+  // 清除后「清除」进入不可交互的透明占位层：焦点还在它身上或已落回 body 时，交给下一行的「保存为默认」
   const saveRef = useRef<HTMLButtonElement>(null);
   const clearSlot = useRef<HTMLSpanElement>(null);
   const hadClear = useRef(present);
@@ -341,7 +341,6 @@ function NewInstanceCard() {
           <Toggle checked={write.value} onChange={write.set} ariaLabel={NEW_INSTANCE_COPY.template} />
         </SettingRow>
         <SettingRow
-          stackOnCompact
           title={NEW_INSTANCE_COPY.manageTitle}
           description={
             <Loadable as="span" view={gate.view} skeleton={<Skeleton shape="text" lines={2} />} className={s.templateStatus} contentClassName={s.templateStatusBody}>
@@ -360,16 +359,7 @@ function NewInstanceCard() {
                   );
                 }
                 if (info === null) throw new Error("加载门放行且未报错时默认设置必定已读到");
-                if (!info.present) {
-                  return (
-                    <>
-                      <span>{NEW_INSTANCE_COPY.absent}</span>
-                      {available.length === 0 && (
-                        <span>{instances.length === 0 ? NEW_INSTANCE_COPY.noInstancesHint : NEW_INSTANCE_COPY.noReadyInstancesHint}</span>
-                      )}
-                    </>
-                  );
-                }
+                if (!info.present) return <span>{NEW_INSTANCE_COPY.absent}</span>;
                 return (
                   <>
                     {info.source_instance === null ? (
@@ -384,18 +374,24 @@ function NewInstanceCard() {
             </Loadable>
           }
         >
-          <div className={s.templateControls}>
-            <span ref={clearSlot} className={s.templateClearSlot} data-hidden={!present || undefined} inert={!present}>
-              <Button size="sm" variant="ghost" loading={busy === "clear"} disabled={busy !== null} focusableWhenDisabled onClick={clear}>
-                {NEW_INSTANCE_COPY.clear}
-              </Button>
-            </span>
+          <span ref={clearSlot} className={s.templateClearSlot} data-hidden={!present || undefined} inert={!present}>
+            <Button size="sm" variant="ghost" loading={busy === "clear"} disabled={busy !== null} focusableWhenDisabled onClick={clear}>
+              {NEW_INSTANCE_COPY.clear}
+            </Button>
+          </span>
+        </SettingRow>
+        <SettingRow
+          stackOnCompact
+          title={NEW_INSTANCE_COPY.sourceTitle}
+          description={available.length > 0 ? NEW_INSTANCE_COPY.sourceDesc : instances.length === 0 ? NEW_INSTANCE_COPY.noInstancesHint : NEW_INSTANCE_COPY.noReadyInstancesHint}
+        >
+          <div className={cx(s.templateControls, s.sourceControls)}>
             <ReasonHost reason={noInstanceReason} className={s.templateSelectHost}>
               <Select<string>
                 className={s.templateSelect}
                 size="sm"
                 listMaxWidth="window"
-                ariaLabel={NEW_INSTANCE_COPY.instanceLabel}
+                ariaLabel={NEW_INSTANCE_COPY.sourceTitle}
                 placeholder={NEW_INSTANCE_COPY.noInstancesPlaceholder}
                 value={targetId}
                 disabled={available.length === 0}
@@ -414,12 +410,10 @@ function NewInstanceCard() {
             >
               {NEW_INSTANCE_COPY.save}
             </Button>
+            {target === undefined
+              ? <Button size="sm" disabledReason={noInstanceReason}>{c.share}</Button>
+              : <SyncSettings key={target.id} inst={target} />}
           </div>
-        </SettingRow>
-        <SettingRow stackOnCompact title={c.sync} description={c.syncDesc}>
-          {target === undefined
-            ? <Button size="sm" disabledReason={noInstanceReason}>{c.share}</Button>
-            : <SyncSettings key={target.id} inst={target} />}
         </SettingRow>
       </div>
     </Card>
@@ -437,6 +431,7 @@ export function ReasonHost({ reason, className, children }: { reason: string | u
   );
 }
 
+/** 「应用到其他实例…」与「恢复上次覆盖前的设置…」：不另包一层，和来源实例的下拉、「保存为默认」排在同一组里一起折行。 */
 function SyncSettings({ inst }: { inst: InstanceSummary }) {
   const ops = useInstanceOps(inst);
   const query = useGameSettingsBackup(inst.status === "broken" ? null : inst.id);
@@ -448,7 +443,7 @@ function SyncSettings({ inst }: { inst: InstanceSummary }) {
   const close = () => setDialog(null);
 
   return (
-    <div className={s.inlineActions}>
+    <>
       <Button size="sm" disabledReason={shareReason} onClick={() => setDialog("share")}>{c.share}</Button>
       <Appear>
         {(backup !== null || query.status === "error") && (
@@ -463,7 +458,7 @@ function SyncSettings({ inst }: { inst: InstanceSummary }) {
           <RestoreSettingsDialog key="restore" inst={inst} backup={backup} lockReason={restoreReason} onClose={close} />
         )}
       </AnimatePresence>
-    </div>
+    </>
   );
 }
 

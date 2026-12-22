@@ -139,11 +139,12 @@ export const NEW_INSTANCE_TEXT = {
   sourceUnsaved: { before: "取自「", after: "」" },
   unknownSource: "已儲存預設設定檔（來自資料目錄）",
   files: (names: readonly string[]) => `包含檔案：${names.join("、")}`,
-  absent: "尚無預設設定，可從既有實例擷取並儲存。",
+  absent: "尚無預設設定",
   noInstancesHint: "目前遊戲目錄中尚無實例，建立或匯入並啟動一次遊戲後即可擷取。",
   noReadyInstancesHint: "既有實例正在安裝，完成後即可擷取。",
   readFailed: "無法讀取預設設定",
-  instanceLabel: "用於擷取預設設定的實例",
+  sourceTitle: "來源實例",
+  sourceDesc: "從所選實例擷取遊戲設定，儲存為預設設定或套用至其他實例。",
   noInstancesPlaceholder: "尚無可用實例",
   noInstancesReason: "目前遊戲目錄中尚無實例",
   noReadyInstancesReason: "既有實例正在安裝，完成後才能擷取",
@@ -302,8 +303,6 @@ export const PLUGINS_COPY = {
 } satisfies Copy<typeof zh.PLUGINS_COPY>;
 
 export const LAUNCH_DEFAULTS_COPY = {
-  sync: "同步至現有實例",
-  syncDesc: "可將上方所選實例的遊戲設定套用至其他實例，或還原所選實例的設定。",
   share: "套用至其他實例…",
   restore: "還原上次覆寫前的設定…",
   window: "預設視窗與全螢幕",

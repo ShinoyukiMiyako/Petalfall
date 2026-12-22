@@ -442,7 +442,7 @@
   min-width: 0;
 }
 
-/* 「清除」、实例下拉与「保存为默认」：包成一组，compact 档折到说明下方时整组靠右排开 */
+/* 下拉与它后面的按钮：包成一组，compact 档折到说明下方时整组靠右排开 */
 .templateControls {
   display: flex;
   align-items: center;
@@ -451,7 +451,12 @@
   min-width: 0;
 }
 
-/* 「清除」常驻占位：无默认设置时透明且带 inert 不可交互，存下或清除时右侧下拉与保存按钮不横移 */
+/* 来源实例的下拉后面跟两三个按钮，一行排不下时按钮折到下一行，不去压窄下拉里的实例名 */
+.sourceControls {
+  flex-wrap: wrap;
+}
+
+/* 「清除」常驻占位：无默认设置时透明且带 inert 不可交互，存下或清除时左侧状态文字的宽度不变、不重新折行 */
 .templateClearSlot {
   display: inline-flex;
   flex: none;

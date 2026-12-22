@@ -181,11 +181,12 @@
   white-space: nowrap;
 }
 
-.slider[data-disabled] {
-  opacity: var(--sk-disabled);
-}
-
+/*
+ * 禁用时只淡化轨道、填充与圆钮，读数与刻度照常：自动分配、跟随全局时滑杆不能拖，读数却正是要看的结果。
+ * 整个命中区一起淡化，不逐个给轨道与圆钮设：圆钮单独半透明时会透出底下的轨道
+ */
 .slider[data-disabled] .control {
+  opacity: var(--sk-disabled);
   cursor: not-allowed;
 }
 
