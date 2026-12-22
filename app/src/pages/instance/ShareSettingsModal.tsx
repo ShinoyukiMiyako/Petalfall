@@ -88,6 +88,10 @@ export function ShareSettingsModal({ inst, lockReason, onClose }: ShareSettingsM
   const keysOnly = parts.length === 1 && parts[0] === "keys";
   const locks = targets.map((t, i) => (busy[i] !== null ? busy[i] : keysOnly && t.keys !== "same" ? keysNote(t.keys) : null));
   const chosen = targets.filter((t, i) => picked.has(t.id) && locks[i] === null).map((t) => t.id);
+  // 不隔离的目标共用一份设置：选中其中一个，没选的那些也一并改到，底栏的个数要算上它们
+  const sharing = useLauncherSelector((s) => targets.map((t) => findInstance(s, t.id)?.isolated === false), shallowArrayEqual);
+  const sharedChosen = targets.some((t, i) => sharing[i] && chosen.includes(t.id));
+  const overwritten = targets.filter((t, i) => chosen.includes(t.id) || (sharedChosen && sharing[i])).length;
   const reflow = useReflow<HTMLDivElement>();
 
   const submitReason =
@@ -102,6 +106,8 @@ export function ShareSettingsModal({ inst, lockReason, onClose }: ShareSettingsM
             : chosen.length === 0
               ? COPY.noneTargetPicked
               : undefined;
+  // 来源没有设置、没有别的实例时没有可选的东西，正文已经写明，底栏不再写「请选择……」
+  const selectable = shown !== null && shown.parts.length > 0 && targets.length > 0;
 
   const submit = async () => {
     setSubmitting(true);
@@ -130,6 +136,7 @@ export function ShareSettingsModal({ inst, lockReason, onClose }: ShareSettingsM
 
   const footer = (
     <>
+      {selectable && <span className={shareStyles.status}>{submitReason === undefined ? COPY.willOverwrite(overwritten) : submitReason}</span>}
       <Button variant="ghost" onClick={onClose}>
         {COPY.cancel}
       </Button>
@@ -252,18 +259,8 @@ function PlanDetails({ source, plan, offParts, onPart, picked, locks, onPick }: 
       </section>
       <section className={styles.block}>
         <SectionTitle level={3}>{COPY.targetsTitle}</SectionTitle>
-        {plan.targets.length === 0 ? (
-          <p className={styles.hint}>{COPY.noTargets}</p>
-        ) : (
-          <List variant="inset">
-            {plan.targets.flatMap((target, i) => {
-              const summary = instances[i];
-              // 实例列表还没刷新到这个实例：等列表刷新后再列出，后端给的目标总在列表里
-              if (summary === undefined) return [];
-              return [<TargetRow key={target.id} target={target} inst={summary} keys={keys} lock={locks[i]} checked={picked.has(target.id)} onToggle={(on) => onPick(target.id, on)} />];
-            })}
-          </List>
-        )}
+        {/* 覆盖前要知道的事写在列表之前：目标一多，列表之后的内容要滚动才看得到 */}
+        {plan.targets.length > 0 && <p className={styles.hint}>{COPY.backupNote}</p>}
         <Appear>
           {source.isolated === false && (
             <p key="hidden" className={styles.hint}>
@@ -276,8 +273,19 @@ function PlanDetails({ source, plan, offParts, onPart, picked, locks, onPick }: 
             </p>
           )}
         </Appear>
+        {plan.targets.length === 0 ? (
+          <p className={styles.hint}>{COPY.noTargets}</p>
+        ) : (
+          <List variant="inset">
+            {plan.targets.flatMap((target, i) => {
+              const summary = instances[i];
+              // 实例列表还没刷新到这个实例：等列表刷新后再列出，后端给的目标总在列表里
+              if (summary === undefined) return [];
+              return [<TargetRow key={target.id} target={target} inst={summary} keys={keys} lock={locks[i]} checked={picked.has(target.id)} onToggle={(on) => onPick(target.id, on)} />];
+            })}
+          </List>
+        )}
       </section>
-      <p className={styles.hint}>{COPY.backupNote}</p>
     </div>
   );
 }

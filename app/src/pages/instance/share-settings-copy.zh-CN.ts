@@ -48,6 +48,8 @@ export const SHARE_SETTINGS_COPY = {
   previewFailedReason: "无法读取游戏设置。请重试后再应用",
   nonePartPicked: "请选择要应用的内容",
   noneTargetPicked: "请选择目标实例",
+  /** 底栏左侧的状态：设置会被改到的实例个数，含与所选实例共用一份设置的那些。 */
+  willOverwrite: (count: number) => `将覆盖 ${count} 个实例`,
   applyError: "无法应用游戏设置",
 
   appliedOne: (source: string, target: string) => `已将「${source}」的游戏设置应用到「${target}」`,
