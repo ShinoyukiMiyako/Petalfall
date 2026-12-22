@@ -156,7 +156,7 @@ export interface ShellApi {
   /**
    * 把认出种类的存档、资源包与光影或数据包放进实例：导航到实例页（已停在那一页就留在原处），由实例页问放进哪个实例。默认放进 into，
    * 没给或它此刻放不了时放进当前路由指着的实例，再没有就放进当前选中的实例，都不行时放进第一个能放的（安装中的不算）；
-   * 一个能放的实例都没有时用通知说明。拖进窗口的文件与导入整合包时选到的文件都经这里。
+   * 停在安装中的实例页、或一个能放的实例都没有时留在原处，用通知说明。拖进窗口的文件与导入整合包时选到的文件都经这里。
    */
   placeLocalFiles(place: PlaceRequest, into?: string): void;
   /** 登记收 .jar 的页面：只拿走 .jar，别的拖放仍归外壳；返回注销函数。 */
@@ -235,6 +235,14 @@ export function ShellProvider({ children }: { children: ReactNode }) {
 }
 
 type NavIntent = "go" | "back" | "forward";
+
+/** 停在的实例此刻放不了文件时的通知标题，按文件种类取。 */
+const PLACE_LOCKED_TITLE: Record<PlaceRequest["kind"], string> = {
+  world: DROP_COPY.worldLocked,
+  packs: DROP_COPY.packsLocked,
+  data_packs: DROP_COPY.dataPacksLocked,
+  mods: DROP_COPY.modsLocked,
+};
 
 /**
  * 同一页换标签或分区（replace）时的落点：页面标出的锚点（标签条、分区导航所在的那一行）已经滚出视口上方时，
@@ -736,10 +744,16 @@ function ShellCore({ children }: { children: ReactNode }) {
     modPlaceTargetsRef.current = modPlaceTargets;
   });
 
+  /** 返回有没有去实例页问放进哪里；没去的已经用通知说明原因。 */
   const placeLocalFiles = useCallback(
-    (place: PlaceRequest, into?: string) => {
+    (place: PlaceRequest, into?: string): boolean => {
       const now = currentEntry(historyRef.current).route;
       const targets = placeTargetsRef.current;
+      // 停在实例页时那个实例一定在列表里，不在能放的之列就是正在安装
+      if (now.page === "instance" && !targets.includes(now.id)) {
+        actions.toast("warning", PLACE_LOCKED_TITLE[place.kind], DROP_COPY.installingReason);
+        return false;
+      }
       const modTargets = modPlaceTargetsRef.current;
       const routed = routeInstanceId(now);
       const preferred = place.kind === "mods" && modTargets.length > 0 ? modTargets : targets;
@@ -759,7 +773,7 @@ function ShellCore({ children }: { children: ReactNode }) {
                     : null;
       if (target === null) {
         actions.toast("warning", DROP_COPY.noInstance.title, DROP_COPY.noInstance.body);
-        return;
+        return false;
       }
       // 换到放完之后能看到结果的标签：资源包与光影在「资源」，Mod 在「Mod」，存档与数据包在概览的存档卡。停在这个实例页时不压历史：
       // 页面接手后会把 place 去掉，压着的话后退一下原地不动
@@ -767,6 +781,7 @@ function ShellCore({ children }: { children: ReactNode }) {
       const next: Route = { page: "instance", id: target, tab, place };
       if (now.page === "instance" && now.id === target) replace(next);
       else go(next);
+      return true;
     },
     [actions, go, replace],
   );
@@ -790,8 +805,8 @@ function ShellCore({ children }: { children: ReactNode }) {
           if (reason === undefined) packs.onDrop(action.place.files.map((file) => file.path));
           else actions.toast("warning", DROP_COPY.packsLocked, reason);
         } else if (action !== null && action.kind === "place") {
-          if (action.place.kind === "world") opened = action.place.file;
-          placeLocalFiles(action.place);
+          // 没去成的已经说明原因，不再说打开了其中一个存档
+          if (placeLocalFiles(action.place) && action.place.kind === "world") opened = action.place.file;
         } else if (action !== null) {
           actions.toast("warning", DROP_COPY.mixedTitle, DROP_COPY.mixedBody(action.groups.map((group) => DROP_COPY.groupName[group])));
         }
