@@ -120,6 +120,20 @@ function workingDirs(): string[][] {
   return shared.length === 0 ? own : [shared, ...own];
 }
 
+function hasPack(kind: PackKindDto, id: string, fileName: string): boolean {
+  const content = mockPackContent(id);
+  const list = kind === "resource_pack" ? content.resource_packs : content.shader_packs;
+  return list.some((p) => p.file_name.toLowerCase() === fileName.toLowerCase());
+}
+
+/** 与后端一致：换成链接只为省空间，所在工作目录有游戏在启动或运行、又已有这个包时留着原来的副本，不算有改动。 */
+function keepsCopyInGame(kind: PackKindDto, id: string, fileName: string): boolean {
+  const dir = workingDirs().find((ids) => ids.includes(id)) ?? [id];
+  const list = instanceHandlers.list_instances({}) as { id: string; activity: string | null }[];
+  const inGame = list.some((i) => dir.includes(i.id) && (i.activity === "launching" || i.activity === "running"));
+  return inGame && dir.every((member) => hasPack(kind, member, fileName));
+}
+
 function listAllShots(): GlobalScreenshotDto[] {
   const out: GlobalScreenshotDto[] = [...sharedRootShots.map((s) => ({ ...s, instance_ids: [...s.instance_ids] }))];
   for (const id of readyInstanceIds()) {
@@ -327,9 +341,11 @@ export const handlers: MockHandlers = {
     const paths = strings(args, "paths");
     const instanceIds = strings(args, "instanceIds");
     if (paths.length === 0) throw new IpcError("invalid_argument", "未选择要导入的文件");
-    for (const id of instanceIds) ensureMockGameClosed(id);
-    for (const p of paths) {
-      const fileName = p.slice(Math.max(p.lastIndexOf("\\"), p.lastIndexOf("/")) + 1);
+    const fileNames = paths.map((p) => p.slice(Math.max(p.lastIndexOf("\\"), p.lastIndexOf("/")) + 1));
+    for (const id of instanceIds) {
+      if (!fileNames.every((name) => keepsCopyInGame(kind, id, name))) ensureMockGameClosed(id);
+    }
+    for (const fileName of fileNames) {
       if (!fileName.toLowerCase().endsWith(".zip")) throw new IpcError("invalid_argument", "只有 zip 文件可以加入共享池");
       const entry: PoolPack = pool[kind].get(fileName) ?? {
         fileName,
@@ -338,6 +354,7 @@ export const handlers: MockHandlers = {
         linkedInstances: new Set(),
       };
       for (const id of instanceIds) {
+        if (keepsCopyInGame(kind, id, fileName)) continue;
         withMockInstance(id, "modifying", () => {
           mountPackIntoInstance(kind, id, fileName, entry.sizeBytes);
           entry.linkedInstances.add(id);
@@ -357,7 +374,9 @@ export const handlers: MockHandlers = {
     const list = kind === "resource_pack" ? content.resource_packs : content.shader_packs;
     const found = list.find((p) => p.file_name === fileName);
     if (found === undefined) throw new IpcError("invalid_argument", `实例 ${sourceInstance} 中不存在 ${fileName}`);
-    const targets = [...new Set([sourceInstance, ...instanceIds])];
+    const targets = [...new Set([sourceInstance, ...instanceIds])].filter(
+      (id) => id === sourceInstance || !keepsCopyInGame(kind, id, fileName),
+    );
     for (const id of targets) ensureMockGameClosed(id);
     const entry: PoolPack = pool[kind].get(fileName) ?? {
       fileName,
@@ -384,14 +403,14 @@ export const handlers: MockHandlers = {
     for (const id of wanted) {
       if (!dirs.some((ids) => ids.includes(id))) throw new IpcError("version_not_installed", `本地未安装版本 ${id}`, { id });
     }
-    const hasPack = (id: string): boolean => {
-      const content = mockPackContent(id);
-      const list = kind === "resource_pack" ? content.resource_packs : content.shader_packs;
-      return list.some((p) => p.file_name.toLowerCase() === poolFileName.toLowerCase());
-    };
+    const has = (id: string): boolean => hasPack(kind, id, poolFileName);
     const changes = dirs
       .map((ids) => ({ ids, keep: ids.some((id) => wanted.includes(id)) }))
-      .filter(({ ids, keep }) => (keep ? !ids.every((id) => hasPack(id) && entry.linkedInstances.has(id)) : ids.some(hasPack)));
+      .filter(({ ids, keep }) =>
+        keep
+          ? !ids.every((id) => has(id) && entry.linkedInstances.has(id)) && !keepsCopyInGame(kind, ids[0], poolFileName)
+          : ids.some(has),
+      );
     // 与后端一致：改动之前先核对全部有改动的实例，已经挂载好、保持勾选的不在内
     for (const { ids } of changes) for (const id of ids) ensureMockGameClosed(id);
     for (const { ids, keep } of changes) {

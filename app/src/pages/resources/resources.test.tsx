@@ -301,6 +301,35 @@ describe("模拟后端的 set_shared_pack_instances", () => {
     expect((await mounted())?.sort()).toEqual(["1.20.1-Forge", "1.21", "1.21.1"]);
   });
 
+  it("运行中的实例持有独立副本，保持勾选时原样留着，不影响给别的实例挂载", async () => {
+    addOwnCopy("1.20.1-Forge", PACK);
+    const game = acquireMockInstance("1.20.1-Forge", "running");
+    await set(["1.20.1-Forge", "1.21"]);
+    expect(await linkedOf(PACK)).toEqual({ "1.20.1-Forge": false, "1.21": true, "1.21.1": true });
+    await expect(set(["1.21"])).rejects.toMatchObject({ code: "instance_busy" });
+    game.release();
+    await set(["1.20.1-Forge", "1.21"]);
+    expect(await linkedOf(PACK)).toEqual({ "1.20.1-Forge": true, "1.21": true, "1.21.1": true });
+  });
+
+  it("加入共享池时，别的运行中实例留着独立副本，来源在运行则拒绝", async () => {
+    addOwnCopy("1.20.1-Forge", "p.zip");
+    addOwnCopy("1.21", "p.zip");
+    addOwnCopy("1.21.1", "p.zip");
+    const promote = (sourceInstance: string) =>
+      mockInvoke<void>("promote_pack_to_shared", {
+        kind: "resource_pack",
+        sourceInstance,
+        fileName: "p.zip",
+        instanceIds: ["1.20.1-Forge", "1.21", "1.21.1"],
+      });
+    const game = acquireMockInstance("1.20.1-Forge", "running");
+    await expect(promote("1.20.1-Forge")).rejects.toMatchObject({ code: "instance_busy" });
+    await promote("1.21");
+    game.release();
+    expect(await linkedOf("p.zip")).toEqual({ "1.20.1-Forge": false, "1.21": true, "1.21.1": true });
+  });
+
   it("取消勾选持有独立副本的实例，副本一并移除", async () => {
     addOwnCopy("1.20.1-Forge", PACK);
     expect(await linkedOf(PACK)).toEqual({ "1.20.1-Forge": false });
