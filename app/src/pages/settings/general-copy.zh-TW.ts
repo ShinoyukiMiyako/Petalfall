@@ -17,7 +17,7 @@ export const saveFailed = (name: string) => `無法儲存「${name}」`;
 export const SECTION_HINT = {
   general: "啟動後行為、語言",
   download: "下載來源與速度",
-  java: "執行環境與自動選擇",
+  java: "執行環境與顯示卡",
   game: "記憶體、隔離與啟動",
   storage: "目錄、備份與空間",
   appearance: "明暗、強調色、動畫",

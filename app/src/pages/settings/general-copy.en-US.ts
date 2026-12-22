@@ -18,7 +18,7 @@ export const saveFailed = (name: string) => `Couldn't save “${name}”`;
 export const SECTION_HINT = {
   general: "Launch and language",
   download: "Sources, speed, proxy",
-  java: "Runtimes, auto-select",
+  java: "Runtimes and graphics",
   game: "Memory and launch",
   storage: "Folders, backups, and disk",
   appearance: "Theme, color, motion",
