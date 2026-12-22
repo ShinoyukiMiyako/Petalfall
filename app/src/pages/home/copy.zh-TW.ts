@@ -38,7 +38,7 @@ export const HOME_COPY = {
   streak: "連續遊玩",
   days: (n: number) => `${n} 天`,
   totalHours: (hours: number) => `${formatCount(hours)} 小時`,
-  totalInstances: (n: number) => `累計 · ${n} 個實例`,
+  totalPlayed: "累計遊玩",
 
   // ---- 继续游玩
   continueTag: "繼續遊玩",

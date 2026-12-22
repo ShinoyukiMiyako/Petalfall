@@ -199,13 +199,13 @@ export function barValue(minutes: number): string {
   return tenth === 0 ? `${whole}h` : `${whole}.${tenth}h`;
 }
 
-/** 全部实例的累计时长（整小时）与实例数；新建、导入中的占位项不算。有实例的游玩记录读不出时加不出总数，hours 为 null。 */
-export function totalPlaytime(instances: readonly InstanceSummary[]): { hours: number | null; count: number } {
-  const real = instances.filter((i) => !i.placeholder);
+/** 全部实例的累计时长（整小时）；新建、导入中的占位项不算。有实例的游玩记录读不出时加不出总数，为 null。 */
+export function totalPlaytime(instances: readonly InstanceSummary[]): number | null {
   let minutes = 0;
-  for (const inst of real) {
-    if (inst.playtimeMin === null) return { hours: null, count: real.length };
+  for (const inst of instances) {
+    if (inst.placeholder) continue;
+    if (inst.playtimeMin === null) return null;
     minutes += inst.playtimeMin;
   }
-  return { hours: Math.round(minutes / 60), count: real.length };
+  return Math.round(minutes / 60);
 }

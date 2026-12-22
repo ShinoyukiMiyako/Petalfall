@@ -609,14 +609,13 @@ describe("要按实例列表算的统计与当日实例等列表读完", () => {
     await mount();
     expect(launcher.state.status.instances.kind).toBe("loading");
     expect(greetCard().textContent).toContain("1 小时 35 分钟");
-    expect(greetCard().textContent).not.toContain("个实例");
+    expect(greetCard().textContent).not.toContain("累计游玩");
     expect(dayDetail().textContent).toContain("1 小时 35 分钟");
     expect(dayDetail().textContent).not.toContain("已被删除");
     expect(dayDetail().querySelectorAll(`[aria-hidden="true"] .${s.dayList} > li`)).toHaveLength(1);
 
     await release();
-    expect(greetCard().textContent).toContain("41 小时");
-    expect(greetCard().textContent).toContain("累计 · 1 个实例");
+    expect(greetCard().textContent).toContain("41 小时累计游玩");
     expect(dayLinks()).toEqual(["打开「生存」"]);
     expect(dayDetail().querySelector('[aria-label="打开「生存」"]')?.closest('[style*="opacity: 0"]')).not.toBeNull();
   });
@@ -671,8 +670,7 @@ describe("要按实例列表算的统计与当日实例等列表读完", () => {
 
     retry.resolve(instances);
     await flush();
-    expect(greetCard().textContent).toContain("41 小时");
-    expect(greetCard().textContent).toContain("累计 · 1 个实例");
+    expect(greetCard().textContent).toContain("41 小时累计游玩");
     expect(dayLinks()).toEqual(["打开「生存」"]);
   });
 });
