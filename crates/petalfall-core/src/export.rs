@@ -291,7 +291,8 @@ impl ModpackExportTarget {
 /// 删掉 `destination` 旁边上次没写完的导出临时文件，返回删掉的个数。
 ///
 /// 写包时进程没了，收尾代码跑不到，只能下次启动按任务日志里的落点来收：存档导出是 `<落点>.part`，整合包
-/// 导出是 `<文件名>.<8 位十六进制>.part.mrpack`。别的文件一概不碰；目录已经不在等于没有残留，删不掉只记日志。
+/// 导出是 `<文件名>.<8 位十六进制>.part.mrpack`，存档备份导出是 `.petalfall-<16 位小写十六进制>.part`（名字里
+/// 没有落点，同一文件夹里的都收）。别的文件一概不碰；目录已经不在等于没有残留，删不掉只记日志。
 pub async fn discard_export_leftovers(destination: &Path) -> usize {
     let (Some(parent), Some(name), Some(stem)) = (
         destination.parent(),
@@ -334,6 +335,18 @@ pub async fn discard_export_leftovers(destination: &Path) -> usize {
 
 fn is_export_leftover(file: &str, destination_name: &str, destination_stem: &str) -> bool {
     if file.strip_suffix(".part") == Some(destination_name) {
+        return true;
+    }
+    if file
+        .strip_prefix(".petalfall-")
+        .and_then(|rest| rest.strip_suffix(".part"))
+        .is_some_and(|random| {
+            random.len() == 16
+                && random
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
+    {
         return true;
     }
     file.strip_prefix(destination_stem)

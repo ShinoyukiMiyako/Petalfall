@@ -233,10 +233,22 @@ function renamedTask(task: Task, from: string, to: string): Task {
   const retargeted =
     task.spec.command === COPY_WORLDS_COMMAND && task.spec.args.target === from
       ? { ...task, detail: TASK_TEXT.renamedDetail(task.detail, from, to), spec: { ...task.spec, args: { ...task.spec.args, target: to } } }
-      : task;
+      : recoversFrom(task, from)
+        ? { ...task, spec: { ...task.spec, args: { ...task.spec.args, source: { scope: "instance", id: to } satisfies instancesIpc.WorldSourceDto } } }
+        : task;
   if (retargeted.instanceId !== from) return retargeted;
   const title = renamedTitle(retargeted, to);
   return { ...retargeted, instanceId: to, title, detail: TASK_TEXT.renamedDetail(retargeted.detail, from, to), spec: { ...retargeted.spec, args: renamedArgs(retargeted.spec, from, to) } };
+}
+
+/**
+ * 任务是不是从这个实例的备份里找回存档：任务挂在恢复到的那个实例上，来源另写在 source 里，来源改名后备份挪到了新名字下。
+ * 来源 id 取自备份文件夹名，大小写可能与实例不同。
+ */
+function recoversFrom({ spec }: Task, instanceId: string): boolean {
+  if (spec.command !== "restore_world_backup" || spec.args.source === undefined) return false;
+  const source = spec.args.source as instancesIpc.WorldSourceDto;
+  return source.scope === "instance" && source.id.toLowerCase() === instanceId.toLowerCase();
 }
 
 /** 挂在改名实例上的任务的命令参数。备份随实例改名挪到新名字下：导出备份的来源跟着换，否则重试时在旧名字下找不到那一份。 */

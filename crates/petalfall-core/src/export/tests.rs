@@ -734,7 +734,7 @@ async fn discarding_removes_only_the_part_file() {
     assert_eq!(std::fs::read(target.destination()).unwrap(), b"keep");
 }
 
-/// 写包时进程没了，临时文件留在用户选的目录里。只收这两种命名，别的文件一概不碰。
+/// 写包时进程没了，临时文件留在用户选的目录里。存档与整合包的按落点的文件名认，别的文件一概不碰。
 #[tokio::test]
 async fn leftovers_of_an_interrupted_export_are_removed() {
     let tmp = tempfile::tempdir().unwrap();
@@ -772,6 +772,47 @@ async fn leftovers_of_an_interrupted_export_are_removed() {
             "樱花 2.0.0.0a1b2c3d.part.mrpack",
         ]
     );
+}
+
+/// 存档备份导出的临时文件名里没有落点，靠固定格式认：差一位、大写、前后多出字样的，以及子文件夹里的都不删。
+#[tokio::test]
+async fn leftovers_of_an_interrupted_backup_export_are_matched_exactly() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let kept = [
+        ".petalfall-0123456789abcde.part",
+        ".petalfall-0123456789abcdef.part.zip",
+        ".petalfall-0123456789abcdef0.part",
+        ".petalfall-0123456789abcdeg.part",
+        ".petalfall-FEDCBA9876543210.part",
+        ".petalfall-write-probe",
+        "0.petalfall-0123456789abcdef.part",
+        "w.zip",
+    ];
+    for name in kept {
+        std::fs::write(dir.join(name), b"x").unwrap();
+    }
+    for name in [
+        ".petalfall-0123456789abcdef.part",
+        ".petalfall-00000000000000a1.part",
+    ] {
+        std::fs::write(dir.join(name), b"x").unwrap();
+    }
+    let nested = dir.join("sub").join(".petalfall-0123456789abcdef.part");
+    std::fs::create_dir(dir.join("sub")).unwrap();
+    std::fs::write(&nested, b"x").unwrap();
+
+    assert_eq!(discard_export_leftovers(&dir.join("w.zip")).await, 2);
+
+    let mut left: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap())
+        .filter(|e| e.file_type().unwrap().is_file())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    assert_eq!(left, kept);
+    assert!(nested.exists());
 }
 
 #[tokio::test]

@@ -130,8 +130,8 @@ pub async fn save_task_journal(
     Ok(())
 }
 
-/// 删掉 `dest` 旁边上次没写完的导出临时文件。只收导出的命名（`<dest>.part`、`<文件名>.<8 位十六进制>.part.mrpack`），
-/// 别的文件不碰；目录已经不在、没有残留都算成功。`dest` 不是绝对路径时报 `invalid_argument`。
+/// 删掉 `dest` 旁边上次没写完的导出临时文件。只收导出的命名（`<dest>.part`、`<文件名>.<8 位十六进制>.part.mrpack`、
+/// `.petalfall-<16 位十六进制>.part`），别的文件不碰；目录已经不在、没有残留都算成功。`dest` 不是绝对路径时报 `invalid_argument`。
 #[tauri::command]
 pub async fn discard_export_leftovers(dest: String) -> Result<(), CommandError> {
     let path = Path::new(&dest);
