@@ -1171,9 +1171,10 @@
 
 /* ---------------------------------------------------------------- 日志与历史 */
 
+/* 日志一行动辄上百个字符，变更历史一条只有两三行短字：多出来的宽度给日志 */
 .logsGrid {
   display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
+  grid-template-columns: minmax(0, 2.2fr) minmax(300px, 1fr);
   gap: var(--sk-gap);
   align-items: stretch;
 }

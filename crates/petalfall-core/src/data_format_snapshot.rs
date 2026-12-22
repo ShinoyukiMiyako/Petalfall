@@ -835,6 +835,7 @@ fn config_samples() -> Vec<PetalfallConfig> {
                 cover_background: pick(&COVER_STYLES, i),
                 performance_mode: true,
                 ui_scale: pick(&UI_SCALES, i),
+                log_wrap: true,
             },
             sidebar_pins: vec![INSTANCE_ID.into(), "樱花生存".into()],
             after_launch: pick(&AFTER_LAUNCHES, i),

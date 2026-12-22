@@ -13,6 +13,7 @@ export interface AppearanceDto {
   cover_background: CoverStyle;
   performance_mode: boolean;
   ui_scale: UiScale;
+  log_wrap: boolean;
 }
 
 /** 只写出要改的字段；未出现的字段保持后端现值。 */

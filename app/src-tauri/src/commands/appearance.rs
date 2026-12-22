@@ -1,7 +1,7 @@
 //! 外观偏好：前端首帧渲染前读取，切换时写回配置。
 //!
 //! 出入参都是 `{ mode, accent, petals, panorama, cover_background, reduce_motion, performance_mode,
-//! ui_scale }`（snake_case），取值见 petalfall-core 的 appearance 模块。
+//! ui_scale, log_wrap }`（snake_case），取值见 petalfall-core 的 appearance 模块。
 
 use petalfall_core::{Appearance, AppearancePatch, UiScale};
 use serde::Deserialize;
@@ -116,7 +116,8 @@ mod tests {
                 "cover_background": "texture",
                 "reduce_motion": false,
                 "performance_mode": false,
-                "ui_scale": "100"
+                "ui_scale": "100",
+                "log_wrap": false
             })
         );
 
@@ -161,6 +162,8 @@ mod tests {
             (json!({ "ui_scale": 125 }), "125"),
             (json!({ "ui_scale": null }), "ui_scale"),
             (json!({ "performance_mode": null }), "performance_mode"),
+            (json!({ "log_wrap": null }), "log_wrap"),
+            (json!({ "log_wrap": "on" }), "boolean"),
             (json!({ "uiScale": "125" }), "uiScale"),
             (json!({ "performanceMode": true }), "performanceMode"),
             (json!(["night", null, null, null, null, null]), "必须是对象"),

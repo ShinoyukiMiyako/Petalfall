@@ -4,6 +4,7 @@
     "appearance": {
       "accent": "sakura",
       "cover_background": "art",
+      "log_wrap": true,
       "mode": "day",
       "panorama": true,
       "performance_mode": true,
@@ -120,6 +121,7 @@
     "appearance": {
       "accent": "amethyst",
       "cover_background": "texture",
+      "log_wrap": true,
       "mode": "night",
       "panorama": true,
       "performance_mode": true,
@@ -236,6 +238,7 @@
     "appearance": {
       "accent": "moss",
       "cover_background": "art",
+      "log_wrap": true,
       "mode": "system",
       "panorama": true,
       "performance_mode": true,
@@ -352,6 +355,7 @@
     "appearance": {
       "accent": "sakura",
       "cover_background": "texture",
+      "log_wrap": true,
       "mode": "day",
       "panorama": true,
       "performance_mode": true,
@@ -468,6 +472,7 @@
     "appearance": {
       "accent": "amethyst",
       "cover_background": "art",
+      "log_wrap": true,
       "mode": "night",
       "panorama": true,
       "performance_mode": true,

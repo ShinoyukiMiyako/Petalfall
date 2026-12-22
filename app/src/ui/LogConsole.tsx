@@ -2,7 +2,8 @@
 //
 // 贴底：距底不足 28px 视为贴底，新行进来自动滚到底；用户上翻后停止跟随，出现「跳到最新」，点它或按 End（含 Ctrl+End）平滑滚回底部，按 Home（含 Ctrl+Home）平滑滚到顶。
 // 上翻阅读时内容只在两头变（尾部追加、头部截掉、顶上出现省略说明）：头部变化按高度找补滚动位置，正在读的行不被推走。
-// 换行：默认不换行，行高固定、横向滚动；开启自动换行后按内容折行并逐行测量，此时只渲染最近 2000 行。
+// 换行：不换行时行高固定、横向滚动，右边还有正文时右缘渐隐；自动换行时按内容折行并逐行测量，此时只渲染最近 2000 行。
+// 开没开由页面经 wrap 给，头部的开关经 onWrapChange 传回。
 // 虚拟化常驻开启：游戏日志动辄几千行，不能全部挂进文档。
 // 读屏：日志区 aria-live="off"（刷屏会淹没读屏），另设一个视觉隐藏的礼貌播报区，每 5 秒至多报一次新增错误数。
 // 级别同时以文字（INFO / WARN / ERROR）、颜色、左边框三种方式区分。
@@ -61,7 +62,7 @@ export const LOG_LEVEL_FILTER_LABEL: Readonly<Record<LogLevelFilter, string>> = 
 export const LOG_SOURCE_FILTER_LABEL: Readonly<Record<LogSourceFilter, string>> = LOG_COPY.source;
 
 const LEVEL_TEXT = { info: "INFO", warn: "WARN", error: "ERROR" } as const satisfies Readonly<Record<LogLevel, string>>;
-const SOURCE_TEXT = { launcher: LOG_COPY.source.launcher, game: "Game" } as const satisfies Readonly<Record<LogSource, string>>;
+const SOURCE_TEXT: Readonly<Record<LogSource, string>> = LOG_COPY.source;
 
 /** 不换行时的固定行高：18 行高 + 上下各 2 内边距。 */
 export const LOG_ROW_HEIGHT = 22;
@@ -73,8 +74,8 @@ export const WRAP_RENDER_LIMIT = 2000;
 export const ERROR_ANNOUNCE_INTERVAL_MS = 5000;
 const LIST_PADDING_TOP = 8;
 const LIST_PADDING_BOTTOM = 14;
-/** 当前一处离视口左右边缘不到这么近就算没露全，横向滚到它居中。 */
-const MATCH_EDGE = 32;
+/** 当前一处离视口左右边缘不到这么近就算没露全，横向滚到它居中。右缘的滚动条槽与渐隐共 42px，要整个让开。 */
+const MATCH_EDGE = 48;
 /**
  * 查找计数槽按这么大的计数预留宽度。日志至多 5000 行，但一行里可以有好几处，单个字母常能查出上万处；
  * 更大的计数极少见，出现时槽照内容变宽。
@@ -345,6 +346,9 @@ export interface LogConsoleProps {
   live: boolean;
   /** 正在显示的是哪一份日志：换了一份（日志页换了对局）就回到底部重新贴底跟随，不停在上一份的滚动位置上。 */
   viewKey?: string;
+  /** 自动换行开没开，由页面持有并记住。 */
+  wrap: boolean;
+  onWrapChange: (wrap: boolean) => void;
   level: LogLevelFilter;
   source: LogSourceFilter;
   /** 两组小号分段控件（级别、来源），由页面放入。 */
@@ -377,6 +381,8 @@ export function LogConsole({
   dropped,
   live,
   viewKey,
+  wrap,
+  onWrapChange,
   level,
   source,
   filters,
@@ -395,7 +401,6 @@ export function LogConsole({
   if (!Number.isInteger(dropped) || dropped < 0) throw new Error(`LogConsole 的 dropped 必须是非负整数，收到 ${dropped}`);
   // 没有文件夹入口时原因无处显示，多半是调用方接错了属性，不让它悄悄失效
   if (openFolderDisabledReason !== undefined && onOpenFolder === undefined) throw new Error("LogConsole 的 openFolderDisabledReason 要与 onOpenFolder 一起给");
-  const [wrap, setWrap] = useState(false);
   const [stuck, setStuck] = useState(true);
   const stuckRef = useRef(true);
   // 「跳到最新」的补间途中：途经的位置不算用户上翻，补间写到底之后再按实际位置判断
@@ -799,7 +804,7 @@ export function LogConsole({
               {onOpenFolder !== undefined && (
                 <IconButton icon="folder" label={LOG_COPY.openFolder} size="sm" disabledReason={openFolderDisabledReason} onClick={onOpenFolder} />
               )}
-              <IconButton icon="list" label={LOG_COPY.wrap} size="sm" pressed={wrap} onClick={() => setWrap((w) => !w)} />
+              <IconButton icon="text-wrap" label={LOG_COPY.wrap} size="sm" pressed={wrap} onClick={() => onWrapChange(!wrap)} />
             </>
           }
         />

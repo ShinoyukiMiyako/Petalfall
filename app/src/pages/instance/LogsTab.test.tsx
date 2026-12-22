@@ -312,6 +312,38 @@ describe("日志控制台：导出诊断包", () => {
   });
 });
 
+describe("日志控制台：记住自动换行", () => {
+  const pressed = () => button("自动换行").getAttribute("aria-pressed");
+
+  it("点开后写进外观偏好，离开日志页再回来仍是换行；再点一次写回不换行", async () => {
+    await open();
+    expect(pressed()).toBe("false");
+    click(button("自动换行"));
+    await flush();
+    expect(pressed()).toBe("true");
+    act(() => nav.go({ page: "home" }));
+    await flush();
+    act(() => nav.go({ page: "instance", id: ID, tab: "logs" }));
+    await flush();
+    expect(pressed()).toBe("true");
+    click(button("自动换行"));
+    await flush();
+    expect(pressed()).toBe("false");
+    expect(callsOf(ipc, "set_appearance")).toEqual([{ patch: { log_wrap: true } }, { patch: { log_wrap: false } }]);
+  });
+
+  it("没存住：按钮退回原样，并提示原因", async () => {
+    ipc.overrides.set("set_appearance", () => {
+      throw new IpcError("io", "磁盘空间不足");
+    });
+    await open();
+    click(button("自动换行"));
+    await flush();
+    expect(pressed()).toBe("false");
+    expect(launcher.state.toasts.map((t) => [t.tone, t.title])).toContainEqual(["error", "无法保存「自动换行」"]);
+  });
+});
+
 describe("日志控制台：会话结束与留底的交接", () => {
   /** 启动这一局并推一行输出，交回会话 id。 */
   async function playAndExit(): Promise<string> {
@@ -321,9 +353,8 @@ describe("日志控制台：会话结束与留底的交接", () => {
     return sessionId;
   }
 
-  it("正常退出：一离开实时就去读留底；停留期满会话清空、留底还没回来时接着画这一局，控制台不重挂、换行开关不复位", async () => {
+  it("正常退出：一离开实时就去读留底；停留期满会话清空、留底还没回来时接着画这一局，控制台不重挂", async () => {
     await open();
-    click(button("自动换行"));
     const area = logArea();
     if (area === null) throw new Error("控制台没有画出来");
     const sessionId = await playAndExit();
@@ -345,7 +376,6 @@ describe("日志控制台：会话结束与留底的交接", () => {
     await flush();
     expect(logArea()).toBe(area);
     expect(textOf(consoleCard())).toContain("最近一次启动 · ");
-    expect(button("自动换行").getAttribute("aria-pressed")).toBe("true");
   });
 
   // jsdom 不做布局，控制台的虚拟列表画不出行：按级别筛选上的计数核对画的是哪一份日志

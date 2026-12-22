@@ -1,5 +1,5 @@
 //! 外观偏好：明暗（日樱 / 夜樱 / 跟随系统）、强调色、花瓣、樱花林全景背景、实例卡面的默认背景、
-//! 减少动画、性能模式与界面缩放。
+//! 减少动画、性能模式、界面缩放与启动日志的自动换行。
 //!
 //! 偏好跟随本机而非账户，写在全局配置 `appearance` 段里随数据目录走：重装 WebView2、清浏览器
 //! 存储都不会丢。前端在首帧渲染前读它，把明暗与强调色写到根元素上，窗口显示时就是最终外观。
@@ -112,6 +112,8 @@ pub struct Appearance {
     pub performance_mode: bool,
     /// 界面缩放。
     pub ui_scale: UiScale,
+    /// 启动日志是否自动换行。在日志控制台的头部开关，对所有实例生效。
+    pub log_wrap: bool,
 }
 
 impl Default for Appearance {
@@ -125,6 +127,7 @@ impl Default for Appearance {
             cover_background: CoverStyle::Texture,
             performance_mode: false,
             ui_scale: UiScale::P100,
+            log_wrap: false,
         }
     }
 }
@@ -143,6 +146,7 @@ pub struct AppearancePatch {
     pub cover_background: Option<CoverStyle>,
     pub performance_mode: Option<bool>,
     pub ui_scale: Option<UiScale>,
+    pub log_wrap: Option<bool>,
 }
 
 impl Appearance {
@@ -172,6 +176,9 @@ impl Appearance {
         if let Some(ui_scale) = patch.ui_scale {
             self.ui_scale = ui_scale;
         }
+        if let Some(log_wrap) = patch.log_wrap {
+            self.log_wrap = log_wrap;
+        }
     }
 }
 
@@ -190,6 +197,7 @@ mod tests {
         assert!(!a.reduce_motion);
         assert!(!a.performance_mode);
         assert_eq!(a.ui_scale, UiScale::P100);
+        assert!(!a.log_wrap);
     }
 
     #[test]
@@ -203,6 +211,7 @@ mod tests {
             cover_background: CoverStyle::Art,
             performance_mode: true,
             ui_scale: UiScale::P125,
+            log_wrap: true,
         };
         let json = serde_json::to_value(a).unwrap();
         assert_eq!(
@@ -215,7 +224,8 @@ mod tests {
                 "cover_background": "art",
                 "reduce_motion": true,
                 "performance_mode": true,
-                "ui_scale": "125"
+                "ui_scale": "125",
+                "log_wrap": true
             })
         );
         let back: Appearance = serde_json::from_value(json).unwrap();
@@ -312,6 +322,22 @@ mod tests {
         });
         assert!(!a.performance_mode);
         assert_eq!(a.ui_scale, UiScale::P150);
+
+        // 日志换行单独开关，不带动别的字段。
+        let before = a;
+        a.apply(serde_json::from_str(r#"{"log_wrap":true}"#).unwrap());
+        assert_eq!(
+            a,
+            Appearance {
+                log_wrap: true,
+                ..before
+            }
+        );
+        a.apply(AppearancePatch {
+            log_wrap: Some(false),
+            ..AppearancePatch::default()
+        });
+        assert_eq!(a, before);
     }
 
     /// 跟随系统写成 snake_case 的 `system`，读回不变；补丁里也认它，合进去只改明暗。
