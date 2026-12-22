@@ -201,6 +201,11 @@ describe("资源库主页面", () => {
       expect(document.body.textContent).toContain("暂无实例使用");
       expect(document.body.textContent).toContain("Faithful 32x.zip");
     });
+    const rows = [...document.querySelectorAll('ul[aria-label="资源包"] > li')];
+    const row = rows.find((el) => el.textContent?.includes("Faithful 32x.zip"));
+    expect(row?.textContent).toContain("Faithful 32x for 1.21");
+    expect([...(row?.querySelectorAll("button") ?? [])].map((b) => b.textContent)).toContain("樱花生存· 已启用");
+
     const search = document.querySelector<HTMLInputElement>('input[placeholder="搜索名称、说明或实例"]');
     expect(search?.getAttribute("aria-label")).toBe("搜索资源包名称、说明或所在实例");
 

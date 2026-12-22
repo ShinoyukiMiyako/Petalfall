@@ -23,6 +23,7 @@ import { Callout } from "../../ui/Callout";
 import { Card } from "../../ui/Card";
 import { EmptyState } from "../../ui/EmptyState";
 import { IconButton } from "../../ui/IconButton";
+import { List, ListRow } from "../../ui/ListRow";
 import { Loadable } from "../../ui/Loadable";
 import { SearchInput } from "../../ui/SearchInput";
 import { SegmentedControl, type SegmentOption } from "../../ui/SegmentedControl";
@@ -47,7 +48,10 @@ function PacksSkeleton() {
   return (
     <div className={styles.packSkeletonList}>
       {Array.from({ length: 4 }, (_, i) => (
-        <Skeleton key={i} shape="block" width="100%" height={76} radius="md" />
+        <div key={i} className={styles.packSkeletonRow}>
+          <Skeleton shape="square" size={44} />
+          <Skeleton shape="text" lines={2} />
+        </div>
       ))}
     </div>
   );
@@ -142,46 +146,44 @@ export function PacksTab({ kind }: { kind: PackKindDto }) {
         )}
       </Appear>
 
-      <Card>
-        <div className={styles.toolbar}>
-          <div className={styles.toolbarLeft}>
-            <SearchInput
-              ref={searchRef}
-              size="sm"
-              className={styles.searchInput}
-              value={query}
-              placeholder={kindCopy.searchPlaceholder}
-              aria-label={kindCopy.searchLabel}
-              shortcut={["Ctrl", "F"]}
-              onChange={setQuery}
-            />
-            <SegmentedControl<PackScope>
-              size="sm"
-              ariaLabel={GLOBAL_PACKS_COPY.scopeLabel}
-              value={scope}
-              options={scopeOptions}
-              onChange={setScope}
-            />
-          </div>
-          <div className={styles.toolbarRight}>
-            <Button size="sm" icon="plus" onClick={() => void onImportClick()}>
-              {kindCopy.importButton}
-            </Button>
-            <Button size="sm" variant="secondary" icon="compass" onClick={() => go({ page: "discover", kind: discoverKind })}>
-              {kindCopy.discoverButton}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              icon="refresh"
-              loading={catalogQuery.status === "loading" || catalogQuery.refreshing}
-              onClick={() => catalogQuery.reload()}
-            >
-              {GLOBAL_PACKS_COPY.refresh}
-            </Button>
-          </div>
+      <div className={styles.toolbar}>
+        <div className={styles.toolbarLeft}>
+          <SearchInput
+            ref={searchRef}
+            size="sm"
+            className={styles.searchInput}
+            value={query}
+            placeholder={kindCopy.searchPlaceholder}
+            aria-label={kindCopy.searchLabel}
+            shortcut={["Ctrl", "F"]}
+            onChange={setQuery}
+          />
+          <SegmentedControl<PackScope>
+            size="sm"
+            ariaLabel={GLOBAL_PACKS_COPY.scopeLabel}
+            value={scope}
+            options={scopeOptions}
+            onChange={setScope}
+          />
         </div>
-      </Card>
+        <div className={styles.toolbarRight}>
+          <Button size="sm" icon="plus" onClick={() => void onImportClick()}>
+            {kindCopy.importButton}
+          </Button>
+          <Button size="sm" variant="secondary" icon="compass" onClick={() => go({ page: "discover", kind: discoverKind })}>
+            {kindCopy.discoverButton}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            icon="refresh"
+            loading={catalogQuery.status === "loading" || catalogQuery.refreshing}
+            onClick={() => catalogQuery.reload()}
+          >
+            {GLOBAL_PACKS_COPY.refresh}
+          </Button>
+        </div>
+      </div>
 
       <UnreadableNotice unreadable={catalog === null ? [] : catalog.unreadable} />
 
@@ -247,7 +249,7 @@ export function PacksTab({ kind }: { kind: PackKindDto }) {
               );
             }
             return (
-              <div className={styles.packList}>
+              <List aria-label={kind === "resource_pack" ? RESOURCES_PAGE_COPY.tabs.resourcepacks : RESOURCES_PAGE_COPY.tabs.shaders}>
                 {visibleItems.map((item) => (
                   <PackItemRow
                     key={item.key}
@@ -259,7 +261,7 @@ export function PacksTab({ kind }: { kind: PackKindDto }) {
                     onJumpInstance={(id) => go({ page: "instance", id, tab: "resources" })}
                   />
                 ))}
-              </div>
+              </List>
             );
           }}
         </Loadable>
@@ -306,10 +308,12 @@ function PackItemRow({
   const sourceInstance = item.instances[0]?.instance_id ?? null;
 
   return (
-    <div className={styles.packRow}>
-      <Thumb url={item.icon === null ? null : packIconUrl(item.icon)} kind={thumbKind} hue={hueOf(item.file_name)} size={44} />
-      <div className={styles.packMain}>
-        <div className={styles.packTitleRow}>
+    <ListRow
+      size="lg"
+      className={styles.packItem}
+      leading={<Thumb url={item.icon === null ? null : packIconUrl(item.icon)} kind={thumbKind} hue={hueOf(item.file_name)} size={44} />}
+      title={
+        <span className={styles.packTitleRow}>
           <span className={styles.packName} title={item.file_name}>
             {item.file_name}
           </span>
@@ -325,64 +329,72 @@ function PackItemRow({
               {GLOBAL_PACKS_COPY.reclaimableTag(item.reclaimable_bytes)}
             </Tag>
           )}
-        </div>
-        {desc !== null && (
-          <p className={styles.packDesc} title={desc}>
-            {desc}
-          </p>
-        )}
-        <div className={styles.mountsRow}>
-          {item.instances.length === 0 ? (
-            <span className={styles.unmountedNote}>{GLOBAL_PACKS_COPY.unmountedHint}</span>
-          ) : (
-            item.instances.map((mount) => {
-              const inst = findInstance(state, mount.instance_id);
-              return (
-                <button
-                  key={mount.instance_id}
-                  type="button"
-                  className={styles.mountChip}
-                  data-active={mount.active || undefined}
-                  onClick={() => onJumpInstance(mount.instance_id)}
-                >
-                  {inst !== undefined && <InstanceAvatar instance={inst} size={24} status={false} lift={false} />}
-                  <span>{mount.instance_id}</span>
-                  <span className={styles.mountSub}>
-                    {`· ${mount.active ? GLOBAL_PACKS_COPY.activeTag : GLOBAL_PACKS_COPY.inactiveTag}`}
-                  </span>
-                  {item.in_pool && !mount.linked_to_pool && (
-                    <span className={styles.mountSub}>{`· ${GLOBAL_PACKS_COPY.unlinkedHint}`}</span>
-                  )}
-                </button>
-              );
-            })
+        </span>
+      }
+      meta={
+        <span className={styles.packMeta}>
+          {desc !== null && (
+            <span className={styles.packDesc} title={desc}>
+              {desc}
+            </span>
           )}
-        </div>
-      </div>
-      <div className={styles.packActions}>
-        {item.in_pool ? (
-          <Button size="sm" variant="secondary" icon="layers" onClick={onManage}>
-            {GLOBAL_PACKS_COPY.manageMounts}
-          </Button>
-        ) : (
-          <Button
+          <span className={styles.mountsRow}>
+            {item.instances.length === 0 ? (
+              <span className={styles.unmountedNote}>{GLOBAL_PACKS_COPY.unmountedHint}</span>
+            ) : (
+              item.instances.map((mount) => {
+                const inst = findInstance(state, mount.instance_id);
+                return (
+                  <button
+                    key={mount.instance_id}
+                    type="button"
+                    className={styles.mountChip}
+                    data-active={mount.active || undefined}
+                    onClick={() => onJumpInstance(mount.instance_id)}
+                  >
+                    {inst !== undefined && <InstanceAvatar instance={inst} size={24} status={false} lift={false} />}
+                    <span className={styles.mountName} title={mount.instance_id}>
+                      {mount.instance_id}
+                    </span>
+                    <span className={styles.mountSub}>
+                      {`· ${mount.active ? GLOBAL_PACKS_COPY.activeTag : GLOBAL_PACKS_COPY.inactiveTag}`}
+                    </span>
+                    {item.in_pool && !mount.linked_to_pool && (
+                      <span className={styles.mountSub}>{`· ${GLOBAL_PACKS_COPY.unlinkedHint}`}</span>
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </span>
+        </span>
+      }
+      trailing={
+        <span className={styles.packActions}>
+          {item.in_pool ? (
+            <Button size="sm" variant="secondary" icon="layers" onClick={onManage}>
+              {GLOBAL_PACKS_COPY.manageMounts}
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="secondary"
+              icon="link"
+              disabledReason={item.is_dir ? GLOBAL_PACKS_COPY.folderCannotShare : undefined}
+              disabled={sourceInstance === null && !item.is_dir}
+              onClick={() => sourceInstance !== null && onPromote(sourceInstance)}
+            >
+              {GLOBAL_PACKS_COPY.promoteToPool}
+            </Button>
+          )}
+          <IconButton
+            icon="trash"
             size="sm"
-            variant="secondary"
-            icon="link"
-            disabledReason={item.is_dir ? GLOBAL_PACKS_COPY.folderCannotShare : undefined}
-            disabled={sourceInstance === null && !item.is_dir}
-            onClick={() => sourceInstance !== null && onPromote(sourceInstance)}
-          >
-            {GLOBAL_PACKS_COPY.promoteToPool}
-          </Button>
-        )}
-        <IconButton
-          icon="trash"
-          size="sm"
-          label={`${GLOBAL_PACKS_COPY.removeModal.title(item.file_name)}`}
-          onClick={onRemove}
-        />
-      </div>
-    </div>
+            label={`${GLOBAL_PACKS_COPY.removeModal.title(item.file_name)}`}
+            onClick={onRemove}
+          />
+        </span>
+      }
+    />
   );
 }
