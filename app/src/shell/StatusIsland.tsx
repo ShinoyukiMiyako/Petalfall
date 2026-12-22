@@ -29,7 +29,7 @@ import { playTween } from "../lib/slide";
 import { useInsertItem } from "../lib/useInsertItem";
 import { useMounted } from "../lib/useMounted";
 import { usePaintedOnce } from "../lib/usePaintedOnce";
-import { useLauncherActions, useLauncherSelector } from "../state/launcher";
+import { useLauncherActions, useLauncherSelector, useRunningNow } from "../state/launcher";
 import { findInstance, focusSession, sessionById } from "../state/selectors";
 import { DOWNLOAD_STAGE, isLoadingPhase, type SessionState } from "../state/session";
 import { Appear } from "../ui/Appear";
@@ -117,19 +117,11 @@ export function StatusIsland() {
   return <Island sessions={sessions} tasks={tasks} instances={instances} />;
 }
 
-/**
- * 「已运行 mm:ss」用的当前时刻：只在运行中每秒走一次。其余阶段显示的内容与此刻无关，不挂计时器，
- * 免得停在加载、失败或崩溃的状态岛每秒白白重渲染。进入运行时立即取一次，不沿用挂载时的旧时刻。
- */
-function useRunningNow(running: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!running) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [running]);
-  return now;
+/** 这一局进入运行的时刻，交给 useRunningNow；没有这一局或没在运行时为 null，不走表。 */
+function runningStart(session: SessionState | undefined): number | null {
+  if (session === undefined || session.phase !== "running") return null;
+  if (session.runningSince === null) throw new Error("running 会话缺少运行起点");
+  return session.runningSince;
 }
 
 /**
@@ -230,9 +222,6 @@ function Island({ sessions, tasks, instances }: { sessions: readonly SessionStat
   const shownInstance = shown === null ? undefined : instances.find((i) => i.id === shown.instanceId);
   // 详情里画的那一局；为 null 时详情是列表
   const detail = shown === null ? null : { session: shown, instance: shownInstance, name: instanceName(shown, shownInstance) };
-  // 计时只在有运行中的局要画时走：主岛是在玩的一局（点击区的读屏名称带时长），或面板开着、里面有运行中的
-  const anyRunning = sessions.some((x) => x.phase === "running");
-  const now = useRunningNow(anyRunning && (open || (main !== null && main.kind === "game")));
   // 进度环推满那一拍与列表里加载那一行的百分数按 focusSession 选出的那一局（加载中的优先）算；收起态由定级引擎决定，与它无关
   const focus = useLauncherSelector(focusSession, sameSessionExceptLogs);
   const loading = focus !== null && isLoadingPhase(focus.phase);
@@ -267,6 +256,9 @@ function Island({ sessions, tasks, instances }: { sessions: readonly SessionStat
   const label = main === null ? ISLAND_COPY.listLabel : otherSessions > 0 ? ISLAND_COPY.labelWithOthers(main.title, mainSecond, otherSessions) : ISLAND_COPY.label(main.title, mainSecond);
   // 实时播报只播主岛那一局的阶段变化；主岛是任务或没有东西时不播
   const mainSession = main === null || main.sessionId === null ? undefined : sessions.find((s) => s.taskId === main.sessionId);
+  // 主岛是在玩的一局时，点击区的读屏名称带时长（main.clock() 渲染时现读），跟着那一局每秒重渲染一次。
+  // 面板里的各行与详情头各按自己那一局走表：几局的起点不同，共用一个时刻只能对齐其中一局
+  useRunningNow(runningStart(mainSession));
   const renderLead = (slot: LeadSlot) => {
     if (slot.inst !== null) {
       const inst = instances.find((i) => i.id === slot.inst?.id);
@@ -335,7 +327,6 @@ function Island({ sessions, tasks, instances }: { sessions: readonly SessionStat
           {detail === null ? (
             <SessionList
               rows={view.panel}
-              now={now}
               stopping={stopping}
               controlsFor={controlsFor}
               onPick={pick}
@@ -358,7 +349,6 @@ function Island({ sessions, tasks, instances }: { sessions: readonly SessionStat
                 session={detail.session}
                 instance={detail.instance}
                 name={detail.name}
-                now={now}
                 ring={focus !== null && detail.session.taskId === focus.taskId ? progressShown : isLoadingPhase(detail.session.phase)}
               />
               {/* 换了一次启动（taskId 变）时清单重新挂载，勾号按新的这次启动算 */}
@@ -413,7 +403,7 @@ export function useIslandProgress(progress: number, track: string): MotionValue<
 }
 
 /** ring：进度环在不在。加载中，以及加载刚走完、环正推到满格的那一拍（这时已在运行，按 100% 算，不再封顶 99%）。 */
-function DetailHead({ session, instance, name, now, ring }: { session: SessionState; instance: InstanceSummary | undefined; name: string; now: number; ring: boolean }) {
+function DetailHead({ session, instance, name, ring }: { session: SessionState; instance: InstanceSummary | undefined; name: string; ring: boolean }) {
   const catalog = useBlockCatalog();
   const loading = isLoadingPhase(session.phase);
   return (
@@ -423,7 +413,7 @@ function DetailHead({ session, instance, name, now, ring }: { session: SessionSt
       </span>
       <div className={styles.headText}>
         <p className={styles.headName}>{name}</p>
-        <HeadPhase session={session} now={now} />
+        <HeadPhase session={session} />
       </div>
       {/* 进度环比头部文字两行矮，撤掉不改头部高度；加载结束时淡出而不是瞬没 */}
       <Appear itemClassName={styles.headRing}>
@@ -434,7 +424,8 @@ function DetailHead({ session, instance, name, now, ring }: { session: SessionSt
 }
 
 /** 详情头的副行：阶段，加上下载进度与速度、计时这类说明。 */
-function HeadPhase({ session, now }: { session: SessionState; now: number }) {
+function HeadPhase({ session }: { session: SessionState }) {
+  const now = useRunningNow(runningStart(session));
   const shown = useShownSpeedSession(session);
   const detail = sessionDetail(shown, now);
   const phase = sessionPhaseLabel(shown);
@@ -600,7 +591,6 @@ export function islandListLabel(sessionCount: number): string {
  */
 function SessionList({
   rows,
-  now,
   stopping,
   controlsFor,
   onPick,
@@ -610,7 +600,6 @@ function SessionList({
 }: {
   /** 面板的行，已按级别排好。行对象上的函数是现读的，不能拷贝。 */
   rows: readonly Row[];
-  now: number;
   stopping: ReadonlySet<string>;
   controlsFor: (session: SessionState, name: string) => IslandControls;
   onPick: (taskId: string) => void;
@@ -643,7 +632,6 @@ function SessionList({
                   key={s.taskId}
                   enter={mounted.current}
                   session={s}
-                  now={now}
                   stopping={stopping.has(s.taskId)}
                   controlsFor={controlsFor}
                   onPick={onPick}
@@ -759,7 +747,6 @@ function RowPhaseText({ second, progress }: { second: IslandSecond; progress: Mo
 function SessionRow({
   enter,
   session,
-  now,
   stopping,
   controlsFor,
   onPick,
@@ -769,7 +756,6 @@ function SessionRow({
   /** 列表挂上之后才来的行：播入场。 */
   enter: boolean;
   session: SessionState;
-  now: number;
   stopping: boolean;
   controlsFor: (session: SessionState, name: string) => IslandControls;
   onPick: (taskId: string) => void;
@@ -787,6 +773,7 @@ function SessionRow({
   // 退场时行留在流里淡出、播完才移除：这段时间带 inert，行里的按钮点不到、聚焦不到，读屏也不再读它
   const present = useIsPresent();
   const name = instanceName(session, instance);
+  const now = useRunningNow(runningStart(session));
   const second = islandSecond(session, now, stopping);
   const controls = controlsFor(session, name);
   // 行尾的结束按钮与详情动作行同一规矩：结束后留在原位改为不可用，直到这一行随会话拿掉；留的是此前显示的那一个。
