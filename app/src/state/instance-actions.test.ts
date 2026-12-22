@@ -1083,6 +1083,35 @@ describe("改名迁移任务", () => {
     expect(task.spec.args).toEqual({ ...args, ...renamed });
   });
 
+  it("从别的实例找回存档失败后来源实例改名：重试按来源的新名字找备份，恢复到的实例不变；来源是别处的不动", async () => {
+    let fail = true;
+    ipc.overrides.set("restore_world_backup", () => {
+      if (fail) throw new IpcError("io_failed", "磁盘暂时不可用");
+      return { world: "w1", previous_in_recycle_bin: false };
+    });
+    // 备份文件夹名的大小写可能与实例不同
+    instances = [instanceDto("Survival"), instanceDto("创造")];
+    await store.actions.reload("instances");
+    await store.actions.recoverWorld("创造", { scope: "instance", id: "survival" }, "w1", "旧世界", "1720-manual.zip");
+    await store.actions.recoverWorld("创造", { scope: "instance", id: "已删除的实例" }, "w2", "旧世界", "1720-manual.zip");
+    await store.actions.recoverWorld("创造", { scope: "shared" }, "w3", "旧世界", "1720-manual.zip");
+    await settle();
+    const failed = store.getState().tasks;
+    expect(failed.map((t) => t.status)).toEqual(["failed", "failed", "failed"]);
+
+    renameOnDisk("Survival", "生存二");
+    await store.actions.renameInstance("Survival", "生存二");
+    fail = false;
+    resetRecorder(ipc);
+    for (const task of failed) store.actions.retryTask(task.id);
+    await settle();
+    expect(callsOf(ipc, "restore_world_backup").map((a) => [a.id, a.world, a.source])).toEqual([
+      ["创造", "w1", { scope: "instance", id: "生存二" }],
+      ["创造", "w2", { scope: "instance", id: "已删除的实例" }],
+      ["创造", "w3", { scope: "shared" }],
+    ]);
+  });
+
   it.each([
     ["新建", (name: string) => TASK_TEXT.createDetail(name)],
     ["装 Mod 带前置", (name: string) => TASK_TEXT.installDetail(name, 2)],
