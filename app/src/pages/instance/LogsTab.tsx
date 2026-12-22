@@ -35,7 +35,6 @@ import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
 import { CardHeader } from "../../ui/CardHeader";
 import { EmptyState } from "../../ui/EmptyState";
-import { IconButton } from "../../ui/IconButton";
 import { Loadable } from "../../ui/Loadable";
 import { countLogLevels, LOG_LEVEL_FILTER_LABEL, LOG_SOURCE_FILTER_LABEL, LogConsole, type LogLevelFilter, type LogSourceFilter } from "../../ui/LogConsole";
 import { SegmentedControl } from "../../ui/SegmentedControl";
@@ -191,8 +190,10 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
       />
     );
   const exportButton = (
-    <Tooltip content={DIAG_BUNDLE_COPY.action} sub={LOGS_COPY.exportHint} wrap>
-      <IconButton icon="archive" size="sm" label={DIAG_BUNDLE_COPY.action} tooltip={false} loading={bundle.busy} onClick={() => void bundle.start(inst.id)} />
+    <Tooltip content={LOGS_COPY.exportHint} wrap>
+      <Button variant="ghost" size="sm" icon="archive" loading={bundle.busy} onClick={() => void bundle.start(inst.id)}>
+        {DIAG_BUNDLE_COPY.action}
+      </Button>
     </Tooltip>
   );
   const headerActions = (
@@ -291,6 +292,7 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
         onOpenFolder={() => ops.openFolder("logs")}
         openFolderDisabledReason={ops.folderReason("logs")}
         onOpenLogFile={revealLog(logFile)}
+        actions={exportButton}
         className={styles.consoleBody}
         filteredEmpty={LOGS_COPY.noLinesForFilter}
         filters={
@@ -319,7 +321,6 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
                 { value: "game", label: LOG_SOURCE_FILTER_LABEL.game },
               ]}
             />
-            {exportButton}
           </>
         }
       />
@@ -347,12 +348,18 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
 /** 级别计数槽的定宽位数：会话日志与留底都至多 5000 行。 */
 const LEVEL_COUNT_DIGITS = 4;
 
-/** 控制台的加载占位：与控制台同一套框架（头部的图标、标题、副标题一行，查找一组与两组筛选，下面是日志区的行）。 */
+/** 控制台的加载占位：与控制台同一套框架（头部的图标、标题、副标题一行与最右的导出按钮，查找一组与两组筛选，下面是日志区的行）。 */
 function ConsoleSkeleton() {
   return (
     <>
       <div className={styles.consoleSkeletonHead}>
-        <CardHeader className={styles.consoleSkeletonHeader} icon={<Skeleton shape="square" size={30} />} title={LOGS_COPY.consoleTitle} subtitle={null} />
+        <CardHeader
+          className={styles.consoleSkeletonHeader}
+          icon={<Skeleton shape="square" size={30} />}
+          title={LOGS_COPY.consoleTitle}
+          subtitle={null}
+          actions={<Skeleton shape="block" width={108} height={30} radius="sm" />}
+        />
         <div className={styles.consoleSkeletonFilters}>
           <div className={styles.consoleSkeletonFind}>
             <Skeleton shape="block" width="var(--log-picker-width)" height={30} radius="sm" className={styles.sessionPicker} />
@@ -361,7 +368,6 @@ function ConsoleSkeleton() {
           <div className={styles.consoleSkeletonFilters}>
             <Skeleton shape="block" width={248} height={30} radius="sm" />
             <Skeleton shape="block" width={176} height={30} radius="sm" />
-            <Skeleton shape="square" size={30} />
           </div>
         </div>
       </div>
