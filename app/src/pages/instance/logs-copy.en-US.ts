@@ -113,6 +113,7 @@ export const CRASH_PAGE_COPY = {
   enabledToast: (names) => `Enabled ${names.join(", ")}`,
   memoryDone: (mb) => `Set to ${formatMemory(mb)}. Takes effect at next launch`,
   memoryInJvmArgsNote: "Maximum memory is set by -Xmx in the JVM arguments, not the memory setting",
+  memoryInGlobalArgsNote: `The additional JVM arguments in Settings > ${SETTINGS_SECTION_LABEL.game} include -Xmx, so the memory setting has no effect`,
   java64Done: "Java is now selected automatically. Takes effect at next launch",
   java64Note: "32-bit Java was used, which can't allocate this much memory",
   jvmArgsNote: "Fix or remove the invalid JVM argument in the instance settings",

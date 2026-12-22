@@ -608,6 +608,11 @@
   margin-top: var(--sk-space-18);
 }
 
+/* 间距算在警示自己的内边距里：不在场时不留空，退场抽出布局时也不下移 */
+.argsNotice {
+  padding-bottom: var(--sk-space-12);
+}
+
 .subsectionHead {
   display: flex;
   align-items: flex-start;

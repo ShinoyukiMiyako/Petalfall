@@ -430,8 +430,13 @@ export function overridesHeap(text: string): boolean {
 }
 
 /** 参数里写了 -Xmx：内存设置这时改不了这一局的最大内存。 */
-export function setsMaxHeap(text: string): boolean {
-  return jvmTokens(text).some((t) => t.startsWith("-Xmx"));
+export function setsMaxHeap(args: readonly string[]): boolean {
+  return args.some((t) => t.startsWith("-Xmx"));
+}
+
+/** 这个实例的最大内存由全局参数里的 -Xmx 决定。全局参数排在实例参数之前，Java 取最后一个 -Xmx：实例自己写了就以实例为准。 */
+export function globalSetsMaxHeap(globalArgs: readonly string[], instanceArgs: string): boolean {
+  return setsMaxHeap(globalArgs) && !setsMaxHeap(jvmTokens(instanceArgs));
 }
 
 // ---------------------------------------------------------------- 窗口
@@ -898,6 +903,8 @@ export type CrashFix =
   | { kind: "lower_memory"; currentMb: number; targetMb: number }
   /** 最大内存写在自定义 JVM 参数的 -Xmx 里：改内存设置不生效，带玩家去改参数。 */
   | { kind: "memory_in_jvm_args" }
+  /** 同上，但 -Xmx 写在全局参数里：实例设置里找不到它，带玩家去「设置 · 游戏」。 */
+  | { kind: "memory_in_global_args" }
   | { kind: "use_64bit_java" }
   /** JVM 参数被 Java 拒绝：只有玩家知道想写什么，带他去实例设置，不替他改。 */
   | { kind: "jvm_args" }
@@ -946,6 +953,8 @@ export interface CrashFixContext {
   physicalMb: number;
   /** 实例的自定义 JVM 参数原文。 */
   jvmArgs: string;
+  /** 全局追加的 JVM 参数，已按引号切分。 */
+  globalJvmArgs: readonly string[];
   mods: readonly InstalledMod[];
   runtimes: readonly JavaInstallationDto[];
   /** 游戏版本要求的主版本（detail 推不出时用）；版本读不出时为 null。 */
@@ -1037,8 +1046,12 @@ export function crashFixes(report: CrashReportDto, ctx: CrashFixContext): CrashF
           push({ kind: "use_64bit_java" });
           break;
         }
-        if (setsMaxHeap(ctx.jvmArgs)) {
+        if (setsMaxHeap(jvmTokens(ctx.jvmArgs))) {
           push({ kind: "memory_in_jvm_args" });
+          break;
+        }
+        if (globalSetsMaxHeap(ctx.globalJvmArgs, ctx.jvmArgs)) {
+          push({ kind: "memory_in_global_args" });
           break;
         }
         if (reserve) {

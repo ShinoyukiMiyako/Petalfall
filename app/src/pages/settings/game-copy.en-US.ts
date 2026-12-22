@@ -338,6 +338,7 @@ export const LAUNCH_DEFAULTS_COPY = {
   launch: "Global launch defaults",
   jvm: "Additional JVM arguments",
   argsDesc: "Added before instance arguments. Separate arguments with spaces or line breaks. Enclose arguments containing spaces in double quotes.",
+  heapOverride: "-Xmx here overrides the memory setting above and those of all instances",
   invalidArgs: "Check for unmatched double quotes, line breaks within arguments, or null characters",
   saveArgs: "Save arguments",
   reset: "Reset",

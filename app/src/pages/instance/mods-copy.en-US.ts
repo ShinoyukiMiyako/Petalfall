@@ -264,6 +264,7 @@ export const SETTINGS_COPY = {
   followAuto: (summary: string) => `Automatic: ${summary}`,
   followFixed: "Fixed global value",
   globalSettings: "Global settings",
+  globalHeapOverride: `The additional JVM arguments in Settings > ${SETTINGS_SECTION_LABEL.game} include -Xmx, so the memory setting here has no effect`,
   belowRecommended: (summary: string) => `${summary}; the current value is low`,
   belowNeed: (mb: number) => `Estimated need: ${formatMemory(mb)}; the current value is still low`,
   enough: (summary: string) => `${summary}; the current value is enough`,

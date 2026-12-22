@@ -287,6 +287,44 @@ describe("实例设置：内存卡", () => {
     expect(next?.style.opacity).toBe("0");
     expect(next?.style.transform ?? "").toBe("");
   });
+
+  /** 内存卡上在场的警示（退场中的不算）。 */
+  const memoryWarnings = () =>
+    [...card(SETTINGS_COPY.memoryTitle).querySelectorAll<HTMLElement>('[data-tone="warn"][class*="callout"]')].filter((el) => el.closest("[inert]") === null).map(textOf);
+
+  function bootGlobalArgs(args: string[]) {
+    bootOverrides(ipc, { instances, config: configDto({ global_jvm_args: args }) });
+    ipc.overrides.set("list_instances", () => instances);
+  }
+
+  it("全局参数里写了 -Xmx：写明内存设置不生效，单独设置时附去全局设置的按钮", async () => {
+    bootGlobalArgs(["-Xmx8G", "-XX:+UseG1GC"]);
+    settings = { ...settings, memory_mb: 6144 };
+    await openSettings();
+    expect(memoryWarnings()).toEqual([`「设置 · 游戏」的全局 JVM 参数中含有 -Xmx，此处的内存设置不生效${SETTINGS_COPY.globalSettings}`]);
+    act(() => button(SETTINGS_COPY.globalSettings, card(SETTINGS_COPY.memoryTitle)).click());
+    expect(nav.route).toMatchObject({ page: "settings", section: "game" });
+  });
+
+  it("实例自己的参数里也写了 -Xmx：以实例为准，不再提全局参数", async () => {
+    bootGlobalArgs(["-Xmx8G"]);
+    await openSettings();
+    expect(memoryWarnings()).toEqual([SETTINGS_COPY.globalHeapOverride]);
+    const jvm = card(SETTINGS_COPY.jvmTitle);
+    const area = jvm.querySelector("textarea");
+    if (area === null) throw new Error("没有 JVM 参数框");
+    typeInto(area, "-Xmx4G");
+    act(() => button(SETTINGS_COPY.saveArgs, jvm).click());
+    await flush();
+    expect(settings.jvm_args).toBe("-Xmx4G");
+    expect(memoryWarnings()).toEqual([]);
+  });
+
+  it("全局参数里只有 -Xms：内存设置照常生效，不提示", async () => {
+    bootGlobalArgs(["-Xms1G"]);
+    await openSettings();
+    expect(memoryWarnings()).toEqual([]);
+  });
 });
 
 describe("实例设置：Java 卡", () => {

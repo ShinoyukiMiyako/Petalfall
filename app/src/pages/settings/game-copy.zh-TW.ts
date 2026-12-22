@@ -319,6 +319,7 @@ export const LAUNCH_DEFAULTS_COPY = {
   launch: "全域預設啟動參數",
   jvm: "全域附加 JVM 引數",
   argsDesc: "加在實例的 JVM 引數之前。請用空格或換行分隔引數，含空格的引數請用雙引號括住。",
+  heapOverride: "此處的 -Xmx 將覆寫上方與所有實例的記憶體設定",
   invalidArgs: "請確認雙引號是否成對，單一引數不可含有換行或空字元",
   saveArgs: "儲存引數",
   reset: "重設",

@@ -31,7 +31,7 @@ import { TextInput } from "../../../ui/TextInput";
 import { Toggle } from "../../../ui/Toggle";
 import { Tooltip } from "../../../ui/Tooltip";
 import { UnsavedMark } from "../../../ui/UnsavedMark";
-import { parseDimension, RESOLUTION_PRESETS } from "../../instance/model";
+import { jvmTokens, parseDimension, RESOLUTION_PRESETS, setsMaxHeap } from "../../instance/model";
 import { brokenBlockReason, useInstanceOps } from "../../instance/ops";
 import { RestoreSettingsDialog } from "../../instance/RestoreSettingsDialog";
 import { SHARE_SETTINGS_COPY } from "../../instance/share-settings-copy";
@@ -572,6 +572,8 @@ function GlobalLaunchArgsCard() {
   const actions = useLauncherActions();
   const run = useRunner();
   const stack = useReflow<HTMLDivElement>();
+  // 警示出入时，下面的按钮与环境变量滑过去。不含文本框：它被拖着改高时，下面的东西要跟手
+  const tail = useReflow<HTMLDivElement>();
   const [draft, setDraft] = useLaunchDraft("jvmArgs");
   const [saving, setSaving] = useState(false);
   const savedText = globalJvmArgs.map(argumentText).join("\n");
@@ -579,6 +581,8 @@ function GlobalLaunchArgsCard() {
   const parsed = parseArguments(text);
   // 两边都按解析后的参数比：只差空白、换行不算改动
   const dirty = draft !== null && (parsed === null || JSON.stringify(parsed) !== JSON.stringify(parseArguments(savedText)));
+  // 后面的引号还没配对时按空白切：接着输入别的参数途中，警示不闪一下
+  const overridesMemory = setsMaxHeap(parsed ?? jvmTokens(text));
   const save = async () => {
     if (parsed === null || !dirty) return;
     setSaving(true);
@@ -615,26 +619,35 @@ function GlobalLaunchArgsCard() {
         <span className={s.subheading}>{c.jvm}</span>
         <span className={s.mutedText}>{c.argsDesc}</span>
         <Textarea mono aria-label={c.jvm} value={text} invalid={parsed === null} disabled={saving} onChange={setDraft} />
-        <div className={s.inlineActions}>
-          <Button size="sm" loading={saving} disabled={!dirty} focusableWhenDisabled disabledReason={parsed === null ? c.invalidArgs : undefined} onClick={() => void save()}>{c.saveArgs}</Button>
-          <Button size="sm" variant="ghost" disabled={saving || draft === null} onClick={() => setDraft(null)}>{c.reset}</Button>
-        </div>
-      </div>
-      <div ref={stack} className={s.subsection}>
-        <span className={s.subheading}>{c.env}</span>
-        <span className={s.mutedText}>{c.envDesc}</span>
-        {globalEnvVars.map((v) => (
-          <div className={s.backupLine} key={v.name}>
-            <code>{v.name}={v.value}</code>
-            <Button size="sm" variant="ghost" disabled={writing} onClick={() => void writeEnv(globalEnvVars.filter((item) => item.name !== v.name), false)}>
-              {c.remove}
-            </Button>
+        <div ref={tail} className={s.flow}>
+          <Appear itemClassName={s.argsNotice}>
+            {overridesMemory && (
+              <Callout key="heap" tone="warn">
+                {c.heapOverride}
+              </Callout>
+            )}
+          </Appear>
+          <div className={s.inlineActions}>
+            <Button size="sm" loading={saving} disabled={!dirty} focusableWhenDisabled disabledReason={parsed === null ? c.invalidArgs : undefined} onClick={() => void save()}>{c.saveArgs}</Button>
+            <Button size="sm" variant="ghost" disabled={saving || draft === null} onClick={() => setDraft(null)}>{c.reset}</Button>
           </div>
-        ))}
-        <div className={s.inlineActions}>
-          <TextInput className={s.envField} size="sm" aria-label={c.name} placeholder={c.name} value={name} disabled={writing} invalid={name !== "" && invalid !== undefined} onChange={setName} />
-          <TextInput className={s.envField} size="sm" aria-label={c.value} placeholder={c.value} value={value} disabled={writing} onChange={setValue} onEnter={add} />
-          <Button size="sm" disabled={writing} disabledReason={invalid} onClick={add}>{c.add}</Button>
+          <div ref={stack} className={s.subsection}>
+            <span className={s.subheading}>{c.env}</span>
+            <span className={s.mutedText}>{c.envDesc}</span>
+            {globalEnvVars.map((v) => (
+              <div className={s.backupLine} key={v.name}>
+                <code>{v.name}={v.value}</code>
+                <Button size="sm" variant="ghost" disabled={writing} onClick={() => void writeEnv(globalEnvVars.filter((item) => item.name !== v.name), false)}>
+                  {c.remove}
+                </Button>
+              </div>
+            ))}
+            <div className={s.inlineActions}>
+              <TextInput className={s.envField} size="sm" aria-label={c.name} placeholder={c.name} value={name} disabled={writing} invalid={name !== "" && invalid !== undefined} onChange={setName} />
+              <TextInput className={s.envField} size="sm" aria-label={c.value} placeholder={c.value} value={value} disabled={writing} onChange={setValue} onEnter={add} />
+              <Button size="sm" disabled={writing} disabledReason={invalid} onClick={add}>{c.add}</Button>
+            </div>
+          </div>
         </div>
       </div>
     </Card>

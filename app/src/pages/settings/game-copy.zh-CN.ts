@@ -334,6 +334,7 @@ export const LAUNCH_DEFAULTS_COPY = {
   launch: "全局默认启动参数",
   jvm: "全局追加 JVM 参数",
   argsDesc: "在实例的 JVM 参数之前加入。请用空格或换行分隔参数，含空格的参数用双引号括起。",
+  heapOverride: "此处的 -Xmx 将覆盖上方与全部实例的内存设置",
   invalidArgs: "请检查双引号是否成对，单个参数不能包含换行或空字符",
   saveArgs: "保存参数",
   reset: "重置",
