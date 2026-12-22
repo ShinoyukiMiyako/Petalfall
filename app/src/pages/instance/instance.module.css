@@ -403,6 +403,11 @@
   color: var(--sk-text-2);
 }
 
+/* 停用的资源包、光影与数据包：标题跟着所在列表行的失效色走 */
+[data-inactive] .rowTitle {
+  color: inherit;
+}
+
 .rowSub {
   min-width: 0;
   overflow: hidden;
@@ -746,12 +751,12 @@
   min-width: 0;
 }
 
+/* 字色由表格行给：停用的行整行换成次级色 */
 .modName {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--sk-text);
   font-size: var(--sk-fs-body);
   font-weight: var(--sk-w-title);
 }

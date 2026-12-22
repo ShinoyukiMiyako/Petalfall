@@ -258,7 +258,7 @@ export interface ListRowProps {
   progress?: ReactNode;
   size?: ListRowSize;
   selected?: boolean;
-  /** 内容失效（停用、已撤销）：前导与主体淡化，尾部操作不变。 */
+  /** 内容失效（停用、已撤销）：前导去色淡化，标题换成次级色，尾部操作不变。前导里的缩略图不用再标失效。 */
   inactive?: boolean;
   disabled?: boolean;
   /** 整行可点；在可选择的列表里不用它，选中经 List 的 onSelect 回报。 */

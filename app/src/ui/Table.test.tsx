@@ -556,11 +556,16 @@ describe("Table 样式", () => {
     expect(rule(".headRow,\n.row")).toMatch(/padding: 0 0 0 var\(--sk-space-6\);/);
   });
 
-  it("悬停底色不带过渡；只有选中底色淡入；启停淡化走透明度过渡", () => {
+  it("悬停底色不带过渡；只有选中底色淡入；停用的字色渐变到次级色，铺叠层时瞬时提回正文色", () => {
     expect(rule(".row")).not.toMatch(/transition/);
     expect(rule(".row:hover")).not.toMatch(/transition/);
     expect(rule(".row[data-selected],\n.row[data-selected]:hover")).toMatch(/transition: background-color var\(--sk-dur-hover\)/);
-    expect(rule(".cell")).toMatch(/transition: opacity var\(--sk-dur-hover\)/);
+    const inactive = rule(".row[data-inactive] .cell:not([data-keep])");
+    expect(inactive).toMatch(/color: var\(--sk-text-2\);/);
+    expect(inactive).toMatch(/transition: color var\(--sk-dur-hover\)/);
+    const lifted = rule(".row[data-inactive]:not([data-selected]):is(:hover, :active) .cell:not([data-keep])");
+    expect(lifted).toMatch(/color: var\(--sk-text\);/);
+    expect(lifted).toMatch(/transition: none;/);
   });
 
   it("末行按数据标记去掉分隔线，不按文档里的最后一个子项认", () => {

@@ -203,14 +203,18 @@
   box-shadow: inset 0 0 0 2px var(--sk-accent);
 }
 
-/* 内容失效：文字列淡化，缩略图去色；开关与操作列保持不透明。缩略图组件以 img 或 data-media 标记。
-   淡化走透明度过渡，与开关拇指的滑动同拍；去色是 filter，保持瞬时 */
-.cell {
-  transition: opacity var(--sk-dur-hover) var(--sk-ease);
+/* 内容失效：文字换成 text-2，缩略图去色；开关与操作列不变。缩略图组件以 img 或 data-media 标记。
+   文字不叠透明度：失效的行照样要读、要操作，text-2 再减半只剩约 2:1。
+   换色的过渡写在失效态上，与开关拇指的滑动同拍；去色是 filter，保持瞬时 */
+.row[data-inactive] .cell:not([data-keep]) {
+  color: var(--sk-text-2);
+  transition: color var(--sk-dur-hover) var(--sk-ease);
 }
 
-.row[data-inactive] .cell:not([data-keep]) {
-  opacity: var(--sk-disabled);
+/* 叠层上 text-2 不到 4.5:1：铺叠层时提到 text，瞬时跟手。选中行铺的是 accent-soft，不提 */
+.row[data-inactive]:not([data-selected]):is(:hover, :active) .cell:not([data-keep]) {
+  color: var(--sk-text);
+  transition: none;
 }
 
 .row[data-inactive] .cell:not([data-keep]) :is(img, [data-media]) {

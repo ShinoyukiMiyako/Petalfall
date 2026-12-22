@@ -1,6 +1,7 @@
 // 列表行（ListRow）与表格行（Table）的悬停与按下：铺 --sk-fill-hover / --sk-fill-press 叠层，不铺实色 bg-2。
 // 夜樱的 bg-2 与卡片底几乎同色，实色悬停与按它混出的悬停都看不出来；叠层半透明，先与所在的底合成，在卡片与弹窗上都拉得开，
 // 按下比悬停深一档。叠层上 text-2 不到 4.5:1，列表行的说明与尾部文字在铺叠层时提到 text；表格行的字本来就是 text。
+// 内容失效的行（停用的 Mod 与资源包）静止时标题与文字列也是 text-2，同样在铺叠层时提到 text。
 import { describe, expect, it } from "vitest";
 import { APPEARANCES, contrast, declarationOf, declarationsOf, readCss, resolveColor, tokensOf, type AppearanceName, type Rgb } from "../test/contrast";
 
@@ -40,21 +41,33 @@ interface Component {
 
 const TABLE_PRESS = '.row[data-activatable]:active:not(:has(:is(button, a[href], input, select, textarea, label, [role="switch"], [role="checkbox"], [role="button"]):active))';
 
-/** 列表行铺叠层时把说明与尾部文字提到 text 的选择器（同一条规则）：悬停一条，按下按有没有标题按钮各一条。 */
-const LIFTED_HOVER = ".row[data-interactive]:not([data-selected], [data-disabled]):hover :is(.meta, .trailing)";
+/** 列表行铺叠层时把标题、说明与尾部文字提到 text 的选择器（同一条规则）：悬停一条，按下按有没有标题按钮各一条。 */
+const LIFTED_HOVER = ".row[data-interactive]:not([data-selected], [data-disabled]):hover :is(.title, .meta, .trailing)";
 const LIFTED_ACTIVE = [
-  ".row[data-interactive]:not([data-overlay], [data-selected], [data-disabled]):active :is(.meta, .trailing)",
-  ".row[data-overlay]:not([data-selected]):has(.titleButton:active) :is(.meta, .trailing)",
+  ".row[data-interactive]:not([data-overlay], [data-selected], [data-disabled]):active :is(.title, .meta, .trailing)",
+  ".row[data-overlay]:not([data-selected]):has(.titleButton:active) :is(.title, .meta, .trailing)",
 ] as const;
+
+/** 内容失效的表格行：静止时的字色与铺叠层时提字色的规则。 */
+const TABLE_INACTIVE = ".row[data-inactive] .cell:not([data-keep])";
+const TABLE_INACTIVE_LIFTED = ".row[data-inactive]:not([data-selected]):is(:hover, :active) .cell:not([data-keep])";
 
 const COMPONENTS: readonly Component[] = [
   {
     name: "列表行",
     css: listRowCss,
     fills: { hover: [".row[data-interactive]:hover"], active: [".row[data-interactive]:not([data-overlay], [data-disabled]):active", ".row[data-overlay]:has(.titleButton:active)"] },
-    inks: [".meta", ".trailing"].map((rest) => ({ rest, lifted: { hover: [LIFTED_HOVER], active: LIFTED_ACTIVE } })),
+    inks: [".row[data-inactive] .title", ".meta", ".trailing"].map((rest) => ({ rest, lifted: { hover: [LIFTED_HOVER], active: LIFTED_ACTIVE } })),
   },
-  { name: "表格行", css: tableCss, fills: { hover: [".row:hover"], active: [TABLE_PRESS] }, inks: [{ rest: ".row", lifted: { hover: [".row"], active: [".row"] } }] },
+  {
+    name: "表格行",
+    css: tableCss,
+    fills: { hover: [".row:hover"], active: [TABLE_PRESS] },
+    inks: [
+      { rest: ".row", lifted: { hover: [".row"], active: [".row"] } },
+      { rest: TABLE_INACTIVE, lifted: { hover: [TABLE_INACTIVE_LIFTED], active: [TABLE_INACTIVE_LIFTED] } },
+    ],
+  },
 ];
 
 /** 一种状态铺的底：几条规则必须一致，不一致直接报错。 */
@@ -131,6 +144,25 @@ describe("叠层上的字", () => {
     for (const rest of [".meta", ".trailing"]) expect(declarationOf(listRowCss, rest, "color")).toBe("var(--sk-text-2)");
     expect([LIFTED_HOVER, ...LIFTED_ACTIVE].map((selector) => declarationOf(listRowCss, selector, "color"))).toEqual(["var(--sk-text)", "var(--sk-text)", "var(--sk-text)"]);
     expect(declarationOf(tableCss, ".row", "color")).toBe("var(--sk-text)");
+  });
+
+  it.each(APPEARANCE_NAMES)("%s：内容失效的行静止与选中时，标题、说明与表格文字对各种底都不低于 4.5:1，也不叠透明度", (appearance) => {
+    const tokens = tokensOf(appearance);
+    const inks = [
+      { css: listRowCss, selector: ".row[data-inactive] .title" },
+      { css: listRowCss, selector: ".meta" },
+      { css: tableCss, selector: TABLE_INACTIVE },
+    ];
+    const failing = inks.flatMap(({ css, selector }) =>
+      GROUNDS.flatMap((ground) => {
+        const rest = ground.color(tokens);
+        const selected = resolveColor(declarationOf(css, ".row[data-selected]", "background"), tokens, rest);
+        return [rest, selected].map((bg) => ({ selector, ground: ground.name, ratio: round(contrast(resolveColor(declarationOf(css, selector, "color"), tokens, bg), bg)) }));
+      }),
+    ).filter((r) => r.ratio < 4.5);
+    expect(failing).toEqual([]);
+    for (const { css, selector } of inks) expect(declarationsOf(css, selector).has("opacity")).toBe(false);
+    expect(() => declarationsOf(listRowCss, ".row[data-inactive] > .body")).toThrow();
   });
 
   it("模组表格的版本号与第二行静止时是 text-2，所在的表格行铺叠层时提到 text", () => {

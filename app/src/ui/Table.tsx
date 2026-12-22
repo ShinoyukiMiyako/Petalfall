@@ -54,7 +54,7 @@ export interface TableColumn<T> {
   sortable?: boolean;
   /** 在哪些尺寸档显示；不给为全部显示。 */
   tiers?: readonly TierName[];
-  /** 内容失效的行里仍保持不透明（开关与操作列）。 */
+  /** 内容失效的行里外观不变（开关与操作列）。 */
   keepOpaque?: boolean;
   /** 单元格内容；返回字符串或数字时按单行省略处理。 */
   cell: (row: T, ctx: TableCellContext) => ReactNode;
@@ -79,7 +79,7 @@ export interface TableProps<T> {
   sort?: TableSort | null;
   /** 有可排序列时必填。点同一列翻转方向，点另一列按升序。 */
   onSortChange?: (next: TableSort) => void;
-  /** 内容失效的行（停用的 Mod）：文字列淡化、缩略图去色，开关与操作列不变。 */
+  /** 内容失效的行（停用的 Mod）：文字换成次级色、缩略图去色，开关与操作列不变。 */
   isInactive?: (row: T) => boolean;
   /** 空表时放在表体里的内容（紧凑的空状态）。 */
   empty: ReactNode;

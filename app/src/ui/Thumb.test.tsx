@@ -332,7 +332,7 @@ describe("Thumb", () => {
       if (at < 0) throw new Error(`Thumb.module.css 里没有 ${selector}`);
       return css.slice(at, css.indexOf("}", at));
     };
-    expect(body(".thumb")).toContain("transition: background-color var(--sk-dur-in) var(--sk-ease-out);");
+    expect(body(".thumb").replace(/\s+/g, " ")).toContain("transition: background-color var(--sk-dur-in) var(--sk-ease-out), opacity var(--sk-dur-hover) var(--sk-ease);");
     expect(body(".late")).toContain("animation: reveal var(--sk-dur-in) var(--sk-ease-out);");
     expect(body(".image")).toContain("animation: reveal var(--sk-dur-reveal) var(--sk-ease-out);");
     expect(body(":global([data-sk-reduced]) .image")).toContain("animation: reveal var(--sk-dur-in) var(--sk-ease-out);");
