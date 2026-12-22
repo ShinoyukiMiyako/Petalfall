@@ -118,7 +118,11 @@ export const CRASH_PAGE_COPY = {
   memoryInGlobalArgsNote: `The additional JVM arguments in Settings > ${SETTINGS_SECTION_LABEL.game} include -Xmx, so the memory setting has no effect`,
   java64Done: "Java is now selected automatically. Takes effect at next launch",
   java64Note: "32-bit Java was used, which can't allocate this much memory",
-  jvmArgsNote: "Fix or remove the invalid JVM argument in the instance settings",
+  jvmArgsNote: {
+    instance: "Fix or remove the invalid JVM argument in the instance settings",
+    global: `Fix or remove the invalid argument under additional JVM arguments in Settings > ${SETTINGS_SECTION_LABEL.game}`,
+    both: `Check the JVM arguments in the instance settings and in Settings > ${SETTINGS_SECTION_LABEL.game}, then fix or remove the invalid one`,
+  },
   enableMod: (name) => `Enable ${name}`,
   enableModNote: "The dependency in the log is installed but disabled",
   installDependencyNote: "Finds and installs the dependencies this instance is missing",

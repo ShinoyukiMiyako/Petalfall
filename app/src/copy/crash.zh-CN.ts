@@ -123,8 +123,9 @@ export const CRASH_CATEGORY_TEXT = {
   jvm_args_invalid: {
     label: "JVM 参数有误",
     title: "Java 不接受这些 JVM 参数",
-    explain: "日志指向自定义的 JVM 参数，Java 未能启动。请在实例设置中更正或删除有误的参数后重试。",
-    explainNamed: (arg: string) => `日志指向 JVM 参数 ${arg}。Java 无法识别该参数，未能启动。请在实例设置中更正或删除该参数后重试。`,
+    // 参数写在实例设置还是全局参数里，要对过两处的参数才知道，由一键尝试那一行说
+    explain: "日志指向自定义的 JVM 参数，Java 未能启动。请更正或删除有误的参数后重试。",
+    explainNamed: (arg: string) => `日志指向 JVM 参数 ${arg}。Java 无法识别该参数，未能启动。请更正或删除该参数后重试。`,
   },
   native_crash: {
     label: "进程异常退出",

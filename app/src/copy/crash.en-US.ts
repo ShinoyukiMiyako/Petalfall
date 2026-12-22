@@ -121,8 +121,8 @@ export const CRASH_CATEGORY_TEXT = {
   jvm_args_invalid: {
     label: "Invalid JVM arguments",
     title: "Java doesn't accept these JVM arguments",
-    explain: "The log points to the custom JVM arguments, and Java couldn't start. Correct or delete the invalid arguments in the instance settings, then try again.",
-    explainNamed: (arg) => `The log points to the JVM argument ${arg}. Java doesn't recognize it and couldn't start. Correct or delete the argument in the instance settings, then try again.`,
+    explain: "The log points to the custom JVM arguments, and Java couldn't start. Correct or delete the invalid arguments, then try again.",
+    explainNamed: (arg) => `The log points to the JVM argument ${arg}. Java doesn't recognize it and couldn't start. Correct or delete the argument, then try again.`,
   },
   native_crash: {
     label: "Abnormal exit",

@@ -1,7 +1,7 @@
 // 实例详情页的派生计算：纯函数，不碰 React 与状态容器，五个标签页与头图共用同一份判断。
 // 输入一律是状态层给出的领域模型与 DTO；页面组件只负责把这里的结论画出来。
 
-import { isForgeBuiltinProvider } from "../../copy/flows";
+import { isForgeBuiltinProvider, type JvmArgsPlace } from "../../copy/flows";
 import type { InstanceSettings, InstanceSummary, Settings } from "../../domain/adapt";
 import type { BaseBusyLock, InheritedLock } from "../../domain/instance-locks";
 import { updateVersions } from "../../domain/mod-history";
@@ -20,6 +20,7 @@ import { isActiveTask, isStartedTask, MODPACK_SYNC_COMMANDS, packProjectKey, SUB
 import type { TableSort } from "../../ui/Table";
 import { gpuSummary } from "../settings/java-model";
 import { MODS_COPY, OVERVIEW_COPY } from "./copy";
+import { rejectedArgPlace } from "./jvm-args-place";
 
 // ---------------------------------------------------------------- 上次崩溃
 
@@ -920,8 +921,8 @@ export type CrashFix =
   /** 同上，但 -Xmx 写在全局参数里：实例设置里找不到它，带玩家去「设置 · 游戏」。 */
   | { kind: "memory_in_global_args" }
   | { kind: "use_64bit_java" }
-  /** JVM 参数被 Java 拒绝：只有玩家知道想写什么，带他去实例设置，不替他改。 */
-  | { kind: "jvm_args" }
+  /** JVM 参数被 Java 拒绝：只有玩家知道想写什么，带他去写着它的地方，不替他改。 */
+  | { kind: "jvm_args"; place: JvmArgsPlace }
   | { kind: "switch_java"; major: number; path: string }
   | { kind: "download_java"; major: number }
   | { kind: "enable_mod"; fileName: string; name: string }
@@ -1090,7 +1091,7 @@ export function crashFixes(report: CrashReportDto, ctx: CrashFixContext): CrashF
         break;
       }
       case "jvm_args_invalid":
-        push({ kind: "jvm_args" });
+        push({ kind: "jvm_args", place: rejectedArgPlace(clue, { instance: jvmTokens(ctx.jvmArgs), global: ctx.globalJvmArgs }) });
         break;
       case "java_version_mismatch": {
         const fromDetail = javaMajorFromDetail(clue.detail);

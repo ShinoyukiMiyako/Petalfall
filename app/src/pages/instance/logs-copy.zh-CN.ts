@@ -121,7 +121,12 @@ export const CRASH_PAGE_COPY = {
   memoryInGlobalArgsNote: `「设置 · ${SETTINGS_SECTION_LABEL.game}」的全局 JVM 参数中含有 -Xmx，内存设置不生效`,
   java64Done: "已改为自动选择 Java，下次启动生效",
   java64Note: "本次使用的是 32 位 Java，无法分配这么多内存",
-  jvmArgsNote: "自定义 JVM 参数位于实例设置中，请更正或删除有误的一项",
+  /** 键为被拒参数的出处。 */
+  jvmArgsNote: {
+    instance: "自定义 JVM 参数位于实例设置中，请更正或删除有误的一项",
+    global: `有误的参数位于「设置 · ${SETTINGS_SECTION_LABEL.game}」的全局 JVM 参数中，请更正或删除`,
+    both: `请检查实例设置与「设置 · ${SETTINGS_SECTION_LABEL.game}」中的 JVM 参数，更正或删除有误的一项`,
+  },
   enableMod: (name: string) => `启用 ${name}`,
   enableModNote: "日志指向的前置已安装，但处于停用状态",
   installDependencyNote: "自动查找此实例缺少的前置并安装",
