@@ -1,4 +1,4 @@
-/* 三列网格：图标底座跨行 / 文字列 / 关闭；宽度按窗口档位 320 / 340 / 360 */
+/* 三列网格：图标底座跨行 / 文字列 / 关闭；宽度按窗口档位 320 / 340 / 360，不超过通知栈 */
 .toast {
   --toast-tone: var(--sk-info);
   --toast-tone-soft: var(--sk-info-soft);
@@ -10,6 +10,7 @@
   row-gap: var(--sk-space-2);
   box-sizing: border-box;
   width: 340px;
+  max-width: 100%;
   padding: var(--sk-space-12) var(--sk-space-10) var(--sk-space-12) var(--sk-space-12);
   overflow: hidden;
   border: 1px solid var(--sk-line);
@@ -98,11 +99,19 @@
   line-clamp: 5;
 }
 
+/* 往左挪掉按钮自己的内边距（11 加 1px 透明描边），文字与标题、正文同一条左缘 */
 .action {
   grid-row: 3;
   grid-column: 2;
   justify-self: start;
   margin-top: var(--sk-space-4);
+  margin-inline-start: calc(var(--sk-space-12) * -1);
+}
+
+/* 幽灵按钮的字色与正文同为 text-2，夹在说明文字下面看不出能点：静止时用强调色。最小宽会让短文字居中、左缘偏右，这里不要 */
+.action button[data-variant="ghost"] {
+  min-width: 0;
+  color: var(--sk-accent-strong);
 }
 
 .close {
@@ -134,5 +143,52 @@
 
   to {
     transform: scaleX(0);
+  }
+}
+
+/* 从窄条展开时文字淡入，不随变宽一下子冒出来 */
+.title,
+.body {
+  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
+}
+
+/*
+ * 弹窗旁放不下整条通知时，通知栈收到 44 宽（见 shell/Toasts.module.css）：只露色调图标。标题与正文裁掉而不是 display: none，
+ * 读屏照常播报；倒计时细线不动，展开后接着走
+ */
+@container sk-toasts (width <= 44px) {
+  .toast {
+    grid-template-columns: auto;
+    row-gap: 0;
+    padding: var(--sk-space-6);
+  }
+
+  .toast .title,
+  .toast .body {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    clip-path: inset(50%);
+    opacity: 0;
+  }
+
+  .toast .action,
+  .toast .close {
+    display: none;
+  }
+}
+
+/* 连图标也放不下：收成一段色条 */
+@container sk-toasts (width < 44px) {
+  .toast {
+    height: 44px;
+    padding: 0;
+    border: 0;
+    background: var(--toast-tone);
+  }
+
+  .toast .iconBase {
+    visibility: hidden;
   }
 }

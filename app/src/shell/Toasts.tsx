@@ -116,6 +116,16 @@ function useCornerHandoff(regionRef: RefObject<HTMLElement | null>, root: HTMLEl
     let enteredFrom = 0;
     // 还在淡出的拷贝，连同它淡出的起点透明度与起步时刻
     const ghosts = new Map<HTMLElement, { from: number; at: number }>();
+    // 弹窗开着时栈宽随弹窗左侧的留白变，换角的那一刻读到的已是新角的宽度：尺寸观察者在每帧布局之后记下，换角时手里就是旧角最后画出来的那份
+    const readBox = () => {
+      const { width, marginLeft } = getComputedStyle(region);
+      return { width, marginLeft };
+    };
+    let painted = readBox();
+    const sizes = new ResizeObserver(() => {
+      painted = readBox();
+    });
+    sizes.observe(region);
 
     const handOff = (records: MutationRecord[]) => {
       if (!movesPlacement(records, root, host)) return;
@@ -141,8 +151,6 @@ function useCornerHandoff(regionRef: RefObject<HTMLElement | null>, root: HTMLEl
         copy.style.opacity = getComputedStyle(child).opacity;
         pairs.push([child, copy]);
       }
-      // 拷贝的宽度照抄容器此刻的。同样赶在下面改文档之前读：改过之后再读，浏览器要把样式重算一遍
-      const width = getComputedStyle(region).getPropertyValue("--toasts-width");
 
       // 接力换回原角（甲角到乙角，几拍后又回甲角）：甲角上一次留下的拷贝还没淡完。同样的内容叠两层各自半透明，
       // 合起来先暗一下再亮回来：拿掉那份拷贝，容器从它此刻的透明度起淡入。栈里没有留下的通知时拷贝照常淡完，不一下子消失
@@ -164,7 +172,8 @@ function useCornerHandoff(regionRef: RefObject<HTMLElement | null>, root: HTMLEl
       ghost.dataset.corner = cornerOf(from);
       ghost.setAttribute("aria-hidden", "true");
       ghost.setAttribute("inert", "");
-      ghost.style.setProperty("--toasts-width", width);
+      ghost.style.width = painted.width;
+      ghost.style.marginLeft = painted.marginLeft;
       ghost.style.setProperty("--toasts-ghost-from", String(shown));
       ghost.append(...pairs.map(([, copy]) => copy));
       // 拷贝里的 id 与原件重复，引用 id 的属性会对到它身上
@@ -193,6 +202,7 @@ function useCornerHandoff(regionRef: RefObject<HTMLElement | null>, root: HTMLEl
     observePlacement(observer, root, host);
     return () => {
       observer.disconnect();
+      sizes.disconnect();
       for (const ghost of ghosts.keys()) ghost.remove();
       ghosts.clear();
     };
