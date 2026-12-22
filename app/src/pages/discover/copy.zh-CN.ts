@@ -136,6 +136,12 @@ export const CATEGORY_GROUP_LABEL = {
 /** 紧凑档收起时放几枚热门分类：最窄的窗口里连同「更多」排得进一行，枚数按各语言分类名的长短定。 */
 export const COMPACT_HOT_COUNT: number = 5;
 
+/** 常规档收起时放几枚热门分类，定法同上，按默认的 1120 宽窗口算；七枚是全部。 */
+export const REGULAR_HOT_COUNT: number = 7;
+
+/** 紧凑档的工具条要不要收紧（类型标签间距变小、筛选按钮只留图标）：只给照常排放不进一行的语言打开。 */
+export const COMPACT_TOOLBAR_TIGHT: boolean = false;
+
 export const SORT_LABEL: Readonly<Record<SortField, string>> = {
   relevance: "相关度",
   downloads: "下载量",
@@ -147,7 +153,7 @@ export const SORT_LABEL: Readonly<Record<SortField, string>> = {
 export const SEARCH_COPY = {
   eyebrow: "Modrinth · CurseForge",
   importButton: "导入整合包文件",
-  placeholder: "搜索 Mod、整合包、资源包、光影…",
+  placeholder: "搜索 Mod、整合包等资源…",
   label: "搜索资源",
   hotCategories: "热门分类",
   /** 热门分类那一排末尾的展开键：展开后列出这种类型的全部分类。 */

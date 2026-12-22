@@ -129,6 +129,10 @@ export const CATEGORY_GROUP_LABEL = {
 
 export const COMPACT_HOT_COUNT: number = 5;
 
+export const REGULAR_HOT_COUNT: number = 6;
+
+export const COMPACT_TOOLBAR_TIGHT: boolean = false;
+
 export const SORT_LABEL = {
   relevance: "相關性",
   downloads: "下載次數",
@@ -140,7 +144,7 @@ export const SORT_LABEL = {
 export const SEARCH_COPY = {
   eyebrow: "Modrinth · CurseForge",
   importButton: "匯入整合包檔案",
-  placeholder: "搜尋模組、整合包、資源包、光影…",
+  placeholder: "搜尋模組、整合包等資源…",
   label: "搜尋資源",
   hotCategories: "熱門分類",
   moreCategories: "更多",

@@ -61,8 +61,16 @@ describe("说明行与工具条不被晚到的文字挤动", () => {
 
   it("适配实例下拉定宽：实例列表晚到、有实例装好变就绪时，触发器不随最长的实例名在一个范围里伸缩", () => {
     expect(value(".fitSelect", "width")).toBe("184px");
-    expect(declarations(".fitSelect").has("min-width")).toBe(false);
+    // 下限为 0：一行放不下时收窄多少只看窗口宽度，不被实例名撑住
+    expect(value(".fitSelect", "min-width")).toBe("0");
     expect(declarations(".fitSelect").has("max-width")).toBe(false);
+  });
+
+  it("工具条始终一行：放不下时只有适配下拉变窄，标签、筛选与排序不缩", () => {
+    expect(declarations(".toolbar").has("flex-wrap")).toBe(false);
+    expect(declarations(".toolbarRight").has("flex-wrap")).toBe(false);
+    expect(value(".toolbarRight", "min-width")).toBe("0");
+    expect([".kindTabs", ".filterButton", ".sortSelect"].map((s) => value(s, "flex"))).toEqual(["none", "none", "none"]);
   });
 
   it("筛选条件数角标绝对定位叠在按钮角上，不占按钮宽度", () => {
