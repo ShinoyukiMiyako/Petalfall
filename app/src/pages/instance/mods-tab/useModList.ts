@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ACTION_ERROR, TOAST_COPY } from "../../../copy/flows";
+import { ACTION_ERROR, LAUNCH_COPY, TOAST_COPY } from "../../../copy/flows";
 import type { InstanceSummary } from "../../../domain/adapt";
+import { canPlaceMods } from "../../../domain/local-files";
+import { recognizedLoader } from "../../../domain/rules";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
 import { errorRecord } from "../../../state/errors";
@@ -23,11 +25,40 @@ import {
   type ModFilter,
   type ModRow,
 } from "../model";
+import { brokenBlockReason } from "../ops";
 import { useModuleView } from "../parts";
 
 const NETWORK_FAILED = "network_failed";
 
 export type BatchAction = "enable" | "disable" | "update" | "lock" | "unlock" | "remove";
+
+/**
+ * 这个实例此刻收不了拖进来的 .jar 的原因；能收为 undefined。版本信息读不出来时 loader 也落在原版：安装中的说在安装，损坏的说要先修复，
+ * 都不说成原版。
+ */
+function jarLock(inst: InstanceSummary, modsReason: string | undefined): string | undefined {
+  if (inst.status === "installing") return modsReason;
+  if (recognizedLoader(inst) === null) return brokenBlockReason(inst, LAUNCH_COPY.needsRepair);
+  return inst.loader === "vanilla" ? MODS_COPY.vanillaTitle : modsReason;
+}
+
+/**
+ * 实例页停在哪个标签都用：这个实例收不了 Mod（原版、安装中）时拦下拖进来的 .jar 并说明原因，不让外壳另选一个实例把页面带走。
+ * 收得了时不登记，.jar 仍由外壳问放进哪个实例。
+ */
+export function useJarRefusal(inst: InstanceSummary, modsReason: string | undefined) {
+  const { registerJarDrop } = useShell();
+  const reason = canPlaceMods(inst) ? undefined : jarLock(inst, modsReason);
+  useEffect(() => {
+    if (reason === undefined) return;
+    return registerJarDrop({
+      lockReason: () => reason,
+      onDrop: () => {
+        throw new Error(`实例收不了 Mod（${reason}），却收到了拖进来的 .jar`);
+      },
+    });
+  }, [reason, registerJarDrop]);
+}
 
 /** 登记这一页收 .jar。只登记一次，锁经 ref 取最新的：实例状态一变就重登的话，拖动途中接收方会换人。 */
 export function useJarDrop(inst: InstanceSummary, modsReason: string | undefined) {
@@ -35,7 +66,7 @@ export function useJarDrop(inst: InstanceSummary, modsReason: string | undefined
   const actions = useLauncherActions();
   const run = useRunner();
   const id = inst.id;
-  const lock = inst.loader === "vanilla" ? MODS_COPY.vanillaTitle : modsReason;
+  const lock = jarLock(inst, modsReason);
   const lockRef = useRef(lock);
   useLayoutEffect(() => {
     lockRef.current = lock;
