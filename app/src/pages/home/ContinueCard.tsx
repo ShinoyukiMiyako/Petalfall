@@ -413,6 +413,11 @@ function HeroFrame({ deck }: { deck: readonly InstanceSummary[] }) {
   const activeIndex = wrapDeckIndex(step, 0, ids.length);
   const viewedIdRef = useRef(ids[activeIndex]);
 
+  // 切卡不改当前选中的实例，拖进窗口的文件默认放进哪个实例要另外告诉外壳：放进画面上的这个
+  const { registerPlaceDefault } = useShell();
+  const shownId = ids[activeIndex];
+  useEffect(() => registerPlaceDefault(shownId), [registerPlaceDefault, shownId]);
+
   const goToStep = useCallback(
     (nextStep: number) => {
       const list = idsRef.current;

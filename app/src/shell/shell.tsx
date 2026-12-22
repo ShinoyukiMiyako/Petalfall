@@ -155,10 +155,15 @@ export interface ShellApi {
   registerFileDrop(target: FileDropTarget): () => void;
   /**
    * 把认出种类的存档、资源包与光影或数据包放进实例：导航到实例页（已停在那一页就留在原处），由实例页问放进哪个实例。默认放进 into，
-   * 没给或它此刻放不了时放进当前路由指着的实例，再没有就放进当前选中的实例，都不行时放进第一个能放的（安装中的不算）；
-   * 停在安装中的实例页、或一个能放的实例都没有时留在原处，用通知说明。拖进窗口的文件与导入整合包时选到的文件都经这里。
+   * 没给或它此刻放不了时放进当前路由指着的实例，再没有就依次放进页面登记的（registerPlaceDefault）与当前选中的实例，都不行时放进
+   * 第一个能放的（安装中的不算）；停在安装中的实例页、或一个能放的实例都没有时留在原处，用通知说明。拖进窗口的文件与导入整合包时
+   * 选到的文件都经这里。
    */
   placeLocalFiles(place: PlaceRequest, into?: string): void;
+  /**
+   * 登记页面上正展示着的实例（主页大卡）：拖进来的文件默认放进它。只影响默认落点，不改当前选中的实例，也不写进设置；返回注销函数。
+   */
+  registerPlaceDefault(instanceId: string): () => void;
   /** 登记收 .jar 的页面：只拿走 .jar，别的拖放仍归外壳；返回注销函数。 */
   registerJarDrop(target: JarDropTarget): () => void;
   /**
@@ -744,6 +749,15 @@ function ShellCore({ children }: { children: ReactNode }) {
     modPlaceTargetsRef.current = modPlaceTargets;
   });
 
+  // 存进 ref 而不是状态：只在松开文件那一刻读，主页切卡不为它重渲染外壳
+  const placeDefaultRef = useRef<string | null>(null);
+  const registerPlaceDefault = useCallback((instanceId: string) => {
+    placeDefaultRef.current = instanceId;
+    return () => {
+      if (placeDefaultRef.current === instanceId) placeDefaultRef.current = null;
+    };
+  }, []);
+
   /** 返回有没有去实例页问放进哪里；没去的已经用通知说明原因。 */
   const placeLocalFiles = useCallback(
     (place: PlaceRequest, into?: string): boolean => {
@@ -755,23 +769,9 @@ function ShellCore({ children }: { children: ReactNode }) {
         return false;
       }
       const modTargets = modPlaceTargetsRef.current;
-      const routed = routeInstanceId(now);
       const preferred = place.kind === "mods" && modTargets.length > 0 ? modTargets : targets;
-      const target =
-        into !== undefined && preferred.includes(into)
-          ? into
-          : routed !== null && preferred.includes(routed)
-            ? routed
-            : preferred.length > 0
-              ? preferred[0]
-              : into !== undefined && targets.includes(into)
-                ? into
-                : routed !== null && targets.includes(routed)
-                  ? routed
-                  : targets.length > 0
-                    ? targets[0]
-                    : null;
-      if (target === null) {
+      const target = [into, routeInstanceId(now), placeDefaultRef.current, preferred[0]].find((id) => typeof id === "string" && preferred.includes(id));
+      if (typeof target !== "string") {
         actions.toast("warning", DROP_COPY.noInstance.title, DROP_COPY.noInstance.body);
         return false;
       }
@@ -1023,6 +1023,7 @@ function ShellCore({ children }: { children: ReactNode }) {
       registerJarDrop: fileDrop.registerJarDrop,
       registerPackDrop: fileDrop.registerPackDrop,
       placeLocalFiles,
+      registerPlaceDefault,
       fileDropHint: fileDrop.hint,
       pickFile,
       pickFiles,
@@ -1058,6 +1059,7 @@ function ShellCore({ children }: { children: ReactNode }) {
       pickFolder,
       placeLocalFiles,
       registerFind,
+      registerPlaceDefault,
       registerShortcut,
       runToastAction,
       saveFile,
