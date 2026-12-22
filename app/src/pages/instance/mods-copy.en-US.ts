@@ -33,10 +33,8 @@ export const MODS_COPY = {
   updateAll: (n: number) => `Update all · ${n}`,
   checkUpdates: "Check for updates",
   addMod: "Add mod",
-  totalUnit: (total: number | null) => (total === 1 ? "mod" : "mods"),
   partialNote: (pack: string, total: number, shown: number) =>
     `The “${pack}” modpack contains ${mods(total)}. Only ${shown} representative ${plural(shown, "mod is", "mods are")} listed here. The rest are managed by the modpack and updated along with it.`,
-  completeNote: (enabled: number, disabled: number) => `${enabled} enabled, ${disabled} disabled.`,
   bannerRunning: "The game is running and its mod files are in use. Stop the game to enable, disable, update, or remove mods.",
   bannerInstalling: "This instance is downloading missing files. You can change mods when it finishes.",
   bannerMoving: "This instance is being moved to another game directory. You can change mods when it finishes.",

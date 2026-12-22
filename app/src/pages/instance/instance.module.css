@@ -601,54 +601,22 @@
   justify-content: flex-end;
 }
 
-/* 定位基准：更新进度淡出时脱离布局，叠在原处淡完 */
-.modSummary {
-  position: relative;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sk-space-12);
-}
-
-.modTotal {
-  display: inline-flex;
-  align-items: baseline;
-  gap: var(--sk-space-6);
-  color: var(--sk-text-2);
-  font-size: var(--sk-fs-small);
-}
-
-.bigNum {
-  color: var(--sk-text);
-  font-size: var(--sk-fs-lead);
-  line-height: var(--sk-lh-lead);
-  font-weight: var(--sk-w-title);
-  font-variant-numeric: tabular-nums;
-}
-
-.modSummaryText {
-  flex: 1 1 260px;
-  min-width: 0;
+.modNote {
+  margin: 0;
   color: var(--sk-text-2);
   font-size: var(--sk-fs-small);
   line-height: var(--sk-lh-small);
 }
 
-/* 出入场的包裹层：定宽的进度块不被压窄 */
-.modTaskItem {
-  display: flex;
-  flex: none;
-}
-
-/* 进度条 4 + 间距 4 + 标题一行 18 = 26，与总数那一行同高：进度块来去时摘要行不变高 */
+/* 进度条在前并定宽：换成下一个任务时标题变长变短，条不挪动 */
 .modTask {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sk-space-4);
-  width: 220px;
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--sk-space-10);
   color: var(--sk-text-2);
-  font-size: var(--sk-fs-caption);
-  line-height: var(--sk-lh-caption);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
 }
 
 /* 超过 100 行时表格自己虚拟化，必须有确定的可视高度；矮窗口下至少留 360 */

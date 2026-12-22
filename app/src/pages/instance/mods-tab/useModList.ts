@@ -259,7 +259,6 @@ export function useModList(inst: InstanceSummary, queryId: string | null, update
   const selectedRows = shown.filter((r) => selected.has(r.fileName));
   if (modsData !== null && selectedRows.length !== selected.size) setSelected(new Set(selectedRows.map((r) => r.fileName)));
   const { total, partial } = modTotals(inst, rows.length);
-  const shownTotal = mods.status === "ready" ? total : inst.modCount;
   const isUpdating = useCallback((r: ModRow) => pending.has(r.fileName) || updatingFiles.has(enabledFileName(r.fileName)), [pending, updatingFiles]);
   const batchToggling = batchBusy === "enable" || batchBusy === "disable";
   const isToggling = useCallback((r: ModRow) => toggling.has(r.fileName) || (batchToggling && selected.has(r.fileName)), [toggling, batchToggling, selected]);
@@ -290,7 +289,7 @@ export function useModList(inst: InstanceSummary, queryId: string | null, update
   const onSortChange = useCallback((next: TableSort) => setSort((prev) => adjustModSort(prev, next)), []);
 
   return {
-    mods, deps, modsData, load, rows, shown, counts, listedCount, outdatedCount, total, partial, shownTotal,
+    mods, deps, modsData, load, rows, shown, counts, listedCount, outdatedCount, total, partial,
     query, setQuery, filter, setFilter, clearFilters, sort, onSortChange, selection, selectedRows,
     pending, setPending, updatingNames, isUpdating, checkUpdates, checkLoading, packArriving,
     toggling, setToggling, togglingNow, isToggling, setOverrides, diskName, setRenamed,

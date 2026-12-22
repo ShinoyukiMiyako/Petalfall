@@ -22,10 +22,8 @@ export const MODS_COPY = {
   updateAll: (n: number) => `全部更新 · ${n}`,
   checkUpdates: "檢查更新",
   addMod: "新增模組",
-  totalUnit: (_total: number | null) => "個模組",
   partialNote: (pack: string, total: number, shown: number) =>
     `整合包「${pack}」共 ${total} 個模組，此處列出其中 ${shown} 個。其餘由整合包統一管理，隨整合包版本更新。`,
-  completeNote: (enabled: number, disabled: number) => `已啟用 ${enabled} 個，停用 ${disabled} 個。`,
   bannerRunning: "遊戲正在執行，模組檔案使用中。結束遊戲後才能啟用、停用、更新或移除。",
   bannerInstalling: "實例正在補齊檔案，完成後才能變更模組。",
   bannerMoving: "實例正在移動到其他遊戲目錄，完成後才能變更模組。",

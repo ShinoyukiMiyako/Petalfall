@@ -15,6 +15,8 @@ export const RESOURCES_COPY = {
   shaderSubtitle: (total: number, active: boolean) => (total === 0 ? "未添加光影" : active ? `共 ${total} 个，已启用 1 个` : `共 ${total} 个，未启用光影`),
   openResourceFolder: "打开资源包文件夹",
   openShaderFolder: "打开光影文件夹",
+  addResource: "添加资源包",
+  addShader: "添加光影",
   findResource: "去发现获取资源包",
   findShader: "去发现获取光影",
   addLocal: "从本地添加",

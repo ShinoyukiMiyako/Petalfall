@@ -19,6 +19,8 @@ export const RESOURCES_COPY = {
   shaderSubtitle: (total: number, active: boolean) => (total === 0 ? "No shader packs added" : active ? `${packs(total, "pack")}, 1 enabled` : `${packs(total, "pack")}, none enabled`),
   openResourceFolder: "Open resource packs folder",
   openShaderFolder: "Open shader packs folder",
+  addResource: "Add resource pack",
+  addShader: "Add shader pack",
   findResource: "Find resource packs in Discover",
   findShader: "Find shader packs in Discover",
   addLocal: "Add from this PC",
