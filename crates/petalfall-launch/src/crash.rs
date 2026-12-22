@@ -198,7 +198,7 @@ const RULES: &[Rule] = &[
             r"(?i)vm option '([^']+)'|heap size: (\S+)|unrecognized option: (\S+)|main class ([^\s.]+)\s*$|主类 ([^\s.]+)\s*$|主要類別 ([^\s.]+)\s*$",
         ),
         summary: "Java 不接受自定义的 JVM 参数",
-        advice: "请在实例设置中更正或删除有误的 JVM 参数后重试。",
+        advice: "请更正或删除有误的 JVM 参数后重试。",
     },
     Rule {
         category: CrashCategory::MissingLanguageProvider,
