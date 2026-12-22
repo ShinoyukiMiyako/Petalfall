@@ -370,6 +370,15 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 - 环境变量在继承来的环境之上设给游戏进程（`LaunchCommand::env`），试跑也带上。会话日志只写变量名（「传给游戏的环境变量：A、B」），`EnvVar` 的调试输出也不写值；诊断包「本实例」一节只写命令设没设、变量叫什么。
 - 界面（`pages/instance/LaunchHooksCards.tsx`）：实例设置在「版本隔离与窗口」之后放「启动前后执行的命令」「环境变量」两张卡，查询键 `settings:<id>:hooks`（随 `settings:<id>` 一起失效）。两张卡与 JVM 参数一样显式保存，各自只提交自己那几项（`actions.updateLaunchHooks` 读出整份、合上补丁再写回，与实例设置排同一条读改写链），草稿只跟着自己那几项的值换。环境变量框的解析与逐行检查在 `domain/launch-hooks.ts`，规则与后端一致。
 
+### 全局启动默认值
+
+设置页「游戏」分区给全部实例设默认的窗口、JVM 参数与环境变量，存在 `config.json`（字段见「数据目录」），第 1 阶段「检查 Java」开头与实例设置合并，崩溃排查的试跑同样合并。合并只在内存里做，不写回实例设置：
+
+- 窗口（`launch.rs` 的 `effective_settings`）：尺寸与全屏是一组，要么都用全局的，要么都用实例的，由实例 `settings.json` 的 `window_follows_global` 定。`true` 跟随全局，实例里存着的尺寸与全屏不生效，全局没设尺寸时用 1280×720；`false` 用实例自己的，哪怕它恰好等于默认值。没有这一项（`null`）的是旧文件，它们总写着具体尺寸、分不出玩家改没改过，未全屏且尺寸为 1280×720 的按跟随（`VersionSettings::follows_global_window`）。
+- JVM 参数：全局的排在实例的前面，同一个参数两边都写时 JVM 取后一个，即以实例的为准。内存提醒与生成命令行读的是同一份合并结果。
+- 环境变量（`launch.rs` 的 `merged_env`）：实例里有同名的用实例的，变量名不分大小写；其余全局的照样传给游戏。
+- 校验与实例设置共用一套规则（`validate_launch_defaults`），`update_config` 收到不合法的值报 `invalid_argument`，`detail.field` 为字段名；读配置时同样核对，手改成不合法的值时整份 `config.json` 按解析失败处理（见「启动提示」）。
+
 ### 实例补全
 
 `repair_instance(task_id, id, reinstall_loader?)` 是长任务，可取消，占 `repairing` 连同继承链上的基底（见「实例互斥」；链由 `repair_chain` 读：实例自己的版本 JSON 读盘出错时链无从读起，在这一步就以不可补全结束，报 `instance_failed`，原因与列表的 `unrepairable` 是同一个（整合包没导入完的是重新导入那句，其余是「无法读取版本 JSON：」后接这一次读盘的错误）；不能只占实例本身放行到定方案那一步：那里的探测走带缓存的 `probe_version`，文件被占用时仍可能拿到上次解析的结果，补全就会在基底没占住时写基底目录。基底的版本 JSON 读盘出错照实报错）；结局写进未完成标记，成功即清除。`reinstall_loader`（前端的 `reinstallLoader`）可缺省：旧任务表里重放的补全任务没有这个键，按 false。方案由 `Petalfall::begin_repair` 与 `begin_loader_reinstall`（同一个 `plan_repair`）看未完成标记定：
@@ -1110,7 +1119,7 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 `delete_hidden_version(id)` 一次清理一个版本，出参 `{ existed }`。命令层先校验 id（拼不进路径报 `invalid_argument`，`detail.reason` 为 `unsafe_id`，占用表里不留行），再在当前游戏目录里以 `deleting` 占住这个版本：`deleting` 与一切互斥，此刻以 `inherited` 占着它的导入、启动、补全与移动都会让清理报 `instance_busy`，占住之后它们也进不来。占住之后门面（`Petalfall::delete_hidden_version_files`）先以「使用」方式核对数据格式记号，再重判一遍：`versions/<id>` 不在时只从记录里去掉这个名字，`existed` 为 false；不是目录、不在记录里、目录上有实例痕迹报 `invalid_argument`（`CoreError::NotHiddenVersion`，`detail` 为 `{ field: "id", reason: "not_hidden_version", id }`），什么都不动；记录读不出来照实报错，不删，确认不了是启动器落下的；有要玩家先处理的继承者报 `instance_has_dependents`（`detail` 为 `{ id, dependents }`，口径同删除实例的 `ensure_no_dependents`），所以命令层要经 `instance_error` 映射，否则会落成 `instance_failed`。都过了才把目录交给 `Disposer`（生产是系统回收站，与删除实例同一机制，可以从回收站还原；移不进回收站报 `instance_failed`，`detail` 带 `path` 与 `reason`），再从记录里去掉这个名字（`forget_departed_base_version`，去不掉只记 warn，目录已经移走，不让清理报失败），`existed` 为 true。成功后命令层调 `textures::refresh_on_success` 重选原版材质源：被清理的可能正是材质源取用客户端 jar 的那个原版。从回收站还原的目录已不在记录里，会作为普通版本列在实例库里；清理掉的原版与加载器版本，下次导入用到它们的整合包时重新下载。
 
-设置页「游戏」分区的磁盘占用卡统计当前游戏目录与数据目录各占多少，并清理没有任何版本在用的库文件与资源文件。`disk_usage` 只读、不占锁，先以「使用」方式核对数据格式记号，游戏目录不存在时游戏目录各项为 0。游戏目录按顶层的项归类：`versions/` 下的版本文件夹按 `hidden_base_version_ids` 分成实例（各算各的，按占用从大到小）与依赖版本，`libraries/`、`assets/` 各计一项，元数据区里的 `backups/` 计入存档备份、`modpacks/`（整合包重试位）计入缓存，其余都算其他文件（不隔离的实例共用的存档与 Mod 在这里）。数据目录里的 `runtime/` 与 `runtime-update/` 计入 Java，`cache/` 计入缓存；设了缓存目录时再加上那里的 `modpacks/` 与 `meta/`，那个文件夹里别的文件不算。字节数的口径同 `dir_footprint`，不顺着符号链接与目录联接走。
+设置页「游戏」分区的磁盘占用卡统计当前游戏目录与数据目录各占多少，并清理没有任何版本在用的库文件与资源文件。`disk_usage` 只读、不占锁，先以「使用」方式核对数据格式记号，游戏目录不存在时游戏目录各项为 0。游戏目录按顶层的项归类：`versions/` 下的版本文件夹按 `hidden_base_version_ids` 分成实例（各算各的，按占用从大到小）与依赖版本，`libraries/`、`assets/` 各计一项，元数据区里的 `backups/` 计入存档备份、`modpacks/`（整合包重试位）计入缓存，其余都算其他文件（不隔离的实例共用的存档与 Mod 在这里）。数据目录里的 `runtime/` 与 `runtime-update/` 计入 Java，`cache/` 计入缓存；设了缓存目录时再加上那里的 `modpacks/` 与 `meta/`，那个文件夹里别的文件不算。字节数的口径同 `dir_footprint`，不顺着符号链接与目录联接走；硬链接到同一份内容的几个文件只计一次，资源库共享池里有的计入其他文件，实例只算自己独占的部分。
 
 「在用」与启动、补全、移动实例算文件是同一份规则：`versions/` 下每个读得出版本 JSON 的版本都算，不论实例库列不列它、是不是别的启动器装的，以目录联接或符号链接放进来、指向文件夹的版本也算（实例库不列它们，`discover_versions` 不扫，另经 `discover_linked_versions` 读）；经继承链合并、换掉有问题的库之后，`shared_files` 列出它的库文件（含本平台的 natives）、日志配置、资源索引与索引里的对象（索引 id 取 `assetIndex`，只写了 `assets` 的旧式版本 JSON 取 `assets`，与启动时传 `--assetIndex` 同一规则），加载器处理器产物所在的库目录整目录算在用，旧版资源展开的 `assets/virtual/<索引 id>` 跟着资源索引算。比较时路径各段转小写。有版本的 JSON 读不出来或解析不了（`BrokenReason::Parse`、`Unreadable`），或读得出却合并不了、资源索引读不懂、库路径不安全，就推不出它要什么：统计里可清理的为 null，`unresolved` 列出这些版本（`reason` 为 `version_json`、`missing_parent` 或 `files`，`missing_parent` 是继承链上有版本不在 `versions/` 里，多半是依赖版本的父版本已被删除；`kind` 为 `instance`、`base_version`、`base_version_in_use` 或 `linked`，说它是实例库列出的实例、依赖版本卡列出并清理得了的依赖版本（判据同卡上的 `removable`）、依赖版本卡列出却清理不了的依赖版本（不在依赖版本记录里，或有要玩家先处理的继承者；判谁继承着它时同依赖版本卡，不算联接进来的版本），还是以目录联接或符号链接放进来、两处都不列的版本，界面据此指向实例库、依赖版本卡、实例库里继承它的实例或 `versions` 文件夹），清理什么都不删、交回同样的名单。没有版本 JSON 的目录不声明任何文件，不拦；目录名不能安全拼进路径（`is_safe_instance_id` 不收，如以点或空格结尾）的版本不按名字读继承链，只按扫描读到的它自己的版本 JSON 算，也不拦。清理范围只有 `libraries/` 与 `assets/` 下的 `objects`、`indexes`、`log_configs`、`virtual`，游戏自己写在 `assets/` 下的（如 `skins/`）不碰；目录联接与符号链接不顺着走、也不删。反过来，别的游戏目录把自己的 `libraries/`、`assets/` 联接到这里时，那边的版本用到哪些文件从这里查不出，确认框写明这些文件同样会被删除。
 
@@ -1205,7 +1214,7 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 
 ### 复制实例与升级游戏版本
 
-复制实例（`preview_instance_clone`、`clone_instance`）在同一游戏目录内整份复制实例目录：先复制到 `<游戏目录>/.petalfall/cloning/<token>/instance`，在暂存里把 `<id>.json` 的版本 id 改成新名字并改名为 `<新名字>.json`、`<id>.jar` 改名为 `<新名字>.jar`，把暂存目录的创建时间改成此刻（实例库按复制时刻排序），再以不覆盖的改名换位到 `versions/<新名字>`。卷宗、Mod 历史、实例设置、封面与整合包记录随目录复制。不随复制的全部规则在 `instance_clone::excluded_from_clone`：`<id>-natives`（启动时重建）、`.petalfall/logs`、`.petalfall/last-crash.json`、`.petalfall/incomplete.json`、`.petalfall/staging`、`.petalfall/vanilla.json`（安装暂存）、`.petalfall/upgrade.json` 与 `.petalfall/upgrade/`（升级记录与快照只属于原实例）、`.petalfall/launch-hooks.json`（启动前后命令与环境变量只由玩家为这个实例亲手填写，复制出的实例要另填）、`.petalfall/settings-backup/`（应用游戏设置前留的备份只属于原实例），以及以改名暂存后缀结尾的条目。游玩记录与存档备份在实例目录之外，同样不随复制。预检列出拦截项：实例未就绪（有未完成标记或版本 JSON 读不出来）、要复制的部分里有符号链接或目录联接、游戏目录所在盘剩余空间不够（含 256 MiB 余量）。未隔离的实例也能复制，副本与原实例共用游戏目录根下的 mods 与 saves。复制失败或取消时删掉暂存，`versions/` 下不留新目录；进程被硬杀留下的暂存在下一次复制开工时清掉。复制成功后去掉配置里与新名字同名的旧侧栏固定。
+复制实例（`preview_instance_clone`、`clone_instance`）在同一游戏目录内整份复制实例目录：先复制到 `<游戏目录>/.petalfall/cloning/<token>/instance`，在暂存里把 `<id>.json` 的版本 id 改成新名字并改名为 `<新名字>.json`、`<id>.jar` 改名为 `<新名字>.jar`，把暂存目录的创建时间改成此刻（实例库按复制时刻排序），再以不覆盖的改名换位到 `versions/<新名字>`。卷宗、Mod 历史、实例设置、封面与整合包记录随目录复制。不随复制的全部规则在 `instance_clone::excluded_from_clone`：`<id>-natives`（启动时重建）、`.petalfall/logs`、`.petalfall/last-crash.json`、`.petalfall/incomplete.json`、`.petalfall/staging`、`.petalfall/vanilla.json`（安装暂存）、`.petalfall/upgrade.json` 与 `.petalfall/upgrade/`（升级记录与快照只属于原实例）、`.petalfall/launch-hooks.json`（启动前后命令与环境变量只由玩家为这个实例亲手填写，复制出的实例要另填）、`.petalfall/settings-backup/`（应用游戏设置前留的备份只属于原实例），以及以改名暂存后缀结尾的条目。游玩记录与存档备份在实例目录之外，同样不随复制。预检列出拦截项：实例未就绪（有未完成标记或版本 JSON 读不出来）、要复制的部分里有符号链接或目录联接（共用截图的联接除外，它也不随复制，见「资源库」）、游戏目录所在盘剩余空间不够（含 256 MiB 余量）。未隔离的实例也能复制，副本与原实例共用游戏目录根下的 mods 与 saves。复制失败或取消时删掉暂存，`versions/` 下不留新目录；进程被硬杀留下的暂存在下一次复制开工时清掉。复制成功后去掉配置里与新名字同名的旧侧栏固定。
 
 升级游戏版本（`preview_instance_upgrade`、`upgrade_instance`）把实例就地换成新的游戏版本或加载器（含原版与加载器互换），并按玩家的选择更新、停用 Mod。预检先判不联网的拦截项（未就绪、未隔离、有别的实例以它为基底、装着 OptiFine 或 LiteLoader、读不出当前的版本、目标与当前完全相同），再逐个 Mod 向平台查目标上的版本（`mod_migration::plan_mod_migration`）；不隔离的实例不查，共用的 mods 不属于它；游戏版本与加载器种类都不变、只换加载器版本时不查，全部保持不变：已装的 Mod 就是在这上面跑着的，而经 Connector 运行的 Fabric Mod、平台上只标了相近游戏版本的 Mod 按目标筛不出来，会判成未适配、默认停用。结论分保持不变、更新到某版本（不完全匹配时标未核实）、未适配、无法识别（卷宗里没有来源）与查询失败。mods 里的 OptiFine（与 Forge 一起安装的、手动放进来的）没有来源，按 jar 的内容认（`compat::is_optifine_jar`：mods.toml 的 mod_id，老版没有描述文件时看 jar 里 OptiFine 自己写的版本号，改过文件名也认得出），预检的每一行带 `optifine` 标明；换了游戏版本时它判未适配、默认停用，界面在这一行写明需另行安装适用于目标版本的 OptiFine，游戏版本不变时照旧判无法识别（只换加载器版本时与其他 Mod 一样保持不变）。单个 Mod 查询失败不让整次失败，原因是 `{ kind: "truncated" }`（平台上的版本过多，未能全部读取，读到的部分里没有适配目标的）或 `{ kind: "error", error }`（查询报错，`error` 与命令错误同形状）。界面默认「在副本上升级」：前端先入队复制、再在副本名上入队升级，升级与复制互斥、排在它后面，复制失败或取消时随之取消（`state/tasks.ts` 的 `strandedByClone`）。实例不隔离时，弹窗与安装加载器一样列出共用的存档（默认全选），两种升级方式都带着勾选的存档先转成隔离再升级（`carry_worlds`，见下一段），「未隔离」不再拦着；在副本上升级时副本复制出来同样不隔离，转的是副本，原实例不动。从崩溃页的「更新加载器」打开时，目标预选为当前游戏版本与推荐的加载器版本，并改为就地升级。就地升级时（`backup_worlds` 为 true）开工前逐个存档做一份手动种类的备份，任一失败整次不开工、什么都没改。
 
@@ -1274,6 +1283,38 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 | `trash_screenshots` | 否 | `modifying` | 移至回收站，返回实际移走的张数，已经不在的跳过；文件名有一个不合规就什么都不动 |
 
 列截图时把每张登记给材质协议：键是 `sha1(路径、大小、修改时刻)`，文件改过键就跟着变，缓存不会给出旧图。`/shot/<键>` 原样给文件；`/shot-thumb/<键>` 给长边 480 的 JPEG，第一次取时生成：PNG 逐行解码、边解边按面积平均缩小，不整幅解码，也不受卡面图片 8192 像素的边长上限；JPEG 用 `jpeg-decoder` 在解码时就按 1/2、1/4、1/8 缩小（取长边仍不短于 480 的最小一档），再按面积平均缩到位，同样不受边长上限，只看解码要的内存：各分量平面与输出按缩小后的尺寸、渐进式另加原尺寸的系数，合计不超过卡面图片导入的 256 MiB，无损 JPEG 不支持；这样解不了的 JPEG（文件截断或缺结尾标记，`jpeg-decoder` 读到末尾即报错；估出的内存超限）退回 image 整幅解码，限额同卡面图片的导入，截断的部分由 image 的解码器补齐；隔行扫描的 PNG 整幅解码，限额同卡面图片的导入。缓存在数据目录的 `cache/shots/`，同时现做的张数取核数的一半、限在 1 到 4。启动时与远程缩略图一样清理：30 天没取过的删掉，总量超过 256 MB 时从最久没用的删起。文件头的尺寸并行读，读过的随登记表留在内存里。前端按 `content:<id>:shots` 缓存列表，游戏退出时随实例内容一起失效，打开截图窗口时重读一次；网格是虚拟列表，缩略图在视口附近停够 150 ms 才取，快速滚过的格子不排进生成的队列，格子卸载时没取完的请求随之中止。
+
+### 资源库
+
+侧栏的「资源库」把当前游戏目录下全部实例的资源包、光影与截图合在一起管理。命令在 `commands/resource_hub.rs`，门面在 `petalfall-core` 的 `resource_hub.rs` 与它的 `catalog`（归并）、`edits`（改动）、`storage`（硬链接）三个子模块。
+
+| 命令 | 占用 | 说明 |
+| --- | --- | --- |
+| `list_global_packs(kind)` | 不占 | 共享池与全部实例的资源包或光影，出参 `{ items, total_items, pooled_items, total_reclaimable_bytes, shared_folders, unreadable }` |
+| `import_shared_packs` | `modifying` | 把本地 `.zip` 复制进共享池，再挂载到选中的实例 |
+| `promote_pack_to_shared` | `modifying` | 把某个实例的包收进共享池，再挂载到选中的实例 |
+| `set_shared_pack_instances` | `modifying` | 按给出的名单调整一个包挂载到哪些实例，不在名单里的移除 |
+| `deduplicate_packs_to_shared` | `modifying` | 把内容相同的包并成一份，出参 `{ merged_packs, replaced_copies, reclaimed_bytes }` |
+| `remove_global_pack` | `modifying` | 把点名的实例里的包、共享池里的主文件移至回收站 |
+| `list_all_screenshots` | 不占 | 全部实例与游戏目录根的截图，新的在前，出参 `{ items, unreadable }`；同一个截图文件夹只列一次 |
+| `reveal_global_screenshot`、`copy_global_screenshot` | 不占 | 定位与复制一张截图，规则同「实例截图」 |
+| `trash_global_screenshots` | `modifying` | 移至回收站，返回实际移走的张数；几个实例指向同一张时只移一次 |
+
+两个列表遇到设置或包读不出的实例时跳过它，记进 `unreadable`（`{ instance_id, reason }`），其余照常列出；改动点名到这样的实例时照原因报错。
+
+- 归并：`.zip` 按 SHA-1 加大小认作同一个包，不看文件名；长度不同内容必然不同，只有与别的文件一样长的才读内容算 SHA-1，结果按文件编号、长度与修改时刻留在进程里。文件夹形式的包各列各的，不进共享池。
+- 挂载：共享池是 `<游戏目录>/.petalfall/shared/` 下的 `resourcepacks/` 与 `shaderpacks/`，池里放主文件，挂载就是在实例的同名文件夹里建一个指向它的硬链接，游戏看到的是普通文件。池所在的盘不支持硬链接（exFAT、FAT32），或实例的文件夹在另一块盘上时，改为复制一份，去重与可释放大小也不算这样的副本。挂载不改启用项，也不替玩家启用。
+- 取消勾选：把实例里内容相同的那份移至回收站，并从 `options.txt` 或光影设置里去掉它，不论它是硬链接还是独立副本。池里的主文件只由 `remove_global_pack` 移走，移走后各实例的硬链接照样有完整内容。
+- 共用同一个包文件夹的实例（不隔离的实例，或 `resourcepacks/`、`shaderpacks/` 联接到同一处的）按文件夹的真实路径归成一组，列在 `shared_folders`：组里有一个勾选就保留，新增与移除只做一次，启用项仍按各自的设置文件清理。
+- 占用：先排出改动清单，只占真正要改动的实例，占齐之后再动文件；其中有实例在启动或运行游戏时整次报 `instance_busy`。保持勾选、手里却是独立副本的实例，换成硬链接只为省空间，游戏开着时留着原样，不拦对其他实例的改动；去重整个跳过它们。
+- **硬链接的约束**：池与各实例的几个文件名是同一份数据，就地改写其中一个，其他的跟着变。改包的内容一律先写新文件再改名换上（更新资源走的就是这条），换上后这个实例的包成为独立副本。复制实例得到的是独立副本；移动实例同卷是改名，仍与原游戏目录共着那份数据，跨卷则是新的一份。
+
+共用截图文件夹由截图页签的「隔离实例共用截图文件夹」开关控制（`shared_screenshots`，默认关），只对隔离的实例、只在 Windows 上起作用，每个实例下次启动时生效：
+
+- 开着时，启动在建好工作目录之后、启动前命令之前，把实例的 `screenshots` 换成指向 `<游戏目录>\screenshots` 的目录联接（`launch/screenshots.rs`）。实例里已有的截图先移进共用文件夹，重名的加「 (1)」，不覆盖。`<游戏目录>\screenshots` 自己可以是玩家联到别处的联接，实例的联接仍指向它这一层。
+- 建不成（盘不支持联接、截图文件夹里有链接等）不拦启动，截图仍留在实例自己的文件夹：会话日志记一条带原因的提醒，`launch_game` 的出参带 `screenshots_not_shared`，前端据此弹通知。
+- 关掉后，下次启动时解除指向本游戏目录 `screenshots` 或目标已不存在的联接，已移过去的截图不移回来；玩家自己联到别处的不动。
+- 这个联接只是本机布局，每次启动按开关重建。复制与移动实例按联接里记的路径认出它（`screenshots.rs` 的 `is_shared_screenshots_link`），不算拦截项，也不带走：同卷移动提交时先把它收进旧目录，失败或中断回滚时放回。指向别处的联接照旧拦下。按实例目录删除、清理或盘点文件的代码不能顺着它走，另一头是所有实例的截图。
 
 ### 存档里的数据包
 
@@ -2050,7 +2091,7 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 
 | 目录 | 内容 | 允许引入 |
 | --- | --- | --- |
-| `pages/` | 七个页面：home、library、instance、discover、accounts、tasks、settings | pages、ui、art、launch、shell（仅 `useShell`、`useNav`、`useRunner`）、state、domain、copy、lib |
+| `pages/` | 八个页面：home、library、resources、instance、discover、accounts、tasks、settings | pages、ui、art、launch、shell（仅 `useShell`、`useNav`、`useRunner`）、state、domain、copy、lib |
 | `flows/` | 跨页面的流程：登录、新建实例、首次启动向导 | flows、ui、art、launch、shell（仅 `useShell`、`useNav`、`useRunner`）、state、domain、copy、lib、`pages/shared`。不能引入各页面自己的目录：两边共用的规则放进 `domain/`，共用的部件放进 `pages/shared/`（例如「下载原版材质」，账户页、外观页与向导的账户步、设备码登录的成功区是同一个） |
 | `shell/` | 外壳：标题栏、侧栏、命令面板、通知、下载速览、错误边界、浮层机制、窗口行为 | shell、ui、art、launch、state、ipc、mc、domain、copy、lib、dev、styles |
 | `launch/` | 启动胶囊与启动视图 | launch、state、ui、art、domain、copy、lib |
@@ -2256,6 +2297,11 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 | `usage_notice` | 无，不写出 | 用户同意过的使用须知，`{ version, accepted_at }`（版本从 1 起，时刻为 Unix 毫秒），见「使用须知的确认」。只经 `usage_notice_acceptance` / `accept_usage_notice` 读写，不进 `ConfigDto`。旧配置没有这一项按没确认过读入；读不懂（类型对不上、版本号是 0、缺了时刻）时同样按没确认过、记一条警告，不算配置损坏，下次启动重新展示须知。记录里不认识的键不保留。旧版本把它当未知顶层键原样保留，不加数据格式号 |
 | `download_restricted_curseforge_files` | `false` | 作者关掉了第三方分发、download-url 端点也不给地址的 CurseForge 文件，是否拼出 CDN 地址、探测能下就直接下载（见「下载源与下载引擎」的拼出的 CurseForge 地址）。默认关：作者没有允许经第三方取这个文件，要不要这样取由用户自己决定；关着时不拼地址、不发探测请求，照旧请用户到网页手动下载。老配置缺这个键按 `false` 读入。经 `get_config` / `update_config` 读写（出参字段同名，更新参数 `downloadRestrictedCurseforgeFiles`），门面上是 `set_download_restricted_curseforge_files`，读取用 `config().download_restricted_curseforge_files`。设置页「下载」分区的开关「自动下载受限的 CurseForge 文件」与首次启动向导的「下载」一步是同一项（向导共五步：游戏目录、Java、账户、下载、外观），切换它时前端让平台整合包摘要的缓存（`modpack-summary`）失效。发现页装单个 Mod 或资源的面板遇到作者关掉第三方分发的工程（`distribution_allowed` 为 false）：开关关着时照旧拦住安装、提示到网页下载；开着时不拦，提示会先尝试直接下载。手动下载清单的弹窗（`pages/discover/BlockedFilesModal.tsx`）按这一项的开关状态给出一条提示；从失败的任务打开且开关开着时，底栏有「重新安装」，不用先认领全部文件 |
 | `watch_downloads_for_curseforge_files` | `false` | 手动下载清单的弹窗（`pages/discover/BlockedFilesModal.tsx`）打开期间，是否定期检查系统的下载文件夹、自动认领清单上的文件。只在弹窗开着时、每 2 秒（`DOWNLOADS_POLL_MS`）查一次，只看系统下载文件夹的顶层，只认清单上的文件名（含浏览器给重名下载加的编号）与哈希，做法见「导入与导出整合包」的受限文件一段。默认关：要读用户的下载文件夹，由用户自己决定。老配置缺这个键按 `false` 读入；旧版本把它当未知顶层键原样保留，不加数据格式号。经 `get_config` / `update_config` 读写（出参字段同名，更新参数 `watchDownloadsForCurseforgeFiles`），门面上是 `set_watch_downloads_for_curseforge_files`。设置页「下载」分区 CurseForge 卡里的开关「自动识别下载文件夹中的 CurseForge 文件」，排在「自动下载受限的 CurseForge 文件」下面，两项互不联动；首次启动向导不含这一项。开着时清单的说明与脚注换成自动识别的说法 |
+| `default_resolution` | 无 | 实例窗口跟随全局时的尺寸 `{ width, height }`，没设时用 1280×720，见「全局启动默认值」。经 `get_config` / `update_config` 读写，更新参数 `defaultResolution`；改回不指定另传 `clearDefaultResolution: true`，Tauri 的可选入参分不出 `null` 与省略 |
+| `default_fullscreen` | `false` | 实例窗口跟随全局时是否全屏启动 |
+| `global_jvm_args` | 空 | 排在实例参数前面的 JVM 参数，存的是已经分好的数组 |
+| `global_env_vars` | 空 | 传给游戏进程的环境变量，`{ name, value }` 的数组，实例里的同名变量优先 |
+| `shared_screenshots` | `false` | 隔离的实例是否把截图写进 `<游戏目录>\screenshots`，见「资源库」。改了之后每个实例下次启动时生效 |
 
 ### 游戏目录
 
@@ -2265,7 +2311,8 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 versions/<实例名>/
 ├── <实例名>.json          自洽的版本 JSON（原版与加载器合并后的结果，或只 inheritsFrom 原版）
 ├── <实例名>.jar           客户端 jar（按实例安装时落在这里）
-├── mods/ saves/ ...       开启隔离时的工作目录内容
+├── mods/ saves/ ...       开启隔离时的工作目录内容（resourcepacks/、shaderpacks/ 里的包可能是指向共享池的硬链接，见「资源库」）
+├── screenshots/           隔离实例的截图；开着共用截图启动过的，是指向 <游戏目录>\screenshots 的目录联接（见「资源库」）
 └── .petalfall/            启动器元数据（目录名即 PETALFALL_META_DIR）
     ├── settings.json      实例设置
     ├── launch-hooks.json  启动前命令、退出后命令与传给游戏的环境变量（只由玩家在实例设置里填，复制实例时不随复制，什么都没设时没有这个文件）
@@ -2305,6 +2352,16 @@ versions/<实例名>/
 ```
 
 名叫 shared 的实例也撞不上共用作用域。清单里不记实例 id，实例改名只挪目录。
+
+资源库的共享池也在这个元数据区，与上面 `backups/` 里的 `shared/` 不是一回事：
+
+```
+.petalfall/shared/
+├── resourcepacks/<文件名>.zip            共享池里资源包的主文件
+└── shaderpacks/<文件名>.zip              共享池里光影的主文件
+```
+
+这里不另记清单，哪些实例挂载了哪个包按文件编号与内容现查。主文件与实例里挂载的包是同一份数据的几个硬链接，不能就地改写，做法见「资源库」。共享池跟着游戏目录走，换一个游戏目录就是另一个池；卸载时随游戏目录留着。
 
 复制实例的暂存在同一个元数据区的 `.petalfall/cloning/<token>/instance`，只在复制进行中存在：成功时换位成 `versions/<新名字>`，失败或取消时删掉，进程被硬杀留下的在下一次复制开工时清掉。
 
