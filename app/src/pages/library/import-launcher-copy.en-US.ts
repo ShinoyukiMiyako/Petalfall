@@ -12,7 +12,8 @@ const { prism, multimc, modrinth_app: modrinthApp, curseforge } = FOREIGN_LAUNCH
 export const IMPORT_LAUNCHER_COPY = {
   title: "Import from another launcher",
 
-  readSettings: "Read PCL or HMCL settings in this directory…",
+  readSettingsHint: "Version settings saved by PCL or HMCL in the current game directory can be read here.",
+  readSettings: "Read version settings…",
   pickFolder: "Choose folder…",
   pickFailed: "Couldn't open the folder picker",
   readingFolder: (path: string) => `Reading ${path}…`,

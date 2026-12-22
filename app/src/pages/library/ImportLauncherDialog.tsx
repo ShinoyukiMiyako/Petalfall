@@ -301,6 +301,11 @@ export function ImportLauncherDialog({ open, onClose, onReadSettings }: ImportLa
     go({ page: "settings", section: "storage" });
   };
 
+  const toSettings = () => {
+    close();
+    onReadSettings();
+  };
+
   const pick = () =>
     void run(async () => {
       const path = await pickFolder("foreignLauncher");
@@ -433,16 +438,6 @@ export function ImportLauncherDialog({ open, onClose, onReadSettings }: ImportLa
       </div>
     ) : confirmed === null || cover === null ? (
       <div key="choose" className={styles.footer}>
-        <Button
-          variant="ghost"
-          icon="sliders"
-          onClick={() => {
-            close();
-            onReadSettings();
-          }}
-        >
-          {COPY.readSettings}
-        </Button>
         <Button icon="folder-open" onClick={pick}>
           {COPY.pickFolder}
         </Button>
@@ -513,6 +508,7 @@ export function ImportLauncherDialog({ open, onClose, onReadSettings }: ImportLa
             onRetry={scan.reload}
             onChoose={choose}
             onGameDir={toGameDir}
+            onReadSettings={toSettings}
             picks={{ checked, onToggle: toggleProfile }}
           />
         ) : (
@@ -583,10 +579,11 @@ interface ChooseInstanceProps {
   onChoose: (instance: ForeignInstanceDto) => void;
   /** 选的文件夹是其他启动器的、或设置里已添加的游戏目录时，提示里的按钮：去设置页的游戏目录。 */
   onGameDir: () => void;
+  onReadSettings: () => void;
   picks: ProfilePicks;
 }
 
-function ChooseInstance({ view, scanError, scanned, folderFace, onRetry, onChoose, onGameDir, picks }: ChooseInstanceProps) {
+function ChooseInstance({ view, scanError, scanned, folderFace, onRetry, onChoose, onGameDir, onReadSettings, picks }: ChooseInstanceProps) {
   // 选的文件夹读到、读不出时在最上面插进来或换掉：下面的各组从原位置滑过去
   const reflow = useReflow<HTMLDivElement>();
   const folderShown = folderFace !== null && folderFace.kind === "ready";
@@ -613,6 +610,12 @@ function ChooseInstance({ view, scanError, scanned, folderFace, onRetry, onChoos
           </Appear>
         )}
       </Loadable>
+      <div className={styles.readSettings}>
+        <p className={styles.note}>{COPY.readSettingsHint}</p>
+        <Button size="sm" variant="ghost" icon="sliders" onClick={onReadSettings}>
+          {COPY.readSettings}
+        </Button>
+      </div>
     </div>
   );
 }

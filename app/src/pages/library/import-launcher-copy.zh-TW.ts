@@ -12,7 +12,8 @@ const { prism, multimc, modrinth_app: modrinthApp, curseforge } = FOREIGN_LAUNCH
 export const IMPORT_LAUNCHER_COPY = {
   title: "從其他啟動器匯入",
 
-  readSettings: "讀取目前目錄的 PCL、HMCL 版本設定…",
+  readSettingsHint: "可讀取 PCL、HMCL 在目前遊戲目錄中儲存的版本設定。",
+  readSettings: "讀取版本設定…",
   pickFolder: "選擇資料夾…",
   pickFailed: "無法開啟選擇資料夾的對話方塊",
   readingFolder: (path: string) => `正在讀取 ${path}…`,
