@@ -37,6 +37,7 @@ export const TASKS_COPY = {
     idle: "Idle",
     queued: (count) => (count === 1 ? "1 more queued, starting when a slot frees up" : `${count} more queued, starting in order as slots free up`),
     none: "No queued tasks",
+    usage: (busy, queued) => `${busy}/${MAX_PARALLEL_TASKS} slots in use${queued > 0 ? `, ${queued} queued` : ""}`,
     progressLabel: (title) => `Progress: ${title}`,
     pausedProgressLabel: (title) => `Progress: ${title}, paused`,
   },
