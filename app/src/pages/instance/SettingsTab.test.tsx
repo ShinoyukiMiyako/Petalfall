@@ -619,6 +619,20 @@ describe("实例设置：实例管理卡", () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
+  it("同步与升级两行在紧凑档不把按钮折到标题下面撑满；恢复与主按钮同在可换行的一组里", async () => {
+    await openSettings();
+    for (const [title, main, history] of [
+      [MANAGE_COPY.shareTitle, MANAGE_COPY.share, MANAGE_COPY.restore],
+      [MANAGE_COPY.upgradeTitle, MANAGE_COPY.upgrade, MANAGE_COPY.revert],
+    ]) {
+      const line = row(title);
+      expect(line.hasAttribute("data-stack")).toBe(false);
+      const actions = button(main, line).closest('[class*="historyActions"]');
+      if (actions === null) throw new Error(`「${title}」的按钮不在可换行的一组里`);
+      expect([...actions.querySelectorAll("button")].map(textOf)).toEqual([history, main]);
+    }
+  });
+
   it("头图菜单将文件操作、迁移导出、快捷方式和维护操作分隔开", async () => {
     await openSettings();
     const more = document.querySelector<HTMLButtonElement>(`button[aria-label="${MORE_MENU_LABEL}"]`);
@@ -968,6 +982,12 @@ describe("实例设置：占位规则（读样式表）", () => {
     if (found === undefined) throw new Error(`样式表里没有 ${selector}`);
     return found[2];
   };
+
+  it("恢复与主按钮并排放不下时换行、仍靠右", () => {
+    const actions = rule(".historyActions");
+    expect(actions).toMatch(/flex-wrap:\s*wrap/);
+    expect(actions).toMatch(/justify-content:\s*flex-end/);
+  });
 
   it("默认设置的第二行常驻一行高", () => {
     expect(rule(".templateLine")).toMatch(/min-height:\s*var\(--sk-lh-small\)/);
