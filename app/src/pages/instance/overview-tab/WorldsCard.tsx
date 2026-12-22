@@ -101,15 +101,15 @@ export function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary
   const worlds = content.status === "ready" ? sortWorlds(content.data.worlds) : [];
   const total = worlds.reduce((sum, w) => sum + w.size_bytes, 0);
   const shown = expanded ? worlds : worlds.slice(0, WORLDS_PREVIEW);
-  // 读到之后副标题必定会有：读到之前先占住一行（null），卡头不因文案晚到变高。读不出来时没有可写的，不留空行
+  // 读到之前先占住副标题那一行（null），卡头不因文案晚到变高；实例列表已说没有存档时读到后也没有这一行，不占。
+  // 读不出来与一个存档都没有时正文已经写明，卡头不留这一行
+  const loading = load.view === "pending" || load.view === "skeleton";
   const subtitle =
-    load.view === "error"
+    (loading && inst.worldCount === 0) || (!loading && worlds.length === 0)
       ? undefined
-      : load.view !== "ready"
+      : loading
         ? null
-        : worlds.length > 0
-          ? OVERVIEW_COPY.worldsSubtitle(worlds.length, total)
-          : OVERVIEW_COPY.worldsEmptySubtitle;
+        : OVERVIEW_COPY.worldsSubtitle(worlds.length, total);
 
   const pickSource = (pick: () => Promise<string | null>) => {
     void run(async () => {

@@ -5,7 +5,6 @@ import { formatBytes } from "../../domain/format";
 export const SHOTS_COPY = {
   title: "截图",
   count: (n: number) => `${n} 张截图`,
-  emptySubtitle: "在游戏中按 F2 截图后将显示在此处",
   emptyTitle: "暂无截图",
   emptyBody: "在游戏中按 F2 截图后，截图将显示在此处。",
   error: "无法读取截图",
