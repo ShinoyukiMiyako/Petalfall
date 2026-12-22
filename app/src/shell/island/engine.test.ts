@@ -199,6 +199,14 @@ describe("状态岛定级引擎：分组与主副岛", () => {
     expect(main.more).toBe(4);
   });
 
+  it("只有排队的数量变化时，more 跟着变，起因是 task-queue", () => {
+    const h = setup();
+    h.engine.ingest(acts({ tasks: [task("t1"), task("t2")], queued: 3 }));
+    h.engine.ingest(acts({ tasks: [task("t1"), task("t2")], queued: 1 }));
+    expect(must(h.engine.view.main).more).toBe(2);
+    expect(h.causes.at(-1)).toBe("task-queue");
+  });
+
   it("已结束的会话在没有别的局时显示为 ended 面", () => {
     const h = setup();
     h.engine.ingest(acts({ games: [game("s1")] }));

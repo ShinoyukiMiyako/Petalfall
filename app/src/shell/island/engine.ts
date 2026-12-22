@@ -644,6 +644,9 @@ export function createIslandEngine(options: EngineOptions): IslandEngine {
     if (disposed) throw new Error("状态岛引擎已经销毁");
     const first = !primed;
     primed = true;
+    // 要在换成新快照之前取：剩余数里含快照的排队数，换完再取就看不出只有排队数变了
+    const prevKey = taskFaceKey();
+    const prevMore = prevKey === null ? 0 : taskMore();
     snap = next;
     const causes = new Set<EngineCauseType>();
 
@@ -729,8 +732,6 @@ export function createIslandEngine(options: EngineOptions): IslandEngine {
     }
 
     // 下载
-    const prevKey = taskFaceKey();
-    const prevMore = prevKey === null ? 0 : taskMore();
     const taskIds = new Set<string>();
     for (const act of next.tasks) {
       taskIds.add(act.taskId);
