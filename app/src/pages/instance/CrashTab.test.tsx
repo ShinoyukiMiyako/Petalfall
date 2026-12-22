@@ -32,7 +32,7 @@ import { render, stubMatchMedia, stubResizeObserver, stubSpanAnimations, type Re
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { callsOf, deferred, emit, memoryAdviceDto, resetRecorder, settle } from "../../test/launcher";
 import { RemoteImageProvider } from "../../ui/remote-image";
-import { BISECT_COPY, CRASH_PAGE_COPY, MODS_COPY } from "./copy";
+import { BISECT_COPY, CRASH_PAGE_COPY, MODS_COPY, SETTINGS_COPY } from "./copy";
 import InstancePage from "./index";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -626,6 +626,23 @@ describe("崩溃诊断：导出诊断包", () => {
 });
 
 describe("崩溃诊断：退出码兜底", () => {
+  it("崩溃的绝对时刻不占一行，与退出码说明一起写在页头那行的悬停提示里", async () => {
+    await crashWith(-1073741819);
+    await open("crash");
+    expect(text()).not.toContain("11:59:00");
+    const line = [...document.querySelectorAll<HTMLElement>("span[tabindex]")].filter((el) => textOf(el).startsWith("1 分钟前崩溃"));
+    expect(line).toHaveLength(1);
+    act(() => {
+      line[0].dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const tipId = line[0].getAttribute("aria-describedby");
+    if (tipId === null) throw new Error("页头那行悬停后没有关联提示气泡");
+    expect(document.getElementById(tipId)?.textContent).toBe("2026年10月31日 11:59:00游戏进程读写了不允许访问的内存，多见于显卡驱动、Java 本体或带本地库的 Mod。");
+  });
+
   it("访问冲突且日志没有命中：一条进程异常退出线索，页头括注退出码说明，线索卡写退出码而不画日志框", async () => {
     await crashWith(-1073741819);
     await open("crash");
@@ -926,7 +943,17 @@ describe("崩溃诊断：Java 无法建立本机连接", () => {
 });
 
 describe("崩溃诊断：参与扫描的文件", () => {
-  it("两份文件各占一行、各有复制按钮，复制的是对应的完整路径；来源不是会话日志的线索写出来源名", async () => {
+  it("只扫了会话日志：路径只写一处，带复制与打开文件夹，不画扫描列表", async () => {
+    await crashWith(-1073741819);
+    await open("crash");
+    expect([...document.querySelectorAll("code")].filter((c) => c.textContent === LOG_PATH)).toHaveLength(1);
+    expect(document.querySelector('section[aria-label="参与扫描的文件"]')).toBeNull();
+    expect(buttons("复制路径")).toHaveLength(0);
+    expect(buttons("复制日志路径")).toHaveLength(1);
+    expect(document.querySelectorAll(`button[aria-label="${SETTINGS_COPY.open}"]`)).toHaveLength(1);
+  });
+
+  it("两份文件收成一行，展开后各占一行、各有复制按钮，复制的是对应的完整路径；来源不是会话日志的线索写出来源名", async () => {
     await crashWith(-1073741819);
     // mock 不模拟 crash-reports 与 hs_err：在它生成的报告上补一份崩溃报告与一条 JVM 错误日志的线索
     ipc.overrides.set("last_crash", (args) => {
@@ -956,7 +983,16 @@ describe("崩溃诊断：参与扫描的文件", () => {
     await open("crash");
 
     const scanned = section("参与扫描的文件");
+    const toggle = button("参与扫描的文件 2 个");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(text()).not.toContain(LOG_PATH);
+    expect(text()).not.toContain(CRASH_REPORT_PATH);
+    click(toggle);
+    await flush();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
     const rows = [...scanned.querySelectorAll("li")];
+    // 打开日志文件夹只跟着会话日志那一行
+    expect(rows.map((li) => li.querySelectorAll(`button[aria-label="${SETTINGS_COPY.open}"]`).length)).toEqual([1, 0]);
     expect(rows.map((li) => [textOf(li.querySelector("span") as Element), textOf(li.querySelector("code") as Element)])).toEqual([
       ["会话日志", LOG_PATH],
       ["崩溃报告", CRASH_REPORT_PATH],
@@ -977,16 +1013,33 @@ describe("崩溃诊断：参与扫描的文件", () => {
     expect(text()).toContain("Intel 显卡驱动游戏可能运行在核显上");
   });
 
-  it("对粘贴文本的诊断没有扫描文件：整块不出现", async () => {
+  it("会话日志已被淘汰、也没有别的文件：摘要卡不写路径", async () => {
     await crashWith(-1073741819);
     ipc.overrides.set("last_crash", (args) => {
       const base = mockCrashReport(String(args.versionId));
       if (base === null) throw new Error("mock 里应有崩溃报告");
-      return { ...base, scanned_files: [] };
+      return { ...base, log_path: null, scanned_files: [] };
     });
     await open("crash");
     expect(document.querySelector('section[aria-label="参与扫描的文件"]')).toBeNull();
     expect(buttons("复制路径")).toHaveLength(0);
+    expect(buttons("复制日志路径")).toHaveLength(0);
+    expect(text()).not.toContain(LOG_PATH);
+  });
+
+  it("会话日志已被淘汰、只剩崩溃报告：仍收成可展开的一行，不当成会话日志写出来", async () => {
+    await crashWith(-1073741819);
+    ipc.overrides.set("last_crash", (args) => {
+      const base = mockCrashReport(String(args.versionId));
+      if (base === null) throw new Error("mock 里应有崩溃报告");
+      const report: CrashReportDto = { ...base, log_path: null, scanned_files: [{ kind: "crash_report", path: CRASH_REPORT_PATH }] };
+      return report;
+    });
+    await open("crash");
+    expect(buttons("复制日志路径")).toHaveLength(0);
+    click(button("参与扫描的文件 1 个"));
+    await flush();
+    expect([...section("参与扫描的文件").querySelectorAll("li")].map(textOf)).toEqual([`崩溃报告${CRASH_REPORT_PATH}`]);
   });
 });
 

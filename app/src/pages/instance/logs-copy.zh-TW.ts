@@ -88,6 +88,7 @@ export const CRASH_PAGE_COPY = {
   matchedLineIn: (source, line) => `符合的記錄行 · ${source}第 ${line} 行`,
   exitCodeLine: (code, hex) => `結束代碼 ${code}（${hex}）`,
   scannedTitle: "已掃描的檔案",
+  scannedToggle: (n) => `已掃描 ${n} 個檔案`,
   copyScannedPath: "複製路徑",
   warningsTitle: "本次啟動時的提醒",
 
