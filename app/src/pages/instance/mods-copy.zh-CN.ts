@@ -237,6 +237,7 @@ export const SETTINGS_COPY = {
   followAuto: (summary: string) => `自动分配：${summary}`,
   followFixed: "全局固定值",
   globalSettings: "全局设置",
+  globalHeapOverride: "「设置 · 游戏」的全局 JVM 参数中含有 -Xmx，此处的内存设置不生效",
   belowRecommended: (summary: string) => `${summary}，当前偏少`,
   /** 被封顶时单独设得比建议值高，仍可能不到估算的需求。 */
   belowNeed: (mb: number) => `估算需要 ${formatMemory(mb)}，当前仍偏少`,

@@ -680,6 +680,16 @@ describe("游戏 · 要点保存的启动参数与窗口尺寸", () => {
     expect(callsOf(ipc, "update_config")).toEqual([]);
   });
 
+  it("JVM 参数：写了 -Xmx 就说明会覆盖全部实例的内存设置，后面的引号还没配对时照旧；只写 -Xms 或删掉后不提示", async () => {
+    await mountGame();
+    const warned = () => [...argsCard().querySelectorAll<HTMLElement>('[data-tone="warn"]')].some((el) => el.closest("[inert]") === null && el.textContent === "此处的 -Xmx 将覆盖上方与全部实例的内存设置");
+    const seen = ["-Xms1G", "-Xms1G -Xmx8G", '-Xmx8G "-Da=one', '"-Xmx8G"', '"-Da=use -Xmx8G"', ""].map((value) => {
+      type(launchCopy.jvm, value);
+      return warned();
+    });
+    expect(seen).toEqual([false, true, true, true, false, false]);
+  });
+
   it("窗口尺寸：不指定与选了预设时没有宽高输入与保存按钮，选自定义才出现", async () => {
     await mountGame();
     expect([sizeSelect().textContent?.trim(), sizeFields()]).toEqual([launchCopy.unspecified, []]);

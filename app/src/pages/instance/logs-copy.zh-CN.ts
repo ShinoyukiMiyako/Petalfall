@@ -118,6 +118,7 @@ export const CRASH_PAGE_COPY = {
   enabledToast: (names: readonly string[]) => `已启用 ${names.join("、")}`,
   memoryDone: (mb: number) => `已调整为 ${formatMemory(mb)}，下次启动生效`,
   memoryInJvmArgsNote: "本次游戏的最大内存由 JVM 参数中的 -Xmx 指定，不受内存设置控制",
+  memoryInGlobalArgsNote: `「设置 · ${SETTINGS_SECTION_LABEL.game}」的全局 JVM 参数中含有 -Xmx，内存设置不生效`,
   java64Done: "已改为自动选择 Java，下次启动生效",
   java64Note: "本次使用的是 32 位 Java，无法分配这么多内存",
   jvmArgsNote: "自定义 JVM 参数位于实例设置中，请更正或删除有误的一项",

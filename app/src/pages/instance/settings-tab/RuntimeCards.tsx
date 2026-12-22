@@ -23,7 +23,7 @@ import { Select, type SelectOption } from "../../../ui/Select";
 import { SETTINGS_COPY } from "../copy";
 import type { useJavaInfo, useMemoryInfo, JavaInfo, JavaInfoSource, MemoryInfo } from "../hooks";
 import styles from "../instance.module.css";
-import { chosenRuntime, javaFit } from "../model";
+import { chosenRuntime, globalSetsMaxHeap, javaFit } from "../model";
 import { ModuleError } from "../parts";
 import { JavaSkeleton, MemorySkeleton, type SettingsEditor } from "./SettingsLayout";
 
@@ -67,6 +67,7 @@ function MemoryBody({ inst, editor, memory }: { inst: InstanceSummary; editor: S
   const [firstMode] = useState(mode);
   const [switched, setSwitched] = useState(false);
   if (!switched && mode !== firstMode) setSwitched(true);
+  const globalHeap = global !== null && globalSetsMaxHeap(global.globalJvmArgs, editor.value.jvmArgs);
 
   const body = (() => {
     if (memory.status === "error") return <ModuleError title={SETTINGS_COPY.memoryError} error={memory.error} onRetry={memory.reload} />;
@@ -88,7 +89,8 @@ function MemoryBody({ inst, editor, memory }: { inst: InstanceSummary; editor: S
             </Button>
           </div>
           <Appear>
-            {auto && basis.cap !== null && (
+            {/* 全局参数接管了最大内存时自动分配没有用上，封顶一事不必再提，只留下面那一条 */}
+            {auto && basis.cap !== null && !globalHeap && (
               <Callout key="cap" tone="warn" icon="alert" announce>
                 {MEMORY_BASIS_COPY.capNotice(basis.cap)}
               </Callout>
@@ -133,6 +135,25 @@ function MemoryBody({ inst, editor, memory }: { inst: InstanceSummary; editor: S
       <motion.div key={mode} className={styles.cardBody} data-memory-mode={mode} initial={switched ? { opacity: 0 } : false} animate={{ opacity: 1, transition: fade.in }}>
         {body}
       </motion.div>
+      <Appear>
+        {globalHeap && memory.status === "ready" && (
+          <Callout
+            key="global-heap"
+            tone="warn"
+            fullText
+            action={
+              // 跟随全局时上面已有同一个去处的按钮
+              custom ? (
+                <Button variant="ghost" size="sm" iconRight="arrow-right" onClick={() => go({ page: "settings", section: "game" })}>
+                  {SETTINGS_COPY.globalSettings}
+                </Button>
+              ) : undefined
+            }
+          >
+            {SETTINGS_COPY.globalHeapOverride}
+          </Callout>
+        )}
+      </Appear>
     </div>
   );
 }

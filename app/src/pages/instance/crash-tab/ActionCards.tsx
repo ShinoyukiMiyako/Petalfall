@@ -62,6 +62,7 @@ export function FixesCard({
   const graphics = hasGraphicsClue(report);
   const gpu = useGpuAdapters(graphics);
   const preferDedicatedGpu = useLauncherSelector((s) => (s.settings === null ? null : s.settings.preferDedicatedGpu));
+  const globalJvmArgs = useLauncherSelector((s) => (s.settings === null ? null : s.settings.globalJvmArgs));
   // 完成态只在这次停留在本页时有效：离开再回来，按当时的设置重新推一遍
   const [done, setDone] = useState<ReadonlyMap<string, Done>>(new Map());
   const [frozen, setFrozen] = useState<CrashFix[] | null>(null);
@@ -78,12 +79,14 @@ export function FixesCard({
     required.status === "ready" &&
     modsReady &&
     (!graphics || gpu.status === "ready") &&
-    preferDedicatedGpu !== null
+    preferDedicatedGpu !== null &&
+    globalJvmArgs !== null
       ? crashFixes(report, {
           memoryMb: memory.value.effectiveMb,
           followsGlobal: memory.value.followsGlobal,
           physicalMb: memory.value.advice.total_mb,
           jvmArgs: settings.data.jvmArgs,
+          globalJvmArgs,
           mods,
           runtimes: runtimes.data,
           requiredJava: required.value,

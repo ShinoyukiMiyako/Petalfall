@@ -466,6 +466,25 @@ describe("崩溃诊断：处理办法、完成态与「已停用」的进出", (
     expect(rule(":global([data-sk-reduced]) .stepsToggle > svg")).toMatch(/transition:\s*none/);
   });
 
+  it("内存不足而全局参数里写了 -Xmx：不建议调内存，写明由全局参数决定并带去全局设置", async () => {
+    await mockInvoke("update_config", { globalJvmArgs: ["-Xmx2G"] });
+    await crashWith(1);
+    ipc.overrides.set("last_crash", (args) => {
+      const base = mockCrashReport(String(args.versionId));
+      if (base === null) throw new Error("mock 里应有崩溃报告");
+      const report: CrashReportDto = {
+        ...base,
+        diagnoses: [{ category: "out_of_memory", summary: "", advice: "", detail: null, matched: "java.lang.OutOfMemoryError: Java heap space", line: 1, context: [], source: "session_log" }],
+      };
+      return report;
+    });
+    await open("crash");
+    const row = fixRow("「设置 · 游戏」的全局 JVM 参数中含有 -Xmx，内存设置不生效");
+    expect([...row.querySelectorAll("button")].map(textOf)).toEqual(["全局设置"]);
+    click(button("全局设置"));
+    expect(nav.route).toMatchObject({ page: "settings", section: "game" });
+  });
+
   it("一键尝试完成：图标位换成对勾、从 0.6 弹出，原图标原位淡出；颜色过渡到成功色", async () => {
     const waapi = stubSpanAnimations();
     await crashWith(-1073741819);

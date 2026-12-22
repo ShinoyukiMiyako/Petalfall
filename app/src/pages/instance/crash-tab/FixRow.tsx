@@ -27,6 +27,7 @@ const FIX_ICON: Readonly<Record<CrashFix["kind"], "memory" | "java" | "mod" | "d
   memory_at_cap: "memory",
   lower_memory: "memory",
   memory_in_jvm_args: "memory",
+  memory_in_global_args: "memory",
   use_64bit_java: "java",
   jvm_args: "terminal",
   switch_java: "java",
@@ -50,6 +51,7 @@ function fixTitle(fix: CrashFix): string {
     case "memory_at_cap":
     case "lower_memory":
     case "memory_in_jvm_args":
+    case "memory_in_global_args":
     case "use_64bit_java":
       return CRASH_CATEGORY.out_of_memory.label;
     case "jvm_args":
@@ -191,6 +193,10 @@ export function FixRow({
     case "memory_in_jvm_args":
       note = CRASH_PAGE_COPY.memoryInJvmArgsNote;
       action = button(CRASH_COPY.openInstanceSettings, () => onTab("settings"));
+      break;
+    case "memory_in_global_args":
+      note = CRASH_PAGE_COPY.memoryInGlobalArgsNote;
+      action = button(SETTINGS_COPY.globalSettings, () => go({ page: "settings", section: "game" }));
       break;
     case "use_64bit_java":
       note = CRASH_PAGE_COPY.java64Note;

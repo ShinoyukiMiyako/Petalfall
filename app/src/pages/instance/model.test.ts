@@ -176,6 +176,7 @@ const ctx = (over: Partial<CrashFixContext> = {}): CrashFixContext => ({
   physicalMb: 32768,
   mods: [],
   jvmArgs: "",
+  globalJvmArgs: [],
   runtimes: [],
   requiredJava: 21,
   gpu: SINGLE_GPU,
@@ -1469,6 +1470,15 @@ describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () =
     // 32 位 Java 分配不到是换 Java 的事，写在哪里都一样；-Xms 不决定上限，内存设置照样管用
     expect(crashFixes(report([reserve], { java: { major: 8, path: "C:/j8/bin/java.exe", is_64bit: false } }), ctx({ jvmArgs: "-Xmx4G" }))[0]).toEqual({ kind: "use_64bit_java" });
     expect(crashFixes(report([oom]), ctx({ jvmArgs: "-Xms1G" }))[0]).toMatchObject({ kind: "raise_memory" });
+  });
+
+  it("-Xmx 写在全局参数里：一键尝试带去全局设置；实例自己也写了的以实例为准", () => {
+    const oom = clue("out_of_memory", { matched: "java.lang.OutOfMemoryError: Java heap space" });
+    expect(crashFixes(report([oom]), ctx({ globalJvmArgs: ["-XX:+UseG1GC", "-Xmx2G"] }))[0]).toEqual({ kind: "memory_in_global_args" });
+    expect(crashFixes(report([oom]), ctx({ globalJvmArgs: ["-Xmx2G"], jvmArgs: "-Xms1G" }))[0]).toEqual({ kind: "memory_in_global_args" });
+    expect(crashFixes(report([oom]), ctx({ globalJvmArgs: ["-Xmx2G"], jvmArgs: "-Xmx1G" }))[0]).toEqual({ kind: "memory_in_jvm_args" });
+    // 只写 -Xms 不决定上限；属性值里碰巧带着 -Xmx 字样的是一个完整参数，也不算
+    expect(crashFixes(report([oom]), ctx({ globalJvmArgs: ["-Xms1G", "-Dnote=use -Xmx2G"] }))[0]).toMatchObject({ kind: "raise_memory" });
   });
 
   it("JVM 参数被拒：一键尝试带去实例设置，不替玩家改参数", () => {
