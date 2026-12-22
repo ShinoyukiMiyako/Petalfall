@@ -40,12 +40,10 @@ export const stepCounter = ((n, total) => `Step ${n} of ${total}`) satisfies Cop
 
 export const FOOTER_COPY = {
   back: "Back",
-  skip: "Skip",
   next: "Next",
-  startNow: "Start now",
+  skipRest: "Skip remaining steps",
   finish: "Get started",
   preparing: "Preparing…",
-  skippedTag: "Skipped",
   stepsLabel: "Setup steps",
   finishFailed: "Couldn't save the first-time setup",
 } satisfies Copy<typeof zh.FOOTER_COPY>;

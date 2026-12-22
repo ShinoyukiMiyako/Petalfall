@@ -90,8 +90,8 @@
 }
 
 /*
- * 叠层落在左栏 bg-2 上，text-2 只剩日樱 4.17:1、夜樱 4.39:1。可点回而步名是 text-2 的步（已跳过的、退回后还没再走到的）
- * 悬停时步名连同「已跳过」提到 text
+ * 叠层落在左栏 bg-2 上，text-2 只剩日樱 4.17:1、夜樱 4.39:1。可点回而步名是 text-2 的步（到过、但还没用「下一步」离开过的）
+ * 悬停时步名提到 text
  */
 .railItem:hover:not(:disabled) {
   background: var(--sk-fill-hover);
@@ -159,19 +159,6 @@
   font-size: var(--sk-fs-small);
   line-height: var(--sk-lh-small);
   font-weight: var(--sk-w-medium);
-}
-
-/* 跳过那一步时才挂上；进出由组件上的 popMark 驱动，这里不再另挂关键帧 */
-.railSkipped {
-  font-size: var(--sk-fs-caption);
-  line-height: var(--sk-lh-caption);
-  color: var(--sk-text-2);
-  /* 字色写在自己身上，不跟整行的字色过渡走：悬停变色时另配同一段过渡，与步名同拍 */
-  transition: color var(--sk-dur-hover) var(--sk-ease);
-}
-
-.railItem:hover:not(:disabled) .railSkipped {
-  color: var(--sk-text);
 }
 
 /* ---------------------------------------------------------------- 右栏：标题、步骤内容、底栏 */
@@ -277,7 +264,7 @@
 
 /*
  * 定位基准：退场中的按钮脱离布局后按这里定位，原地淡出。不能放在两侧按钮组上：右侧那组被推到右端、
- * 宽度随内容变，「跳过」离开时组从左侧收窄，退场层还按旧的左偏移摆，会落到主按钮上被盖住。底栏的左缘与上缘都不动
+ * 宽度随内容变，「跳过其余设置」离开时组从左侧收窄，退场层还按旧的左偏移摆，会落到主按钮上被盖住。底栏的左缘与上缘都不动
  */
 .footer {
   position: relative;
@@ -301,7 +288,7 @@
   display: flex;
 }
 
-/* 主按钮按「开始使用」加后置箭头定宽，每一步都是这个宽度：换到最后一步、点下后转圈时，左边的「跳过」都不被推走 */
+/* 主按钮按「开始使用」加后置箭头定宽，每一步都是这个宽度：换到最后一步、点下后转圈时，左边正在淡出的「跳过其余设置」不被推走 */
 .primaryAction {
   flex: none;
 }

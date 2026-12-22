@@ -39,12 +39,10 @@ export const stepCounter = (n: number, total: number) => `第 ${n} 步，共 ${t
 
 export const FOOTER_COPY = {
   back: "上一步",
-  skip: "跳过",
   next: "下一步",
-  startNow: "直接开始",
+  skipRest: "跳过其余设置",
   finish: "开始使用",
   preparing: "正在准备…",
-  skippedTag: "已跳过",
   stepsLabel: "向导步骤",
   finishFailed: "无法保存首次设置",
 } as const;
