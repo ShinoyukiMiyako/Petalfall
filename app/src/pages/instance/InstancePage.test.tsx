@@ -5762,8 +5762,6 @@ describe("实例详情：存档备份", () => {
     await flush();
     expect(dialog().textContent).toContain(`这些存档已有 4 份备份，保留在 D:/Games/.minecraft/.petalfall/backups/instances/${ID}，不会随实例删除。`);
     expect(dialog().textContent).not.toContain("如需保留存档");
-    const path = [...dialog().querySelectorAll<HTMLElement>("[title]")].find((el) => el.getAttribute("title") === `D:/Games/.minecraft/.petalfall/backups/instances/${ID}`);
-    expect(path).toBeDefined();
     click(button("取消", dialog()));
     await flush();
 
@@ -5775,17 +5773,15 @@ describe("实例详情：存档备份", () => {
     click(button("取消", dialog()));
     await flush();
 
-    // 路径太长时从中间省略，盘符与实例名都留着，悬停看全文
-    const long = `D:/Users/player/Games/Minecraft/.minecraft/.petalfall/backups/instances/${ID}`;
+    // 路径再长也写全文，换行点只在两级目录之间
+    const long = `D:\\Users\\player\\Games\\Minecraft\\.minecraft\\.petalfall\\backups\\instances\\${ID}`;
     ipc.overrides.set("preview_instance_deletion", () => ({ ...preview(2)(), backups_dir: long }));
     click(button("删除实例"));
     await flush();
-    const shown = [...dialog().querySelectorAll<HTMLElement>("[title]")].find((el) => el.getAttribute("title") === long);
-    if (shown === undefined) throw new Error("备份目录没有带全文的悬停提示");
-    expect([...textOf(shown)].length).toBe(56);
-    expect(textOf(shown).startsWith("D:/Users/player/Games/")).toBe(true);
-    expect(textOf(shown).endsWith(`instances/${ID}`)).toBe(true);
-    expect(textOf(shown)).toContain("…");
+    expect(dialog().textContent).toContain(`这些存档已有 2 份备份，保留在 ${long}，不会随实例删除。`);
+    const shown = dialog().querySelector("wbr")?.parentElement;
+    if (!shown) throw new Error("备份目录里没有换行点");
+    expect(shown.innerHTML.split("<wbr>")).toEqual(["D:\\", "Users\\", "player\\", "Games\\", "Minecraft\\", ".minecraft\\", ".petalfall\\", "backups\\", "instances\\", ID]);
     click(button("取消", dialog()));
     await flush();
 
