@@ -1,6 +1,6 @@
 // 全局资源库（截图、资源包、光影）的数据入口：页面统一经此读写，不直接引用 ipc/。
 
-import { globalScreenshotFromDto, type GlobalScreenshot } from "../../domain/screenshots";
+import { globalScreenshotListFromDto, type GlobalScreenshotList } from "../../domain/screenshots";
 import * as hubIpc from "../../ipc/resource-hub";
 import { DISK_USAGE_RESOURCE } from "../disk-usage";
 import { invalidate, useResource, type ResourceResult } from "../resource";
@@ -13,12 +13,13 @@ export type {
   GlobalPackTargetInput,
   GlobalScreenshotTargetInput,
   PackKindDto,
+  UnreadableInstanceDto,
 } from "../../ipc/resource-hub";
 
 export const RESOURCE_HUB_RESOURCE = "resource-hub";
 
-export function useGlobalScreenshots(): ResourceResult<GlobalScreenshot[]> {
-  return useResource(`${RESOURCE_HUB_RESOURCE}:screenshots`, async () => (await hubIpc.listAllScreenshots()).map(globalScreenshotFromDto));
+export function useGlobalScreenshots(): ResourceResult<GlobalScreenshotList> {
+  return useResource(`${RESOURCE_HUB_RESOURCE}:screenshots`, async () => globalScreenshotListFromDto(await hubIpc.listAllScreenshots()));
 }
 
 export function useGlobalPacks(kind: hubIpc.PackKindDto): ResourceResult<hubIpc.GlobalPackCatalogDto> {

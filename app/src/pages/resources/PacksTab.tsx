@@ -32,6 +32,7 @@ import { Thumb } from "../../ui/Thumb";
 import { GLOBAL_PACKS_COPY, RESOURCES_PAGE_COPY } from "./copy";
 import { PackMountModal, PackRemoveModal, type MountDialogMode } from "./MountModal";
 import styles from "./resources.module.css";
+import { UnreadableNotice } from "./UnreadableNotice";
 
 type PackScope = "all" | "pooled" | "unpooled";
 
@@ -181,6 +182,8 @@ export function PacksTab({ kind }: { kind: PackKindDto }) {
           </div>
         </div>
       </Card>
+
+      <UnreadableNotice unreadable={catalog === null ? [] : catalog.unreadable} />
 
       <Card>
         <Loadable view={gate.view} skeleton={<PacksSkeleton />}>

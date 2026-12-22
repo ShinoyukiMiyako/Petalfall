@@ -38,6 +38,7 @@ import { Toggle } from "../../ui/Toggle";
 import { ShotFull, ShotThumb, useShotColumns } from "../instance/ShotImage";
 import { GLOBAL_SHOTS_COPY, RESOURCES_PAGE_COPY } from "./copy";
 import styles from "./resources.module.css";
+import { UnreadableNotice } from "./UnreadableNotice";
 
 const FILTER_ALL = "__all__";
 const FILTER_SHARED = "__shared__";
@@ -82,7 +83,7 @@ export function ScreenshotsTab() {
   const [viewerKey, setViewerKey] = useState<string | null>(null);
   const [togglingShared, setTogglingShared] = useState(false);
 
-  const allShots = shotsQuery.status === "ready" ? shotsQuery.data : [];
+  const allShots = shotsQuery.status === "ready" ? shotsQuery.data.items : [];
 
   const filterOptions = useMemo((): SelectOption<string>[] => {
     const instanceNames = new Set<string>();
@@ -278,6 +279,8 @@ export function ScreenshotsTab() {
           </div>
         </div>
       </Card>
+
+      <UnreadableNotice unreadable={shotsQuery.status === "ready" ? shotsQuery.data.unreadable : []} />
 
       <Card>
         <Loadable view={gate.view} skeleton={<ShotsSkeleton />}>

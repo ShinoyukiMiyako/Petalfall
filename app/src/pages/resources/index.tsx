@@ -36,7 +36,7 @@ export default function ResourcesPage({ route }: PageProps<"resources">) {
       value: "screenshots",
       label: RESOURCES_PAGE_COPY.tabs.screenshots,
       icon: "camera",
-      badge: shots.status === "ready" && shots.data.length > 0 ? <Badge count={shots.data.length} /> : undefined,
+      badge: shots.status === "ready" && shots.data.items.length > 0 ? <Badge count={shots.data.items.length} /> : undefined,
     },
     {
       value: "resourcepacks",

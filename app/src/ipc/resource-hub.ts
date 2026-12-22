@@ -1,5 +1,6 @@
 // 全局资源库：聚合当前游戏目录下全部实例的截图、资源包与光影，管理 .petalfall/shared 下的跨实例硬链接共享池。
 
+import type { FailureReasonDto } from "./backend-reasons";
 import { invoke } from "./bridge";
 import type { PackKindDto } from "./packs";
 
@@ -17,6 +18,18 @@ export interface GlobalScreenshotDto {
   modified_ms: number;
   width: number | null;
   height: number | null;
+}
+
+/** 没有列进资源库的一个实例及其原因；其余实例照常列出。 */
+export interface UnreadableInstanceDto {
+  instance_id: string;
+  reason: FailureReasonDto;
+}
+
+export interface GlobalScreenshotListDto {
+  items: GlobalScreenshotDto[];
+  /** 设置读不出、没有列进来的实例，按 id 升序。 */
+  unreadable: UnreadableInstanceDto[];
 }
 
 export interface GlobalScreenshotTargetInput {
@@ -58,6 +71,8 @@ export interface GlobalPackCatalogDto {
   total_items: number;
   pooled_items: number;
   total_reclaimable_bytes: number;
+  /** 设置或包列表读不出、没有列进来的实例，按 id 升序。 */
+  unreadable: UnreadableInstanceDto[];
 }
 
 export interface DeduplicatePacksResultDto {
@@ -72,8 +87,8 @@ export interface GlobalPackTargetInput {
 }
 
 /** 汇总当前游戏目录下全部实例与根目录的截图（按真实路径去重，从新到旧排列）。 */
-export const listAllScreenshots = (): Promise<GlobalScreenshotDto[]> =>
-  invoke<GlobalScreenshotDto[]>("list_all_screenshots");
+export const listAllScreenshots = (): Promise<GlobalScreenshotListDto> =>
+  invoke<GlobalScreenshotListDto>("list_all_screenshots");
 
 /** 在系统资源管理器中定位并选中一张截图；instanceId 为 null 时定位游戏根目录 screenshots/ 下的文件。 */
 export const revealGlobalScreenshot = (instanceId: string | null, fileName: string): Promise<void> =>

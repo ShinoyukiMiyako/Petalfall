@@ -1,6 +1,6 @@
 // 实例截图的界面模型：后端列表换成带取图地址的形状，以及截图窗口按天分组。
 
-import type { GlobalScreenshotDto } from "../ipc/resource-hub";
+import type { GlobalScreenshotDto, GlobalScreenshotListDto, UnreadableInstanceDto } from "../ipc/resource-hub";
 import type { ScreenshotDto } from "../ipc/screenshots";
 import { shotThumbUrl, shotUrl } from "../mc/art";
 
@@ -106,6 +106,16 @@ export function globalScreenshotFromDto(dto: GlobalScreenshotDto): GlobalScreens
     url: shotUrl(dto.key),
     thumbUrl: shotThumbUrl(dto.key),
   };
+}
+
+/** 跨实例的截图列表；unreadable 是设置读不出、没有列进来的实例。 */
+export interface GlobalScreenshotList {
+  items: GlobalScreenshot[];
+  unreadable: UnreadableInstanceDto[];
+}
+
+export function globalScreenshotListFromDto(dto: GlobalScreenshotListDto): GlobalScreenshotList {
+  return { items: dto.items.map(globalScreenshotFromDto), unreadable: dto.unreadable };
 }
 
 export function groupGlobalShotsByDay(shots: readonly GlobalScreenshot[]): GlobalShotDay[] {

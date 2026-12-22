@@ -12,6 +12,7 @@ export const RESOURCES_PAGE_COPY = {
     shaders: "光影",
   },
   retry: "重试",
+  unreadable: (names: readonly string[]) => `${names.length} 个实例的设置无法读取，未列出：${names.join("、")}`,
 } as const;
 
 export const GLOBAL_SHOTS_COPY = {

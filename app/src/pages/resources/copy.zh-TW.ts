@@ -14,6 +14,7 @@ export const RESOURCES_PAGE_COPY = {
     shaders: "光影",
   },
   retry: "重試",
+  unreadable: (names: readonly string[]) => `${names.length} 個實例的設定無法讀取，未列出：${names.join("、")}`,
 } satisfies Copy<typeof zh.RESOURCES_PAGE_COPY>;
 
 export const GLOBAL_SHOTS_COPY = {

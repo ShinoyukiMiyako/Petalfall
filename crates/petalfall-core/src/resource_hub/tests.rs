@@ -95,7 +95,9 @@ async fn timeline_groups_common_shots_and_orders_ties_by_name() {
             .unwrap();
     }
     let textures = pf.texture_service();
-    let shots = pf.list_all_screenshots_with(&textures).await.unwrap();
+    let list = pf.list_all_screenshots_with(&textures).await.unwrap();
+    assert!(list.unreadable.is_empty());
+    let shots = list.items;
     assert_eq!(
         shots
             .iter()
@@ -349,4 +351,122 @@ async fn already_mounted_instances_are_not_affected_by_mounting_elsewhere() {
         .await
         .unwrap();
     assert_eq!(plan.affected_instances().collect::<Vec<_>>(), ["b"]);
+}
+
+/// 三个隔离实例 a、b、c 各有一份相同的 p.zip，外加各自的一张截图。
+fn three_isolated(root: &Path) -> Petalfall {
+    let pf = setup(root, true);
+    write_version(pf.game_dir(), "c", &vanilla_json("c"));
+    for id in ["a", "b", "c"] {
+        put(&pack(&pf, id, "p.zip"), b"abc");
+        let shot = pf
+            .version_dir(id)
+            .join("screenshots")
+            .join(format!("{id}.png"));
+        fs::create_dir_all(shot.parent().unwrap()).unwrap();
+        image::RgbImage::new(2, 2).save(&shot).unwrap();
+    }
+    pf
+}
+
+fn mounted(list: &GlobalPackCatalog) -> Vec<&str> {
+    list.items[0]
+        .instances
+        .iter()
+        .map(|m| m.instance_id.as_str())
+        .collect()
+}
+
+#[tokio::test]
+async fn corrupt_settings_hide_only_that_instance_and_block_only_its_own_edits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pf = three_isolated(tmp.path());
+    let settings = pf.version_dir("c").join(".petalfall/settings.json");
+    put(&settings, b"{ broken");
+    let hidden = |list: &[UnreadableInstance]| {
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].instance_id, "c");
+        assert!(matches!(
+            &list[0].reason,
+            FailureReason::InstanceSettings { path, .. } if *path == settings
+        ));
+    };
+
+    let shots = pf.list_all_screenshots().await.unwrap();
+    let mut names: Vec<_> = shots.items.iter().map(|s| s.file_name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["a.png", "b.png"]);
+    hidden(&shots.unreadable);
+
+    let list = pf
+        .list_global_packs(PACK, &pf.texture_service())
+        .await
+        .unwrap();
+    assert_eq!(mounted(&list), ["a", "b"]);
+    hidden(&list.unreadable);
+
+    let merged = pf
+        .deduplicate_packs_to_shared(PACK, &[])
+        .await
+        .unwrap()
+        .apply(Remove)
+        .await
+        .unwrap();
+    assert_eq!((merged.merged_packs, merged.replaced_copies), (1, 1));
+    pf.set_shared_pack_instances(PACK, "p.zip", &["a".into()])
+        .await
+        .unwrap()
+        .apply(Remove)
+        .await
+        .unwrap();
+    assert!(pack(&pf, "a", "p.zip").is_file());
+    assert!(!pack(&pf, "b", "p.zip").exists());
+    let own = pack(&pf, "c", "p.zip");
+    let pool = catalog::pool_root(pf.game_dir()).join("resourcepacks/p.zip");
+    assert_ne!(identify(&own).unwrap().id, identify(&pool).unwrap().id);
+
+    let refused = pf
+        .set_shared_pack_instances(PACK, "p.zip", &["a".into(), "c".into()])
+        .await;
+    assert!(matches!(
+        refused.map(|_| ()),
+        Err(CoreError::Instance(petalfall_instance::Error::Json { path, .. })) if path == settings
+    ));
+}
+
+#[tokio::test]
+async fn corrupt_options_hide_only_that_instance_from_packs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pf = three_isolated(tmp.path());
+    let options = pf.version_dir("b").join("options.txt");
+    put(&options, b"resourcePacks:[\"file/p.zip\"");
+    assert_eq!(pf.list_all_screenshots().await.unwrap().items.len(), 3);
+
+    let list = pf
+        .list_global_packs(PACK, &pf.texture_service())
+        .await
+        .unwrap();
+    assert_eq!(mounted(&list), ["a", "c"]);
+    assert_eq!(list.unreadable.len(), 1);
+    assert_eq!(list.unreadable[0].instance_id, "b");
+
+    pf.promote_pack_to_shared(PACK, "a", "p.zip", &["c".into()])
+        .await
+        .unwrap()
+        .apply(Remove)
+        .await
+        .unwrap();
+    let plan = pf
+        .set_shared_pack_instances(PACK, "p.zip", &["a".into()])
+        .await
+        .unwrap();
+    assert_eq!(plan.affected_instances().collect::<Vec<_>>(), ["c"]);
+    drop(plan);
+    let refused = pf
+        .set_shared_pack_instances(PACK, "p.zip", &["a".into(), "b".into()])
+        .await;
+    assert!(matches!(
+        refused.map(|_| ()),
+        Err(CoreError::Instance(petalfall_instance::Error::Json { path, .. })) if path == options
+    ));
 }

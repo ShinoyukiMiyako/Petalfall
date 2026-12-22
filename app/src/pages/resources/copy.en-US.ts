@@ -14,6 +14,10 @@ export const RESOURCES_PAGE_COPY = {
     shaders: "Shaders",
   },
   retry: "Retry",
+  unreadable: (names: readonly string[]) =>
+    names.length === 1
+      ? `Couldn't read settings for 1 instance, so it isn't listed: ${names[0]}`
+      : `Couldn't read settings for ${names.length} instances, so they aren't listed: ${names.join(", ")}`,
 } satisfies Copy<typeof zh.RESOURCES_PAGE_COPY>;
 
 export const GLOBAL_SHOTS_COPY = {

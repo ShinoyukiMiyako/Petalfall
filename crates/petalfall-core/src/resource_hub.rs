@@ -2,13 +2,16 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use petalfall_base::error_with_causes;
 use petalfall_instance::{
-    Disposer, SCREENSHOTS_DIR, discover_versions, is_screenshot_file_name, list_screenshots,
+    DiscoveredVersion, Disposer, SCREENSHOTS_DIR, discover_versions, is_screenshot_file_name,
+    list_screenshots,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::data_format::{GameDirCheck, GuardMode};
 use crate::error::{CoreError, Result};
+use crate::failure::FailureReason;
 use crate::{BaseError, Petalfall, TextureService};
 
 mod catalog;
@@ -30,6 +33,37 @@ pub struct GlobalScreenshot {
     pub modified_ms: u64,
     pub width: Option<u32>,
     pub height: Option<u32>,
+}
+
+/// 没有列进资源库的一个实例。一个实例读不出不该让整张列表失败，随列表一并交给界面。
+#[derive(Debug, Serialize)]
+pub struct UnreadableInstance {
+    pub instance_id: String,
+    pub reason: FailureReason,
+}
+
+/// 全局时间轴，新的在前。
+#[derive(Debug, Serialize)]
+pub struct GlobalScreenshotList {
+    pub items: Vec<GlobalScreenshot>,
+    pub unreadable: Vec<UnreadableInstance>,
+}
+
+/// 各工作目录归哪些实例使用；读不出工作目录的实例连同原因单列，改动点名到它时照原因报错。
+#[derive(Default)]
+struct ResourceDirs {
+    dirs: BTreeMap<PathBuf, Vec<String>>,
+    unreadable: BTreeMap<String, CoreError>,
+}
+
+fn unreadable_list(failed: &BTreeMap<String, CoreError>) -> Vec<UnreadableInstance> {
+    failed
+        .iter()
+        .map(|(id, err)| UnreadableInstance {
+            instance_id: id.clone(),
+            reason: err.into(),
+        })
+        .collect()
 }
 
 /// 不接受前端传入的绝对落点。省略实例表示游戏根目录。
@@ -82,27 +116,36 @@ impl Petalfall {
         }
     }
 
-    async fn resource_dirs(&self) -> Result<BTreeMap<PathBuf, Vec<String>>> {
+    async fn resource_dirs(&self) -> Result<ResourceDirs> {
         self.inspect_resources().await?;
-        let mut dirs = BTreeMap::<PathBuf, Vec<String>>::new();
+        let mut found = ResourceDirs::default();
         for version in discover_versions(self.game_dir()).await?.versions {
-            let id = &version.id;
-            let settings = self.version_settings(id).await?;
-            let work = self
-                .resolve_working_dir_from(
-                    id,
-                    settings.isolation,
-                    version.has_mod_loader(),
-                    version.is_release(),
-                )
-                .await?;
-            dirs.entry(work.working_dir).or_default().push(version.id);
+            match self.version_working_dir(&version).await {
+                Ok(work) => found.dirs.entry(work).or_default().push(version.id),
+                Err(err) => {
+                    tracing::warn!(id = version.id, error = %error_with_causes(&err), "实例的工作目录读不出来，资源库不列出它");
+                    found.unreadable.insert(version.id, err);
+                }
+            }
         }
-        Ok(dirs)
+        Ok(found)
+    }
+
+    async fn version_working_dir(&self, version: &DiscoveredVersion) -> Result<PathBuf> {
+        let settings = self.version_settings(&version.id).await?;
+        let work = self
+            .resolve_working_dir_from(
+                &version.id,
+                settings.isolation,
+                version.has_mod_loader(),
+                version.is_release(),
+            )
+            .await?;
+        Ok(work.working_dir)
     }
 
     /// 不经外壳读取时间轴时使用独立的材质服务。
-    pub async fn list_all_screenshots(&self) -> Result<Vec<GlobalScreenshot>> {
+    pub async fn list_all_screenshots(&self) -> Result<GlobalScreenshotList> {
         self.list_all_screenshots_with(&self.texture_service())
             .await
     }
@@ -111,8 +154,11 @@ impl Petalfall {
     pub async fn list_all_screenshots_with(
         &self,
         textures: &TextureService,
-    ) -> Result<Vec<GlobalScreenshot>> {
-        let mut works = self.resource_dirs().await?;
+    ) -> Result<GlobalScreenshotList> {
+        let ResourceDirs {
+            dirs: mut works,
+            unreadable,
+        } = self.resource_dirs().await?;
         works.entry(self.game_dir().to_owned()).or_default();
         let root = canonical(self.game_dir()).await?;
         let common = canonical(&self.game_dir().join(SCREENSHOTS_DIR)).await?;
@@ -155,7 +201,10 @@ impl Petalfall {
                 .cmp(&a.modified_ms)
                 .then_with(|| a.file_name.cmp(&b.file_name))
         });
-        Ok(result)
+        Ok(GlobalScreenshotList {
+            items: result,
+            unreadable: unreadable_list(&unreadable),
+        })
     }
 
     /// 定位一张仍在的普通图片，拒绝文件链接和指向游戏目录外的联接。

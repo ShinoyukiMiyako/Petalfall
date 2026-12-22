@@ -2,11 +2,15 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use petalfall_base::error_with_causes;
 use petalfall_instance::{PETALFALL_META_DIR, PackEntry, PackInfo, PackKind, read_instance_packs};
 use serde::Serialize;
 
 use super::storage::{FileId, Identity, identify};
-use super::{Petalfall, Result, TextureService, invalid};
+use super::{
+    CoreError, Petalfall, ResourceDirs, Result, TextureService, UnreadableInstance, invalid,
+    unreadable_list,
+};
 use crate::pack_folder;
 
 #[derive(Debug, Serialize)]
@@ -38,6 +42,7 @@ pub struct GlobalPackCatalog {
     pub total_items: u32,
     pub pooled_items: u32,
     pub total_reclaimable_bytes: u64,
+    pub unreadable: Vec<UnreadableInstance>,
 }
 
 pub(super) struct Entry {
@@ -83,18 +88,29 @@ async fn entries(work: &Path, kind: PackKind) -> Result<Vec<(PackEntry, PackInfo
     })
 }
 
+/// 包列表读不出的工作目录（例如 options.txt 写坏了）不进分组，连同原因一并返回；共享池读不出时整体报错。
 pub(super) async fn scan(
     pool: &Path,
     dirs: &BTreeMap<PathBuf, Vec<String>>,
     kind: PackKind,
-) -> Result<Groups> {
+) -> Result<(Groups, BTreeMap<PathBuf, CoreError>)> {
     let mut hashes = HashMap::new();
     let mut groups = Groups::new();
+    let mut failed = BTreeMap::new();
 
     for (work, ids) in std::iter::once((pool, &[][..]))
         .chain(dirs.iter().map(|(w, i)| (w.as_path(), i.as_slice())))
     {
-        for (pack, info, active) in entries(work, kind).await? {
+        let packs = match entries(work, kind).await {
+            Ok(packs) => packs,
+            Err(err) if !ids.is_empty() => {
+                tracing::warn!(work = %work.display(), error = %error_with_causes(&err), "工作目录的包列表读不出来，资源库不列出它");
+                failed.insert(work.to_owned(), err);
+                continue;
+            }
+            Err(err) => return Err(err),
+        };
+        for (pack, info, active) in packs {
             let name = pack.file_name;
             let (key, file) = if pack.is_dir {
                 let owner = match ids.first() {
@@ -128,7 +144,7 @@ pub(super) async fn scan(
                 });
         }
     }
-    Ok(groups)
+    Ok((groups, failed))
 }
 
 /// 只计同卷、所有链接都在本次替换范围内的副本。
@@ -157,8 +173,16 @@ impl Petalfall {
         kind: PackKind,
         textures: &TextureService,
     ) -> Result<GlobalPackCatalog> {
-        let dirs = self.resource_dirs().await?;
-        let groups = scan(&pool_root(self.game_dir()), &dirs, kind).await?;
+        let ResourceDirs { dirs, unreadable } = self.resource_dirs().await?;
+        let (groups, failed) = scan(&pool_root(self.game_dir()), &dirs, kind).await?;
+        let mut unreadable = unreadable_list(&unreadable);
+        for (work, err) in &failed {
+            unreadable.extend(dirs[work].iter().map(|id| UnreadableInstance {
+                instance_id: id.clone(),
+                reason: err.into(),
+            }));
+        }
+        unreadable.sort_by(|a, b| a.instance_id.cmp(&b.instance_id));
         let mut items = Vec::new();
         let mut seen = HashSet::new();
         for ((key, size_bytes), mut group) in groups {
@@ -204,6 +228,7 @@ impl Petalfall {
             pooled_items: items.iter().filter(|i| i.in_pool).count() as u32,
             total_reclaimable_bytes: items.iter().map(|i| i.reclaimable_bytes).sum(),
             items,
+            unreadable,
         })
     }
 }

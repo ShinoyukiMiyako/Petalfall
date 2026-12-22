@@ -11,7 +11,7 @@ use tokio::sync::OwnedMutexGuard;
 
 use super::catalog::{Entry, Groups, pool_root, scan};
 use super::storage::{FileId, identify, place, replace};
-use super::{GuardMode, Petalfall, Result, invalid, io_error};
+use super::{CoreError, GuardMode, Petalfall, ResourceDirs, Result, invalid, io_error};
 use crate::modfs::{ensure_not_held, is_plain_file_name};
 use crate::pack_folder;
 use crate::resources::{SETTINGS_LOCKS, dispose};
@@ -55,6 +55,8 @@ pub struct PackPlan {
     _lock: OwnedMutexGuard<()>,
     kind: PackKind,
     dirs: BTreeMap<PathBuf, Vec<String>>,
+    /// 读不出工作目录的实例，点名到它才报错。
+    unreadable: BTreeMap<String, CoreError>,
     affected: BTreeSet<String>,
     pool: PathBuf,
     changes: Vec<Change>,
@@ -100,17 +102,25 @@ impl PackPlan {
     }
 
     /// 只换算成工作目录，不算作受影响：已经挂载好、无需改动的实例可能正在运行游戏，不该拦住对其他实例的更改。
-    fn selected(&self, ids: &[String]) -> Result<BTreeSet<PathBuf>> {
+    fn selected(&mut self, ids: &[String]) -> Result<BTreeSet<PathBuf>> {
+        if let Some(err) = ids.iter().find_map(|id| self.unreadable.remove(id)) {
+            return Err(err);
+        }
         ids.iter().map(|id| self.work(id).cloned()).collect()
     }
 
-    async fn scan(&self) -> Result<Groups> {
-        scan(
+    /// `required` 是这次点名要改的工作目录，其中有读不出的就报错；其余读不出的不参与这次改动。
+    async fn scan(&self, required: &BTreeSet<PathBuf>) -> Result<Groups> {
+        let (groups, mut failed) = scan(
             self.pool.parent().expect("共享池的分类目录有父目录"),
             &self.dirs,
             self.kind,
         )
-        .await
+        .await?;
+        match required.iter().find_map(|work| failed.remove(work)) {
+            Some(err) => Err(err),
+            None => Ok(groups),
+        }
     }
 
     async fn add(&mut self, from: &Path, to: &Path, copy: bool) -> Result<()> {
@@ -315,10 +325,12 @@ impl Petalfall {
         }
         let pool = pool_root(self.game_dir()).join(pack_folder(kind));
         let lock = SETTINGS_LOCKS.slot(&pool).lock_owned().await;
+        let ResourceDirs { dirs, unreadable } = self.resource_dirs().await?;
         Ok(PackPlan {
             _lock: lock,
             kind,
-            dirs: self.resource_dirs().await?,
+            dirs,
+            unreadable,
             affected: BTreeSet::new(),
             pool,
             changes: Vec::new(),
@@ -336,7 +348,7 @@ impl Petalfall {
         let mut plan = self.pack_plan(kind).await?;
         let selected = plan.selected(instance_ids)?;
         plan.dirs.retain(|w, _| selected.contains(w));
-        let groups = plan.scan().await?;
+        let groups = plan.scan(&selected).await?;
         let mut added = HashSet::new();
         for raw in paths {
             let path = Path::new(raw);
@@ -383,7 +395,7 @@ impl Petalfall {
         let mut selected = plan.selected(ids)?;
         selected.extend(plan.selected(&[source.to_owned()])?);
         plan.dirs.retain(|w, _| selected.contains(w));
-        let groups = plan.scan().await?;
+        let groups = plan.scan(&selected).await?;
         let group = groups
             .values()
             .find(|g| {
@@ -413,7 +425,7 @@ impl Petalfall {
         check_zip(name)?;
         let mut plan = self.pack_plan(kind).await?;
         let selected = plan.selected(ids)?;
-        let groups = plan.scan().await?;
+        let groups = plan.scan(&selected).await?;
         let group = groups
             .values()
             .find(|g| {
@@ -436,7 +448,7 @@ impl Petalfall {
             !ids.iter()
                 .any(|id| skip.iter().any(|s| s.to_lowercase() == id.to_lowercase()))
         });
-        for group in plan.scan().await?.into_values() {
+        for group in plan.scan(&BTreeSet::new()).await?.into_values() {
             let first = &group[0];
             let Some(origin) = first.file else { continue };
             if group.iter().all(|e| e.work == first.work) {
@@ -489,7 +501,7 @@ impl Petalfall {
                 .collect::<Vec<_>>(),
         )?;
         plan.dirs.retain(|w, _| selected.contains(w));
-        let groups = plan.scan().await?;
+        let groups = plan.scan(&selected).await?;
         let mut seen = HashSet::new();
         for target in targets {
             check_name(&target.file_name)?;
