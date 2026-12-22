@@ -1914,6 +1914,32 @@ async fn cancelled_archive_export_keeps_the_old_file_and_leaves_no_partial() {
     }
 }
 
+/// 复制途中进程没了，收尾代码跑不到（这里用 panic 代替）：留下的临时文件能按落点收掉，玩家选定的旧文件不变。
+#[tokio::test]
+async fn a_partial_archive_export_is_discarded_by_its_destination() {
+    let tmp = tempfile::tempdir().unwrap();
+    let zip = tmp.path().join("1-auto.zip");
+    write(&zip, b"abc");
+    let root = tmp.path().join("backups");
+    std::fs::create_dir(&root).unwrap();
+    let out = tmp.path().join("out");
+    let dest = out.join("w.zip");
+    write(&dest, b"old");
+
+    let input = std::fs::File::open(&zip).unwrap();
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        copy_archive(input, &zip, &dest, &root, &|| panic!("中断"), &mut |_| {})
+    }))
+    .unwrap_err();
+    assert_eq!(snapshot(&out).len(), 2, "应留下一个临时文件");
+
+    assert_eq!(crate::discard_export_leftovers(&dest).await, 1);
+    assert_eq!(
+        snapshot(&out),
+        BTreeMap::from([("w.zip".to_owned(), b"old".to_vec())])
+    );
+}
+
 /// 令牌已触发时不去打开备份，导出位置什么都不写。
 #[tokio::test]
 async fn archive_export_cancelled_before_it_starts_writes_nothing() {
