@@ -302,7 +302,6 @@ export const OVERVIEW_COPY = {
 
   worldsTitle: "存档",
   worldsSubtitle: (n: number, bytes: number) => `${n} 个存档 · ${formatBytes(bytes)}`,
-  worldsEmptySubtitle: "进入游戏创建世界后将显示在此处",
   openSaves: "打开存档文件夹",
   openWorld: (name: string) => `打开「${name}」所在文件夹`,
   enterWorld: (name: string) => `进入「${name}」`,

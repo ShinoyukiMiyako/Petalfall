@@ -277,7 +277,6 @@ export const OVERVIEW_COPY = {
 
   worldsTitle: "Worlds",
   worldsSubtitle: (n, bytes) => `${count(n, "world", "worlds")} · ${formatBytes(bytes)}`,
-  worldsEmptySubtitle: "Worlds created in the game will appear here",
   openSaves: "Open worlds folder",
   openWorld: (name) => `Open the folder containing “${name}”`,
   enterWorld: (name) => `Play “${name}”`,

@@ -264,7 +264,6 @@ export const OVERVIEW_COPY = {
 
   worldsTitle: "存檔",
   worldsSubtitle: (n, bytes) => `${n} 個存檔 · ${formatBytes(bytes)}`,
-  worldsEmptySubtitle: "進入遊戲建立世界後將顯示在此處",
   openSaves: "開啟存檔資料夾",
   openWorld: (name) => `開啟「${name}」所在的資料夾`,
   enterWorld: (name) => `進入「${name}」`,

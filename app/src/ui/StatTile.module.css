@@ -47,6 +47,12 @@
   text-overflow: ellipsis;
 }
 
+/* 文字型字号小一档，行也就矮一截：垫一个数字字号的零宽字符，行高与基线都和同排的数字格一样，下面的说明不上跳 */
+.value[data-kind="text"]::before {
+  content: "\200b" / "";
+  font-size: var(--sk-fs-title);
+}
+
 .unit {
   margin-left: calc(var(--sk-space-2) + 1px);
   font-size: var(--sk-fs-small);

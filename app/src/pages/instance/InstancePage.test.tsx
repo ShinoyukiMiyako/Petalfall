@@ -2857,6 +2857,33 @@ describe("实例详情：概览", () => {
     expect(text()).not.toContain("世界 ·");
   });
 
+  it("存档与截图都没有时：卡头只有标题，说明只在正文写一遍", async () => {
+    ipc.overrides.set("list_instance_content", () => ({ ...contentDto(), worlds: [] }));
+    ipc.overrides.set("list_screenshots", () => []);
+    await open("overview");
+    for (const [title, body] of [
+      ["存档", "启动游戏并创建世界后，存档将显示在此处。"],
+      ["截图", "在游戏中按 F2 截图后，截图将显示在此处。"],
+    ]) {
+      const heading = [...document.querySelectorAll("h3")].find((h) => h.textContent === title);
+      const card = heading?.closest("[data-pad]");
+      if (heading === undefined || card === undefined || card === null) throw new Error(`找不到${title}卡`);
+      expect(heading.parentElement?.childElementCount).toBe(1);
+      expect(textOf(card).split("将显示在此处")).toHaveLength(2);
+      expect(textOf(card)).toContain(body);
+    }
+  });
+
+  it("两列各自往下排：左列存档、Mod，右列实例信息、资源包，每列各自挂让位", async () => {
+    await open("overview");
+    const columns = [...document.querySelectorAll('[class*="_overviewColumn_"]')];
+    expect(columns.map((column) => [...column.children].map((card) => card.querySelector("h3")?.textContent))).toEqual([
+      ["存档", "Mod"],
+      ["实例信息", "资源包与光影"],
+    ]);
+    expect(columns.map((column) => reflowed.get(column))).toEqual(["settle", "settle"]);
+  });
+
   it("存档按最近游玩排序，极限模式标红；资源包与「资源」标签同序，启用的越优先越靠上，未启用的在后", async () => {
     ipc.overrides.set("list_instance_content", () => ({
       ...contentDto(),
@@ -3271,6 +3298,8 @@ describe("实例详情：概览", () => {
     const empty = card().querySelector("[aria-busy='true'] > [data-pending]");
     expect(empty?.querySelectorAll('[class*="_emptySkeleton_"]')).toHaveLength(1);
     expect(empty?.querySelectorAll('[class*="_row_"]')).toHaveLength(0);
+    // 读到后也没有副标题，不先占一行再收回去
+    expect(card().querySelector("[data-reserve]")).toBeNull();
   });
 
   it("资源包与光影读到之前按实例列表里的资源包数占位：光影一行加每个资源包一行，读到之后行数不变；没有资源包或数不出来时占两行", async () => {
