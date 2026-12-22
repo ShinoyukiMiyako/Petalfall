@@ -16,6 +16,7 @@ import type { InstanceDto } from "../../ipc/instances";
 import { GAME_EXIT_EVENT, launchGame } from "../../ipc/launch";
 import type { DependencyRepairPlan, InstalledMod } from "../../ipc/mods";
 import { mockInvoke, resetMocks } from "../../ipc/mock";
+import { setMockInstanceVersion } from "../../ipc/mock/handlers/instances";
 import { setMockGpuAdapters } from "../../ipc/mock/handlers/java";
 import { endMockGame, mockCrashReport, setMockLaunchWarnings } from "../../ipc/mock/handlers/launch";
 import { MOCK_MOD_INSTANCE } from "../../ipc/mock/handlers/mods";
@@ -1150,6 +1151,62 @@ describe("崩溃诊断：本次启动时的提醒", () => {
     await open("crash");
     expect(document.querySelector('section[aria-label="本次启动时的提醒"]')).toBeNull();
     expect(buttons("更换游戏目录")).toHaveLength(0);
+  });
+});
+
+describe("崩溃诊断：改用 OpenGL", () => {
+  async function crashInVulkanDriver() {
+    setMockInstanceVersion(ID, { mc_version: "26.4", loader: null, loader_version: null, optifine: null });
+    await crashWith(-1073741819);
+    ipc.overrides.set("last_crash", (args) => {
+      const base = mockCrashReport(String(args.versionId));
+      if (base === null) throw new Error("mock 里应有崩溃报告");
+      const clue: CrashClueDto = { category: "graphics_driver", summary: "", advice: "", detail: "amdvlk64.dll", matched: "# C  [amdvlk64.dll+0x5d210]", line: 11, context: [], source: "hs_err" };
+      return { ...base, diagnoses: [clue] };
+    });
+    await open("crash");
+  }
+
+  it("线索写明设置位置；点了写进 options.txt 并通知，撤销写回原来的取值", async () => {
+    await crashInVulkanDriver();
+    expect(text()).toContain("日志指向显卡的驱动文件 amdvlk64.dll。请将图形 API 改为 OpenGL 后重试，该设置位于游戏内的「选项 → 视频设置 → 图形 API」。");
+
+    click(button("改用 OpenGL"));
+    await flush();
+    expect(callsOf(ipc, "set_graphics_backend")).toEqual([{ id: ID, backend: "opengl" }]);
+    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["success", `「${ID}」的图形 API 已更改为 OpenGL`, "下次启动生效"]);
+    expect(text()).toContain("已改用 OpenGL，下次启动生效");
+    expect(buttons("改用 OpenGL")).toHaveLength(0);
+
+    click(button("撤销"));
+    await flush();
+    expect(callsOf(ipc, "set_graphics_backend")).toEqual([
+      { id: ID, backend: "opengl" },
+      { id: ID, backend: "default" },
+    ]);
+    expect(buttons("改用 OpenGL")).toHaveLength(1);
+  });
+
+  it("本来就是 OpenGL：说明没有更改，不通知，也没有可撤销的", async () => {
+    await crashInVulkanDriver();
+    await mockInvoke("set_graphics_backend", { id: ID, backend: "opengl" });
+
+    click(button("改用 OpenGL"));
+    await flush();
+    expect(text()).toContain("图形 API 已是 OpenGL，未作更改");
+    expect(launcher.state.toasts.filter((t) => t.tone === "success")).toEqual([]);
+    expect(buttons("撤销")).toHaveLength(0);
+  });
+
+  it("游戏又在运行时不能改：退出时游戏会重写 options.txt", async () => {
+    await crashInVulkanDriver();
+    ipc.overrides.set("launch_game", () => ({ pid: 42 }));
+    await act(async () => {
+      await launcher.actions.launch(ID);
+      await settle(20);
+    });
+    expect(sessionOf(launcher.state, ID)?.phase).toBe("running");
+    expect(button("改用 OpenGL").getAttribute("aria-disabled")).toBe("true");
   });
 });
 

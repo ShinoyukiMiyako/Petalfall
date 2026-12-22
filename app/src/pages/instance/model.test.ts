@@ -169,6 +169,7 @@ const HYBRID_GPU: GpuAdaptersDto = {
 };
 
 const ctx = (over: Partial<CrashFixContext> = {}): CrashFixContext => ({
+  mcVersion: "1.21.1",
   memoryMb: 4096,
   followsGlobal: true,
   physicalMb: 32768,
@@ -1518,6 +1519,21 @@ describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () =
       "disable_mod:badmod-1.jar",
       "compare_log",
     ]);
+  });
+});
+
+describe("一键尝试：改用 OpenGL", () => {
+  const kinds = (diagnoses: CrashClueDto[], mcVersion: string | null) => crashFixes(report(diagnoses), ctx({ mcVersion })).map((f) => f.kind);
+
+  it.each(["graphics_driver", "intel_graphics_driver"] as const)("%s：26.3 起排在处理办法前面，更早的版本与读不出版本的不出", (category) => {
+    expect(kinds([clue(category)], "26.4")).toEqual(["use_opengl", "driver_steps", "compare_log"]);
+    expect(kinds([clue(category)], "26.2")).toEqual(["driver_steps", "compare_log"]);
+    expect(kinds([clue(category)], null)).toEqual(["driver_steps", "compare_log"]);
+  });
+
+  it("两条显卡线索只出一行；没有显卡线索的本地崩溃不出", () => {
+    expect(kinds([clue("intel_graphics_driver"), clue("graphics_driver")], "26.4")).toEqual(["use_opengl", "driver_steps", "compare_log"]);
+    expect(kinds([clue("native_crash", { source: "exit_code" })], "26.4")).toEqual(["driver_steps", "compare_log"]);
   });
 });
 

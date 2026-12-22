@@ -5,7 +5,7 @@ import type { MigrationChoiceArg, RevertOutcomeDto, UpgradeTargetArg } from "../
 import type * as configIpc from "../../ipc/config";
 import type { InstallableResourceType } from "../../ipc/discover";
 import type * as foreignIpc from "../../ipc/foreign";
-import type { SettingsAppliedDto, SettingsPart } from "../../ipc/game-settings";
+import type { GraphicsBackend, SettingsAppliedDto, SettingsPart } from "../../ipc/game-settings";
 import type { DataPackUpdateDto, WorldDataPacksDto } from "../../ipc/data-packs";
 import type * as instancesIpc from "../../ipc/instances";
 import type * as localFilesIpc from "../../ipc/local-files";
@@ -430,6 +430,8 @@ export interface LauncherActions {
   applyGameSettings(source: string, targets: readonly string[], parts: readonly SettingsPart[]): Promise<SettingsAppliedDto>;
   /** 把这些实例的游戏设置逐个恢复成最近一次应用之前的样子；写完（含失败）让备份查询失效。 */
   restoreGameSettings(ids: readonly string[]): Promise<void>;
+  /** 更改实例 options.txt 里的图形 API，返回原来的取值，照它再改一次就是撤销。 */
+  setGraphicsBackend(id: string, backend: GraphicsBackend): Promise<GraphicsBackend>;
   openFolder(target: FolderTarget, id?: string | null, world?: string | null): Promise<void>;
   /** 用系统默认浏览器打开一个 http(s) 网址；别的协议直接抛错。打开失败原样抛出。 */
   openExternal(url: string): Promise<void>;

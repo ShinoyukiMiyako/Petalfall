@@ -6,7 +6,7 @@ import type { InstanceSettings, InstanceSummary, Settings } from "../../domain/a
 import type { BaseBusyLock, InheritedLock } from "../../domain/instance-locks";
 import { updateVersions } from "../../domain/mod-history";
 import { samePath } from "../../domain/paths";
-import { bestLocalRuntime, isHeapReserveFailure, isolationByPolicy, javaMajorFromDetail, memoryLowerTarget, memoryTarget, requiresLoaderVersion } from "../../domain/rules";
+import { bestLocalRuntime, hasGraphicsApi, isHeapReserveFailure, isolationByPolicy, javaMajorFromDetail, memoryLowerTarget, memoryTarget, requiresLoaderVersion } from "../../domain/rules";
 import type { LaunchAdmission, Task, TaskError, TaskStatus } from "../../domain/types";
 import type { LaunchView, LaunchViewKind } from "../../launch/launchView";
 import { compareText } from "../../lib/i18n";
@@ -917,6 +917,8 @@ export type CrashFix =
   | { kind: "view_mod"; category: DisableCategory | "dependency_version_mismatch"; fileName: string; name: string }
   | { kind: "keep_latest"; disable: { fileName: string; name: string }[] }
   | { kind: "repair"; category: "native_library_missing" | "corrupted_jar"; changeGameDir: boolean; renameInstance: boolean }
+  /** 把 options.txt 里的图形 API 改成 OpenGL：驱动的 Vulkan 支持有问题时一启动就崩，进不了游戏里的视频设置。 */
+  | { kind: "use_opengl" }
   /**
    * category 是这份报告里第一条显卡或本地崩溃类线索的类别，三类共用这一条。
    * gpu 不为 null 时这一行的主按钮是「改用独立显卡」，条件见 {@link dedicatedGpuOffer}。
@@ -939,7 +941,14 @@ export function hasGraphicsClue(report: CrashReportDto): boolean {
   return report.diagnoses.some((clue) => GRAPHICS_CATEGORIES.includes(clue.category));
 }
 
+/** 有直接指向显卡的线索、这个游戏版本又能选图形 API：可以改用 OpenGL 再试。 */
+export function offersOpengl(report: CrashReportDto, mcVersion: string | null): boolean {
+  return hasGraphicsClue(report) && hasGraphicsApi(mcVersion);
+}
+
 export interface CrashFixContext {
+  /** 实例的游戏版本；读不出时为 null。 */
+  mcVersion: string | null;
   /** 实例当前生效的最大内存与是否跟随全局。 */
   memoryMb: number;
   followsGlobal: boolean;
@@ -1011,7 +1020,7 @@ function isPrerequisite(target: InstalledMod, mods: readonly InstalledMod[]): bo
 /**
  * 按线索推出的一键尝试，同一类别只出一条（取第一条线索），末尾固定「对照完整日志」。
  * 不同类别推出同一个动作（比如两条线索都指向停用同一个文件）时只留第一条，键不重复。
- * 一键尝试只改实例设置（可撤销）或建任务（可在任务里取消），不删除文件。唯一改全局设置的是改用独立显卡：显卡偏好本来就只有
+ * 一键尝试只改实例设置与 options.txt 里的图形 API（可撤销）或建任务（可在任务里取消），不删除文件。唯一改全局设置的是改用独立显卡：显卡偏好本来就只有
  * 全局一个开关，还会写进 Windows 图形设置，所以不给撤销，改回去走设置页的开关。
  */
 export function crashFixes(report: CrashReportDto, ctx: CrashFixContext): CrashFix[] {
@@ -1118,6 +1127,7 @@ export function crashFixes(report: CrashReportDto, ctx: CrashFixContext): CrashF
         break;
       case "graphics_driver":
       case "intel_graphics_driver":
+        if (offersOpengl(report, ctx.mcVersion)) push({ kind: "use_opengl" });
         // 与本地崩溃的处理办法相同，键都是 driver_steps：只留第一条出现的类别
         push({ kind: "driver_steps", category: clue.category, javaPath: report.java === null ? null : report.java.path, gpu: dedicatedGpuOffer(report, ctx) });
         break;

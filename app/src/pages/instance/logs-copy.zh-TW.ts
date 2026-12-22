@@ -146,6 +146,12 @@ export const CRASH_PAGE_COPY = {
   gpuToast: "已改用獨立顯示卡",
   gpuToastBody: (highPerformance) =>
     `下次啟動遊戲時將使用 ${highPerformance}。如需改回，請參閱「設定 > ${SETTINGS_SECTION_LABEL.java}」中的「${GPU_COPY.title}」`,
+  graphicsApi: "圖形 API",
+  graphicsApiRunning: "遊戲正在執行，結束後才能變更圖形 API",
+  useOpengl: "改用 OpenGL",
+  openglNote: "遊戲可能在 Vulkan 上執行",
+  openglDone: "已改用 OpenGL，下次啟動時生效",
+  openglAlready: "圖形 API 已是 OpenGL，未做變更",
   memoryItem: "記憶體",
   javaItem: "Java",
 

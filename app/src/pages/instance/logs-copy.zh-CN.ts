@@ -156,6 +156,12 @@ export const CRASH_PAGE_COPY = {
   gpuToastBody: (highPerformance: string) =>
     // 关掉开关只是以后不再写，已经写进 Windows 的那一条要另外改回，办法写在设置的显卡卡片里
     `下次启动游戏时将使用 ${highPerformance}。如需改回，请查看「设置 · ${SETTINGS_SECTION_LABEL.java}」中的「${GPU_COPY.title}」`,
+  graphicsApi: "图形 API",
+  graphicsApiRunning: "游戏正在运行，结束后才能更改图形 API",
+  useOpengl: "改用 OpenGL",
+  openglNote: "游戏可能运行在 Vulkan 上",
+  openglDone: "已改用 OpenGL，下次启动生效",
+  openglAlready: "图形 API 已是 OpenGL，未作更改",
   memoryItem: "内存",
   javaItem: "Java",
 
