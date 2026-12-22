@@ -94,7 +94,7 @@ export interface Face {
   readonly compact: boolean;
   /** launch / task：0 到 1，未知时为 null；done：1；其余 null。 */
   progress(): number | null;
-  /** task：已排好的速度文字；其余 null。 */
+  /** task：已排好的速度文字，备份、导出、移动这类没有速度的任务为 null，同一面不会中途改；其余 null。 */
   speed(): string | null;
   /** game：已玩时长；ended：本局总时长；其余 null。 */
   clock(): string | null;

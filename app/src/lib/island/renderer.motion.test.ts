@@ -299,6 +299,23 @@ describe("分岛与合并", () => {
     expect(maxJump(frames).jump).toBeLessThanOrEqual(40);
     expectStill(rig);
   });
+
+  it("没有速度的任务（备份、导出、移动）进来再结束：逐帧画得出来，结束后与从没来过任务时一样", () => {
+    const rig = mount(single(gameFace()));
+    const idle = snapshot(rig).d;
+    const local: Face = { ...taskFace("t1", "导出「樱花谷」"), speed: () => null };
+    rig.go(view({ layout: "dual", main: local, side: gameFace(true) }), "task-add");
+    expect(shapeTrail(run(rig, 1500), "whole")).toEqual(["whole", "neck", "apart"]);
+    expect(stateOf(probe(rig, "title:task:t1"))).toMatchObject({ y: 0, o: 1 });
+    expect(stateOf(probe(rig, "value:task:t1")).o).toBe(1);
+
+    rig.go(single(gameFace()), "task-end");
+    expect(shapeTrail(run(rig, 1500), "apart")).toEqual(["apart", "neck", "whole"]);
+    expect(faceNode(rig, "task")).toBeNull();
+    expect(snapshot(rig).d).toBe(idle);
+    expect(stateOf(probe(rig, "title:game:s1"))).toMatchObject({ y: 0, o: 1 });
+    expectStill(rig);
+  });
 });
 
 describe("原位换面", () => {
