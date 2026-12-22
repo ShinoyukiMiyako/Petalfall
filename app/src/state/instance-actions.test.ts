@@ -228,6 +228,25 @@ describe("加载器自带的库缺失", () => {
     expect(toast).toMatchObject({ title: "「生存」的加载器已重新安装", action: { label: "启动" } });
   });
 
+  it("补好以后，补全前读取失败的资源包与 Mod 列表重读，别的实例不动", async () => {
+    await launchFails();
+    const reads: string[] = [];
+    const stops = ["content:生存:packs", "mods:生存", "content:创造:packs"].map((key) =>
+      resources.subscribe(
+        key,
+        async () => reads.push(key),
+        () => undefined,
+      ),
+    );
+    await settle();
+    reads.length = 0;
+    ipc.overrides.set("repair_instance", () => repaired);
+    await runnable(store.actions.failureFix(sessionIdOf("生存"), "reinstall_loader")).run();
+    await settle();
+    for (const stop of stops) stop();
+    expect(reads.sort()).toEqual(["content:生存:packs", "mods:生存"]);
+  });
+
   it("重装失败：通知写任务标题与后端原文；重试仍是重装，不退回普通补全", async () => {
     await launchFails();
     const failing = () => {

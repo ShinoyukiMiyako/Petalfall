@@ -474,6 +474,8 @@ export function createTaskResults(store: StoreRuntime) {
         const id = store.instances.renamedSince(strArg(task.spec.args, "id", command), mark);
         // 补全会按未完成标记装回升级前的版本，升级记录对不对得上要重读
         invalidateResources(`${UPGRADE_RECORD_RESOURCE}:${id}`);
+        // 缺版本 JSON 时 Mod、资源包与存档列表都停在读取失败上，补好以后要重读
+        store.instances.workingDirsChanged([id]);
         // 排在接着启动之前：启动可能停在登录弹窗上不换会话，失败卡留着的话入口只剩再修一次，和修好了对不上
         store.launch.dismissRepairedFailure(id, ["repair", "reinstall_loader"]);
         if (meta.starter.length > 0) enqueueStarter(id, meta.starter, task.gameDir);
