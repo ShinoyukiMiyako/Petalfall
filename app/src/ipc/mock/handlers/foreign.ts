@@ -491,11 +491,26 @@ function applyMapped(current: InstanceSettingsDto, mapped: RawMappedSettings, on
   if (memory_mb !== null) take("memory_mb", current.memory_mb === null, () => (next.memory_mb = memory_mb));
   if (java !== null) take("java", current.java === "auto", () => (next.java = java));
   if (jvm_args !== null) take("jvm_args", current.jvm_args === "", () => (next.jvm_args = jvm_args));
-  if (resolution !== null) {
-    const isDefault = current.resolution.width === DEFAULT_RESOLUTION.width && current.resolution.height === DEFAULT_RESOLUTION.height;
-    take("resolution", isDefault, () => (next.resolution = { ...resolution }));
+  // 跟随全局时存着的尺寸与全屏不生效：只写其中一项时，另一项不能跟着变成实例自己的设置
+  if ((resolution !== null || fullscreen !== null) && current.window_follows_global === true) {
+    next.resolution = { ...DEFAULT_RESOLUTION };
+    next.fullscreen = false;
+    next.window_follows_global = null;
   }
-  if (fullscreen !== null) take("fullscreen", !current.fullscreen, () => (next.fullscreen = fullscreen));
+  const ownWindow = next.window_follows_global === false;
+  if (resolution !== null) {
+    const isDefault = next.resolution.width === DEFAULT_RESOLUTION.width && next.resolution.height === DEFAULT_RESOLUTION.height;
+    take("resolution", !ownWindow && isDefault, () => {
+      next.resolution = { ...resolution };
+      next.window_follows_global = false;
+    });
+  }
+  if (fullscreen !== null) {
+    take("fullscreen", !ownWindow && !next.fullscreen, () => {
+      next.fullscreen = fullscreen;
+      next.window_follows_global = false;
+    });
+  }
   if (isolation !== null) take("isolation", current.isolation === "follow_global", () => (next.isolation = isolation));
   if (description !== null) take("description", current.description === null, () => (next.description = description));
   return { next, kept };
