@@ -365,7 +365,9 @@ pub(crate) async fn install_mod_with(
 /// 一次资源安装结果 DTO。
 #[derive(Debug, Serialize)]
 pub struct ResourceInstallOutcomeDto {
+    /// 落盘的文件名；地图是导入后的存档文件夹名，一个包里有几个存档时用顿号连起来。
     pub file_name: String,
+    /// 文件完整路径；地图是存档文件夹，一个包里有几个存档时是存档目录。
     pub path: String,
     pub platform: Platform,
     pub resource_type: ResourceType,
@@ -412,6 +414,9 @@ impl From<CoreError> for ResourceError {
 /// 目录里认得出同一工程的旧版本时是更新：旧文件移至回收站，游戏设置里原来指着它的改指新文件，出参的 `replaced` 列出
 /// 换下来的文件。只有这时才要求游戏没开着，本实例或共用工作目录的实例在启动、运行时报 `instance_busy`；旧文件正被
 /// 别的程序占用报 `mod_file_busy`。
+///
+/// 地图（`world` 类型）下载的是压缩包，里面的存档全部导入实例的 saves，与 `import_worlds` 同一套规则：重名加序号，
+/// 不换掉已有的存档。游戏开着也能装。包里没有存档、压缩包读不了报 `world_unusable`，detail 的 path 只写文件名。
 ///
 /// `game_dir`（前端传 `gameDir`）是入队那一刻的游戏目录，当前目录已经不是它（切换目录后重试）就报
 /// `game_dir_changed`，什么都不动。
@@ -478,7 +483,7 @@ pub(crate) async fn install_resource_with(
     // 先解析全部入参再登记任务：参数非法不该占用任务 id。
     let resource_type = parse_resource_type(args.resource_type)?;
     match resource_type {
-        ResourceType::Modpack | ResourceType::Plugin | ResourceType::World => {
+        ResourceType::Modpack | ResourceType::Plugin => {
             return Err(CommandError::invalid_argument(format!(
                 "{} 不能作为单个资源安装到实例",
                 args.resource_type
@@ -489,15 +494,18 @@ pub(crate) async fn install_resource_with(
                 "Mod 需经 install_mod 安装，不能作为单个资源安装到实例",
             ));
         }
-        ResourceType::ResourcePack | ResourceType::Shader | ResourceType::DataPack => {}
+        ResourceType::ResourcePack
+        | ResourceType::Shader
+        | ResourceType::DataPack
+        | ResourceType::World => {}
     }
     let platform = parse_platform(args.platform)?;
     let snapshot = facade.snapshot().await;
     ensure_game_dir(&snapshot, args.game_dir)?;
     let _guard = locks.acquire(args.version_id, InstanceActivity::Modifying)?;
-    // 数据包写进存档目录，与备份、恢复、导出存档相交。先记下再查，与那几件事先占后查对称，两边同时发起时
+    // 数据包与地图写进存档目录，与备份、恢复、导出存档相交。先记下再查，与那几件事先占后查对称，两边同时发起时
     // 至少有一方会被挡住。被拒时记录随返回撤销。
-    let _writing = if resource_type == ResourceType::DataPack {
+    let _writing = if matches!(resource_type, ResourceType::DataPack | ResourceType::World) {
         let writing = locks.write_saves(args.version_id);
         ensure_saves_free_for_writing(&snapshot, locks, args.version_id).await?;
         Some(writing)
@@ -522,21 +530,26 @@ pub(crate) async fn install_resource_with(
                 .map_err(ResourceError)
         },
     };
-    let outcome = task
-        .run(async {
-            petalfall
-                .install_resource(
-                    target,
-                    platform,
-                    args.project_id,
-                    args.file_version_id,
-                    replacing,
-                    Some(events),
-                )
-                .await
-                .map_err(|ResourceError(err)| err)
-        })
-        .await?;
+    let install = async {
+        petalfall
+            .install_resource(
+                target,
+                platform,
+                args.project_id,
+                args.file_version_id,
+                replacing,
+                Some(events),
+            )
+            .await
+            .map_err(|ResourceError(err)| err)
+    };
+    // 地图不走 TaskHandle::run，理由同导入存档：各阶段自己看令牌，宽限期满丢弃 future 的话，saves 里解了一半的
+    // 临时目录没人删。
+    let outcome = if resource_type == ResourceType::World {
+        install.await?
+    } else {
+        task.run(install).await?
+    };
     Ok(resource_outcome_dto(outcome))
 }
 
@@ -1158,6 +1171,137 @@ mod tests {
         assert!(locks.writing_saves().is_empty());
     }
 
+    /// 装地图：正在备份存档时报 instance_busy；游戏开着也能装，存档进实例的 saves，出参带存档文件夹名；包里没有存档报
+    /// world_unusable；下载途中取消时 saves 与下载缓存里什么都不留。假服务用 Modrinth 的接口：CurseForge 要 API key，
+    /// 命令这一层与平台无关。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn installing_a_map_imports_its_world_into_the_instance() {
+        use std::io::Write;
+        use std::time::{Duration, Instant};
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        use crate::commands::instances::tests::level_dat;
+
+        let zipped = |entry: &str, body: &[u8]| {
+            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            zip.start_file(entry, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(body).unwrap();
+            zip.finish().unwrap().into_inner()
+        };
+        let level = level_dat("空岛");
+        let map = zipped("Sky/level.dat", &level);
+        let server = MockServer::start().await;
+        for (version, bytes, delay) in [
+            ("map", map.clone(), 0),
+            ("empty", zipped("readme.txt", b"hi"), 0),
+            ("slow", map, 30),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(format!("/version/{version}")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "id": version, "project_id": "sky", "name": "x", "version_number": "1.0",
+                    "version_type": "release", "date_published": "2026-01-01T00:00:00Z",
+                    "files": [{"hashes": {}, "url": format!("{}/{version}.zip", server.uri()),
+                               "filename": format!("{version}.zip"), "primary": true,
+                               "size": bytes.len()}]
+                })))
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path(format!("/{version}.zip")))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_bytes(bytes)
+                        .set_delay(Duration::from_secs(delay)),
+                )
+                .mount(&server)
+                .await;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let version_dir = dir.path().join(".minecraft").join("versions").join("生存");
+        let saves = version_dir.join("saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(
+            version_dir.join("生存.json"),
+            r#"{"id":"生存","type":"release","mainClass":"m"}"#,
+        )
+        .unwrap();
+        let names = |dir: &std::path::Path| -> Vec<String> {
+            std::fs::read_dir(dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect()
+        };
+        let facade = facade_in(dir.path(), &server.uri());
+        let registry = TaskRegistry::default();
+        let locks = InstanceLocks::default();
+        let (sink, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let game_dir = current_game_dir(&facade).await;
+        let install = |version: &'static str| {
+            install_resource_with(
+                &facade,
+                &registry,
+                &locks,
+                version,
+                InstallResourceArgs {
+                    game_dir: &game_dir,
+                    version_id: "生存",
+                    resource_type: "world",
+                    world: None,
+                    platform: "modrinth",
+                    project_id: "sky",
+                    file_version_id: version,
+                },
+                NeverDispose,
+                &sink,
+            )
+        };
+
+        let backing_up = locks.acquire("生存", InstanceActivity::BackingUp).unwrap();
+        let err = install("map").await.unwrap_err();
+        assert_eq!(err.code, code::INSTANCE_BUSY);
+        assert_eq!(err.detail.unwrap()["activity"], "backing_up");
+        drop(backing_up);
+
+        let _game = locks.acquire("生存", InstanceActivity::Running).unwrap();
+        let outcome = install("map").await.unwrap();
+        assert_eq!(outcome.file_name, "Sky");
+        assert_eq!(outcome.resource_type, ResourceType::World);
+        assert_eq!(std::path::PathBuf::from(&outcome.path), saves.join("Sky"));
+        assert_eq!(
+            std::fs::read(saves.join("Sky").join("level.dat")).unwrap(),
+            level
+        );
+        assert!(locks.writing_saves().is_empty());
+
+        let err = install("empty").await.unwrap_err();
+        assert_eq!(err.code, code::WORLD_UNUSABLE);
+        let detail = err.detail.unwrap();
+        assert_eq!(detail["problem"], "no_world");
+        assert_eq!(detail["path"], "empty.zip");
+
+        let cancel_midway = async {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                let requests = server.received_requests().await.unwrap();
+                if requests.iter().any(|r| r.url.path() == "/slow.zip") {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "地图没有开始下载");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert_eq!(locks.writing_saves(), vec!["生存".to_owned()]);
+            assert!(registry.cancel("slow"));
+        };
+        let (slow, ()) = tokio::join!(install("slow"), cancel_midway);
+        assert_eq!(slow.unwrap_err().code, code::CANCELLED);
+        assert_eq!(names(&saves), ["Sky"]);
+        assert!(names(&dir.path().join("cache").join("modpacks")).is_empty());
+        assert!(locks.writing_saves().is_empty());
+    }
+
     /// 更新光影：游戏运行中报 instance_busy，旧文件与设置原样；关掉之后旧文件交给处置方式，当前光影改指新文件，出参
     /// 列出换下来的文件。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1386,7 +1530,7 @@ mod tests {
         let facade = facade_in(dir.path(), "http://127.0.0.1:9");
         let registry = TaskRegistry::default();
         let (sink, _rx) = tokio::sync::mpsc::unbounded_channel();
-        for resource_type in ["modpack", "plugin", "world", "mod"] {
+        for resource_type in ["modpack", "plugin", "mod"] {
             let err = install_resource_with(
                 &facade,
                 &registry,

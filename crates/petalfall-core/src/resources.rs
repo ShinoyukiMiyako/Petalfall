@@ -2,7 +2,7 @@
 //!
 //! 每种资源落到实例工作目录下各自的位置：资源包 `resourcepacks/`、光影 `shaderpacks/`、
 //! 数据包 `saves/<存档>/datapacks/`（数据包只对单个存档生效，必须指明装进哪个存档）。Mod 不走这里，
-//! 见 [`ResourceTarget::resource_type`]。
+//! 见 [`ResourceTarget::resource_type`]。地图是压缩包里的存档，解进 `saves/`，见 [`world`]。
 //! 工作目录与启动时同一套隔离判定（[`Petalfall::resolve_working_dir`]），装进去的东西启动后才找得到。
 //!
 //! 平台给的文件名直接拼进落盘路径，必须先验成单个安全的文件名：一个带 `..` 或路径分隔符的
@@ -35,6 +35,8 @@ use crate::facade::Petalfall;
 use crate::modfs::{ensure_not_held, try_exists};
 use crate::world_backup::acquire;
 
+mod world;
+
 /// 更新时新文件先落到的临时名：`<新文件名>.new`。与旧文件同一个目录，换上时是同卷改名；不以 `.zip` 结尾，游戏不会把
 /// 它当成包。
 const STAGED_SUFFIX: &str = ".new";
@@ -49,9 +51,9 @@ pub(crate) static SETTINGS_LOCKS: PathLocks = PathLocks::new();
 /// 一次资源安装的结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResourceInstallOutcome {
-    /// 落盘的文件名。
+    /// 落盘的文件名；地图是导入后的存档文件夹名，一个包里有几个存档时用顿号连起来。
     pub file_name: String,
-    /// 文件完整路径。
+    /// 文件完整路径；地图是存档文件夹，一个包里有几个存档时是存档目录。
     pub path: PathBuf,
     /// 来源平台。
     pub platform: Platform,
@@ -110,6 +112,8 @@ impl Petalfall {
     ///
     /// 这之前先以「使用」方式核对游戏目录的数据格式记号：任务中心的重试与列实例被拒之后的旧列表都会不经
     /// 列实例直接调进来，记号比这一版新或读不懂时什么都不下载、不写。
+    ///
+    /// 地图不落成单个文件，压缩包里的存档全部导入 `saves`，见 [`world`]；它不换旧文件，用不上 `replacing`。
     pub async fn install_resource<E, F>(
         &self,
         target: ResourceTarget<'_>,
@@ -124,6 +128,11 @@ impl Petalfall {
         F: Future<Output = std::result::Result<(), E>>,
     {
         self.guard_game_dir(GuardMode::Use).await?;
+        if target.resource_type == ResourceType::World {
+            return Ok(self
+                .install_world(target, platform, project_id, file_version_id, events)
+                .await?);
+        }
         let at = self.resource_dir(target).await?;
         let turn = acquire(
             &PROJECT_TURNS,

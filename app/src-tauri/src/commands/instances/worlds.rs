@@ -335,8 +335,8 @@ pub(crate) async fn ensure_saves_settled_for_reading(
     ensure_saves_not_written(petalfall, locks, id).await
 }
 
-/// 装数据包写的是 `saves/<存档>/datapacks`：本实例或共用这份存档的实例在备份、恢复或把存档打进整合包时，写进去
-/// 的文件会让打包读到半截、让恢复的改名就位失败。调用方已占住自己并记下正在写存档。
+/// 装数据包写的是 `saves/<存档>/datapacks`，装地图往 `saves` 里添存档：本实例或共用这份存档的实例在备份、
+/// 恢复或把存档打进整合包时，写进去的文件会让打包读到半截、让恢复的改名就位失败。调用方已占住自己并记下正在写存档。
 pub(crate) async fn ensure_saves_free_for_writing(
     petalfall: &Petalfall,
     locks: &InstanceLocks,
@@ -421,8 +421,8 @@ pub(super) async fn ensure_saves_not_read(
     }
 }
 
-/// 备份、恢复、导出存档与带存档的导出整合包：本实例或共用这份存档的实例正在往存档里装数据包时报
-/// instance_busy，detail 指向装数据包的那个实例。
+/// 备份、恢复、导出存档与带存档的导出整合包：本实例或共用这份存档的实例正在往存档里装数据包、装地图时报
+/// instance_busy，detail 指向正在安装的那个实例。
 pub(super) async fn ensure_saves_not_written(
     petalfall: &Petalfall,
     locks: &InstanceLocks,
@@ -432,7 +432,7 @@ pub(super) async fn ensure_saves_not_written(
     match saves_holder(petalfall, id, writers).await? {
         Some(writer) => Err(saves_busy(
             &writer,
-            format!("实例 {writer} 正在向存档安装数据包，请稍后重试"),
+            format!("实例 {writer} 正在安装数据包或地图，请稍后重试"),
         )),
         None => Ok(()),
     }

@@ -1512,7 +1512,6 @@ async fn modpack_plugin_and_mod_are_not_single_resources() {
     for resource_type in [
         ResourceType::Modpack,
         ResourceType::Plugin,
-        ResourceType::World,
         ResourceType::Mod,
     ] {
         let err = petalfall
