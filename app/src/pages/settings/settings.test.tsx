@@ -1232,8 +1232,8 @@ describe("设置页：Java", () => {
       source: "registry",
       missing_files: [],
     };
-    /** 说明块带色调，提醒行没有；两者都要播报。 */
-    const callouts = () => live('[role="alert"][data-tone]');
+    /** 说明块带色调，提醒行没有；两者都要播报，信息色调的说明块用礼貌式。 */
+    const callouts = () => live(':is([role="alert"], [role="status"])[data-tone]');
     const reminderRows = () => live('[role="alert"]:not([data-tone])').map((el) => el.textContent);
     const missingPinned = "缺少 Java 25、Java 21。默认 Java 固定后不会自动下载。请在下方手动下载，再到实例设置中单独指定。";
     const bits32 = "32 位 Java 最多只能使用约 1.5 GB 内存，已安装 Mod 的实例很容易内存不足。";
@@ -1264,7 +1264,7 @@ describe("设置页：Java", () => {
       await mockInvoke("update_config", { defaultJava: X86 });
       await mount("java");
       await click(radio("自动选择"));
-      expect(callouts().map((el) => el.textContent)).toEqual(["缺少 Java 25、Java 21，首次启动对应实例时将自动下载。"]);
+      expect(callouts().map((el) => [el.dataset.tone, el.textContent])).toEqual([["info", "缺少 Java 25、Java 21，首次启动对应实例时将自动下载。"]]);
       expect(reminderRows()).toEqual([]);
     });
   });

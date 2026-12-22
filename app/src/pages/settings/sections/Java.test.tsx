@@ -114,8 +114,10 @@ const click = async (el: HTMLElement) => {
 
 /** 在场的元素：退场中的（inert）还在文档里淡出，假定时器下走不完，不算。 */
 const live = <E extends Element = HTMLElement>(root: ParentNode, selector: string): E[] => [...root.querySelectorAll<E>(selector)].filter((el) => el.closest("[inert]") === null);
-/** 说明块带色调，提醒行没有。 */
-const callouts = (root: ParentNode) => live(root, '[role="alert"][data-tone]').map((el) => el.textContent);
+/** 说明块带色调，提醒行没有。信息色调的礼貌播报，警告色调的打断播报。 */
+const CALLOUT = ':is([role="alert"], [role="status"])[data-tone]';
+const callouts = (root: ParentNode) => live(root, CALLOUT).map((el) => el.textContent);
+const calloutTones = (root: ParentNode) => live(root, CALLOUT).map((el) => [el.dataset.tone, el.getAttribute("role")]);
 const reminderRows = (root: ParentNode) => live(root, '[role="alert"]:not([data-tone])').map((el) => el.textContent);
 const leavingText = (root: ParentNode) => [...root.querySelectorAll("[inert]")].map((el) => el.textContent);
 
@@ -212,10 +214,11 @@ describe("Java · 运行时列表的加载", () => {
 });
 
 describe("Java · 默认 Java 的提醒", () => {
-  it("提醒跟着「自动下载 Java」的点击一起换文案，不等配置写回；同一种提醒原位更新，不播退场", async () => {
+  it("提醒跟着「自动下载 Java」的点击一起换文案与色调，不等配置写回：会自动下载时是信息，会启动失败时是警告；同一种提醒原位更新，不播退场", async () => {
     await mountJava();
     const runtimes = card(RUNTIMES);
     expect(callouts(runtimes)).toEqual([MISSING_AUTO]);
+    expect(calloutTones(runtimes)).toEqual([["info", "status"]]);
     const pending = deferred<void>();
     ipc.overrides.set("update_config", async (args) => {
       await pending.promise;
@@ -223,6 +226,7 @@ describe("Java · 默认 Java 的提醒", () => {
     });
     await click(button("自动下载 Java"));
     expect(callouts(runtimes)).toEqual([MISSING_MANUAL]);
+    expect(calloutTones(runtimes)).toEqual([["warn", "alert"]]);
     expect(leavingText(runtimes)).toEqual([]);
     expect(radio("自动选择").textContent).toContain("缺少时提示安装");
 
@@ -240,6 +244,7 @@ describe("Java · 默认 Java 的提醒", () => {
     expect(leavingText(runtimes)).toEqual([MISSING_AUTO]);
     expect(callouts(runtimes)).toHaveLength(1);
     expect(callouts(runtimes)[0]).toContain("固定为单一 Java 后");
+    expect(calloutTones(runtimes)).toEqual([["warn", "alert"]]);
     expect(live<HTMLElement>(runtimes, '[role="alert"][data-tone]')[0].parentElement?.style.opacity).toBe("0");
     expect(reminderRows(runtimes)).toEqual(["缺少 Java 25。默认 Java 固定后不会自动下载。请在下方手动下载，再到实例设置中单独指定。"]);
 
