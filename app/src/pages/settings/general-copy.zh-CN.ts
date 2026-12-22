@@ -233,6 +233,7 @@ export const ABOUT_COPY = {
   openLogsDesc: "原始日志文件，含玩家名与本机路径。反馈问题时请附上诊断包",
   open: "打开",
   openLogsFailed: "无法打开日志目录",
+  legalTitle: "须知与许可",
   licenses: "第三方许可",
   licensesDesc: "随应用分发的字体与依赖，各自的版本与许可证",
   view: "查看",

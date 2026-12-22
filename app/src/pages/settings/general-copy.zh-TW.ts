@@ -215,6 +215,7 @@ export const ABOUT_COPY = {
   openLogsDesc: "原始記錄檔，含玩家名稱與本機路徑。回報問題時請附上診斷包",
   open: "開啟",
   openLogsFailed: "無法開啟記錄檔目錄",
+  legalTitle: "須知與授權",
   licenses: "第三方授權",
   licensesDesc: "隨應用程式散布的字型與相依套件，以及各自的版本與授權條款",
   view: "檢視",

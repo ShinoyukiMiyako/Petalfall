@@ -45,8 +45,15 @@ const SECTION_SKELETON: Readonly<Record<GatedSection, readonly SkeletonShape[]>>
   java: [card(true, 1, 158), card(false, 0, 30), card(true, 1, 30)],
   game: [card(true, 1, 76), card(true, 1), card(false, 3), card(true, 2), card(false, 0, 250)],
   storage: [card(true, 0, 200), card(true, 0, 60), card(true, 0, 360), card(true, 4)],
-  // 品牌卡、启动器更新（状态行与自动检查）、版本信息（六行键值）、支持（十行）、页尾声明
-  about: [{ kind: "plain", height: 126, radius: "lg" }, card(false, 1, 46), card(false, 0, 160), card(false, 10), { kind: "plain", height: 220, radius: "md" }],
+  // 品牌卡、启动器更新（状态行与自动检查）、版本信息（六行键值）、支持（四行）、须知与许可（六行，行距收紧，按整块画）、页尾声明
+  about: [
+    { kind: "plain", height: 126, radius: "lg" },
+    card(false, 1, 46),
+    card(false, 0, 160),
+    card(false, 4),
+    card(false, 0, 365),
+    { kind: "plain", height: 220, radius: "md" },
+  ],
 };
 
 /** 骨架卡用真实的卡头与设置行承载骨架条：行高、内边距、分隔线都与真实卡片一致。 */

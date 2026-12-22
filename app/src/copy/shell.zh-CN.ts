@@ -317,7 +317,7 @@ export const USAGE_NOTICE_COPY = {
 const noticeVersion = (version: number) => `第 ${version} 版`;
 
 /**
- * 使用须知与隐私说明的弹窗：关于页的支持卡与使用须知页打开的是同一个弹窗，说法也只在这一处。
+ * 使用须知与隐私说明的弹窗：关于页与使用须知页打开的是同一个弹窗，说法也只在这一处。
  * 标题也是正文区的名字；副标题是文首记的版本号；读不出来（含文首不合约定）时正文位是失败标题加原因与重试。
  */
 export const NOTICE_DIALOG_COPY = {
