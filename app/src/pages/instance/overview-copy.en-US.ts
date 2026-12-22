@@ -214,9 +214,8 @@ export const EXPORT_COPY = {
   disabledMods: (n) => `Include ${count(n, "disabled mod", "disabled mods")}`,
   disabledHint: "Still disabled after import",
   statsLabel: "Export preview",
-  indexedLabel: "Linked to Modrinth",
+  indexedLabel: "From Modrinth on import",
   indexedValue: (n) => count(n, "mod", "mods"),
-  indexedHint: "Downloaded from Modrinth on import",
   bundledLabel: "Bundled in the file",
   unlisted: (n) =>
     n === 1
