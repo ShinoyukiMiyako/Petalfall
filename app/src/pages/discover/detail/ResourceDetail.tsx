@@ -630,7 +630,7 @@ function DetailHero({ detail, zh, listedType, platforms, stale }: DetailHeroProp
     .slice(0, CATEGORY_TAGS);
   return (
     <div className={styles.hero}>
-      <Cover hue={hue} seed={detail.project_id} height={HERO_HEIGHT} remoteUrl={gallery} shade="left">
+      <Cover hue={hue} seed={detail.project_id} height={HERO_HEIGHT} remoteUrl={gallery} shade="left" petalsClearLeft>
         <div className={cx(styles.heroInner, styles.dimmable)} data-stale={stale || undefined}>
           <span className={styles.heroIcon}>
             <Thumb url={detail.icon_url} kind={kind} hue={hue} size={96} />
