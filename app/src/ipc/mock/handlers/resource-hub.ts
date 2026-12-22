@@ -14,10 +14,9 @@ import type {
   PackKindDto,
   UnreadableInstanceDto,
 } from "../../resource-hub";
-import type { ScreenshotDto } from "../../screenshots";
 import type { MockArgs, MockHandlers } from "../types";
 import { ensureMockGameClosed, handlers as instanceHandlers, mockPackContent, withMockInstance } from "./instances";
-import { handlers as shotHandlers } from "./screenshots";
+import { handlers as shotHandlers, mockShotsOf, removeMockShots, requireMockShot } from "./screenshots";
 
 const MB = 1024 * 1024;
 const SHOT_NAME = /^[^\\/:*?"<>|.][^\\/:*?"<>|]*\.(png|jpe?g)$/i;
@@ -65,18 +64,6 @@ function seedPool(): Record<PackKindDto, Map<string, PoolPack>> {
 }
 
 let pool = seedPool();
-let sharedRootShots: GlobalScreenshotDto[] = [
-  {
-    key: "ef0123456789abcdef0123456789abcdef012345",
-    file_name: "2026-12-18_19.30.00.png",
-    instance_ids: [],
-    shared: true,
-    size_bytes: Math.round(2.4 * MB),
-    modified_ms: Date.now() - 2 * 24 * 3600_000,
-    width: 1920,
-    height: 1080,
-  },
-];
 
 function str(args: MockArgs, key: string): string {
   const value = args[key];
@@ -144,16 +131,25 @@ function keepsCopyInGame(kind: PackKindDto, id: string, fileName: string): boole
   return inGame && dir.every((member) => hasPack(kind, member, fileName));
 }
 
+/**
+ * 与后端按截图文件夹归组一致：每张只列一次，归属写上用着这个文件夹的全部实例。模拟里没有把截图文件夹链接到别处的实例，
+ * 几个实例共用的只有游戏目录根下的那个，没有实例用着时也照常列出。
+ */
 function listAllShots(): GlobalScreenshotDto[] {
-  const out: GlobalScreenshotDto[] = [...sharedRootShots.map((s) => ({ ...s, instance_ids: [...s.instance_ids] }))];
-  for (const id of readyInstanceIds()) {
-    const shots = shotHandlers.list_screenshots({ id }) as ScreenshotDto[];
-    for (const s of shots) {
+  const isolated = instanceIsolatedMap();
+  const ready = readyInstanceIds();
+  const dirs: { owner: string | null; ids: string[] }[] = [
+    { owner: null, ids: ready.filter((id) => isolated.get(id) === false).sort() },
+    ...ready.filter((id) => isolated.get(id) !== false).map((id) => ({ owner: id, ids: [id] })),
+  ];
+  const out: GlobalScreenshotDto[] = [];
+  for (const { owner, ids } of dirs) {
+    for (const s of mockShotsOf(owner)) {
       out.push({
         key: s.key,
         file_name: s.file_name,
-        instance_ids: [id],
-        shared: false,
+        instance_ids: [...ids],
+        shared: owner === null,
         size_bytes: s.size_bytes,
         modified_ms: s.taken_at,
         width: s.width,
@@ -290,34 +286,11 @@ export const handlers: MockHandlers = {
   list_all_screenshots: (): GlobalScreenshotListDto => ({ items: listAllShots(), unreadable: unreadableInstances() }),
 
   reveal_global_screenshot: (args): void => {
-    const instanceId = optStr(args, "instanceId");
-    const fileName = str(args, "fileName");
-    if (!SHOT_NAME.test(fileName)) {
-      throw new IpcError("invalid_argument", `截图文件名不合法：${JSON.stringify(fileName)}`, { field: "file_name", reason: "unsafe" });
-    }
-    if (instanceId !== null) {
-      shotHandlers.reveal_screenshot({ id: instanceId, fileName });
-      return;
-    }
-    if (!sharedRootShots.some((s) => s.file_name === fileName)) {
-      throw new IpcError("invalid_argument", `截图 ${fileName} 已不存在，可能已移动或删除`, {
-        field: "file_name",
-        reason: "screenshot_missing",
-        file_name: fileName,
-      });
-    }
+    requireMockShot(optStr(args, "instanceId"), str(args, "fileName"));
   },
 
   copy_global_screenshot: (args): void => {
-    const instanceId = optStr(args, "instanceId");
-    const fileName = str(args, "fileName");
-    if (instanceId !== null) {
-      shotHandlers.copy_screenshot({ id: instanceId, fileName });
-      return;
-    }
-    if (!SHOT_NAME.test(fileName)) {
-      throw new IpcError("invalid_argument", `截图文件名不合法：${JSON.stringify(fileName)}`, { field: "file_name", reason: "unsafe" });
-    }
+    requireMockShot(optStr(args, "instanceId"), str(args, "fileName"));
   },
 
   trash_global_screenshots: (args): number => {
@@ -331,9 +304,7 @@ export const handlers: MockHandlers = {
         throw new IpcError("invalid_argument", `截图文件名不合法：${JSON.stringify(item.file_name)}`, { field: "file_name", reason: "unsafe" });
       }
       if (item.instance_id === null) {
-        const before = sharedRootShots.length;
-        sharedRootShots = sharedRootShots.filter((s) => s.file_name !== item.file_name);
-        deleted += before - sharedRootShots.length;
+        deleted += removeMockShots(null, [item.file_name]);
       } else {
         const bucket = byInstance.get(item.instance_id) ?? [];
         bucket.push(item.file_name);
@@ -494,16 +465,4 @@ export const handlers: MockHandlers = {
 
 export function reset(): void {
   pool = seedPool();
-  sharedRootShots = [
-    {
-      key: "ef0123456789abcdef0123456789abcdef012345",
-      file_name: "2026-12-18_19.30.00.png",
-      instance_ids: [],
-      shared: true,
-      size_bytes: Math.round(2.4 * MB),
-      modified_ms: Date.now() - 2 * 24 * 3600_000,
-      width: 1920,
-      height: 1080,
-    },
-  ];
 }
