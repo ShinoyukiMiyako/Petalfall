@@ -43,7 +43,7 @@ export const GLOBAL_SHOTS_COPY = {
   dayCount: (n: number) => `${n}`,
   sharedBadge: "Shared",
   moreInstances: (first: string, extra: number) => `${first} +${extra}`,
-  cardLabel: (fileName: string, owner: string) => `${fileName}, ${owner}`,
+  cardLabel: (fileName: string, owner: string, shared: boolean) => `${fileName}, ${owner}${shared ? ", shared" : ""}`,
   selectShotLabel: (fileName: string) => `Select screenshot ${fileName}`,
   copy: "Copy image",
   copied: "Copied to clipboard",

@@ -128,7 +128,7 @@ describe("资源库主页面", () => {
     expect(callsOf(ipc, "update_config")).toEqual([{ sharedScreenshots: true }, { sharedScreenshots: false }]);
   });
 
-  it("截图卡只在有归属实例时另标「共用」，没有归属实例时左侧文字已写明", async () => {
+  it("截图卡只在有归属实例时另标「共用」并念出，没有归属实例时左侧文字已写明", async () => {
     const shot = (n: number, instanceIds: string[], shared: boolean): GlobalScreenshotDto => ({
       key: String(n).repeat(40),
       file_name: `${n}.png`,
@@ -145,7 +145,7 @@ describe("资源库主页面", () => {
     await waitForFrames(() => {
       expect(card("1.png，共用")).toBe("共用1.png");
     });
-    expect(card("2.png，甲 +1")).toBe("甲 +12.png共用");
+    expect(card("2.png，甲 +1，共用")).toBe("甲 +12.png共用");
     expect(card("3.png，甲")).toBe("甲3.png");
   });
 

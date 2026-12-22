@@ -46,7 +46,6 @@ const FILTER_SHARED = "__shared__";
 const VIEWER_BOX = { width: 880, height: 495 } as const;
 
 function shotOwnerLabel(shot: GlobalScreenshot): string {
-  if (shot.shared && shot.instanceIds.length === 0) return GLOBAL_SHOTS_COPY.sharedBadge;
   if (shot.instanceIds.length === 0) return GLOBAL_SHOTS_COPY.sharedBadge;
   if (shot.instanceIds.length === 1) return shot.instanceIds[0];
   return GLOBAL_SHOTS_COPY.moreInstances(shot.instanceIds[0], shot.instanceIds.length - 1);
@@ -544,6 +543,8 @@ function ShotGallery({
         {row.shots.map((shot) => {
           const selected = selectedKeys.has(shot.key);
           const owner = shotOwnerLabel(shot);
+          // 没有归属实例时 owner 本身就是「共用」，不再重复标一次
+          const sharedTag = shot.shared && shot.instanceIds.length > 0;
           return (
             <div
               key={shot.key}
@@ -554,7 +555,7 @@ function ShotGallery({
               <button
                 type="button"
                 className={styles.shotHit}
-                aria-label={GLOBAL_SHOTS_COPY.cardLabel(shot.fileName, owner)}
+                aria-label={GLOBAL_SHOTS_COPY.cardLabel(shot.fileName, owner, sharedTag)}
                 onClick={() => (selectMode ? onToggleSelect(shot.key) : onOpen(shot))}
               >
                 <ShotThumb url={shot.thumbUrl} width={tileWidth} height={tileHeight} />
@@ -563,8 +564,7 @@ function ShotGallery({
                     <span className={styles.shotOwner}>{owner}</span>
                     <span className={styles.shotName}>{shot.fileName}</span>
                   </div>
-                  {/* 没有归属实例时左侧已经写着「共用」 */}
-                  {shot.shared && shot.instanceIds.length > 0 && (
+                  {sharedTag && (
                     <Tag size="sm" className={styles.shotShared}>
                       {GLOBAL_SHOTS_COPY.sharedBadge}
                     </Tag>

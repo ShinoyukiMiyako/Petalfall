@@ -38,7 +38,8 @@ export const GLOBAL_SHOTS_COPY = {
   dayCount: (n: number) => `${n} 张`,
   sharedBadge: "共用",
   moreInstances: (first: string, extra: number) => `${first} +${extra}`,
-  cardLabel: (fileName: string, owner: string) => `${fileName}，${owner}`,
+  /** 截图卡的可访问名称；shared 为卡上另标了「共用」。 */
+  cardLabel: (fileName: string, owner: string, shared: boolean) => `${fileName}，${owner}${shared ? "，共用" : ""}`,
   selectShotLabel: (fileName: string) => `选择截图 ${fileName}`,
   copy: "复制图像",
   copied: "已复制到剪贴板",

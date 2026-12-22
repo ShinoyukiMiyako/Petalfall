@@ -40,7 +40,7 @@ export const GLOBAL_SHOTS_COPY = {
   dayCount: (n: number) => `${n} 張`,
   sharedBadge: "共用",
   moreInstances: (first: string, extra: number) => `${first} +${extra}`,
-  cardLabel: (fileName: string, owner: string) => `${fileName}，${owner}`,
+  cardLabel: (fileName: string, owner: string, shared: boolean) => `${fileName}，${owner}${shared ? "，共用" : ""}`,
   selectShotLabel: (fileName: string) => `選取螢幕截圖 ${fileName}`,
   copy: "複製影像",
   copied: "已複製到剪貼簿",
