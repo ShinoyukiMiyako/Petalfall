@@ -3,6 +3,7 @@ import { MotionGlobalConfig } from "framer-motion";
 import { act, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AUTO_FOLLOW_COPY } from "../../../copy/pack-follow";
+import { PACK_SOURCE_COPY } from "../../../copy/pack-source";
 import { IpcError } from "../../../ipc/errors";
 import type { AutoFollowPreviewDto } from "../../../ipc/pack-gate";
 import { OverlayRoot } from "../../../shell/overlay";
@@ -74,13 +75,14 @@ const flush = () =>
     await settle(20);
   });
 
-async function mount(props: { level?: FollowLevel; paused?: PauseReason | null; delay24h?: boolean; lock?: string } = {}) {
+async function mount(props: { level?: FollowLevel; paused?: PauseReason | null; delistedNoted?: boolean; delay24h?: boolean; lock?: string } = {}) {
   view = render(
     <Providers>
       <FollowControls
         instanceId={ID}
         level={props.level ?? "prompt"}
         paused={props.paused ?? null}
+        delistedNoted={props.delistedNoted}
         delay24h={props.delay24h}
         lock={props.lock}
       />
@@ -216,6 +218,20 @@ describe("FollowControls", () => {
     view?.unmount();
     await mount({ level: "none", paused: "rollback" });
     expect(document.querySelector("[data-follow-paused]")).toBeNull();
+  });
+
+  it("因撤下而暂停：另有提示写明撤下时这一行只留标题与恢复按钮，别的暂停原因照写", async () => {
+    const row = () => document.querySelector("[data-follow-paused]")?.textContent;
+    await mount({ paused: "delisted" });
+    expect(row()).toBe(`${MODPACK_CARD_COPY.pausedTitle}${PACK_SOURCE_COPY.pausedDelisted("modrinth")}${MODPACK_CARD_COPY.resumeFollow}`);
+
+    view?.unmount();
+    await mount({ paused: "delisted", delistedNoted: true });
+    expect(row()).toBe(`${MODPACK_CARD_COPY.pausedTitle}${MODPACK_CARD_COPY.resumeFollow}`);
+
+    view?.unmount();
+    await mount({ paused: "rollback", delistedNoted: true });
+    expect(row()).toBe(`${MODPACK_CARD_COPY.pausedTitle}${MODPACK_CARD_COPY.pausedReason.rollback}${MODPACK_CARD_COPY.resumeFollow}`);
   });
 
   it("「提示」级别暂停时显示「恢复跟随」：点击只把级别再设为「提示」以清掉暂停，不打开确认页，失败时提示", async () => {

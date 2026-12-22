@@ -10,6 +10,7 @@ import { modpackSyncStatusDto, modpackUpdateCheckDto, modpackVersionDto } from "
 import {
   backupsText,
   cardNotices,
+  checkLineCovered,
   checkLineOptions,
   checkLineText,
   checkLineTone,
@@ -18,6 +19,7 @@ import {
   defaultChoice,
   finishBlockReason,
   followOptions,
+  isDangerNotice,
   NOTICE_LIMIT,
   otherLineText,
   pendingVersions,
@@ -188,13 +190,18 @@ describe("默认选中与主按钮", () => {
     expect(planLabelOptions([], "换到 6.4.1")).toEqual(["换到 6.4.1"]);
   });
 
-  it("选的是当前版本时禁用并写已是当前版本；实例挡着时先写挡着的原因", () => {
-    expect(planButton(choiceOf(choices, "fo-650"), undefined)).toEqual({ label: "更新到 6.5.0", disabledReason: undefined });
-    expect(planButton(choiceOf(choices, "fo-641"), undefined)).toEqual({ label: "换到 6.4.1", disabledReason: MODPACK_CARD_COPY.sameVersion });
-    expect(planButton(choiceOf(choices, "fo-650"), "实例正忙")).toEqual({ label: "更新到 6.5.0", disabledReason: "实例正忙" });
-    // 只为当前版本补进来的一项同样禁用
-    const own = choiceOf(versionChoices(status, undefined, null), "fo-641");
-    expect(planButton(own, undefined).disabledReason).toBe(MODPACK_CARD_COPY.sameVersion);
+  it("主按钮的候选不算当前版本那项：它最长也不占宽度", () => {
+    const longCurrent = listed("fo-641", "6.4.1-hotfix-2026.10", "2026-10-25T00:00:00Z", { current: true, newer: false });
+    expect(planLabelOptions(versionChoices(status, undefined, [VERSIONS[2], longCurrent]), "更新到 6.5.0")).toEqual(["更新到 6.5.0"]);
+  });
+
+  it("选的是当前版本时不画主按钮，实例挡着也一样；选了别的版本时带上挡着的原因", () => {
+    expect(planButton(choiceOf(choices, "fo-650"), undefined)).toEqual({ label: "更新到 6.5.0", target: VERSIONS[2], disabledReason: undefined });
+    expect(planButton(choiceOf(choices, "fo-650"), "实例正忙")).toEqual({ label: "更新到 6.5.0", target: VERSIONS[2], disabledReason: "实例正忙" });
+    expect(planButton(choiceOf(choices, "fo-641"), undefined)).toBeNull();
+    expect(planButton(choiceOf(choices, "fo-641"), "实例正忙")).toBeNull();
+    // 只为当前版本补进来的一项同样不画
+    expect(planButton(choiceOf(versionChoices(status, undefined, null), "fo-641"), undefined)).toBeNull();
   });
 
   it("更新与回滚依次看实例的锁、未完成、关了版本隔离", () => {
@@ -285,6 +292,21 @@ describe("「更新」状态行", () => {
   });
 });
 
+describe("红色提示在场时的状态行", () => {
+  it("未找到、检出恶意与重查期间省掉文字；没有红色提示时照写", () => {
+    for (const kind of ["missing", "malware", "checking"] as const) {
+      expect(checkLineCovered({ kind }, true)).toBe(true);
+      expect(checkLineCovered({ kind }, false)).toBe(false);
+    }
+  });
+
+  it("新版本、离线与已关闭检查在提示里没写，照常显示", () => {
+    expect(checkLineCovered({ kind: "newer", version: "6.5.0" }, true)).toBe(false);
+    expect(checkLineCovered({ kind: "offline" }, true)).toBe(false);
+    expect(checkLineCovered({ kind: "off" }, true)).toBe(false);
+  });
+});
+
 describe("其余几行", () => {
   it("备份占用：没有时写暂无备份，有时写总量与旧版本数", () => {
     expect(backupsText(modpackSyncStatusDto())).toBe(MODPACK_CARD_COPY.backupsNone);
@@ -356,6 +378,18 @@ describe("提示条", () => {
     const malware: ModpackUpdateCheckDto = { kind: "platform_malware", checked_at_ms: 1, version_id: CURRENT_ID };
     expect(kinds(modpackSyncStatusDto(), false, malware)).toEqual(["platform_malware", "not_isolated"]);
     expect(kinds(modpackSyncStatusDto({ pending }), false, malware)).toEqual(["unfinished", "platform_malware"]);
+  });
+
+  it("检出恶意时不再出撤下：两条给的是同一套账户安全建议", () => {
+    const delisted = modpackSyncStatusDto({ delisted: { kind: "version", version_id: CURRENT_ID, seen_at: 1 } });
+    expect(kinds(delisted, true, { kind: "platform_malware", checked_at_ms: 1, version_id: CURRENT_ID })).toEqual(["platform_malware"]);
+  });
+
+  it("放在卡头下的只有检出恶意与撤下", () => {
+    const danger = (status: ModpackSyncStatusDto, isolated: boolean, check: ModpackUpdateCheckDto) => cardNotices(status, { isolated }, check).filter(isDangerNotice).map((n) => n.kind);
+    expect(danger(modpackSyncStatusDto({ pending }), true, { kind: "platform_malware", checked_at_ms: 1, version_id: CURRENT_ID })).toEqual(["platform_malware"]);
+    expect(danger(modpackSyncStatusDto({ modified_versions: [CURRENT_ID] }), true, { kind: "current_missing", checked_at_ms: 1 })).toEqual(["taken_down"]);
+    expect(danger(modpackSyncStatusDto({ pending }), false, modpackUpdateCheckDto())).toEqual([]);
   });
 
   it("发布后被改只看当前版本；隔离读不出时不出提示", () => {
