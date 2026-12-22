@@ -188,7 +188,7 @@ function input(label: string): HTMLInputElement | HTMLTextAreaElement {
 
 async function openExport() {
   act(() => button("更多操作").click());
-  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "导出整合包");
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "导出整合包…");
   if (item === undefined) throw new Error("菜单里没有「导出整合包」");
   click(item);
   await flush();

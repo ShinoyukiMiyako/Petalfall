@@ -8,7 +8,7 @@ import type * as zh from "./publish-copy.zh-CN";
 const files = (count: number) => `${count} ${count === 1 ? "file" : "files"}`;
 
 export const PUBLISH_MENU_COPY = {
-  menuLabel: "Publish as server modpack",
+  menuLabel: "Publish as server modpack…",
 } satisfies Copy<typeof zh.PUBLISH_MENU_COPY>;
 
 export const PUBLISH_LOCK_REASON = {

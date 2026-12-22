@@ -284,7 +284,7 @@ describe("移动到其他游戏目录：入口", () => {
     await openPage();
     click(button("更多操作"));
     const labels = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(textOf);
-    expect(labels.slice(labels.indexOf("导出整合包"), labels.indexOf("导出整合包") + 2)).toEqual(["导出整合包", MENU_LABEL]);
+    expect(labels.slice(labels.indexOf("导出整合包…"), labels.indexOf("导出整合包…") + 2)).toEqual(["导出整合包…", MENU_LABEL]);
     expect(menuItem(MENU_LABEL).getAttribute("aria-disabled")).toBeNull();
     click(menuItem(MENU_LABEL));
     await flush();

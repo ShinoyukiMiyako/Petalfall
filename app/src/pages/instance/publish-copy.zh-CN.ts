@@ -5,7 +5,7 @@ import { APP_NAME } from "../../lib/app-info";
 import type { FileSource, SyncPolicy } from "../../state/queries/pack-publish";
 
 export const PUBLISH_MENU_COPY = {
-  menuLabel: "发布为服务器整合包",
+  menuLabel: "发布为服务器整合包…",
 } as const;
 
 export const PUBLISH_LOCK_REASON = {

@@ -146,7 +146,7 @@ function clickEl(el: HTMLElement): void {
 
 async function openPublishModal() {
   clickEl(button("更多操作"));
-  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "发布为服务器整合包");
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => textOf(el) === "发布为服务器整合包…");
   if (item === undefined) throw new Error("头图更多菜单中没有「发布为服务器整合包」");
   clickEl(item);
   await flush();

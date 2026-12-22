@@ -54,7 +54,7 @@ export const HERO_COPY = {
   pin: "Pin to sidebar",
   unpin: "Unpin from sidebar",
   openFolder: "Open instance folder",
-  exportModpack: "Export modpack",
+  exportModpack: "Export modpack…",
   moveInstance: "Move to another game directory…",
   cloneInstance: "Duplicate instance…",
   upgradeInstance: "Upgrade game version…",

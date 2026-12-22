@@ -57,7 +57,7 @@ export const HERO_COPY = {
   pin: "固定到侧栏",
   unpin: "从侧栏取消固定",
   openFolder: "打开实例文件夹",
-  exportModpack: "导出整合包",
+  exportModpack: "导出整合包…",
   moveInstance: "移动到其他游戏目录…",
   cloneInstance: "复制实例…",
   upgradeInstance: "升级游戏版本…",
