@@ -37,9 +37,10 @@ export const PUBLISH_COPY = {
   copyLink: "複製訂閱連結",
   copiedLink: "已複製訂閱連結",
 
+  stepLine: (index, total, step) => `第 ${index} 步，共 ${total} 步 · ${step}`,
   steps: {
-    configure: "1. 內容與清單",
-    publish: "2. 金鑰與發布",
+    configure: "內容與清單",
+    publish: "金鑰與發布",
   },
 
   sectionTabs: {
@@ -48,6 +49,7 @@ export const PUBLISH_COPY = {
     content: "納入的資料夾與檔案",
     groups: "選用群組與伺服器",
     release: "發布選項與生命週期",
+    flagged: "（有錯誤）",
   },
 
   basics: {

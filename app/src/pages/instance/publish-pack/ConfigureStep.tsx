@@ -2,6 +2,7 @@ import { formatBytes } from "../../../domain/format";
 import { useReflow } from "../../../lib/reflow";
 import type { PublishPreviewDto, SyncPolicy } from "../../../state/queries/pack-publish";
 import { Appear } from "../../../ui/Appear";
+import { Badge } from "../../../ui/Badge";
 import { Button } from "../../../ui/Button";
 import { Callout } from "../../../ui/Callout";
 import { Checkbox } from "../../../ui/Checkbox";
@@ -19,11 +20,8 @@ import {
   effectiveSource,
   includedFilesOf,
   restrictedFileCount,
-  validateFilesBaseUrl,
-  validateManifestUrl,
-  validateOptionalUrl,
-  validatePackId,
-  validateValidDays,
+  type ConfigureField,
+  type ConfigureIssue,
   type PublishDraft,
 } from "./draft";
 import { GroupsPanel, type GroupForms } from "./GroupsPanel";
@@ -40,6 +38,8 @@ interface ConfigureStepProps extends GroupForms {
   preview: PublishPreviewDto;
   draft: PublishDraft;
   onDraft(next: PublishDraft): void;
+  /** 要标红的问题：写在各字段下，并在所在分页的标签上加标记。 */
+  flagged: readonly ConfigureIssue[];
   packIdLocked: boolean;
   filesOpen: boolean;
   onFilesOpen(open: boolean): void;
@@ -53,6 +53,7 @@ export function ConfigureStep({
   preview,
   draft,
   onDraft,
+  flagged,
   packIdLocked,
   filesOpen,
   onFilesOpen,
@@ -65,12 +66,15 @@ export function ConfigureStep({
   const ownerCount = includedFiles.length - platformCount;
   const restrictedCount = restrictedFileCount(preview.files, draft.include, draft.selfHostAll);
 
-  const packIdError = draft.packId.trim() === "" ? undefined : (validatePackId(draft.packId) ?? undefined);
-  const manifestError = draft.manifestUrl.trim() === "" ? undefined : (validateManifestUrl(draft.manifestUrl) ?? undefined);
-  const filesBaseError = validateFilesBaseUrl(draft.filesBase, draft.manifestUrl) ?? undefined;
-  const homepageError = validateOptionalUrl(draft.homepage, "homepage") ?? undefined;
-  const movedToError = validateOptionalUrl(draft.movedTo, "movedTo") ?? undefined;
-  const validDaysError = draft.validDays.trim() === "" ? undefined : (validateValidDays(draft.validDays) ?? undefined);
+  const errorOf = (field: ConfigureField) => flagged.find((issue) => issue.field === field)?.message;
+  // 角标本身不朗读，读屏要的说法另写在旁边
+  const tabMark = (value: ConfigTab) =>
+    flagged.some((issue) => issue.tab === value) ? (
+      <>
+        <Badge tone="danger" />
+        <span className="sk-sr-only">{PUBLISH_COPY.sectionTabs.flagged}</span>
+      </>
+    ) : undefined;
 
   const toggleInclude = (entry: string, on: boolean) => {
     const next = new Set(draft.include);
@@ -105,10 +109,10 @@ export function ConfigureStep({
         size="sm"
         ariaLabel={PUBLISH_COPY.sectionTabs.ariaLabel}
         items={[
-          { value: "basics", label: PUBLISH_COPY.sectionTabs.basics },
+          { value: "basics", label: PUBLISH_COPY.sectionTabs.basics, badge: tabMark("basics") },
           { value: "content", label: PUBLISH_COPY.sectionTabs.content },
           { value: "groups", label: PUBLISH_COPY.sectionTabs.groups },
-          { value: "release", label: PUBLISH_COPY.sectionTabs.release },
+          { value: "release", label: PUBLISH_COPY.sectionTabs.release, badge: tabMark("release") },
         ]}
       />
 
@@ -119,9 +123,10 @@ export function ConfigureStep({
               <Field
                 label={PUBLISH_COPY.basics.packIdLabel}
                 hint={packIdLocked ? PUBLISH_COPY.basics.packIdLockedHint : PUBLISH_COPY.basics.packIdHint}
-                error={packIdError}
+                error={errorOf("packId")}
               >
                 <TextInput
+                  data-publish-field="packId"
                   value={draft.packId}
                   onChange={(packId) => onDraft({ ...draft, packId })}
                   placeholder={PUBLISH_COPY.basics.packIdPlaceholder}
@@ -130,8 +135,9 @@ export function ConfigureStep({
                   data-autofocus=""
                 />
               </Field>
-              <Field label={PUBLISH_COPY.basics.nameLabel}>
+              <Field label={PUBLISH_COPY.basics.nameLabel} error={errorOf("name")}>
                 <TextInput
+                  data-publish-field="name"
                   value={draft.name}
                   onChange={(name) => onDraft({ ...draft, name })}
                   placeholder={PUBLISH_COPY.basics.namePlaceholder}
@@ -140,8 +146,9 @@ export function ConfigureStep({
               </Field>
             </div>
 
-            <Field label={PUBLISH_COPY.basics.manifestUrlLabel} hint={PUBLISH_COPY.basics.manifestUrlHint} error={manifestError}>
+            <Field label={PUBLISH_COPY.basics.manifestUrlLabel} hint={PUBLISH_COPY.basics.manifestUrlHint} error={errorOf("manifestUrl")}>
               <TextInput
+                data-publish-field="manifestUrl"
                 value={draft.manifestUrl}
                 onChange={(manifestUrl) => onDraft({ ...draft, manifestUrl })}
                 placeholder={PUBLISH_COPY.basics.manifestUrlPlaceholder}
@@ -149,8 +156,9 @@ export function ConfigureStep({
               />
             </Field>
 
-            <Field label={PUBLISH_COPY.basics.filesBaseLabel} optional hint={PUBLISH_COPY.basics.filesBaseHint} error={filesBaseError}>
+            <Field label={PUBLISH_COPY.basics.filesBaseLabel} optional hint={PUBLISH_COPY.basics.filesBaseHint} error={errorOf("filesBase")}>
               <TextInput
+                data-publish-field="filesBase"
                 value={draft.filesBase}
                 onChange={(filesBase) => onDraft({ ...draft, filesBase })}
                 placeholder={PUBLISH_COPY.basics.filesBasePlaceholder}
@@ -174,8 +182,9 @@ export function ConfigureStep({
                   maxLength={64}
                 />
               </Field>
-              <Field label={PUBLISH_COPY.basics.homepageLabel} optional error={homepageError}>
+              <Field label={PUBLISH_COPY.basics.homepageLabel} optional error={errorOf("homepage")}>
                 <TextInput
+                  data-publish-field="homepage"
                   value={draft.homepage}
                   onChange={(homepage) => onDraft({ ...draft, homepage })}
                   placeholder={PUBLISH_COPY.basics.homepagePlaceholder}
@@ -318,8 +327,9 @@ export function ConfigureStep({
                 description={PUBLISH_COPY.release.validHint}
               />
               {draft.validDaysEnabled && (
-                <Field label={PUBLISH_COPY.release.validDaysLabel} error={validDaysError}>
+                <Field label={PUBLISH_COPY.release.validDaysLabel} error={errorOf("validDays")}>
                   <TextInput
+                    data-publish-field="validDays"
                     value={draft.validDays}
                     onChange={(validDays) => onDraft({ ...draft, validDays })}
                     placeholder={PUBLISH_COPY.release.validDaysPlaceholder}
@@ -332,16 +342,18 @@ export function ConfigureStep({
             <section className={styles.block}>
               <SectionTitle level={3}>{PUBLISH_COPY.release.recommendedTitle}</SectionTitle>
               <div className={styles.grid2} data-compact={compact ? "" : undefined}>
-                <Field label={PUBLISH_COPY.release.memoryLabel} optional>
+                <Field label={PUBLISH_COPY.release.memoryLabel} optional error={errorOf("memoryMb")}>
                   <TextInput
+                    data-publish-field="memoryMb"
                     value={draft.memoryMb}
                     onChange={(memoryMb) => onDraft({ ...draft, memoryMb })}
                     placeholder={PUBLISH_COPY.release.memoryPlaceholder}
                     suffix={PUBLISH_COPY.release.memorySuffix}
                   />
                 </Field>
-                <Field label={PUBLISH_COPY.release.javaLabel} optional>
+                <Field label={PUBLISH_COPY.release.javaLabel} optional error={errorOf("javaMajor")}>
                   <TextInput
+                    data-publish-field="javaMajor"
                     value={draft.javaMajor}
                     onChange={(javaMajor) => onDraft({ ...draft, javaMajor })}
                     placeholder={PUBLISH_COPY.release.javaPlaceholder}
@@ -354,8 +366,9 @@ export function ConfigureStep({
               <SectionTitle level={3}>{PUBLISH_COPY.release.lifecycleTitle}</SectionTitle>
               <Checkbox checked={draft.retired} onChange={(retired) => onDraft({ ...draft, retired })} label={PUBLISH_COPY.release.retiredLabel} />
               <p className={styles.hint}>{PUBLISH_COPY.release.retiredHint}</p>
-              <Field label={PUBLISH_COPY.release.movedToLabel} optional hint={PUBLISH_COPY.release.movedToHint} error={movedToError}>
+              <Field label={PUBLISH_COPY.release.movedToLabel} optional hint={PUBLISH_COPY.release.movedToHint} error={errorOf("movedTo")}>
                 <TextInput
+                  data-publish-field="movedTo"
                   value={draft.movedTo}
                   onChange={(movedTo) => onDraft({ ...draft, movedTo })}
                   placeholder={PUBLISH_COPY.release.movedToPlaceholder}

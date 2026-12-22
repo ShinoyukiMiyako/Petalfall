@@ -119,6 +119,18 @@ export function validateValidDays(raw: string): string | null {
   return null;
 }
 
+function validateMemory(raw: string): string | null {
+  const mem = parseOptionalInt(raw);
+  if (mem === "invalid" || (mem !== null && (mem < 1 || mem > 262144))) return PUBLISH_COPY.validation.badMemory;
+  return null;
+}
+
+function validateJavaMajor(raw: string): string | null {
+  const java = parseOptionalInt(raw);
+  if (java === "invalid" || (java !== null && (java < 8 || java > 64))) return PUBLISH_COPY.validation.badJava;
+  return null;
+}
+
 export function initialPublishDraft(preview: PublishPreviewDto, instName: string): PublishDraft {
   const saved = preview.saved;
   const include = new Set<string>(saved !== null ? saved.include : preview.entries.filter((e) => e.included).map((e) => e.entry));
@@ -178,28 +190,70 @@ export function effectiveSource(file: PublishFileDto, selfHostAll: boolean): Pub
   return selfHostAll ? "owner" : file.source;
 }
 
+/** 第一步里会校验的字段与各自所在的分页，按画面上从前到后排：首条原因取最靠前的一项。 */
+export const CONFIGURE_FIELD_TAB = {
+  packId: "basics",
+  name: "basics",
+  manifestUrl: "basics",
+  filesBase: "basics",
+  homepage: "basics",
+  validDays: "release",
+  memoryMb: "release",
+  javaMajor: "release",
+  movedTo: "release",
+} as const satisfies Partial<Record<keyof PublishDraft, string>>;
+
+export type ConfigureField = keyof typeof CONFIGURE_FIELD_TAB;
+
+export const CONFIGURE_FIELDS = Object.keys(CONFIGURE_FIELD_TAB) as readonly ConfigureField[];
+
+export interface ConfigureIssue {
+  field: ConfigureField;
+  tab: (typeof CONFIGURE_FIELD_TAB)[ConfigureField];
+  message: string;
+  /** 还空着，不是填错。 */
+  missing: boolean;
+}
+
+function configureFieldError(draft: PublishDraft, field: ConfigureField): string | null {
+  switch (field) {
+    case "packId":
+      return validatePackId(draft.packId);
+    case "name":
+      return draft.name.trim() === "" ? PUBLISH_COPY.validation.needName : null;
+    case "manifestUrl":
+      return validateManifestUrl(draft.manifestUrl);
+    case "filesBase":
+      return validateFilesBaseUrl(draft.filesBase, draft.manifestUrl);
+    case "homepage":
+      return validateOptionalUrl(draft.homepage, "homepage");
+    case "validDays":
+      return draft.validDaysEnabled ? validateValidDays(draft.validDays) : null;
+    case "memoryMb":
+      return validateMemory(draft.memoryMb);
+    case "javaMajor":
+      return validateJavaMajor(draft.javaMajor);
+    case "movedTo":
+      return validateOptionalUrl(draft.movedTo, "movedTo");
+  }
+}
+
+/** 第一步表单校验：全部阻止进入下一步的原因，最靠前的在前。 */
+export function configureIssues(draft: PublishDraft): ConfigureIssue[] {
+  return CONFIGURE_FIELDS.flatMap((field) => {
+    const message = configureFieldError(draft, field);
+    return message === null ? [] : [{ field, tab: CONFIGURE_FIELD_TAB[field], message, missing: draft[field].trim() === "" }];
+  });
+}
+
 /** 第一步表单校验：返回首条阻止进入下一步的原因，通过返回 null。 */
 export function configureValidationError(draft: PublishDraft): string | null {
-  const packIdErr = validatePackId(draft.packId);
-  if (packIdErr !== null) return packIdErr;
-  if (draft.name.trim() === "") return PUBLISH_COPY.validation.needName;
-  const manifestErr = validateManifestUrl(draft.manifestUrl);
-  if (manifestErr !== null) return manifestErr;
-  const filesBaseErr = validateFilesBaseUrl(draft.filesBase, draft.manifestUrl);
-  if (filesBaseErr !== null) return filesBaseErr;
-  const homepageErr = validateOptionalUrl(draft.homepage, "homepage");
-  if (homepageErr !== null) return homepageErr;
-  const movedErr = validateOptionalUrl(draft.movedTo, "movedTo");
-  if (movedErr !== null) return movedErr;
-  if (draft.validDaysEnabled) {
-    const validDaysErr = validateValidDays(draft.validDays);
-    if (validDaysErr !== null) return validDaysErr;
-  }
-  const mem = parseOptionalInt(draft.memoryMb);
-  if (mem === "invalid" || (mem !== null && (mem < 1 || mem > 262144))) return PUBLISH_COPY.validation.badMemory;
-  const java = parseOptionalInt(draft.javaMajor);
-  if (java === "invalid" || (java !== null && (java < 8 || java > 64))) return PUBLISH_COPY.validation.badJava;
-  return null;
+  return configureIssues(draft)[0]?.message ?? null;
+}
+
+/** 要标红的问题：填错的立即标；还空着的等改动过此项或离开过所在分页才标，刚打开时不把没填的都标红。 */
+export function flaggedIssues(issues: readonly ConfigureIssue[], touched: ReadonlySet<ConfigureField>): ConfigureIssue[] {
+  return issues.filter((issue) => !issue.missing || touched.has(issue.field));
 }
 
 /** 第二步主发布按钮的禁用原因：备份未导出前主按钮必须不可用。 */

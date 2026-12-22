@@ -3,7 +3,10 @@
 // 第二步管理发布密钥（首次生成并强制导出 .petalfall-keys 备份、换机导入备份、使用备用密钥换钥），输入签名口令与输出文件夹；
 // 发布期间展示分步进度并支持取消；完成后展示结果统计、订阅链接复制、打开输出文件夹与上传顺序说明。
 
+import { useReducedMotionConfig } from "framer-motion";
 import { useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { Icon } from "../../art/Icon";
 import { Spinner } from "../../art/Spinner";
 import { LOADER_NAME } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
@@ -18,11 +21,20 @@ import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
 import { Loadable } from "../../ui/Loadable";
 import { Modal } from "../../ui/Modal";
-import { Tag } from "../../ui/Tag";
 import { PUBLISH_COPY } from "./publish-copy";
 import styles from "./PublishPackModal.module.css";
 import { ConfigureStep, type ConfigTab } from "./publish-pack/ConfigureStep";
-import { configureValidationError, initialPublishDraft, restrictedFileCount, type PublishDraft } from "./publish-pack/draft";
+import {
+  CONFIGURE_FIELD_TAB,
+  CONFIGURE_FIELDS,
+  configureIssues,
+  flaggedIssues,
+  initialPublishDraft,
+  restrictedFileCount,
+  type ConfigureField,
+  type ConfigureIssue,
+  type PublishDraft,
+} from "./publish-pack/draft";
 import { useGroupForms } from "./publish-pack/GroupsPanel";
 import { PublishKeyAndOutputStep } from "./publish-pack/PublishKeyAndOutputStep";
 import { PublishProgress, PublishResult, usePublishTask } from "./publish-pack/PublishTask";
@@ -51,6 +63,23 @@ export interface PublishPackModalProps {
   onClose(): void;
 }
 
+/** 底栏按钮左边的一行：主按钮为什么还不能点。 */
+function FootReason({ children, flagged = false, onJump }: { children: string; flagged?: boolean; onJump?: () => void }) {
+  const text = <span className={styles.footReasonText}>{children}</span>;
+  return (
+    <div className={styles.footReason} data-flagged={flagged || undefined}>
+      {flagged && <Icon name="alert" size={14} />}
+      {onJump === undefined ? (
+        text
+      ) : (
+        <button type="button" className={styles.footJump} onClick={onJump}>
+          {text}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function PublishPackModal({ inst, lockReason, onClose }: PublishPackModalProps) {
   const { tier } = useShell();
   const run = useRunner();
@@ -65,6 +94,9 @@ export function PublishPackModal({ inst, lockReason, onClose }: PublishPackModal
   const [configTab, setConfigTab] = useState<ConfigTab>("basics");
   const [filesOpen, setFilesOpen] = useState(false);
   const [draft, setDraft] = useState<PublishDraft | null>(null);
+  const [touched, setTouched] = useState<ReadonlySet<ConfigureField>>(new Set());
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const reduced = useReducedMotionConfig() === true;
   const mountedRef = useRef(true);
   const groupForms = useGroupForms(draft, setDraft);
 
@@ -88,13 +120,36 @@ export function PublishPackModal({ inst, lockReason, onClose }: PublishPackModal
   const ready = settled && preview.status === "ready" && draft !== null;
   const blocked = ready ? preview.data.blocked : null;
 
+  const issues = ready ? configureIssues(draft) : [];
+  const flagged = flaggedIssues(issues, touched);
+  const firstIssue: ConfigureIssue | undefined = issues[0];
+
   const configureReason = !ready
     ? settled && preview.status === "error"
       ? errorText(preview.error)
       : PUBLISH_COPY.readingReason
     : blocked !== null
       ? blocked
-      : configureValidationError(draft) ?? lockReason;
+      : firstIssue !== undefined
+        ? firstIssue.message
+        : lockReason;
+
+  const touch = (fields: readonly ConfigureField[]) => setTouched((prev) => new Set([...prev, ...fields]));
+
+  const openConfigTab = (next: ConfigTab) => {
+    touch(CONFIGURE_FIELDS.filter((field) => CONFIGURE_FIELD_TAB[field] === configTab));
+    setConfigTab(next);
+  };
+
+  const goToIssue = ({ field, tab }: ConfigureIssue) => {
+    // 字段可能在另一个分页里：先同步换过去，它的输入框才挂出来
+    if (tab !== configTab) flushSync(() => openConfigTab(tab));
+    const input = bodyRef.current?.querySelector<HTMLInputElement>(`[data-publish-field="${field}"]`);
+    if (input === null || input === undefined) throw new Error(`发布配置里没有「${field}」的输入框`);
+    input.focus({ preventScroll: true });
+    // 居中而不是刚好露出：说明与错误写在输入框下面，要一起看得到
+    input.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
+  };
 
   const {
     step, setStep, submitPublishReason, handlePublish, handleCancelPublish, handleOpenFolder,
@@ -122,9 +177,19 @@ export function PublishPackModal({ inst, lockReason, onClose }: PublishPackModal
       </Button>
     ) : undefined;
 
+  // 读取中、读取失败与无法发布时，正文已经整块写明原因，底栏不再重复
+  const explained = ready && blocked === null;
+
   const footer =
     step === "configure" ? (
       <>
+        {explained && firstIssue !== undefined ? (
+          <FootReason flagged={flagged.includes(firstIssue)} onJump={() => goToIssue(firstIssue)}>
+            {firstIssue.message}
+          </FootReason>
+        ) : (
+          explained && lockReason !== undefined && <FootReason>{lockReason}</FootReason>
+        )}
         <Button variant="ghost" onClick={handleClose}>
           {PUBLISH_COPY.cancel}
         </Button>
@@ -142,6 +207,7 @@ export function PublishPackModal({ inst, lockReason, onClose }: PublishPackModal
       </>
     ) : step === "publish" ? (
       <>
+        {explained && submitPublishReason !== undefined && <FootReason>{submitPublishReason}</FootReason>}
         <Button variant="ghost" onClick={handleClose}>
           {PUBLISH_COPY.cancel}
         </Button>
@@ -229,23 +295,24 @@ export function PublishPackModal({ inst, lockReason, onClose }: PublishPackModal
           }
 
           return (
-            <div className={styles.body}>
-              <div className={styles.stepBar}>
-                <div className={styles.stepIndicator}>
-                  <Tag tone={step === "configure" ? "accent" : "ok"}>{PUBLISH_COPY.steps.configure}</Tag>
-                  <Tag tone={step === "publish" ? "accent" : "neutral"}>{PUBLISH_COPY.steps.publish}</Tag>
-                </div>
-              </div>
+            <div ref={bodyRef} className={styles.body}>
+              <p className={styles.hint}>
+                {step === "configure" ? PUBLISH_COPY.stepLine(1, 2, PUBLISH_COPY.steps.configure) : PUBLISH_COPY.stepLine(2, 2, PUBLISH_COPY.steps.publish)}
+              </p>
 
               {step === "configure" ? (
                 <ConfigureStep
                   tabsId={configTabsId}
                   tab={configTab}
-                  onTab={setConfigTab}
+                  onTab={openConfigTab}
                   compact={compact}
                   preview={preview.data}
                   draft={draft}
-                  onDraft={setDraft}
+                  onDraft={(next) => {
+                    touch(CONFIGURE_FIELDS.filter((field) => next[field] !== draft[field]));
+                    setDraft(next);
+                  }}
+                  flagged={flagged}
                   packIdLocked={publisher !== null && publisher.backup_exported}
                   filesOpen={filesOpen}
                   onFilesOpen={setFilesOpen}
