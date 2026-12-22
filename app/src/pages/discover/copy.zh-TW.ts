@@ -131,6 +131,8 @@ export const COMPACT_HOT_COUNT: number = 5;
 
 export const REGULAR_HOT_COUNT: number = 6;
 
+export const COMPACT_TOOLBAR_TIGHT: boolean = false;
+
 export const SORT_LABEL = {
   relevance: "相關性",
   downloads: "下載次數",

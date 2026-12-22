@@ -139,6 +139,9 @@ export const COMPACT_HOT_COUNT: number = 5;
 /** 常规档收起时放几枚热门分类，定法同上，按默认的 1120 宽窗口算；七枚是全部。 */
 export const REGULAR_HOT_COUNT: number = 7;
 
+/** 紧凑档的工具条要不要收紧（类型标签间距变小、筛选按钮只留图标）：只给照常排放不进一行的语言打开。 */
+export const COMPACT_TOOLBAR_TIGHT: boolean = false;
+
 export const SORT_LABEL: Readonly<Record<SortField, string>> = {
   relevance: "相关度",
   downloads: "下载量",

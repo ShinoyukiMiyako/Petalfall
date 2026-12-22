@@ -18,7 +18,7 @@
   min-width: 0;
 }
 
-/* 紧凑档收紧行距：英文工具条要折成两行，最矮的窗口里第一屏仍放得下一张完整的结果卡 */
+/* 紧凑档收紧行距：最矮的窗口里第一屏放得下一张完整的结果卡 */
 :global(:root[data-sk-tier="compact"]) .heroMain {
   gap: var(--sk-space-10);
 }
@@ -178,30 +178,51 @@
   opacity: 1;
 }
 
+/* 始终一行：差几像素放不下时只让适配下拉变窄，标签、筛选与排序保持原宽 */
 .toolbar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--sk-space-12);
   min-width: 0;
 }
 
+.kindTabs,
+.filterButton,
+.sortSelect {
+  flex: none;
+}
+
+/* 英文的标签与排序比中文长，紧凑档里收紧标签间距，筛选只留图标 */
+.toolbar[data-tight] .kindTabs {
+  --tabs-pad: var(--sk-space-8);
+  gap: var(--sk-space-2);
+}
+
 .toolbarRight {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+/* 边长取 sm 按钮的高；文字撤下后图标居中，不留文字那一侧的间距与内边距 */
+.toolbar[data-tight] .toolbarRight .filterButton {
+  gap: 0;
+  width: 30px;
+  min-width: 0;
+  padding: 0;
 }
 
 /*
- * 适配下拉定宽，宽度与实例列表无关：实例晚到、装好变就绪都不改它，同排不会因此折行。
+ * 适配下拉定宽，宽度与实例列表无关：实例晚到、装好变就绪都不改它，同排不会因此折行；只在一行放不下时按窗口宽度收窄。
  * 184px 在 sm 号下放得下「1.20.1-NeoForge」这类版本加加载器的名字与七个汉字的名字，「适配：不限」也不显得空；
  * 更长的名字由触发器的省略号截断，下拉里的选项照常显示全名：弹出列表不受浮层默认 360px 的上限（listMaxWidth="window"），
  * 「适配：」加 32 个汉字的实例名在 14px 下约 490px，留在 360 里的话列表也会截断
  */
 .fitSelect {
   width: 184px;
+  min-width: 0;
 }
 
 /* 条件数角标叠在筛选按钮右上角，不占按钮宽度：计数出没时按钮不变宽，同组靠右对齐的适配下拉不被挤动 */

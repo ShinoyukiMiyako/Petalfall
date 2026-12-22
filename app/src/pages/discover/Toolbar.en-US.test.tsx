@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-// 英文的分类名比中文长：各尺寸档收起时放几枚热门分类。jsdom 不做布局，这里只核对枚数。
+// 英文的分类名与标签比中文长：各尺寸档收起时放几枚热门分类、工具条何时收紧。jsdom 不做布局，这里只核对枚数与收紧与否。
 import { beforeEach, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { OverlayProvider } from "../../shell/overlay";
 import type { Tier } from "../../shell/tier";
 import { render, stubMatchMedia, stubResizeObserver } from "../../test/dom";
 import { DEFAULT_FILTERS } from "./model";
-import { SearchHero } from "./Toolbar";
+import { SearchHero, Toolbar } from "./Toolbar";
 
 const shell = vi.hoisted(() => ({ tier: "regular" as Tier }));
 vi.mock("../../shell/shell", async (orig) => ({ ...(await orig<typeof import("../../shell/shell")>()), useShell: () => shell }));
@@ -30,4 +30,20 @@ it.each<[Tier, string[]]>([
   );
   const chips = document.querySelectorAll('[role="group"][aria-label="Popular categories"] button[aria-pressed]');
   expect([...chips].map((b) => b.textContent)).toEqual(labels);
+});
+
+it.each<[Tier, string, boolean]>([
+  ["compact", "", true],
+  ["regular", "Filters", false],
+  ["wide", "Filters", false],
+])("%s 档的工具条：只有紧凑档收紧、筛选按钮撤下文字，名称不变", (tier, text, tight) => {
+  shell.tier = tier;
+  render(
+    <OverlayProvider>
+      <Toolbar tabsId="kinds" filters={DEFAULT_FILTERS} onKind={vi.fn()} onFit={vi.fn()} onFilters={vi.fn()} fitCandidates={[]} />
+    </OverlayProvider>,
+  );
+  const filter = document.querySelector('button[aria-label="Filters"]');
+  expect(filter?.textContent).toBe(text);
+  expect(filter?.closest("[data-tight]") !== null).toBe(tight);
 });

@@ -25,7 +25,8 @@ import { SearchInput } from "../../ui/SearchInput";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { Select, type SelectOption } from "../../ui/Select";
 import { Tabs } from "../../ui/Tabs";
-import { CATEGORY_GROUP_LABEL, COMPACT_HOT_COUNT, KIND_TAB_LABEL, PLATFORM_LABEL, REGULAR_HOT_COUNT, SEARCH_COPY, SORT_LABEL } from "./copy";
+import { Tooltip } from "../../ui/Tooltip";
+import { CATEGORY_GROUP_LABEL, COMPACT_HOT_COUNT, COMPACT_TOOLBAR_TIGHT, KIND_TAB_LABEL, PLATFORM_LABEL, REGULAR_HOT_COUNT, SEARCH_COPY, SORT_LABEL } from "./copy";
 import styles from "./discover.module.css";
 import {
   CATEGORY_GROUPS,
@@ -265,6 +266,9 @@ export function Toolbar({ tabsId, filters, onKind, onFit, onFilters, fitCandidat
   const [anchor, setAnchor] = useState<Element | null>(null);
   const panelId = useId();
   const count = popoverFilterCount(filters);
+  const { tier } = useShell();
+  const tight = tier === "compact" && COMPACT_TOOLBAR_TIGHT;
+  const filterName = count > 0 ? SEARCH_COPY.filterWithCount(count) : SEARCH_COPY.filter;
   const fitOptions: SelectOption<string>[] = [
     { value: FIT_ANY, label: SEARCH_COPY.fitAny },
     ...fitCandidates.map((inst) => ({
@@ -274,9 +278,10 @@ export function Toolbar({ tabsId, filters, onKind, onFit, onFilters, fitCandidat
     })),
   ];
   return (
-    <div className={styles.toolbar}>
+    <div className={styles.toolbar} data-tight={tight || undefined}>
       <Tabs<DiscoverKind>
         id={tabsId}
+        className={styles.kindTabs}
         variant="pill"
         size="sm"
         ariaLabel={SEARCH_COPY.kindTabs}
@@ -296,26 +301,31 @@ export function Toolbar({ tabsId, filters, onKind, onFit, onFilters, fitCandidat
           className={styles.fitSelect}
           listMaxWidth="window"
         />
-        <Button
-          size="sm"
-          variant="secondary"
-          icon="filter"
-          aria-haspopup="dialog"
-          aria-expanded={anchor !== null}
-          aria-controls={anchor !== null ? panelId : undefined}
-          aria-label={count > 0 ? SEARCH_COPY.filterWithCount(count) : SEARCH_COPY.filter}
-          onClick={(e) => setAnchor(anchor === null ? e.currentTarget : null)}
-        >
-          {SEARCH_COPY.filter}
-          {/* 进页时就有的条件数不弹；之后设上第一个条件时弹出，清空时缩小淡出 */}
-          <AnimatePresence initial={false}>{count > 0 && <Badge key="count" count={count} tone="accent" ring className={styles.filterBadge} />}</AnimatePresence>
-        </Button>
+        {/* 收紧时只藏文字，按钮还是同一个节点：开着的筛选面板锚在它身上，窗口变宽变窄都不丢锚点。只剩图标时名称由提示给出 */}
+        <Tooltip content={filterName} disabled={!tight}>
+          <Button
+            size="sm"
+            variant="secondary"
+            icon="filter"
+            aria-haspopup="dialog"
+            aria-expanded={anchor !== null}
+            aria-controls={anchor !== null ? panelId : undefined}
+            aria-label={filterName}
+            onClick={(e) => setAnchor(anchor === null ? e.currentTarget : null)}
+            className={styles.filterButton}
+          >
+            {!tight && SEARCH_COPY.filter}
+            {/* 进页时就有的条件数不弹；之后设上第一个条件时弹出，清空时缩小淡出 */}
+            <AnimatePresence initial={false}>{count > 0 && <Badge key="count" count={count} tone="accent" ring className={styles.filterBadge} />}</AnimatePresence>
+          </Button>
+        </Tooltip>
         <Select<SortField>
           size="sm"
           ariaLabel={SEARCH_COPY.sortLabel}
           value={filters.sort}
           options={SORT_FIELDS.map((s) => ({ value: s, label: SORT_LABEL[s] }))}
           onChange={(sort) => onFilters({ ...filters, sort })}
+          className={styles.sortSelect}
           reserveWidth
         />
       </div>

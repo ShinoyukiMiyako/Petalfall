@@ -131,7 +131,8 @@
 
 .list[data-variant="pill"][data-size="sm"] .tab {
   height: 30px;
-  padding: 0 var(--sk-space-12);
+  /* 一排放不下时，调用方在标签条上设 --tabs-pad 收窄每枚标签的左右内边距 */
+  padding: 0 var(--tabs-pad, var(--sk-space-12));
   font-size: var(--sk-fs-small);
 }
 
