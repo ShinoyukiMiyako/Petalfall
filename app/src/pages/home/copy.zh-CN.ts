@@ -39,6 +39,8 @@ export const HOME_COPY = {
   today: "今天",
   todayNone: "尚未开始",
   todayStreak: (n: number) => `今天 · 连续 ${n} 天`,
+  /** 格子放不下 todayStreak 时的写法。 */
+  todayStreakShort: (n: number) => `今天 · ${n} 天`,
   streak: "连续游玩",
   days: (n: number) => `${n} 天`,
   totalHours: (hours: number) => `${formatCount(hours)} 小时`,
@@ -103,6 +105,8 @@ export const HOME_COPY = {
   instanceCount: (n: number) => `${n} 个实例`,
   weekBloomLabel: "近 7 天每日游玩时长",
   weekBloomToday: "今",
+  /** 日位窄、星期放不下时的写法，只占一个字；weekday 周一为 0。 */
+  weekBloomDayShort: (weekday: number, isToday: boolean) => (isToday ? "今" : WEEKDAY_CHAR[weekday]),
 
   // ---- 资讯
   newsTitle: "资讯",

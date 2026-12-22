@@ -44,6 +44,7 @@ export const HOME_COPY = {
   today: "Today",
   todayNone: "Not yet",
   todayStreak: (n: number) => `Today · ${days(n)}`,
+  todayStreakShort: (n: number) => `Today · ${n}d`,
   streak: "Streak",
   days,
   totalHours: (hours: number) => `${formatCount(hours)} ${hours === 1 ? "hr" : "hrs"}`,
@@ -105,6 +106,8 @@ export const HOME_COPY = {
   instanceCount: (n: number) => (n === 1 ? "1 instance" : `${n} instances`),
   weekBloomLabel: "Daily playtime, last 7 days",
   weekBloomToday: "Today",
+  // 今天也写星期的首字母：它已经用字色与字重标出来了，写 T 反而会和周二、周四混淆
+  weekBloomDayShort: (weekday: number, _isToday: boolean) => WEEKDAY_CHAR[weekday].charAt(0),
 
   // ---- 资讯
   newsTitle: "News",

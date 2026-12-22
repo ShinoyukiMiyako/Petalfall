@@ -9,6 +9,7 @@ import {
   monthSummary,
   monthTopInstances,
   ratioPercent,
+  shortHours,
   statsRange,
   streakDays,
   topLoader,
@@ -234,6 +235,10 @@ describe("近 7 天时长短写与累计", () => {
     expect(barValue(131)).toBe("2.1h");
     expect(barValue(179)).toBe("2.9h");
     expect(barValue(600)).toBe("10h");
+  });
+
+  it("时长短写的小时数一位小数、只舍不入，不足 1 小时没有小时数", () => {
+    expect([0, 59, 59.6, 65, 66, 95, 119, 635].map(shortHours)).toEqual([null, null, 1, 1, 1.1, 1.5, 1.9, 10.5]);
   });
 
   it("累计时长按整小时四舍五入，占位项不计", () => {

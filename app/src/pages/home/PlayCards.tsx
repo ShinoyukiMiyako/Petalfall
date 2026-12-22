@@ -42,6 +42,7 @@ import {
   type PlayActivity,
 } from "./activity";
 import { HOME_COPY, WEEKDAY_CHAR } from "./copy";
+import { FitText } from "./FitText";
 import type { PlayView } from "./play-view";
 import s from "./home.module.css";
 
@@ -377,7 +378,7 @@ export interface WeekBloomProps {
 /**
  * 近 7 天花期：每天一个日位，自上而下是当天时长的短写、这一天的花（按当天分钟数取档，与日历同一口径）、星期。
  * 加载前后是同一组元素：日期由今天就能算出，星期标签加载期间就是真的；数据到了，玩过的日子写上时长、由圆点换成花。
- * 日位窄、并排写不下时，样式表只让选中那天的时长露出来，别的日子由花的档位与悬停提示说明。
+ * 日位窄、并排写不下时，样式表只让选中那天的时长露出来，别的日子由花的档位与悬停提示说明；星期放不下时换成单个字的写法。
  */
 export function WeekBloom({ activity, today, selected, onPickDay }: WeekBloomProps) {
   const days = lastDays(today, WEEK_DAYS);
@@ -388,6 +389,7 @@ export function WeekBloom({ activity, today, selected, onPickDay }: WeekBloomPro
         const minutes = activity === null ? null : minutesOn(activity, date);
         const played = minutes !== null && minutes > 0;
         const isToday = date === today;
+        const weekday = weekdayIndex(date);
         const recorded = activity !== null && activity.calendar.has(date);
         const label = minutes === null ? undefined : calendarDayLabel(date, recorded ? minutes : undefined, isToday);
         return (
@@ -411,7 +413,9 @@ export function WeekBloom({ activity, today, selected, onPickDay }: WeekBloomPro
                 {played ? barValue(minutes) : null}
               </span>
               <DayBloom level={minutes === null ? null : heatLevel(minutes)} mode={resolvedMode} />
-              <span className={s.weekLabel}>{isToday ? HOME_COPY.weekBloomToday : WEEKDAY_CHAR[weekdayIndex(date)]}</span>
+              <span className={s.weekLabel}>
+                <FitText full={isToday ? HOME_COPY.weekBloomToday : WEEKDAY_CHAR[weekday]} short={HOME_COPY.weekBloomDayShort(weekday, isToday)} />
+              </span>
             </button>
           </Tooltip>
         );
