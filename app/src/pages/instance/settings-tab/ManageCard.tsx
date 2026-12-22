@@ -108,17 +108,21 @@ export function ManageCard({ inst, ops, editor, view }: ManageCardProps) {
           </Button>
         </SettingRow>
         <TemplateRow id={inst.id} locked={ops.settingsReason} />
-        <SettingRow title={MANAGE_COPY.shareTitle} stackOnCompact>
-          <HistoryButton action={restore} label={MANAGE_COPY.restore} />
-          <Button size="sm" disabledReason={share.disabledReason} onClick={share.onSelect}>
-            {MANAGE_COPY.share}
-          </Button>
+        <SettingRow title={MANAGE_COPY.shareTitle}>
+          <span className={styles.historyActions}>
+            <HistoryButton action={restore} label={MANAGE_COPY.restore} />
+            <Button size="sm" disabledReason={share.disabledReason} onClick={share.onSelect}>
+              {MANAGE_COPY.share}
+            </Button>
+          </span>
         </SettingRow>
-        <SettingRow title={MANAGE_COPY.upgradeTitle} stackOnCompact>
-          <HistoryButton action={revert} label={MANAGE_COPY.revert} />
-          <Button size="sm" icon="arrow-up" disabledReason={upgrade.disabledReason} onClick={upgrade.onSelect}>
-            {MANAGE_COPY.upgrade}
-          </Button>
+        <SettingRow title={MANAGE_COPY.upgradeTitle}>
+          <span className={styles.historyActions}>
+            <HistoryButton action={revert} label={MANAGE_COPY.revert} />
+            <Button size="sm" icon="arrow-up" disabledReason={upgrade.disabledReason} onClick={upgrade.onSelect}>
+              {MANAGE_COPY.upgrade}
+            </Button>
+          </span>
         </SettingRow>
         {needsReimport(inst) ? (
           <SettingRow title={MODPACK_REIMPORT_COPY.menuReimport} description={MODPACK_REIMPORT_COPY.note}>

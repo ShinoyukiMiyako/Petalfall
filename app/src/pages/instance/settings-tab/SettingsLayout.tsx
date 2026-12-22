@@ -92,8 +92,8 @@ export function useSettingsLayout(inst: InstanceSummary, queryId: string | null,
   // 整页一个加载门：300 ms 内都读到就不出骨架；骨架出现后至少停留 300 ms，几张卡一起换成内容。
   // 等待期间各卡照样画同尺寸的骨架、只是看不见：数据到了原位交叉淡入，不先塌成卡头、再一齐撑开把下面推走
   const gate = useLoadingGate(editor === null || java.status === "loading" || memory.status === "loading" || hooks.status === "loading");
-  const { stack, grid, press } = useSettingsGrid();
-  return { settings, editor, switching, java, memory, hooks, gate, stack, grid, press };
+  const { stack, grid, left, right, press } = useSettingsGrid();
+  return { settings, editor, switching, java, memory, hooks, gate, stack, grid, left, right, press };
 }
 
 /**
@@ -102,43 +102,51 @@ export function useSettingsLayout(inst: InstanceSummary, queryId: string | null,
  */
 const PRESS_RELEASE_EVENTS = ["pointerup", "pointercancel", "blur"] as const;
 
-function useSettingsGrid() {
-  // 横幅出入、某张卡变高变矮（数据到达、切换模式、提示出没）时，下面的内容从旧位置滑过去
-  const stack = useReflow<HTMLDivElement>();
-  const reflowGrid = useReflow<HTMLDivElement>();
-  // 网格节点另记一份：按住参数框时直接在它上面开关暂停属性
-  const gridEl = useRef<HTMLDivElement | null>(null);
-  const grid = useCallback(
+/** 挂让位的容器，节点另记一份：按住参数框时直接在它上面开关暂停属性。 */
+function usePausableReflow() {
+  const reflow = useReflow<HTMLDivElement>();
+  const node = useRef<HTMLDivElement | null>(null);
+  const attach = useCallback(
     (el: HTMLDivElement | null) => {
       if (el === null) return;
-      gridEl.current = el;
-      const stop = reflowGrid(el);
+      node.current = el;
+      const stop = reflow(el);
       if (typeof stop !== "function") throw new Error("让位挂上节点时必定交回清理函数");
       return () => {
-        gridEl.current = null;
+        node.current = null;
         stop();
       };
     },
-    [reflowGrid],
+    [reflow],
   );
-  // 按住 JVM 参数框（拖它的尺寸手柄）期间网格的让位暂停：下面的卡片要跟着指针走，不能沿弹簧在后面追。
-  // 暂停属性直接打在网格节点上、不经 React 状态：按下、松手不必让整页连同六张卡各重渲染一次，让位的观察者照样认得属性的增删。
+  return { attach, node };
+}
+
+function useSettingsGrid() {
+  // 横幅出入、某张卡变高变矮（数据到达、切换模式、提示出没）时，下面的内容从旧位置滑过去。
+  // 两列各自排布：同列的卡片由列容器让位，通栏的卡片与紧凑档排在下面的那一列由网格让位
+  const stack = useReflow<HTMLDivElement>();
+  const { attach: grid, node: gridNode } = usePausableReflow();
+  const { attach: left, node: leftNode } = usePausableReflow();
+  const right = useReflow<HTMLDivElement>();
+  // 按住 JVM 参数框（拖它的尺寸手柄）期间，它所在的左列与网格的让位都暂停：下面的卡片要跟着指针走，不能沿弹簧在后面追。
+  // 暂停属性直接打在节点上、不经 React 状态：按下、松手不必让整页连同各张卡都重渲染一次，让位的观察者照样认得属性的增删。
   // 按着的期间框内点选文字不改尺寸，暂停也无妨
   const release = useRef<(() => void) | null>(null);
   const press = useCallback(() => {
-    const el = gridEl.current;
-    if (el === null) throw new Error("设置网格尚未挂载");
+    if (gridNode.current === null || leftNode.current === null) throw new Error("设置网格尚未挂载");
+    const paused = [gridNode.current, leftNode.current];
     // 上一次按下还没等到松手（多指按下）：先收掉，窗口上的监听不叠加
     if (release.current !== null) release.current();
     const done = () => {
-      el.removeAttribute(REFLOW_PAUSED_ATTR);
+      for (const el of paused) el.removeAttribute(REFLOW_PAUSED_ATTR);
       for (const type of PRESS_RELEASE_EVENTS) window.removeEventListener(type, done);
       release.current = null;
     };
-    el.setAttribute(REFLOW_PAUSED_ATTR, "");
+    for (const el of paused) el.setAttribute(REFLOW_PAUSED_ATTR, "");
     for (const type of PRESS_RELEASE_EVENTS) window.addEventListener(type, done);
     release.current = done;
-  }, []);
+  }, [gridNode, leftNode]);
   // 按着时离开设置页：摘掉窗口上的监听
   useEffect(
     () => () => {
@@ -146,7 +154,7 @@ function useSettingsGrid() {
     },
     [],
   );
-  return { stack, grid, press };
+  return { stack, grid, left, right, press };
 }
 
 // ---------------------------------------------------------------- 骨架

@@ -28,7 +28,7 @@ import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, deferred, emit, instanceDto, memoryAdviceDto, resetRecorder, settle } from "../../test/launcher";
 import { RemoteImageProvider } from "../../ui/remote-image";
 import { MORE_MENU_LABEL } from "../../ui/MoreMenu";
-import { HERO_COPY, SETTINGS_COPY } from "./copy";
+import { HERO_COPY, LAUNCH_HOOKS_COPY, OVERVIEW_COPY, SETTINGS_COPY } from "./copy";
 import InstancePage from "./index";
 import { ISOLATION_SWITCH_COPY } from "./isolation-copy";
 import { MANAGE_COPY } from "./manage-copy";
@@ -410,15 +410,19 @@ describe("实例设置：JVM 参数卡", () => {
     await openSettings();
     const grid = document.querySelector<HTMLElement>('[class*="settingsGrid"]');
     if (grid === null) throw new Error("没有设置网格");
-    expect(grid.hasAttribute(REFLOW_PAUSED_ATTR)).toBe(false);
+    // 参数框所在的左列推动同列下面的命令卡，网格推动通栏的管理卡，两处都要停
+    const column = card(SETTINGS_COPY.jvmTitle).parentElement;
+    if (column === null) throw new Error("JVM 卡没有列容器");
+    const paused = () => [grid.hasAttribute(REFLOW_PAUSED_ATTR), column.hasAttribute(REFLOW_PAUSED_ATTR)];
+    expect(paused()).toEqual([false, false]);
     act(() => {
       area().dispatchEvent(new Event("pointerdown", { bubbles: true }));
     });
-    expect(grid.hasAttribute(REFLOW_PAUSED_ATTR)).toBe(true);
+    expect(paused()).toEqual([true, true]);
     act(() => {
       window.dispatchEvent(new Event("pointerup"));
     });
-    expect(grid.hasAttribute(REFLOW_PAUSED_ATTR)).toBe(false);
+    expect(paused()).toEqual([false, false]);
   });
 
   const grid = () => {
@@ -486,12 +490,55 @@ describe("实例设置：JVM 参数卡", () => {
   });
 });
 
+describe("实例设置：卡片排布", () => {
+  const gridChildren = () => {
+    const grid = document.querySelector<HTMLElement>('[class*="settingsGrid"]');
+    if (grid === null) throw new Error("没有设置网格");
+    return [...grid.children];
+  };
+  /** 网格的每个直接子项里依次有哪几张卡；报错的那张没有卡头，是空的。 */
+  const blocks = () => gridChildren().map((block) => [...block.querySelectorAll("h3")].map(textOf));
+
+  it("外观与实例管理通栏，中间两列各自往下排：左列内存、JVM 参数、启动命令，右列 Java、版本隔离与窗口、环境变量", async () => {
+    await openSettings();
+    expect(blocks()).toEqual([
+      [SETTINGS_COPY.appearanceTitle],
+      [SETTINGS_COPY.memoryTitle, SETTINGS_COPY.jvmTitle, LAUNCH_HOOKS_COPY.commandsTitle],
+      [SETTINGS_COPY.javaTitle, SETTINGS_COPY.windowTitle, LAUNCH_HOOKS_COPY.envTitle],
+      [SETTINGS_COPY.manageTitle],
+    ]);
+  });
+
+  it("命令与环境变量读不出来：两列里都不画这两张卡，通栏报一次；重试读到后各回各列", async () => {
+    ipc.overrides.set("get_launch_hooks", () => Promise.reject({ kind: "io", detail: "磁盘读取失败" }));
+    await openSettings();
+    expect(blocks()).toEqual([
+      [SETTINGS_COPY.appearanceTitle],
+      [SETTINGS_COPY.memoryTitle, SETTINGS_COPY.jvmTitle],
+      [SETTINGS_COPY.javaTitle, SETTINGS_COPY.windowTitle],
+      [],
+      [SETTINGS_COPY.manageTitle],
+    ]);
+    expect(textOf(gridChildren()[3])).toContain(LAUNCH_HOOKS_COPY.loadError);
+    ipc.overrides.set("get_launch_hooks", () => ({ pre_launch: null, wait_pre_launch: true, post_exit: null, env: [] }));
+    act(() => button(OVERVIEW_COPY.retry).click());
+    await flush();
+    expect(blocks().slice(1, 4)).toEqual([
+      [SETTINGS_COPY.memoryTitle, SETTINGS_COPY.jvmTitle, LAUNCH_HOOKS_COPY.commandsTitle],
+      [SETTINGS_COPY.javaTitle, SETTINGS_COPY.windowTitle, LAUNCH_HOOKS_COPY.envTitle],
+      [SETTINGS_COPY.manageTitle],
+    ]);
+  });
+});
+
 describe("实例设置：让位挂在哪里", () => {
-  it("横幅与网格所在的竖排、卡片网格、JVM 卡的警示与操作行一段都挂了让位；参数框不在让位的段里", async () => {
+  it("横幅与网格所在的竖排、卡片网格、左右两列、JVM 卡的警示与操作行一段都挂了让位；参数框不在让位的段里", async () => {
     await openSettings();
     const grid = document.querySelector<HTMLElement>('[class*="settingsGrid"]');
     if (grid === null) throw new Error("没有设置网格");
     expect(reflowed.has(grid)).toBe(true);
+    const columns = [SETTINGS_COPY.jvmTitle, SETTINGS_COPY.windowTitle].map((title) => card(title).parentElement);
+    expect(columns.map((column) => column !== null && column !== grid && reflowed.has(column))).toEqual([true, true]);
     const stack = grid.parentElement;
     if (stack === null) throw new Error("网格没有外层");
     expect(stack.className).toMatch(/stack/);
@@ -610,6 +657,20 @@ describe("实例设置：实例管理卡", () => {
       act(() => entry.click());
     }
     expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("同步与升级两行在紧凑档不把按钮折到标题下面撑满；恢复与主按钮同在可换行的一组里", async () => {
+    await openSettings();
+    for (const [title, main, history] of [
+      [MANAGE_COPY.shareTitle, MANAGE_COPY.share, MANAGE_COPY.restore],
+      [MANAGE_COPY.upgradeTitle, MANAGE_COPY.upgrade, MANAGE_COPY.revert],
+    ]) {
+      const line = row(title);
+      expect(line.hasAttribute("data-stack")).toBe(false);
+      const actions = button(main, line).closest('[class*="historyActions"]');
+      if (actions === null) throw new Error(`「${title}」的按钮不在可换行的一组里`);
+      expect([...actions.querySelectorAll("button")].map(textOf)).toEqual([history, main]);
+    }
   });
 
   it("头图菜单将文件操作、迁移导出、快捷方式和维护操作分隔开", async () => {
@@ -1023,6 +1084,12 @@ describe("实例设置：占位规则（读样式表）", () => {
     if (found === undefined) throw new Error(`样式表里没有 ${selector}`);
     return found[2];
   };
+
+  it("恢复与主按钮并排放不下时换行、仍靠右", () => {
+    const actions = rule(".historyActions");
+    expect(actions).toMatch(/flex-wrap:\s*wrap/);
+    expect(actions).toMatch(/justify-content:\s*flex-end/);
+  });
 
   it("默认设置的第二行常驻一行高", () => {
     expect(rule(".templateLine")).toMatch(/min-height:\s*var\(--sk-lh-small\)/);

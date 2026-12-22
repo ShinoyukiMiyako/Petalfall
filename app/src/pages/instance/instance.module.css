@@ -1128,6 +1128,14 @@
   white-space: nowrap;
 }
 
+/* 「恢复应用前的设置」「回到升级前」与各自的主按钮：并排放不下时换行、仍靠右，按钮保持自己的宽 */
+.historyActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--sk-space-8);
+}
+
 /* 默认设置一行的「清除」：常驻占位，有默认设置时淡入，没有时淡出（不可交互由 inert 管）；只动透明度 */
 .clearSlot {
   display: inline-flex;
