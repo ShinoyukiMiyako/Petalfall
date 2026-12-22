@@ -1,5 +1,5 @@
 // 首次启动向导左栏（bg-2）的步骤条：已跳过与还没走到的步，步名与行尾的「已跳过」是 text-2。可点回的步悬停时铺
-// --sk-fill-hover 叠层，叠层合成在 bg-2 上之后 text-2 只剩日樱 4.17、夜樱 4.39，所以悬停时这两样一起提到 text。
+// --sk-fill-hover 叠层，叠层合成在 bg-2 上之后 text-2 只剩日樱 4.17、夜樱 3.75，所以悬停时这两样一起提到 text。
 import { describe, expect, it } from "vitest";
 import { APPEARANCES, contrast, declarationOf, readCss, resolveColor, tokensOf, type AppearanceName, type Rgb } from "../../test/contrast";
 
@@ -38,22 +38,22 @@ describe("向导步骤条上可点回的步", () => {
     expect(PARTS.map(({ hovered }) => declarationOf(css, hovered, "color"))).toEqual(["var(--sk-text)", "var(--sk-text)"]);
   });
 
-  it("实际对比度：静止日樱 4.90、夜樱 5.94，悬停 11.43 / 10.27", () => {
+  it("实际对比度：静止日樱 4.90、夜樱 5.13，悬停 11.43 / 8.77", () => {
     for (const { rest, hovered } of PARTS) {
       expect(ratio("日樱 · 樱粉", rest, "rest")).toBeCloseTo(4.9, 2);
-      expect(ratio("夜樱 · 樱粉", rest, "rest")).toBeCloseTo(5.94, 2);
+      expect(ratio("夜樱 · 樱粉", rest, "rest")).toBeCloseTo(5.13, 2);
       expect(ratio("日樱 · 樱粉", hovered, "hovered")).toBeCloseTo(11.43, 2);
-      expect(ratio("夜樱 · 樱粉", hovered, "hovered")).toBeCloseTo(10.27, 2);
+      expect(ratio("夜樱 · 樱粉", hovered, "hovered")).toBeCloseTo(8.77, 2);
     }
   });
 
-  it("text-2 留在叠层上只有日樱 4.17、夜樱 4.39，所以悬停时要提", () => {
+  it("text-2 留在叠层上只有日樱 4.17、夜樱 3.75，所以悬停时要提", () => {
     const onOverlay = (appearance: AppearanceName) => {
       const tokens = tokensOf(appearance);
       const bg = grounds(tokens).hovered;
       return contrast(resolveColor("var(--sk-text-2)", tokens, bg), bg);
     };
     expect(onOverlay("日樱 · 樱粉")).toBeCloseTo(4.17, 2);
-    expect(onOverlay("夜樱 · 樱粉")).toBeCloseTo(4.39, 2);
+    expect(onOverlay("夜樱 · 樱粉")).toBeCloseTo(3.75, 2);
   });
 });

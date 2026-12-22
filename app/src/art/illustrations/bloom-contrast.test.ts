@@ -59,15 +59,15 @@ describe("花期图形的夜樱木色", () => {
     expect(ratio(data.sprigNight.d, ground)).toBeLessThan(ratio(data.sprigNight.m, ground));
   });
 
-  it("夜樱 · 樱粉下的数值：底 #2D2535，m 由 2.25 提到 3.54，d 由 1.58 提到 2.50，最弱的轮廓色 S 是 5.50", () => {
+  it("夜樱 · 樱粉下的数值：底 #372E41，m 由 1.97 提到 3.10，d 由 1.38 提到 2.19，最弱的轮廓色 S 是 4.81", () => {
     const ground = nightDayGround("夜樱 · 樱粉");
-    expect(ground).toEqual(hexToRgb("#2D2535"));
+    expect(ground).toEqual(hexToRgb("#372E41"));
     const pinned: [string, string, number][] = [
-      ["原木色 m", data.palette.m, 2.248],
-      ["原木色 d", data.palette.d, 1.58],
-      ["夜樱木色 m", data.sprigNight.m, 3.541],
-      ["夜樱木色 d", data.sprigNight.d, 2.5],
-      ["轮廓色 S", data.palette.S, 5.495],
+      ["原木色 m", data.palette.m, 1.97],
+      ["原木色 d", data.palette.d, 1.385],
+      ["夜樱木色 m", data.sprigNight.m, 3.102],
+      ["夜樱木色 d", data.sprigNight.d, 2.19],
+      ["轮廓色 S", data.palette.S, 4.814],
     ];
     for (const [name, hex, expected] of pinned) expect(ratio(hex, ground), `${name} ${hex}`).toBeCloseTo(expected, 2);
   });

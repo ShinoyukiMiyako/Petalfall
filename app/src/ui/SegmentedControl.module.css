@@ -97,7 +97,7 @@
   scale: none;
 }
 
-/* 夜樱的 surface 与凹槽 bg-2 几乎同色，选中块改用更亮一级的底与更明显的外环 */
+/* 夜樱的 surface 比凹槽 bg-2 暗，选中块改用更亮一级的底与更明显的外环，才像浮在凹槽上 */
 :global([data-sk-mode="night"]) .thumb {
   background: var(--sk-bg-3);
   box-shadow: var(--sk-shadow-sm), 0 0 0 1px var(--sk-line-2);

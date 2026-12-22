@@ -24,14 +24,14 @@ function ratio(appearance: AppearanceName, selector: string, ground: Ground): nu
   return contrast(resolveColor(declarationOf(css, selector, "color"), tokens, bg), bg);
 }
 
-// 中性色不随强调色变，同一明暗下三种强调色的比值相同：日樱白底 5.63、bg-2 底 4.90，夜樱 5.73、5.94
+// 中性色不随强调色变，同一明暗下三种强调色的比值相同：日樱白底 5.63、bg-2 底 4.90，夜樱 5.73、5.13
 const EXPECTED: readonly [AppearanceName, number, number][] = [
   ["日樱 · 樱粉", 5.63, 4.9],
   ["日樱 · 紫水晶", 5.63, 4.9],
   ["日樱 · 青苔", 5.63, 4.9],
-  ["夜樱 · 樱粉", 5.73, 5.94],
-  ["夜樱 · 紫水晶", 5.73, 5.94],
-  ["夜樱 · 青苔", 5.73, 5.94],
+  ["夜樱 · 樱粉", 5.73, 5.13],
+  ["夜樱 · 紫水晶", 5.73, 5.13],
+  ["夜樱 · 青苔", 5.73, 5.13],
 ];
 
 describe("导出整合包弹窗里的说明文字", () => {

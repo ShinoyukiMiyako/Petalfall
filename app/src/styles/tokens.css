@@ -283,14 +283,14 @@
   color-scheme: dark;
 
   --sk-bg: #1B1620;
-  --sk-bg-2: #241D2B;
-  --sk-bg-3: #2D2535;
+  --sk-bg-2: #302839;
+  --sk-bg-3: #372E41;
   --sk-surface: #262030;
   --sk-card: rgba(38, 32, 48, 0.84);
   --sk-card-hover: #2B2436;
   --sk-line: #352C3F;
   --sk-line-2: #43384E;
-  --sk-line-strong: #7F6C81;
+  --sk-line-strong: #8A768C;
   --sk-text: #F3EAF1;
   --sk-text-2: #A797A8;
   --sk-text-3: #6F6275;
@@ -303,7 +303,7 @@
 
   --sk-ok: #6CC777;
   --sk-warn: #E8A948;
-  --sk-danger: #F17481;
+  --sk-danger: #F38490;
   --sk-info: #8AA6EF;
   --sk-ok-soft: color-mix(in srgb, var(--sk-ok) 14%, transparent);
   --sk-warn-soft: color-mix(in srgb, var(--sk-warn) 14%, transparent);

@@ -92,7 +92,7 @@
   pointer-events: none;
 }
 
-/* 夜樱的 bg-2 与卡面几乎同色，选中胶囊改用更亮一级的 bg-3，描边也提到 line-2 */
+/* 夜樱选中胶囊用比 bg-2 更亮一级的 bg-3，描边也提到 line-2：line 与 bg-3 几乎同色 */
 :global([data-sk-mode="night"]) .navPill {
   border-color: var(--sk-line-2);
   background: var(--sk-bg-3);

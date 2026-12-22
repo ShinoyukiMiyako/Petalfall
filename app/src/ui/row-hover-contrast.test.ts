@@ -1,5 +1,5 @@
 // 列表行（ListRow）与表格行（Table）的悬停与按下：铺 --sk-fill-hover / --sk-fill-press 叠层，不铺实色 bg-2。
-// 夜樱的 bg-2 与卡片底几乎同色，实色悬停与按它混出的悬停都看不出来；叠层半透明，先与所在的底合成，在卡片与弹窗上都拉得开，
+// 夜樱的 bg-2 与卡片底只差 1.14，实色悬停与按它混出的悬停都不明显；叠层半透明，先与所在的底合成，在卡片与弹窗上都拉得开，
 // 按下比悬停深一档。叠层上 text-2 不到 4.5:1，列表行的说明与尾部文字在铺叠层时提到 text；表格行的字本来就是 text。
 import { describe, expect, it } from "vitest";
 import { APPEARANCES, contrast, declarationOf, declarationsOf, readCss, resolveColor, tokensOf, type AppearanceName, type Rgb } from "../test/contrast";
@@ -109,9 +109,9 @@ describe("列表行与表格行的悬停与按下叠层", () => {
     press.forEach((ratio, i) => expect(ratio).toBeGreaterThan(hover[i]));
   });
 
-  it("原来的实色 bg-2 在夜樱卡片上只差 1.01、弹窗上 1.04，表格按它混出的 60% 悬停在卡片上 1.01", () => {
-    expect(separation("夜樱 · 樱粉", "var(--sk-bg-2)")).toEqual([1.01, 1.04]);
-    expect(separation("夜樱 · 樱粉", "color-mix(in srgb, var(--sk-bg-2) 60%, transparent)")[0]).toBe(1.01);
+  it("实色 bg-2 在夜樱卡片上只差 1.14、弹窗上 1.12，按它混出的 60% 在卡片上 1.08，都不到叠层的 1.35", () => {
+    expect(separation("夜樱 · 樱粉", "var(--sk-bg-2)")).toEqual([1.14, 1.12]);
+    expect(separation("夜樱 · 樱粉", "color-mix(in srgb, var(--sk-bg-2) 60%, transparent)")[0]).toBe(1.08);
   });
 });
 

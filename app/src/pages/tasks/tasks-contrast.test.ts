@@ -38,7 +38,7 @@ describe("并行通道里空闲通道的「空闲」", () => {
 });
 
 // 通道左端的序号：空闲时也是要读到的编号，落在自己的 bg-2 小方块上，按文字 4.5:1 验收。
-// text-3 在这块底上只有日樱 1.90、夜樱 2.86。
+// text-3 在这块底上只有日樱 1.90、夜樱 2.47。
 function laneNoRatio(appearance: AppearanceName, color = declarationOf(css, ".laneNo", "color")): number {
   const tokens = tokensOf(appearance);
   const tile = resolveColor(declarationOf(css, ".laneNo", "background"), tokens, cardGround(tokens));
@@ -50,13 +50,13 @@ describe("空闲通道的序号", () => {
     expect(laneNoRatio(appearance)).toBeGreaterThanOrEqual(4.5);
   });
 
-  it("取次要文字 text-2，底是 bg-2：日樱 4.899、夜樱 5.939；text-3 只有 1.903、2.862", () => {
+  it("取次要文字 text-2，底是 bg-2：日樱 4.899、夜樱 5.130；text-3 只有 1.903、2.473", () => {
     expect(declarationOf(css, ".laneNo", "color")).toBe("var(--sk-text-2)");
     expect(declarationOf(css, ".laneNo", "background")).toBe("var(--sk-bg-2)");
     expect(laneNoRatio("日樱 · 樱粉")).toBeCloseTo(4.899, 3);
-    expect(laneNoRatio("夜樱 · 樱粉")).toBeCloseTo(5.939, 3);
+    expect(laneNoRatio("夜樱 · 樱粉")).toBeCloseTo(5.13, 3);
     expect(laneNoRatio("日樱 · 樱粉", "var(--sk-text-3)")).toBeCloseTo(1.903, 3);
-    expect(laneNoRatio("夜樱 · 樱粉", "var(--sk-text-3)")).toBeCloseTo(2.862, 3);
+    expect(laneNoRatio("夜樱 · 樱粉", "var(--sk-text-3)")).toBeCloseTo(2.473, 3);
   });
 });
 
@@ -85,7 +85,7 @@ const isNight = (appearance: AppearanceName) => appearance.startsWith("夜樱");
 const INK_TONES = ["ok", "danger"] as const;
 const INK_PINNED: Record<(typeof INK_TONES)[number], { day: number; night: number }> = {
   ok: { day: 6.3541, night: 8.5207 },
-  danger: { day: 6.1951, night: 6.3908 },
+  danger: { day: 6.1951, night: 7.2018 },
 };
 const INK_CASES = (Object.keys(APPEARANCES) as AppearanceName[]).flatMap((appearance) => INK_TONES.map((tone) => [appearance, tone] as const));
 
@@ -105,7 +105,7 @@ describe("任务行的结局角标", () => {
     expect(badgeRatio(appearance, "muted")).toBeCloseTo(isNight(appearance) ? 5.7334 : 5.6325, 4);
   });
 
-  it.each(INK_CASES)("%s · %s：状态色实心底配对应的 -ink 图标，完成日樱 6.3541、夜樱 8.5207，失败日樱 6.1951、夜樱 6.3908", (appearance, tone) => {
+  it.each(INK_CASES)("%s · %s：状态色实心底配对应的 -ink 图标，完成日樱 6.3541、夜樱 8.5207，失败日樱 6.1951、夜樱 7.2018", (appearance, tone) => {
     expect(badgeDeclaration(tone, "background")).toBe(`var(--sk-${tone})`);
     expect(badgeDeclaration(tone, "color")).toBe(`var(--sk-${tone}-ink)`);
     expect(badgeRatio(appearance, tone)).toBeCloseTo(INK_PINNED[tone][isNight(appearance) ? "night" : "day"], 4);

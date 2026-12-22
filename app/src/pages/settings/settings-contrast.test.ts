@@ -62,7 +62,7 @@ describe("设置分区导航的说明行", () => {
   });
 });
 
-// 选中胶囊是比卡面深一档的中性底：日樱 bg-2；夜樱的 bg-2 与卡面几乎同色，改用 bg-3。选中项的名称、说明与强调色说明都落在它上面。
+// 选中胶囊是比卡面深一档的中性底：日樱 bg-2；夜樱用更亮一级的 bg-3。选中项的名称、说明与强调色说明都落在它上面。
 const PILL = ".navPill";
 const NIGHT_PILL = ':global([data-sk-mode="night"]) .navPill';
 
@@ -88,7 +88,7 @@ describe("设置分区导航的选中胶囊", () => {
     expect(declarationOf(css, PILL, "background")).toBe("var(--sk-bg-2)");
     expect(declarationOf(css, NIGHT_PILL, "background")).toBe("var(--sk-bg-3)");
     expect(pillGround("日樱 · 樱粉")).toEqual([0xf5, 0xed, 0xf1]);
-    expect(pillGround("夜樱 · 樱粉")).toEqual([0x2d, 0x25, 0x35]);
+    expect(pillGround("夜樱 · 樱粉")).toEqual([0x37, 0x2e, 0x41]);
   });
 
   it.each(Object.keys(APPEARANCES) as AppearanceName[])("%s：名称、说明、强调色说明在胶囊上都不低于 4.5:1", (appearance) => {
@@ -96,13 +96,13 @@ describe("设置分区导航的选中胶囊", () => {
     expect(failing).toEqual([]);
   });
 
-  it("实际对比度：说明日樱 4.90、夜樱 5.35，强调色说明 5.40 / 6.86，名称 13.44 / 12.50", () => {
+  it("实际对比度：说明日樱 4.90、夜樱 4.69，强调色说明 5.40 / 6.01，名称 13.44 / 10.95", () => {
     expect(pillRatio("日樱 · 樱粉", "hint")).toBeCloseTo(4.9, 2);
-    expect(pillRatio("夜樱 · 樱粉", "hint")).toBeCloseTo(5.35, 2);
+    expect(pillRatio("夜樱 · 樱粉", "hint")).toBeCloseTo(4.69, 2);
     expect(pillRatio("日樱 · 樱粉", "accentHint")).toBeCloseTo(5.4, 2);
-    expect(pillRatio("夜樱 · 樱粉", "accentHint")).toBeCloseTo(6.86, 2);
+    expect(pillRatio("夜樱 · 樱粉", "accentHint")).toBeCloseTo(6.01, 2);
     expect(pillRatio("日樱 · 樱粉", "label")).toBeCloseTo(13.44, 2);
-    expect(pillRatio("夜樱 · 樱粉", "label")).toBeCloseTo(12.5, 2);
+    expect(pillRatio("夜樱 · 樱粉", "label")).toBeCloseTo(10.95, 2);
   });
 
   // 胶囊与悬停叠层都是中性色、深浅相近：选中项靠胶囊的描边（ui/neutral-base-contrast.test.ts 钉住）与图标上的强调色渐变区分，悬停不碰图标
