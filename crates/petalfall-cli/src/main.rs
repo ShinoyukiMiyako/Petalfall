@@ -22,9 +22,12 @@ use petalfall_core::{
 };
 use tokio::sync::mpsc;
 
+/// 应用版本，编译时由 `build.rs` 从 `tauri.conf.json` 取。
+const APP_VERSION: &str = env!("PETALFALL_APP_VERSION");
+
 /// Petalfall 命令行。命令名 `petalfall` 与日志过滤目标都取 crate 名前缀，不经品牌宏。
 #[derive(Debug, Parser)]
-#[command(name = "petalfall", version, about = concat!(petalfall_base::app_name_en!(), " 命令行"))]
+#[command(name = "petalfall", version = APP_VERSION, about = concat!(petalfall_base::app_name_en!(), " 命令行"))]
 struct Cli {
     /// 游戏目录（.minecraft），覆盖配置默认值。
     #[arg(long, global = true)]
@@ -213,7 +216,8 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     let mut petalfall = match cli.data_dir {
         Some(data_dir) => Petalfall::load_at(data_dir).await?,
         None => Petalfall::load().await?,
-    };
+    }
+    .with_app_version(APP_VERSION)?;
     if let Some(game_dir) = &cli.game_dir {
         petalfall.set_game_dir(game_dir.clone());
     }
@@ -461,7 +465,7 @@ async fn launch(
         account: LaunchAccount::Offline {
             name: offline.to_owned(),
         },
-        launcher_version: env!("CARGO_PKG_VERSION").to_owned(),
+        launcher_version: APP_VERSION.to_owned(),
         game_log: Some(log_tx),
         quick_play: None,
         // 命令行一次只起一局、不经会话表：工作目录交给 core 自己解析，也没有别的局。

@@ -248,6 +248,23 @@ jobs:
           " "$VERSION"
           echo "cli-version=$(node -p "require('@tauri-apps/cli/package.json').version")" >> "$GITHUB_OUTPUT"
 
+      # 随安装包分发的命令行，原因见 dev-build.yml 的同名步骤
+      - name: 构建命令行
+        run: |
+          cargo xwin build --release --locked -p petalfall-cli --target x86_64-pc-windows-msvc
+          cli="$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/petalfall-cli.exe"
+          if ! grep -qF -e "$PETALFALL_CURSEFORGE_API_KEY" -- "$cli"; then
+            echo "::error::petalfall-cli.exe 里没有内嵌 CurseForge API key"
+            exit 1
+          fi
+          node -e "
+            const fs = require('fs');
+            const path = 'app/src-tauri/tauri.conf.json';
+            const conf = JSON.parse(fs.readFileSync(path, 'utf8'));
+            conf.bundle.resources = { ...conf.bundle.resources, [process.argv[1]]: 'petalfall-cli.exe' };
+            fs.writeFileSync(path, JSON.stringify(conf, null, 2));
+          " "$cli"
+
       # 公钥是发布钥的那一半，与正式版共用，不是 dev 那把。requireSignedVersion 让客户端拒收签名里没有版本、
       # 或签的版本和清单不同的更新，与 sign 作业的 --app-version 配套。这一步的键与脚本逐行、它紧挨着打包那一步、
       # 打包在 pnpm tauri build 之前不做别的，都由 .github/scripts/beta-release-contract.test.mjs 钉住；

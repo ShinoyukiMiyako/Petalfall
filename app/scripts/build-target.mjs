@@ -6,7 +6,8 @@ const LAUNCHER = {
   html: "index.html",
   port: 1420,
   hmrPort: 1421,
-  rootPackage: "petalfall-tauri",
+  // 命令行 petalfall-cli 随启动器的安装包一起分发
+  rootPackages: ["petalfall-tauri", "petalfall-cli"],
 };
 
 const SETUP = {
@@ -14,7 +15,7 @@ const SETUP = {
   html: "setup.html",
   port: 1430,
   hmrPort: 1431,
-  rootPackage: "petalfall-setup",
+  rootPackages: ["petalfall-setup"],
 };
 
 export function buildTarget(mode) {

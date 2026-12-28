@@ -17,8 +17,8 @@ const APP_DIR = dirname(fileURLToPath(import.meta.url));
  * 第三方许可清单只在关于页打开时才要：构建时作为静态文件写进产物，开发服务器上请求到才现生成。
  * 不做成模块：引入它的代码在测试里没有这个插件，按模块解析会让所有间接引入的测试一起失败；前端用 fetch 按需读取。
  */
-function thirdPartyLicenses(rootPackage: string): Plugin {
-  const manifest = () => JSON.stringify(thirdPartyManifest({ appDir: APP_DIR, cargoManifest: join(APP_DIR, "..", "Cargo.toml"), rootPackage, env: process.env }));
+function thirdPartyLicenses(rootPackages: string[]): Plugin {
+  const manifest = () => JSON.stringify(thirdPartyManifest({ appDir: APP_DIR, cargoManifest: join(APP_DIR, "..", "Cargo.toml"), rootPackages, env: process.env }));
   return {
     name: "petalfall:third-party-licenses",
     configureServer(server) {
@@ -84,7 +84,7 @@ function vendorChunk(id: string): string | null {
 export default defineConfig(async ({ mode }) => {
   const target = buildTarget(mode);
   return {
-    plugins: [react(), tailwindcss(), thirdPartyLicenses(target.rootPackage), licenseText()],
+    plugins: [react(), tailwindcss(), thirdPartyLicenses(target.rootPackages), licenseText()],
 
     define: {
       __PETALFALL_BUILD__: JSON.stringify(readBuildInfo({ tauriConfPath: join(APP_DIR, "src-tauri", "tauri.conf.json"), env: process.env, now: new Date() })),

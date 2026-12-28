@@ -15,9 +15,9 @@ export function npmLicense(pkg: { name?: string; version?: string; license?: unk
 
 export function collectNpmPackages(appDir: string): ThirdPartyPackage[];
 
-export function collectCargoPackages(metadata: unknown, rootPackage: string): ThirdPartyPackage[];
+export function collectCargoPackages(metadata: unknown, rootPackages: string[]): ThirdPartyPackage[];
 
-export function usesWorkspacePackage(metadata: unknown, rootPackage: string, memberName: string): boolean;
+export function usesWorkspacePackage(metadata: unknown, rootPackages: string[], memberName: string): boolean;
 
 export function collectRuntimePackages(versionsEnvPath: string): ThirdPartyPackage[];
 
@@ -30,7 +30,7 @@ export function readCargoMetadata(manifestPath: string, target: string): unknown
 export function thirdPartyManifest(options: {
   appDir: string;
   cargoManifest: string;
-  rootPackage: string;
+  rootPackages: string[];
   env: Record<string, string | undefined>;
   runtimeVersionsPath?: string;
 }): ThirdPartyManifest;

@@ -150,20 +150,39 @@ describe("Rust 依赖闭包", () => {
   }
 
   it("只走普通依赖（经工作区内的包传递也算），去掉工作区成员、build 与 dev 依赖；许可证原样照抄", () => {
-    expect(collectCargoPackages(metadata(), "petalfall-tauri")).toEqual([
+    expect(collectCargoPackages(metadata(), ["petalfall-tauri"])).toEqual([
       { ecosystem: "cargo", name: "serde", version: "1.0.228", license: "MIT OR Apache-2.0" },
       { ecosystem: "cargo", name: "unicode-ident", version: "1.0.18", license: "(MIT OR Apache-2.0) AND Unicode-3.0" },
       { ecosystem: "cargo", name: "windows-sys", version: "0.59.0", license: "MIT OR Apache-2.0" },
     ]);
   });
 
+  it("几个起点合成一份：各自独有的依赖都在，共有的只列一条", () => {
+    const base = metadata();
+    const cli = "path+file:///repo/crates/petalfall-cli#0.1.0";
+    base.workspace_members.push(cli);
+    base.packages.push(pkg(cli, "petalfall-cli", "0.1.0", null), pkg(reg("rpassword", "7.5.5"), "rpassword", "7.5.5", "Apache-2.0"));
+    base.resolve.nodes.push(
+      {
+        id: cli,
+        deps: [
+          { name: "petalfall_base", pkg: WS_LIB, dep_kinds: [normal] },
+          { name: "rpassword", pkg: reg("rpassword", "7.5.5"), dep_kinds: [normal] },
+        ],
+      },
+      { id: reg("rpassword", "7.5.5"), deps: [] },
+    );
+    const names = collectCargoPackages(base, ["petalfall-tauri", "petalfall-cli"]).map((p) => p.name);
+    expect(names).toEqual(["rpassword", "serde", "unicode-ident", "windows-sys"]);
+  });
+
   it("依赖没声明 SPDX 许可证时报错，只给了许可文件的一并点出", () => {
-    expect(() => collectCargoPackages(metadata({ serdeLicense: null }), "petalfall-tauri")).toThrow("serde@1.0.228 没有声明 SPDX 许可证");
-    expect(() => collectCargoPackages(metadata({ serdeLicense: null, serdeFile: "LICENSE-CUSTOM" }), "petalfall-tauri")).toThrow("只给了许可文件 LICENSE-CUSTOM");
+    expect(() => collectCargoPackages(metadata({ serdeLicense: null }), ["petalfall-tauri"])).toThrow("serde@1.0.228 没有声明 SPDX 许可证");
+    expect(() => collectCargoPackages(metadata({ serdeLicense: null, serdeFile: "LICENSE-CUSTOM" }), ["petalfall-tauri"])).toThrow("只给了许可文件 LICENSE-CUSTOM");
   });
 
   it("应用包名在工作区里找不到时报错", () => {
-    expect(() => collectCargoPackages(metadata(), "petalfall-app")).toThrow("名为 petalfall-app 的包，实际 0 个");
+    expect(() => collectCargoPackages(metadata(), ["petalfall-app"])).toThrow("名为 petalfall-app 的包，实际 0 个");
   });
 });
 
@@ -217,7 +236,7 @@ describe("内置运行时依赖", () => {
         ],
       },
     };
-    expect(usesWorkspacePackage(metadata, "petalfall-tauri", "petalfall-plugin")).toBe(true);
-    expect(usesWorkspacePackage(metadata, "petalfall-setup", "petalfall-plugin")).toBe(false);
+    expect(usesWorkspacePackage(metadata, ["petalfall-tauri"], "petalfall-plugin")).toBe(true);
+    expect(usesWorkspacePackage(metadata, ["petalfall-setup"], "petalfall-plugin")).toBe(false);
   });
 });

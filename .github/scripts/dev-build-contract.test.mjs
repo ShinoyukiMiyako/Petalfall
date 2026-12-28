@@ -78,6 +78,25 @@ const RUNTIME_STEP = [
   '          "',
 ];
 
+// 构建随包分发的命令行并写入 bundle.resources 的全文。漏建或漏写时安装包照常打出来，只是里面没有命令行。
+const COMMAND_LINE_STEP = [
+  '      - name: 构建命令行',
+  '        run: |',
+  '          cargo xwin build --release --locked -p petalfall-cli --target x86_64-pc-windows-msvc',
+  '          cli="$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/petalfall-cli.exe"',
+  '          if ! grep -qF -e "$PETALFALL_CURSEFORGE_API_KEY" -- "$cli"; then',
+  '            echo "::error::petalfall-cli.exe 里没有内嵌 CurseForge API key"',
+  '            exit 1',
+  '          fi',
+  '          node -e "',
+  "            const fs = require('fs');",
+  "            const path = 'app/src-tauri/tauri.conf.json';",
+  "            const conf = JSON.parse(fs.readFileSync(path, 'utf8'));",
+  "            conf.bundle.resources = { ...conf.bundle.resources, [process.argv[1]]: 'petalfall-cli.exe' };",
+  '            fs.writeFileSync(path, JSON.stringify(conf, null, 2));',
+  '          " "$cli"',
+];
+
 // 注入公钥那一步的全文。只拦 if、continue-on-error 拦不住同类写法：shell: "true {0}" 把脚本当参数交给 true，
 // 脚本开头一句 exit 0、命令后面接 || true，注入都不执行，打出的包不带公钥，dev 用户收不到后续更新。所以键和脚本逐行钉死。
 const INJECT_STEP = [
@@ -463,6 +482,14 @@ describe('dev 构建工作流的契约', () => {
       new URL('plugin-runtime/out/petalfall-js.wasm', REPO_ROOT).href,
       'bundle.resources 源路径未指向仓库里的 plugin-runtime/out/petalfall-js.wasm',
     );
+  });
+
+  it('build 在写入版本号之后、打包之前无条件构建命令行并映射到 bundle.resources', () => {
+    const build = steps('build');
+    const commandLine = stepIndex('build', '构建命令行');
+    assert.ok(stepIndex('build', '写入 dev 版本号') < commandLine, '「构建命令行」排到了写入版本号之前，命令行会带着旧版本号');
+    assert.ok(commandLine < stepIndex('build', '构建 Windows 安装包'), '「构建命令行」排到了打包之后');
+    assert.deepEqual(pinned(build[commandLine]), COMMAND_LINE_STEP, '「构建命令行」变了，命令行可能未构建或未打进安装包');
   });
 
   // 换成发布公钥，所有 dev 客户端拒收 dev 钥签的包；漏了开关，detect_support 判为不支持，dev 包收不到任何更新。

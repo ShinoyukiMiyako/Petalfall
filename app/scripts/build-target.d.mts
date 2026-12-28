@@ -6,7 +6,7 @@ export interface BuildTarget {
   port: number;
   hmrPort: number;
   /** 第三方许可清单里 Rust 依赖闭包的起点。 */
-  rootPackage: string;
+  rootPackages: string[];
 }
 
 export function buildTarget(mode: string): BuildTarget;

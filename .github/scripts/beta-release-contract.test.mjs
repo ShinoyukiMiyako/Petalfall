@@ -363,6 +363,17 @@ for (const pipeline of PIPELINES) describe(`${pipeline.channel} 发布工作流�
     );
   });
 
+  // 步骤的内容由 dev-build-contract.test.mjs 逐行钉死，这里核对逐字相同
+  it('build 在确定版本号之后、打包之前用与 dev 相同的步骤构建命令行', () => {
+    const own = stepNamed(LINES, 'build', '构建命令行');
+    assert.deepEqual(stepText(own), stepText(stepNamed(DEV_LINES, 'build', '构建命令行')), '「构建命令行」与 dev-build.yml 不同');
+    const buildSteps = steps(LINES, 'build');
+    const at = buildSteps.findIndex((step) => stepKeys(step).includes('name: 构建命令行'));
+    const written = buildSteps.findLastIndex((step) => /^id: (?:version|write-version)$/m.test(stepKeys(step).join('\n')));
+    assert.ok(written < at, '「构建命令行」排到了版本号定下之前，命令行会带着旧版本号');
+    assert.ok(at < buildSteps.findIndex((step) => codeOf(step).includes(BUILD_COMMAND)), '「构建命令行」排到了打包之后');
+  });
+
   // 换成 dev 的公钥，所有客户端拒收发布钥签的包；漏了开关，detect_support 判为不支持，装上的包收不到任何更新。
   // 整行比对，多带一项（比如 allowDowngrades）也要挂。注入必须紧挨着打包、无条件执行，打包那一步在 pnpm tauri build
   // 之前也不做别的：中间多一步或多一行（比如把 tauri.conf.json 还原回去），打出的包同样不带公钥。

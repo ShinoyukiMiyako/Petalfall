@@ -3,7 +3,7 @@
 //
 // - 前端：从 package.json 的 dependencies 出发，沿各包的 dependencies 与已安装的 optionalDependencies 走完闭包；
 //   devDependencies 只参与构建，不随应用分发。目录按 Node 的解析规则逐级向上找，pnpm 的软链接取真实路径后再找。
-// - Rust：cargo metadata 按分发目标平台过滤，从应用包出发只走普通依赖（build、dev 依赖不进二进制），去掉工作区自己的包。
+// - Rust：cargo metadata 按分发目标平台过滤，从随包分发的各个程序出发只走普通依赖（build、dev 依赖不进二进制），去掉工作区自己的包。
 //   --frozen 不联网、不改锁文件：清单必须和锁文件里实际编进去的版本一致。
 // - 内置运行时：当应用包的普通依赖闭包包含工作区成员 petalfall-plugin 时，从仓库根 plugin-runtime/versions.env 读取钉住的版本，
 //   补充随内置 wasm 模块一同分发的 QuickJS-NG 与 wasi-libc（不依赖 petalfall-plugin 的应用如引导程序不会带入）。
@@ -66,16 +66,19 @@ export function collectNpmPackages(appDir) {
   return [...unique.values()].sort(byNameThenVersion);
 }
 
-/** 从 cargo metadata 的解析图里走完应用包的普通依赖闭包，返回包映射、工作区集合与可达 id 集合。 */
-function cargoNormalClosure(metadata, rootPackage) {
+/** 从 cargo metadata 的解析图里走完这些应用包合起来的普通依赖闭包，返回包映射、工作区集合与可达 id 集合。 */
+function cargoNormalClosure(metadata, rootPackages) {
   const packages = new Map(metadata.packages.map((p) => [p.id, p]));
   const nodes = new Map(metadata.resolve.nodes.map((n) => [n.id, n]));
   const workspace = new Set(metadata.workspace_members);
-  const roots = metadata.packages.filter((p) => p.name === rootPackage && workspace.has(p.id));
-  if (roots.length !== 1) throw new Error(`工作区里应恰好有一个名为 ${rootPackage} 的包，实际 ${roots.length} 个`);
+  const roots = rootPackages.map((name) => {
+    const found = metadata.packages.filter((p) => p.name === name && workspace.has(p.id));
+    if (found.length !== 1) throw new Error(`工作区里应恰好有一个名为 ${name} 的包，实际 ${found.length} 个`);
+    return found[0].id;
+  });
 
   const seen = new Set();
-  const stack = [roots[0].id];
+  const stack = [...roots];
   while (stack.length > 0) {
     const id = stack.pop();
     if (seen.has(id)) continue;
@@ -90,8 +93,8 @@ function cargoNormalClosure(metadata, rootPackage) {
 }
 
 /** 从 cargo metadata 的解析图里取应用包的普通依赖闭包，去掉工作区成员。 */
-export function collectCargoPackages(metadata, rootPackage) {
-  const { packages, workspace, seen } = cargoNormalClosure(metadata, rootPackage);
+export function collectCargoPackages(metadata, rootPackages) {
+  const { packages, workspace, seen } = cargoNormalClosure(metadata, rootPackages);
   return [...seen]
     .filter((id) => !workspace.has(id))
     .map((id) => {
@@ -107,8 +110,8 @@ export function collectCargoPackages(metadata, rootPackage) {
 }
 
 /** 判断应用包的普通依赖闭包内是否包含某个工作区成员包。 */
-export function usesWorkspacePackage(metadata, rootPackage, memberName) {
-  const { packages, workspace, seen } = cargoNormalClosure(metadata, rootPackage);
+export function usesWorkspacePackage(metadata, rootPackages, memberName) {
+  const { packages, workspace, seen } = cargoNormalClosure(metadata, rootPackages);
   for (const id of seen) {
     if (!workspace.has(id)) continue;
     const pkg = packages.get(id);
@@ -178,10 +181,10 @@ export function readCargoMetadata(manifestPath, target) {
   return JSON.parse(out);
 }
 
-export function thirdPartyManifest({ appDir, cargoManifest, rootPackage, env, runtimeVersionsPath }) {
+export function thirdPartyManifest({ appDir, cargoManifest, rootPackages, env, runtimeVersionsPath }) {
   const metadata = readCargoMetadata(cargoManifest, distributionTarget(env));
-  const runtime = usesWorkspacePackage(metadata, rootPackage, "petalfall-plugin")
+  const runtime = usesWorkspacePackage(metadata, rootPackages, "petalfall-plugin")
     ? collectRuntimePackages(runtimeVersionsPath ?? join(dirname(cargoManifest), "plugin-runtime", "versions.env"))
     : [];
-  return { packages: [...collectNpmPackages(appDir), ...collectCargoPackages(metadata, rootPackage), ...runtime] };
+  return { packages: [...collectNpmPackages(appDir), ...collectCargoPackages(metadata, rootPackages), ...runtime] };
 }

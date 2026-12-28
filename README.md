@@ -79,7 +79,7 @@
 - 导入 Modrinth、CurseForge、MCBBS、HMCL、MultiMC 格式
 - 平台整合包可就地更新，可回到上一版
 - 实例可导出成 `.mrpack`
-- 服主发布[服务器整合包](https://petalfall.org/docs/subscriptions/)，玩家订阅后自动同步
+- 服主发布[服务器整合包](https://petalfall.org/docs/subscriptions/)，玩家订阅后自动同步；也可以授权一次，让 AI 助手用安装目录里的 `petalfall-cli.exe` 发布新版
 
 </td>
 </tr>
