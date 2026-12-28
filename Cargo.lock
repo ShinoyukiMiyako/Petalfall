@@ -3185,6 +3185,7 @@ dependencies = [
  "petalfall-core",
  "rpassword",
  "serde_json",
+ "static_vcruntime",
  "tokio",
  "tracing",
  "tracing-subscriber",

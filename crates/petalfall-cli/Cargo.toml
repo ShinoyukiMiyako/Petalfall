@@ -7,6 +7,8 @@ license.workspace = true
 [build-dependencies]
 # 从 tauri.conf.json 取应用版本。
 serde_json = "1"
+# 静态链接 VC++ 运行库，与 tauri-build 用的是同一个。
+static_vcruntime = "3"
 
 [dependencies]
 petalfall-core = { path = "../petalfall-core" }
