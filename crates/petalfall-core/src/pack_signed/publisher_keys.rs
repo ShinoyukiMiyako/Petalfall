@@ -22,6 +22,7 @@ use reqwest::Url;
 
 use super::classify::host_policy_for;
 use super::link::parse_subscription_link;
+use super::publisher_grant::remove_publish_grant;
 use super::publisher_store::{
     INSTANCE_PUBLISH_SCHEMA, InstancePublish, KEY_BACKUP_FORMAT, KEY_BACKUP_VERSION, KeyBackupFile,
     PUBLISHER_STATE_SCHEMA, PublishOptions, PublisherState, SIGNER_SECRET_FILE, key_backup_bytes,
@@ -38,11 +39,18 @@ const MAX_RELEASE_INT: u64 = 9_007_199_254_740_991;
 impl Petalfall {
     /// 经实例的 `.petalfall/publish.json` 找到 `pack_id`，再读取本机对应的发布者状态。
     pub async fn get_publisher_for_instance(&self, id: &str) -> Result<Option<PublisherState>> {
-        let version_dir = self.existing_instance_dir(id).await?;
-        let Some(instance_publish) = read_instance_publish(&version_dir).await? else {
+        let Some(options) = self.saved_publish_options(id).await? else {
             return Ok(None);
         };
-        read_publisher(self.data_dir(), &instance_publish.options.pack_id).await
+        read_publisher(self.data_dir(), &options.pack_id).await
+    }
+
+    /// 实例上次保存的发布选项；没生成过密钥、也没发布过时返回 `None`。
+    pub async fn saved_publish_options(&self, id: &str) -> Result<Option<PublishOptions>> {
+        let version_dir = self.existing_instance_dir(id).await?;
+        Ok(read_instance_publish(&version_dir)
+            .await?
+            .map(|publish| publish.options))
     }
 
     /// 生成主钥与备用钥，先写出并读回核验 `.petalfall-keys` 备份文件，通过后再落本机 `signer.key` 与 `state.json`。
@@ -471,12 +479,15 @@ where
 }
 
 /// 写入本机 `signer.key` 与 `state.json`；写 `state.json` 失败时尽力回滚 `signer.key`。
+///
+/// 免密发版授权里存着换下来的那把主钥，先删掉：换钥往往正因为旧钥不可信，不能在本机另留一份。
 async fn commit_publisher_local(
     data_dir: &Path,
     state: &PublisherState,
     signer_secret: &EncryptedSecretKey,
     remove_dir_on_rollback: bool,
 ) -> Result<()> {
+    remove_publish_grant(data_dir, &state.pack_id).await?;
     let dir = publisher_dir(data_dir, &state.pack_id);
     let secret_path = dir.join(SIGNER_SECRET_FILE);
     let previous_secret = match tokio::fs::read(&secret_path).await {
@@ -558,6 +569,7 @@ mod tests {
     use super::*;
     use crate::config::PetalfallConfig;
     use crate::pack_signed::link::subscription_link;
+    use crate::pack_signed::publisher_grant::PUBLISH_GRANT_DIR;
     use crate::pack_signed::publisher_store::{
         INSTANCE_PUBLISH_SCHEMA, InstancePublish, PublishOptions, read_signer_secret,
         write_instance_publish,
@@ -1028,6 +1040,43 @@ mod tests {
                 .await
                 .unwrap(),
             Some(state)
+        );
+    }
+
+    /// 授权里存着旧主钥：换钥时一并删掉；从别处找回旧授权文件也不再认。
+    #[tokio::test]
+    async fn rotating_drops_the_publish_grant_and_an_old_one_is_not_accepted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let facade = test_facade(tmp.path());
+        let backup_v1 = tmp.path().join("v1.petalfall-keys");
+        let backup_v2 = tmp.path().join("v2.petalfall-keys");
+        facade
+            .create_publisher_key("lotus-survival", "grant-pass", &backup_v1)
+            .await
+            .unwrap();
+        facade
+            .grant_publish("lotus-survival", "grant-pass")
+            .await
+            .unwrap();
+        let grant_file = facade
+            .data_dir()
+            .join(PUBLISH_GRANT_DIR)
+            .join("lotus-survival.bin");
+        let old_grant = std::fs::read(&grant_file).unwrap();
+
+        facade
+            .rotate_publisher_key("lotus-survival", &backup_v1, "grant-pass", &backup_v2)
+            .await
+            .unwrap();
+        assert!(!grant_file.exists());
+
+        std::fs::write(&grant_file, old_grant).unwrap();
+        assert!(
+            facade
+                .publish_grant("lotus-survival")
+                .await
+                .unwrap()
+                .is_none()
         );
     }
 }

@@ -272,6 +272,18 @@ impl Petalfall {
         Self::load_with(&petalfall_base::fs::resolve_data_dir()?, DATA_FORMAT).await
     }
 
+    /// 同 [`Petalfall::load`]，数据目录由调用方指定：命令行不和启动器放在一起时，按可执行文件位置定位不到启动器的数据。
+    pub async fn load_at(data_dir: PathBuf) -> Result<Self> {
+        let resolution = DataDirResolution {
+            path: data_dir,
+            portable: false,
+            fallback_reason: None,
+            write_failure: None,
+            elapsed: Duration::ZERO,
+        };
+        Self::load_with(&resolution, DATA_FORMAT).await
+    }
+
     /// 同 [`Petalfall::load`]，但配置文件损坏时不报错：坏文件改名留存、按默认配置构造，并交回经过；
     /// 只是个别枚举取值不认识时文件不动，交回退回默认的那几项。
     /// 给桌面应用启动用：那时还没有窗口能显示错误，报错等于一声不响地打不开。

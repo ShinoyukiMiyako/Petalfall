@@ -92,6 +92,7 @@ const reattachSource = "crates/petalfall-core/src/reattach.rs";
 const pluginPathsSource = "crates/petalfall-plugin/src/paths.rs";
 const revocationSource = "crates/petalfall-core/src/revocation.rs";
 const pluginRevocationSource = "crates/petalfall-core/src/plugin_revocation.rs";
+const publishGrantSource = "crates/petalfall-core/src/pack_signed/publisher_grant.rs";
 const stampFile = rustConst("crates/petalfall-release/src/data_format.rs", "STAMP_FILE");
 
 describe("卸载钩子的删除名单", () => {
@@ -145,6 +146,8 @@ describe("卸载钩子的删除名单", () => {
     expect(rustConst(pluginRevocationSource, "REVOCATION_DIR")).toBe(rustConst(revocationSource, "REVOCATION_DIR"));
     // 托管 Java 换新版本时的暂存挂在数据根下，与托管目录并列
     expect(readSource("crates/petalfall-core/src/java.rs")).toContain("self.data_dir().join(RUNTIME_UPDATE_DIR)");
+    // 免密发版的授权挂在数据根下，不在卸载时保留的发布私钥目录里
+    expect(readSource(publishGrantSource)).toMatch(/data_dir\s*\.join\(PUBLISH_GRANT_DIR\)/);
     expect(targets(body, "RMDir /r")).toEqual(
       [
         rustConst("app/src-tauri/src/logging.rs", "LOGS_DIR"),
@@ -157,6 +160,7 @@ describe("卸载钩子的删除名单", () => {
         rustConst(reattachSource, "RUNNING_GAMES_DIR"),
         rustConst(pluginPathsSource, "ROOT"),
         rustConst(revocationSource, "REVOCATION_DIR"),
+        rustConst(publishGrantSource, "PUBLISH_GRANT_DIR"),
       ].sort(),
     );
     // 上面只数了带子目录名的写法，这里确认整份脚本没有别的递归删除

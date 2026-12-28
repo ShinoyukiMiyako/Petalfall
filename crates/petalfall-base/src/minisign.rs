@@ -270,6 +270,78 @@ pub fn generate_key(passphrase: &str) -> Result<GeneratedKey, SigningError> {
     })
 }
 
+/// 已经用口令解开的私钥。`Debug` 不打印内容。
+#[derive(Clone)]
+pub struct UnlockedSecretKey(minisign::SecretKey);
+
+impl fmt::Debug for UnlockedSecretKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("UnlockedSecretKey([REDACTED])")
+    }
+}
+
+impl UnlockedSecretKey {
+    /// 私钥明文，不需要口令就能签名：只能交给另有加密的存储，不能直接写盘。
+    pub fn to_bytes(&self) -> Vec<u8> {
+        self.0.to_bytes()
+    }
+
+    /// 从 [`Self::to_bytes`] 的结果还原。
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, SigningError> {
+        if bytes.len() != SECRET_KEY_BYTES_LEN {
+            return Err(SigningError::Malformed(format!(
+                "私钥为 {} 字节，应为 {SECRET_KEY_BYTES_LEN} 字节",
+                bytes.len()
+            )));
+        }
+        let sk = minisign::SecretKey::from_bytes(bytes)
+            .map_err(|err| SigningError::Malformed(err.to_string()))?;
+        // 这里判的是校验和：对不上说明内容坏了，或者根本没解开过
+        if sk.is_encrypted() {
+            return Err(SigningError::Malformed("私钥的校验和不对".into()));
+        }
+        Ok(Self(sk))
+    }
+
+    pub fn public_key(&self) -> Result<SignerKey, SigningError> {
+        let pk = minisign::PublicKey::from_secret_key(&self.0)
+            .map_err(|err| SigningError::Malformed(err.to_string()))?;
+        SignerKey::from_base64(&pk.to_base64())
+            .map_err(|err| SigningError::Malformed(err.to_string()))
+    }
+
+    /// 产出预哈希签名的全文；可信注释不得含换行。
+    pub fn sign(&self, bytes: &[u8], trusted_comment: &str) -> Result<String, SigningError> {
+        if trusted_comment.contains(['\n', '\r']) {
+            return Err(SigningError::Failed("可信注释不能包含换行符".into()));
+        }
+        let sig_box = minisign::sign(
+            None,
+            &self.0,
+            Cursor::new(bytes),
+            Some(trusted_comment),
+            Some(UNTRUSTED_SIGNATURE_COMMENT),
+        )
+        .map_err(|err| SigningError::Failed(err.to_string()))?;
+        let text = sig_box.into_string();
+        if text.len() > MAX_SIGNATURE_TEXT {
+            return Err(SigningError::Failed(format!(
+                "生成的签名文本有 {} 字节，超过上限 {MAX_SIGNATURE_TEXT} 字节",
+                text.len()
+            )));
+        }
+        Ok(text)
+    }
+}
+
+/// 用口令解开私钥。KDF 很重，异步调用方应放进 `spawn_blocking`。
+pub fn unlock_secret_key(
+    secret: &EncryptedSecretKey,
+    passphrase: &str,
+) -> Result<UnlockedSecretKey, SigningError> {
+    decrypt_secret_key(secret, passphrase).map(UnlockedSecretKey)
+}
+
 /// 解开私钥签名，产出预哈希签名的全文；可信注释不得含换行。
 pub fn sign_detached(
     secret: &EncryptedSecretKey,
@@ -277,26 +349,7 @@ pub fn sign_detached(
     bytes: &[u8],
     trusted_comment: &str,
 ) -> Result<String, SigningError> {
-    if trusted_comment.contains(['\n', '\r']) {
-        return Err(SigningError::Failed("可信注释不能包含换行符".into()));
-    }
-    let sk = decrypt_secret_key(secret, passphrase)?;
-    let sig_box = minisign::sign(
-        None,
-        &sk,
-        Cursor::new(bytes),
-        Some(trusted_comment),
-        Some(UNTRUSTED_SIGNATURE_COMMENT),
-    )
-    .map_err(|err| SigningError::Failed(err.to_string()))?;
-    let text = sig_box.into_string();
-    if text.len() > MAX_SIGNATURE_TEXT {
-        return Err(SigningError::Failed(format!(
-            "生成的签名文本有 {} 字节，超过上限 {MAX_SIGNATURE_TEXT} 字节",
-            text.len()
-        )));
-    }
-    Ok(text)
+    unlock_secret_key(secret, passphrase)?.sign(bytes, trusted_comment)
 }
 
 /// 解开私钥取出它的公钥：导入备份时核对口令与钥匙。
@@ -304,10 +357,7 @@ pub fn public_key_of(
     secret: &EncryptedSecretKey,
     passphrase: &str,
 ) -> Result<SignerKey, SigningError> {
-    let sk = decrypt_secret_key(secret, passphrase)?;
-    let pk = minisign::PublicKey::from_secret_key(&sk)
-        .map_err(|err| SigningError::Malformed(err.to_string()))?;
-    SignerKey::from_base64(&pk.to_base64()).map_err(|err| SigningError::Malformed(err.to_string()))
+    unlock_secret_key(secret, passphrase)?.public_key()
 }
 
 /// 校验加密私钥的外层文本结构并用口令解密。错误信息绝不包含口令本身。
@@ -621,5 +671,31 @@ QtKMXWyYcwdpZAlPF7tE2ENJkRd1ujvKjlj1m9RtHTBnZPa5WKU5uWRs5GoP5M/VqE81QFuMKI5k/SfN
             public_key_of(&EncryptedSecretKey("garbage".into()), pass),
             Err(SigningError::Malformed(_))
         ));
+    }
+
+    /// 免密授权存的就是这份字节：还原后不要口令就能签，公钥不变；没解开过的私钥不能冒充解开过的。
+    #[test]
+    fn unlocked_key_round_trips_through_bytes_and_rejects_a_locked_one() {
+        let generated = generate_key("unlock-pass").unwrap();
+        let unlocked = unlock_secret_key(&generated.secret, "unlock-pass").unwrap();
+        let restored = UnlockedSecretKey::from_bytes(&unlocked.to_bytes()).unwrap();
+
+        assert_eq!(restored.public_key().unwrap(), generated.public);
+        let signature = restored.sign(b"payload", "serial:1").unwrap();
+        let verified = verify_detached(b"payload", &signature, &generated.public).unwrap();
+        assert_eq!(verified.trusted_comment, "serial:1");
+
+        let locked = STANDARD
+            .decode(generated.secret.0.lines().nth(1).unwrap())
+            .unwrap();
+        assert!(matches!(
+            UnlockedSecretKey::from_bytes(&locked),
+            Err(SigningError::Malformed(_))
+        ));
+        assert!(matches!(
+            UnlockedSecretKey::from_bytes(&locked[1..]),
+            Err(SigningError::Malformed(_))
+        ));
+        assert_eq!(format!("{unlocked:?}"), "UnlockedSecretKey([REDACTED])");
     }
 }

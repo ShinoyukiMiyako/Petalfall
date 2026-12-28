@@ -10,6 +10,10 @@ petalfall-core = { path = "../petalfall-core" }
 petalfall-base = { path = "../petalfall-base" }
 # 子命令解析（derive API）。
 clap = { version = "4", features = ["derive"] }
+# 发版结果与发布选项文件的 JSON。
+serde_json = "1"
+# 终端里读私钥口令，不回显。
+rpassword = "7"
 # 端到端异步驱动 + 事件/日志 channel。
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "sync"] }
 # 库内只发事件的 tracing 在此层配置 subscriber（fmt + env-filter）。

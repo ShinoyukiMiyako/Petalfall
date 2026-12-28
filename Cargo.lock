@@ -3183,6 +3183,8 @@ dependencies = [
  "clap",
  "petalfall-base",
  "petalfall-core",
+ "rpassword",
+ "serde_json",
  "tokio",
  "tracing",
  "tracing-subscriber",

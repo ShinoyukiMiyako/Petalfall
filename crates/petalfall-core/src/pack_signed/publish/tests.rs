@@ -669,7 +669,7 @@ async fn toctou_source_mutation_aborts_without_polluting_destination_or_state() 
         .publish_pack_with_hook(
             ID,
             &opts,
-            PASSPHRASE,
+            PublishAuth::Passphrase(PASSPHRASE.into()),
             &dest,
             None,
             || mock_curseforge(&fx),
@@ -763,7 +763,7 @@ async fn concurrent_publishes_serialize_and_external_state_drift_aborts() {
         .publish_pack_with_hook(
             ID,
             &opts,
-            PASSPHRASE,
+            PublishAuth::Passphrase(PASSPHRASE.into()),
             &dest3,
             None,
             || mock_curseforge(&fx),
@@ -946,7 +946,7 @@ async fn destination_symlink_and_late_occupation_are_rejected() {
         .publish_pack_with_hook(
             ID,
             &opts,
-            PASSPHRASE,
+            PublishAuth::Passphrase(PASSPHRASE.into()),
             &late_dest,
             None,
             || mock_curseforge(&fx),
@@ -1319,7 +1319,7 @@ async fn curseforge_files_are_published_as_platform_files_with_their_origin() {
         .publish_pack_with_hook(
             ID,
             &mods_and_shaders_options(),
-            PASSPHRASE,
+            PublishAuth::Passphrase(PASSPHRASE.into()),
             &dest,
             Some(&tx),
             || mock_curseforge(&fx),
@@ -1453,7 +1453,7 @@ async fn curseforge_outage_leaves_candidates_owner_hosted() {
         .publish_pack_with_hook(
             ID,
             &mods_and_shaders_options(),
-            PASSPHRASE,
+            PublishAuth::Passphrase(PASSPHRASE.into()),
             &dest,
             None,
             || mock_curseforge(&fx),
@@ -1502,7 +1502,7 @@ async fn self_host_all_outputs_platform_files_without_asking_platforms() {
         .publish_pack_with_hook(
             ID,
             &options,
-            PASSPHRASE,
+            PublishAuth::Passphrase(PASSPHRASE.into()),
             &dest,
             None,
             || mock_curseforge(&fx),
@@ -1638,7 +1638,7 @@ async fn refusals_the_dialog_lets_through_name_what_is_wrong() {
             .publish_pack_with_hook(
                 ID,
                 &options,
-                PASSPHRASE,
+                PublishAuth::Passphrase(PASSPHRASE.into()),
                 &dest,
                 None,
                 || mock_curseforge(&fx),
@@ -1668,7 +1668,7 @@ async fn https_manifest_with_http_files_base_is_rejected() {
         .publish_pack_with_hook(
             ID,
             &options,
-            PASSPHRASE,
+            PublishAuth::Passphrase(PASSPHRASE.into()),
             &dest,
             None,
             key_missing,
@@ -1720,7 +1720,7 @@ async fn missing_curseforge_key_sends_no_curseforge_request() {
         .publish_pack_with_hook(
             ID,
             &mods_and_shaders_options(),
-            PASSPHRASE,
+            PublishAuth::Passphrase(PASSPHRASE.into()),
             &dest,
             None,
             key_missing,
@@ -1821,7 +1821,7 @@ async fn tacz_gun_pack_zips_are_published_managed_and_declare_their_capability()
         .publish_pack_with_hook(
             ID,
             &tacz_options(&["tacz"]),
-            PASSPHRASE,
+            PublishAuth::Passphrase(PASSPHRASE.into()),
             &dest,
             None,
             || mock_curseforge(&fx),
@@ -1890,7 +1890,7 @@ async fn tacz_without_gun_pack_zips_publishes_with_the_base_capability_only() {
         .publish_pack_with_hook(
             ID,
             &tacz_options(&["config", "tacz"]),
-            PASSPHRASE,
+            PublishAuth::Passphrase(PASSPHRASE.into()),
             &dest,
             None,
             || mock_curseforge(&fx),
@@ -1985,7 +1985,7 @@ async fn mcef_libraries_are_published_with_mods_without_download_leftovers() {
         .publish_pack_with_hook(
             ID,
             &tacz_options(&["mods"]),
-            PASSPHRASE,
+            PublishAuth::Passphrase(PASSPHRASE.into()),
             &dest,
             None,
             || mock_curseforge(&fx),
@@ -2077,7 +2077,7 @@ async fn tacz_gun_packs_are_identified_on_modrinth_then_curseforge() {
         .publish_pack_with_hook(
             ID,
             &tacz_options(&["tacz"]),
-            PASSPHRASE,
+            PublishAuth::Passphrase(PASSPHRASE.into()),
             &dest,
             None,
             || mock_curseforge(&fx),
@@ -2127,5 +2127,80 @@ async fn tacz_gun_packs_are_identified_on_modrinth_then_curseforge() {
     assert_eq!(
         requested_fingerprints(&fx.server).await,
         vec![expected.clone(), expected]
+    );
+}
+
+/// 免密授权：口令错不留授权；授权后不给口令也能发布，签名是原来那把主钥；撤销后读不到授权。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_grant_publishes_without_the_passphrase_until_revoked() {
+    let fx = setup_fixture().await;
+    fx.write("config/app.toml", b"mode = 1\n");
+    let mut opts = base_options("https://pack.example.org/manifest.json", None);
+    opts.include = vec!["config".into()];
+    opts.policies = BTreeMap::from([("config".into(), SyncPolicy::Soft)]);
+    opts.groups.clear();
+    opts.file_groups.clear();
+
+    let err = fx
+        .petalfall
+        .grant_publish("lotus-pack", "wrong-passphrase")
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        CoreError::SignedSync(SignedSyncError::PassphraseWrong)
+    ));
+    assert!(
+        fx.petalfall
+            .publish_grant("lotus-pack")
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    fx.petalfall
+        .grant_publish("lotus-pack", PASSPHRASE)
+        .await
+        .unwrap();
+    let grant = fx
+        .petalfall
+        .publish_grant("lotus-pack")
+        .await
+        .unwrap()
+        .expect("授权后应读得到");
+    let dest = fx.root.join("out-grant");
+    let outcome = fx
+        .petalfall
+        .publish_pack_with_grant(ID, &opts, grant, &dest, None)
+        .await
+        .unwrap();
+    assert_eq!((outcome.epoch, outcome.serial), (1, 1));
+    let signed = open_signed_manifest(
+        &std::fs::read(dest.join("manifest.json")).unwrap(),
+        &std::fs::read_to_string(dest.join("manifest.json.minisig")).unwrap(),
+        &fx.signer_pub,
+        &Url::parse("https://pack.example.org/manifest.json").unwrap(),
+    )
+    .unwrap();
+    assert_eq!(signed.manifest.release.stamp.serial, 1);
+
+    assert!(
+        fx.petalfall
+            .revoke_publish_grant("lotus-pack")
+            .await
+            .unwrap()
+    );
+    assert!(
+        fx.petalfall
+            .publish_grant("lotus-pack")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        !fx.petalfall
+            .revoke_publish_grant("lotus-pack")
+            .await
+            .unwrap()
     );
 }

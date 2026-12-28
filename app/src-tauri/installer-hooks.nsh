@@ -164,6 +164,8 @@ FunctionEnd
     RMDir /r "${ROOT}\plugins"
     ; 维护者吊销列表的缓存
     RMDir /r "${ROOT}\revocations"
+    ; 命令行免密发版的授权，重做一次只要再输一遍口令；服主的发布私钥不在这里
+    RMDir /r "${ROOT}\publish-grants"
     Delete "${ROOT}\data-format.json"
     RMDir "${ROOT}"
   ${EndIf}

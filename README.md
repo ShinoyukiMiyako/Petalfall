@@ -260,7 +260,7 @@ pnpm tauri build
 | `bash plugin-runtime/build.sh` | 编出插件运行时的 WASM 模块，跑 Rust 测试之前要先有它（Windows 上在 Git Bash 里运行，首次会下载 wasi-sdk） |
 | `cargo test --workspace` | 全部 Rust 单元测试与集成测试 |
 | `cargo clippy --workspace --all-targets` | 静态检查 |
-| `cargo run -p petalfall-cli -- --help` | 调试用命令行：版本清单、安装、登录、离线启动、资源搜索 |
+| `cargo run -p petalfall-cli -- --help` | 命令行：版本清单、安装、登录、离线启动、资源搜索，以及给脚本与 AI 助手发布服务器整合包的 `pack` 命令（步骤见 `pack --help`） |
 
 在 `app/` 下执行（前端）：
 

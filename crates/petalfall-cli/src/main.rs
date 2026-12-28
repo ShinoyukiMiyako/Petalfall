@@ -3,14 +3,16 @@
 // 本程序代码按 AGPL-3.0-only 授权，另附 AGPL 第 7 条的附加条款；两者见源代码根目录的 LICENSE 与 LICENSE-ADDITIONAL-TERMS.md。
 // Licensed under AGPL-3.0-only with additional terms under section 7 of the AGPL; see LICENSE and LICENSE-ADDITIONAL-TERMS.md at the root of the source code.
 
-//! Petalfall 调试 CLI：端到端冒烟的载体。
+//! Petalfall 命令行：端到端冒烟的载体，也给脚本与 AI 助手发布服务器整合包用（见 [`pack`]）。
 //!
-//! 子命令覆盖 architecture.md 约定的验收路径：列版本清单 / 安装（原版 + Fabric/Quilt）/ 微软登录与
+//! 其余子命令覆盖 architecture.md 约定的验收路径：列版本清单 / 安装（原版 + Fabric/Quilt）/ 微软登录与
 //! 账户状态 / 离线启动 / 资源搜索。所有业务逻辑在 petalfall-core，本层只做参数解析、tracing subscriber
-//! 初始化与人类可读输出。库内只发 tracing 事件，subscriber 在此配置并写到 stderr，与 stdout 的
-//! 人类可读输出分离。
+//! 初始化与输出。库内只发 tracing 事件，subscriber 在此配置并写到 stderr，与 stdout 的输出分离。
 
-use std::path::PathBuf;
+mod pack;
+
+use std::io::IsTerminal as _;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
@@ -20,13 +22,16 @@ use petalfall_core::{
 };
 use tokio::sync::mpsc;
 
-/// Petalfall 调试命令行。命令名 `petalfall` 与日志过滤目标都取 crate 名前缀，不经品牌宏。
+/// Petalfall 命令行。命令名 `petalfall` 与日志过滤目标都取 crate 名前缀，不经品牌宏。
 #[derive(Debug, Parser)]
-#[command(name = "petalfall", version, about = concat!(petalfall_base::app_name_en!(), " 调试 CLI"))]
+#[command(name = "petalfall", version, about = concat!(petalfall_base::app_name_en!(), " 命令行"))]
 struct Cli {
     /// 游戏目录（.minecraft），覆盖配置默认值。
     #[arg(long, global = true)]
     game_dir: Option<PathBuf>,
+    /// 落樱的数据目录（config.json 所在的文件夹）。命令行和落樱不在同一个文件夹时要指定。
+    #[arg(long, global = true)]
+    data_dir: Option<PathBuf>,
     /// 微软登录 client_id，覆盖配置与环境变量。
     #[arg(long, global = true)]
     client_id: Option<String>,
@@ -84,6 +89,12 @@ enum Command {
         /// 返回条数。
         #[arg(long, default_value_t = 10)]
         limit: u32,
+    },
+    /// 发布服务器整合包：预览、授权免密发版、签名输出新的一版。
+    #[command(after_help = pack::HELP)]
+    Pack {
+        #[command(subcommand)]
+        action: pack::PackAction,
     },
 }
 
@@ -170,11 +181,39 @@ fn init_tracing(verbose: bool) {
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
+        .with_ansi(std::io::stderr().is_terminal())
         .init();
 }
 
+/// 本次运行的程序与定位数据的全局参数，拼在让用户自己去终端里运行的命令前面：少了它们，换个地方运行就找不到
+/// 同一个实例。
+fn invocation(cli: &Cli) -> std::io::Result<String> {
+    let mut command = quote_path(&std::env::current_exe()?);
+    for (flag, path) in [("--data-dir", &cli.data_dir), ("--game-dir", &cli.game_dir)] {
+        if let Some(path) = path {
+            let path = quote_path(&std::path::absolute(path)?);
+            command.push_str(&format!(" {flag} {path}"));
+        }
+    }
+    Ok(command)
+}
+
+/// 只在路径里有空格时加引号：PowerShell 把加了引号的程序路径当成字符串，不会运行它。
+fn quote_path(path: &Path) -> String {
+    let path = path.display().to_string();
+    if path.contains(' ') {
+        format!("\"{path}\"")
+    } else {
+        path
+    }
+}
+
 async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
-    let mut petalfall = Petalfall::load().await?;
+    let invocation = invocation(&cli)?;
+    let mut petalfall = match cli.data_dir {
+        Some(data_dir) => Petalfall::load_at(data_dir).await?,
+        None => Petalfall::load().await?,
+    };
     if let Some(game_dir) = &cli.game_dir {
         petalfall.set_game_dir(game_dir.clone());
     }
@@ -201,6 +240,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             game_version,
             limit,
         } => search(&petalfall, &query, loader, game_version.as_deref(), limit).await?,
+        Command::Pack { action } => pack::run(&petalfall, &invocation, action).await?,
     }
     Ok(())
 }

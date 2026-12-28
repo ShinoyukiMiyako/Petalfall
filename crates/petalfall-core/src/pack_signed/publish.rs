@@ -4,7 +4,7 @@
 //! `.old` 备份、`session.lock` 与启动器补入的配置行）。
 //!
 //! 发布流程不依赖 `publisher_keys.rs`，只读写 [`super::publisher_store`] 中的发布状态与本机加密主私钥，
-//! 并调用 [`petalfall_base::minisign::sign_detached`]（置于 `spawn_blocking`）与
+//! 并调用 [`petalfall_base::minisign`] 解开私钥签名（置于 `spawn_blocking`）与
 //! [`petalfall_modpack::sync_manifest::write_sync_manifest`] 产出与订阅端逐字节兼容的公开格式。
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use chrono::{DateTime, Days, Utc};
-use petalfall_base::minisign::{SignerKey, SigningError, sign_detached};
+use petalfall_base::minisign::{EncryptedSecretKey, SignerKey, SigningError, unlock_secret_key};
 use petalfall_download::CancellationToken;
 use petalfall_install::GameLayout;
 use petalfall_modpack::sync_manifest::{
@@ -52,6 +52,7 @@ use crate::pack_signed::publish_curseforge::CurseForgeCandidate;
 use crate::pack_signed::publish_notes::{
     GuideFacts, guide_file_name, link_file_name, upload_guide,
 };
+use crate::pack_signed::publisher_grant::PublishGrant;
 use crate::pack_signed::publisher_store::{
     INSTANCE_PUBLISH_SCHEMA, InstancePublish, PublishOptions, PublisherState, lock_publisher,
     read_instance_publish, read_publisher, read_signer_secret, write_instance_publish,
@@ -355,7 +356,28 @@ impl Petalfall {
         self.publish_pack_with_hook(
             id,
             options,
-            passphrase,
+            PublishAuth::Passphrase(passphrase.to_owned()),
+            destination,
+            events,
+            || self.curseforge_client(),
+            || Ok(()),
+        )
+        .await
+    }
+
+    /// 同 [`Self::publish_pack`]，用服主事先给的免密授权签名，不要口令。
+    pub async fn publish_pack_with_grant(
+        &self,
+        id: &str,
+        options: &PublishOptions,
+        grant: PublishGrant,
+        destination: &Path,
+        events: Option<&EventSink>,
+    ) -> Result<PublishOutcome> {
+        self.publish_pack_with_hook(
+            id,
+            options,
+            PublishAuth::Grant(grant),
             destination,
             events,
             || self.curseforge_client(),
@@ -369,7 +391,7 @@ impl Petalfall {
         &self,
         id: &str,
         options: &PublishOptions,
-        passphrase: &str,
+        auth: PublishAuth,
         destination: &Path,
         events: Option<&EventSink>,
         curseforge: impl FnOnce() -> Result<CurseForgeClient>,
@@ -390,30 +412,12 @@ impl Petalfall {
             .cancellable(lock_publisher(self.data_dir(), &options.pack_id))
             .await??;
 
-        let mut state = read_publisher(self.data_dir(), &options.pack_id)
-            .await?
-            .ok_or(SignedSyncError::BackupRequired)?;
-        if state.backup_exported_at == 0 {
-            return Err(SignedSyncError::BackupRequired.into());
-        }
+        let (mut state, secret) = read_local_signer(self.data_dir(), &options.pack_id).await?;
         let initial_epoch = state.epoch;
         let initial_serial = state.serial;
         let initial_signer = state.signer.clone();
 
-        let secret = match read_signer_secret(self.data_dir(), &options.pack_id).await {
-            Ok(secret) => secret,
-            Err(CoreError::Base(petalfall_base::Error::Io { source, .. }))
-                if source.kind() == std::io::ErrorKind::NotFound =>
-            {
-                return Err(SignedSyncError::BackupRequired.into());
-            }
-            Err(err) => return Err(err),
-        };
-        let signer_key = SignerKey::from_base64(&state.signer).map_err(|err| {
-            SignedSyncError::Manifest(SyncManifestError::Invalid(format!(
-                "本机保存的签名公钥格式不对：{err}"
-            )))
-        })?;
+        let signer_key = local_signer_key(&state)?;
         let backup_keys = parse_backup_keys(&state.backup_keys)?;
 
         ensure_destination_empty(destination).await?;
@@ -633,7 +637,7 @@ impl Petalfall {
         self.ensure_not_cancelled()?;
         let comment = trusted_comment_for(&manifest);
         let signature_text =
-            sign_manifest_bytes(secret, passphrase, manifest_bytes.clone(), comment).await?;
+            sign_manifest_bytes(secret, auth, manifest_bytes.clone(), comment).await?;
         open_signed_manifest(
             &manifest_bytes,
             &signature_text,
@@ -1893,19 +1897,58 @@ fn lower_hex(bytes: &[u8]) -> String {
     out
 }
 
-/// 在阻塞线程池解开加密私钥并签出预哈希签名；口令错只报 `PassphraseWrong`，绝不记录或回显口令。
+/// 发布时凭什么用主私钥签名。
+enum PublishAuth {
+    Passphrase(String),
+    Grant(PublishGrant),
+}
+
+/// 读本机的发布状态与加密主私钥；没建过钥匙、没导出过备份或私钥不在都报 `BackupRequired`。
+pub(super) async fn read_local_signer(
+    data_dir: &Path,
+    pack_id: &str,
+) -> Result<(PublisherState, EncryptedSecretKey)> {
+    let state = read_publisher(data_dir, pack_id)
+        .await?
+        .filter(|state| state.backup_exported_at != 0)
+        .ok_or(SignedSyncError::BackupRequired)?;
+    match read_signer_secret(data_dir, pack_id).await {
+        Ok(secret) => Ok((state, secret)),
+        Err(CoreError::Base(petalfall_base::Error::Io { source, .. }))
+            if source.kind() == std::io::ErrorKind::NotFound =>
+        {
+            Err(SignedSyncError::BackupRequired.into())
+        }
+        Err(err) => Err(err),
+    }
+}
+
+pub(super) fn local_signer_key(state: &PublisherState) -> Result<SignerKey> {
+    SignerKey::from_base64(&state.signer)
+        .map_err(|err| manifest_invalid(format!("本机保存的签名公钥格式不对：{err}")))
+}
+
+/// 在阻塞线程池取得主私钥并签出预哈希签名；口令错只报 `PassphraseWrong`，绝不记录或回显口令。
 async fn sign_manifest_bytes(
-    secret: petalfall_base::minisign::EncryptedSecretKey,
-    passphrase: &str,
+    secret: EncryptedSecretKey,
+    auth: PublishAuth,
     manifest_bytes: Vec<u8>,
     trusted_comment: String,
 ) -> Result<String> {
-    let passphrase = passphrase.to_owned();
     tokio::task::spawn_blocking(move || {
-        sign_detached(&secret, &passphrase, &manifest_bytes, &trusted_comment)
+        let key = match auth {
+            PublishAuth::Passphrase(passphrase) => unlock_secret_key(&secret, &passphrase)?,
+            PublishAuth::Grant(PublishGrant(key)) => key,
+        };
+        key.sign(&manifest_bytes, &trusted_comment)
     })
     .await?
-    .map_err(|err| match err {
+    .map_err(map_local_signing_error)
+}
+
+/// 本机主私钥解开或签名失败时报什么。
+pub(super) fn map_local_signing_error(err: SigningError) -> CoreError {
+    match err {
         SigningError::WrongPassphrase => CoreError::SignedSync(SignedSyncError::PassphraseWrong),
         // 签名用的是本机 signer.key，不是备份文件：它解析不了说明本机这份坏了
         SigningError::Malformed(msg) => CoreError::SignedSync(SignedSyncError::SignerCorrupt(msg)),
@@ -1913,7 +1956,7 @@ async fn sign_manifest_bytes(
         SigningError::Failed(msg) => {
             CoreError::SignedSync(SignedSyncError::KeyOperationFailed(msg))
         }
-    })
+    }
 }
 
 #[cfg(test)]

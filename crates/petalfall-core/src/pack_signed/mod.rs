@@ -12,6 +12,7 @@ pub mod link;
 pub mod publish;
 pub(crate) mod publish_curseforge;
 mod publish_notes;
+pub mod publisher_grant;
 pub mod publisher_keys;
 pub(crate) mod publisher_store;
 pub(crate) mod source;
