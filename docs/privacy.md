@@ -1,6 +1,6 @@
 # 落樱隐私说明
 
-版本：4
+版本：5
 
 这份说明写的是落樱（Petalfall）官方发布的程序会联网访问哪些地址、在你的电脑上保存什么，以及你可以怎样删除这些数据。说明由落樱的维护者 Shinoyuki_Miyako 制定，联系方式见第 6 条。
 
@@ -104,6 +104,7 @@
 - 数据格式记号：`data-format.json`，记着打开过这份数据的落樱里最高的数据格式号，挡住读不了新数据的旧版本。
 - 安全列表：`revocations` 文件夹，保存核对过签名的安全列表（`list.json`）、它的签名（`list.json.sig`）与最近一次取得的时刻（`fetched.json`）。
 - 服务器整合包的发布密钥与记录：`sync-publisher` 文件夹，只在用过「发布为服务器整合包」的电脑上出现。其中按整合包标识分别保存用你设置的口令加密的签名私钥（`signer.key`，用 minisign 的加密格式，不用 Windows 的 DPAPI），以及发布记录（`state.json`，包括公钥、备用公钥、发布序号、清单地址与已托管文件的哈希值）。备用私钥不保存在这里，只写进你自己选择位置的 `.petalfall-keys` 备份文件。
+- 命令行免密发版的授权：`publish-grants` 文件夹，只在运行过 `petalfall-cli pack authorize` 的电脑上出现。里面按整合包标识保存解开后的签名私钥，用 Windows 的 DPAPI 按当前 Windows 用户加密；口令不保存。撤销授权、换钥或从备份恢复时删除。
 - 插件：`plugins` 文件夹，只在启用过插件的预览版里出现，包括插件登记表 `plugins.json`（装了哪些插件、来源、授权与设置）、插件包与图标、各插件保存的数据与日志（每个插件的日志合计不超过 1 MiB），以及插件索引等缓存。卸载插件时，它的包、图标、数据与日志一并删掉。
 - 读不懂时留下的原件：设置、账户或插件登记表的文件读不懂、解不开，或者正在运行的游戏、移动实例的记录读不懂时，落樱把原文件改名留下（文件名里带 `broken`），不会自动删除；只有 `running-games` 文件夹里改名留下的记录例外，只留最近 5 份，更早的由落樱自动删除。
 
@@ -136,8 +137,8 @@
 - 要收回落樱对你微软账户的访问权限，可以在微软账户的[应用和服务权限页](https://account.live.com/consent/Manage)里删除落樱。
 - 下面这些操作把文件移到 Windows 的回收站，清空回收站之后才真正删除：在落樱里删除实例、清理依赖版本、删除存档备份、从备份恢复存档时替换下来的原存档、移除 Mod、在实例页的「资源」标签里移除资源包与光影、在「资源库」里从实例或共享池移除资源包与光影（包括取消勾选使用它们的实例）、在「数据包…」窗口里移除数据包、把存档或截图移至回收站，以及更新资源包、光影、数据包，或者从本地添加与已有数据包同名的数据包时换下旧文件。
 - 在「设置 · 存储与目录」的「磁盘占用」卡里清理「不再使用的文件」时，没有任何版本使用的库文件与资源文件直接删除，不移到回收站；之后安装或启动用到这些文件时会重新下载。
-- 卸载落樱时勾选「删除应用程序数据」（默认不勾），会删除数据目录里落樱写的文件，包括 `credentials.bin`、设置、日志、缓存、安全列表与插件，以及界面的 WebView2 数据。游戏目录（存档、Mod、各实例的会话日志与存档备份）、服务器整合包的发布密钥与记录（`sync-publisher` 文件夹）、安装程序的文件夹 `%LOCALAPPDATA%\Petalfall-Setup`、显卡偏好、在桌面创建的快捷方式，以及系统临时文件夹里还没清掉的更新包不会删除，需要的话请自己删。
-- 也可以在关掉落樱之后，自己删除数据目录里的这些文件和文件夹，卸载时删的也是这些：`config.json`、`credentials.bin`、`offline_accounts.json`、`playtime.json`、`tasks.json`、`java-probe-cache.json`、`window-state.json`、`running-game.json`、`data-format.json`、`.petalfall-write-probe`，名字里带 `broken` 的文件，名字以点开头、以 `.tmp` 结尾的临时文件，以及 `logs`、`cache`、`runtime`、`runtime-update`、`authlib-injector`、`templates`、`moves`、`running-games`、`revocations`、`plugins` 这几个文件夹。界面的 WebView2 数据在 `%LOCALAPPDATA%\org.petalfall.launcher`，也可以一起删。**不要直接删除整个数据目录：默认的游戏目录 `.minecraft` 就在数据目录里，存档和 Mod 都在其中；按默认位置安装时，数据目录还是落樱的程序文件夹。整个删掉会把存档和程序一起删掉。**
+- 卸载落樱时勾选「删除应用程序数据」（默认不勾），会删除数据目录里落樱写的文件，包括 `credentials.bin`、设置、日志、缓存、安全列表、插件与命令行免密发版的授权，以及界面的 WebView2 数据。游戏目录（存档、Mod、各实例的会话日志与存档备份）、服务器整合包的发布密钥与记录（`sync-publisher` 文件夹）、安装程序的文件夹 `%LOCALAPPDATA%\Petalfall-Setup`、显卡偏好、在桌面创建的快捷方式，以及系统临时文件夹里还没清掉的更新包不会删除，需要的话请自己删。
+- 也可以在关掉落樱之后，自己删除数据目录里的这些文件和文件夹，卸载时删的也是这些：`config.json`、`credentials.bin`、`offline_accounts.json`、`playtime.json`、`tasks.json`、`java-probe-cache.json`、`window-state.json`、`running-game.json`、`data-format.json`、`.petalfall-write-probe`，名字里带 `broken` 的文件，名字以点开头、以 `.tmp` 结尾的临时文件，以及 `logs`、`cache`、`runtime`、`runtime-update`、`authlib-injector`、`templates`、`moves`、`running-games`、`revocations`、`plugins`、`publish-grants` 这几个文件夹。界面的 WebView2 数据在 `%LOCALAPPDATA%\org.petalfall.launcher`，也可以一起删。**不要直接删除整个数据目录：默认的游戏目录 `.minecraft` 就在数据目录里，存档和 Mod 都在其中；按默认位置安装时，数据目录还是落樱的程序文件夹。整个删掉会把存档和程序一起删掉。**
 - 用过「发布为服务器整合包」的电脑上，数据目录里还有 `sync-publisher` 文件夹，卸载时保留。**里面的签名私钥和 `.petalfall-keys` 备份文件都丢失后无法找回，玩家只能用新的链接重新订阅。** 确认已妥善保存备份文件与口令之后，需要的话可以自己删除这个文件夹。
 
 ## 5. 未成年人
